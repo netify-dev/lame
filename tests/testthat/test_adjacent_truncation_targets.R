@@ -1,27 +1,3 @@
-test_that("nomination row conditionals retain valid tiny Gaussian variance", {
-	skip_on_cran()
-	set.seed(47334361)
-	n = 3
-	Y = matrix(0, n, n)
-	diag(Y) = NA
-	S = matrix(c(1e-20, 2e-11, 2e-11, 1), 2)
-	b = rep(.3, n)
-	mu = S[1, 2] / S[2, 2] * b[1]
-	v = S[1, 1] - S[1, 2]^2 / S[2, 2]
-	args = list(Z = matrix(-100, n, n), Y = Y, a = rep(0, n), b = b, Sab = S, odmax = 3, odobs = rep(0, n), SS = 1)
-	for (family in c("cbin", "frn")) {
-		input = args
-		if (family == "frn") input$YL = matrix(NA_integer_, n, n - 1)
-		f = if (family == "cbin") raSab_cbin_fc else raSab_frn_fc
-		x = replicate(3000, do.call(f, input)$a[1])
-		expect_true(all(is.finite(x)))
-		expect_lt(abs((mean(x) - mu) / sqrt(v / length(x))), 6)
-		expect_lt(abs((var(x) / v - 1) / sqrt(2 / (length(x) - 1))), 6)
-		got = do.call(f, input)
-		expect_equal(got$Z - matrix(got$a, n, n), input$Z - matrix(input$a, n, n), tolerance = 2e-14)
-	}
-})
-
 test_that("checked Gaussian truncation preserves ordinary draws and RNG", {
 	checked = getFromNamespace(".lame_checked_truncated_gaussian", "lame")
 	old = getFromNamespace("rtnorm_interval_logp", "lame")

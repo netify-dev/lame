@@ -3,7 +3,7 @@
 #   P(y_ij, y_ji | eta_ij, eta_ji, rho) = Phi2(s_ij eta_ij, s_ji eta_ji; s_ij s_ji rho),  s = 2 y - 1,
 # and a dyad with one missing cell has the probit probability of the other. the mean-field fit
 # (R/ame_als_meanfield.R) uses the expected pair log probability, its score and 2 x 2 information by tensor
-# Gauss-Hermite quadrature; rho takes the posterior mean of a quadratic model under the samplers' prior.
+# Gauss-Hermite quadrature; rho takes the posterior mean of a quadratic model under the fast route's prior (.ae_rho_prior_power).
 # compiled kernels are in src/ae_kernels.cpp (their R references are in the tests)
 
 # log of the bivariate normal cdf Phi2(a, b; r) by the compiled kernel: pbivnorm's scheme, with
@@ -201,8 +201,8 @@
 
 
 # posterior mean and sd of rho under a Gaussian approximation of the expected log likelihood about rho_c
-# with precision `prec` and the samplers' prior (R/rho_prior.R), on a grid of theta = asin(rho) with Jacobian cos(theta)
-.ae_pair_rho_post <- function(rho_c, prec, power = .lame_rho_prior_power(), ngrid = 4001L) {
+# with precision `prec` and the fast route's prior (R/rho_prior.R), on a grid of theta = asin(rho) with Jacobian cos(theta)
+.ae_pair_rho_post <- function(rho_c, prec, power = .ae_rho_prior_power(), ngrid = 4001L) {
 	th <- (seq_len(ngrid) - 0.5) / ngrid * pi - pi / 2
 	r <- sin(th)
 	lw <- -0.5 * prec * (r - rho_c)^2 + .lame_rho_prior_log(r, power) + log(cos(th))
@@ -211,7 +211,7 @@
 	list(mean = m, sd = sqrt(sum(w * (r - m)^2) / sum(w)))
 }
 
-# update of rho: the posterior mean, under the samplers' prior, of the quadratic model peaked at
+# update of rho: the posterior mean, under the fast route's prior, of the quadratic model peaked at
 # rho + score / curvature (a mode would sit on the boundary where the pairs say little); with non-positive
 # curvature, a quarter step in the direction of the score
 .ae_pair_rho_next <- function(pair, rho, step_max = 0.2, bound = 0.98) {

@@ -129,7 +129,9 @@ test_that("the information of the additive block with the cross weights is the h
 	Warr = ev$wk$w
 	Zst = ifelse(Warr > 0, ev$pair$G / Warr, 0)
 	st = lame:::ae_bcd_stats_cpp(Warr, Zst, cx$X, cx$nr, cx$nc, cx$Tt, cx$p)
-	ctx = lame:::.ae_eb_context(cx$ab, st, rowSums(Warr, dims = 2L), cx$p)
+	# the likelihood part: the context without the coefficient prior of a binary fit
+	ab0 = cx$ab; ab0$coef = NULL
+	ctx = lame:::.ae_eb_context(ab0, st, rowSums(Warr, dims = 2L), cx$p)
 	ctx2 = lame:::.ae_pair_add_cross(ctx, lame:::.ae_pair_cross(cx, ev$pair$cw))
 	idx = c(ctx$i_th, ctx$i_s)
 	H1 = lame:::.ae_eb_dense_H(ctx)[idx, idx]; H2 = lame:::.ae_eb_dense_H(ctx2)[idx, idx]
@@ -144,8 +146,8 @@ test_that("the posterior of rho is the prior without information and the peak wi
 	expect_lt(lame:::.ae_pair_rho_post(0.9, 30)$mean, 0.9)
 	expect_gt(lame:::.ae_pair_rho_post(0.9, 30)$mean, 0.7)
 	expect_equal(lame:::.ae_pair_rho_post(-0.3, 200)$sd, 1 / sqrt(200), tolerance = 0.05)
-	# the prior is the one ame() and lame() share (R/rho_prior.R): 2 Beta(2, 2) - 1 has the variance 1/5
-	expect_equal(lame:::.lame_rho_prior_power(), 1)
+	# the fast route's prior (R/rho_prior.R): 2 Beta(2, 2) - 1 has the variance 1/5
+	expect_equal(lame:::.ae_rho_prior_power(), 1)
 	expect_equal(lame:::.ae_pair_rho_post(0, 1e-9)$sd, sqrt(1 / 5), tolerance = 1e-3)
 	# and its exponent is the one the helper gives: the arc-sine prior (exponent -1/2, variance 1/2) pulls a
 	# correlation near the boundary less far in
@@ -153,12 +155,12 @@ test_that("the posterior of rho is the prior without information and the peak wi
 	expect_lt(lame:::.ae_pair_rho_post(0.9, 30)$mean, lame:::.ae_pair_rho_post(0.9, 30, power = -0.5)$mean)
 })
 
-test_that("the correlation of the fast fit reads its prior from the helper the samplers read", {
+test_that("the correlation of the fast fit reads its prior from the fast route's helper", {
 	d = pr_panel(n = 12, R = 0, rho = 0.5, seed = 12)
 	fit_rho = function() pr_fit(d, R = 0)$eb$pair$rho
 	base = fit_rho()
 	# a different exponent of the helper moves the estimate (the pairs of a small network say little about rho)
-	testthat::local_mocked_bindings(.lame_rho_prior_power = function() -0.5, .package = "lame")
+	testthat::local_mocked_bindings(.ae_rho_prior_power = function() -0.5, .package = "lame")
 	expect_gt(abs(fit_rho() - base), 1e-3)
 })
 

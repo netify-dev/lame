@@ -6,28 +6,18 @@
 	keep <- context$observed1 & context$observed2 &
 		is.finite(eta[context$one]) & is.finite(eta[context$two])
 	n_pairs <- sum(keep)
-	if (!is.finite(variance) || variance < 0) {
-		cli::cli_abort(
-			"Latent count variance must be finite and nonnegative.",
-			class = "lame_als_numerical"
-		)
-	}
-	if (n_pairs == 0L) {
-		return(list(
-			rho = NA_real_,
-			identified = FALSE,
-			n_pairs = n_pairs,
-			boundary = FALSE,
-			method = "weighted count covariance",
-			reason = "no reciprocal pairs"
-		))
-	}
-	if (variance > log(.Machine$double.xmax)) {
-		cli::cli_abort(
-			"The fitted count covariance exceeds the available numeric range.",
-			class = "lame_als_numerical"
-		)
-	}
+	# a correlation the count covariance cannot be evaluated for is not estimated
+	none <- function(reason) list(
+		rho = NA_real_,
+		identified = FALSE,
+		n_pairs = n_pairs,
+		boundary = FALSE,
+		method = "weighted count covariance",
+		reason = reason
+	)
+	if (!is.finite(variance) || variance < 0) return(none("latent count variance not finite"))
+	if (n_pairs == 0L) return(none("no reciprocal pairs"))
+	if (variance > log(.Machine$double.xmax)) return(none("count covariance beyond the numeric range"))
 	one <- context$one[keep]
 	two <- context$two[keep]
 	log_phi <- if (variance == 0) -Inf else log(expm1(variance))
@@ -43,20 +33,10 @@
 	b <- terms(two)
 	# common scaling cancels from the ratio and prevents overflow
 	scale <- max(abs(a$residual), abs(b$residual), a$weight, b$weight)
-	if (!is.finite(scale) || scale == 0) {
-		cli::cli_abort(
-			"The fitted count covariance cannot be evaluated at this scale.",
-			class = "lame_als_numerical"
-		)
-	}
+	if (!is.finite(scale) || scale == 0) return(none("count covariance not evaluable at the fitted means"))
 	numerator <- sum((a$residual / scale) * (b$residual / scale))
 	denominator <- sum((a$weight / scale) * (b$weight / scale))
-	if (denominator == 0) {
-		cli::cli_abort(
-			"The reciprocal count information underflowed at the fitted means.",
-			class = "lame_als_numerical"
-		)
-	}
+	if (denominator == 0) return(none("reciprocal count information underflowed at the fitted means"))
 	moment <- numerator / denominator
 	covariance <- if (moment > -1) log1p(moment) else NA_real_
 	if (variance == 0 || !isTRUE(overdispersed)) {
@@ -208,21 +188,17 @@
 				)))
 }
 
-# text shown by print and summary for a reciprocity that is not estimated
+# text shown by print and summary for a reciprocity that is not reported
 .ae_rho_not_estimated_text <- function(object) {
 	est <- object$rho_estimation
 	if (is.null(est) || isTRUE(est$identified)) return(NULL)
-	reason <- est$reason %||% "the reciprocal pairs do not identify it"
-	txt <- sprintf("rho: not estimated (%s", reason)
 	od <- object$overdispersion
 	if (identical(est$reason, "latent variance not distinguishable from zero") &&
 			!is.null(od) && is.finite(od$p_value)) {
-		txt <- sprintf(
-			"%s: ve = %.3g, overdispersion test p = %.3g",
-			txt,
-			unname(object$VC["ve"]),
+		return(sprintf(
+			"rho is not reported: the dispersion test does not confirm the latent noise it describes (p = %.3g).",
 			od$p_value
-		)
+		))
 	}
-	paste0(txt, ")")
+	sprintf("rho is not reported: %s.", est$reason %||% "the reciprocal pairs do not identify it")
 }

@@ -20,8 +20,9 @@
 #'
 #' @return If combine_method = "pool": A single ame object with pooled chains
 #'         If combine_method = "list": A list of ame objects, one per chain.
-#'         A call whose chains are not settled after the extensions stops with
-#'         an error of class \code{lame_chain_unsettled} (see \code{\link{ame}}).
+#'         A call whose chains are not settled after the extensions returns the
+#'         fit with a warning of class \code{lame_chain_unsettled} and
+#'         \code{fit$auto_extend$settled = FALSE} (see \code{\link{ame}}).
 #'
 #' @seealso \code{\link{lame_multi}} for the unrelated multi-\emph{panel}
 #'   wrapper that fits K \emph{distinct} networks with shared regression
@@ -441,9 +442,14 @@ combine_ame_chains <- function(chain_list, diagnostics = TRUE) {
 #'
 #' @param chain_list A list of independently seeded fits from the same model:
 #'   either \code{ame}/\code{lame} objects carrying \code{BETA}, or
-#'   \code{lame_robust} objects. Do not mix fit classes.
+#'   \code{lame_robust} objects. Do not mix fit classes. A single fit made with
+#'   \code{chains} of two or more is accepted too, and its stored diagnostics are
+#'   returned.
 #'
-#' @return A list with \code{rhat}, \code{rhat_classic}, \code{ess},
+#' @return A list with \code{rhat}, \code{rhat_classic}, \code{ess} (the total
+#'   effective draws over all chains, the \code{ESS} column of \code{summary()}; the
+#'   \code{ess} and \code{ess_chain} columns of \code{fit$rhat} count effective draws
+#'   per split chain instead),
 #'   \code{rhat_threshold}, \code{informative}, \code{param_names} (over
 #'   \code{BETA} and \code{VC}), \code{n_chains} and \code{n_samples}. For robust fits, additionally returns \code{ess_bulk},
 #'   \code{ess_tail}, a full \code{diagnostics} data frame, and \code{pass}.
@@ -502,8 +508,17 @@ compute_mcmc_diagnostics <- function(chain_list) {
 	if (is.list(chain_list) && any(vapply(chain_list, inherits, logical(1), "lame_robust")))
 		return(.lame_robust_diagnostics(chain_list))
 
+	# a fit of several chains carries its diagnostics
+	if (inherits(chain_list, c("ame", "lame"))) {
+		if (!is.null(chain_list$diagnostics)) return(chain_list$diagnostics)
+		cli::cli_abort(c(
+			"{.arg chain_list} is a fit of one chain, which has no between-chain diagnostics.",
+			"i" = "Fit with {.code chains = 2} or more, or pass a list of per-chain fits."
+		))
+	}
+
 	# input contract: a list of per-chain fits, each carrying $BETA
-	if (!is.list(chain_list) || inherits(chain_list, c("ame", "lame")) ||
+	if (!is.list(chain_list) ||
 			length(chain_list) == 0L ||
 			!all(vapply(
 				chain_list,
@@ -587,7 +602,8 @@ compute_mcmc_diagnostics <- function(chain_list) {
 	bd <- diag_block(lapply(chain_list, function(x) .flatten_beta(x$BETA)))
 	rhat <- bd$rhat; rhat_classic <- bd$rhat_classic; ess <- bd$ess; parts <- bd$parts
 	if (!is.null(chain_list[[1]]$VC)) {
-		vd <- diag_block(lapply(chain_list, function(x) x$VC))
+		absent <- .lame_vc_absent(chain_list[[1]])
+		vd <- diag_block(lapply(chain_list, function(x) x$VC[, !colnames(x$VC) %in% absent, drop = FALSE]))
 		rhat <- c(rhat, vd$rhat); rhat_classic <- c(rhat_classic, vd$rhat_classic); ess <- c(ess, vd$ess)
 		parts <- cbind(parts, vd$parts)
 	}

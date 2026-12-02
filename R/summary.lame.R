@@ -26,13 +26,19 @@
 #'       \item{vb}{Variance of additive receiver/column effects}
 #'       \item{rho}{Dyadic correlation (reciprocity)}
 #'       \item{ve}{Residual variance}
-#'     }}
+#'     }
+#'     The print leaves out a row the model does not have: \code{ve} of a
+#'     binary or ordinal model (fixed at 1), \code{rho} of a fit with
+#'     \code{dcor = FALSE}, \code{cab} and \code{rho} of a bipartite model.}
 #'   \item{Rhat, Threshold and ESS}{A fit of two or more chains adds the
 #'     columns \code{Rhat}, \code{Threshold} and \code{ESS} to both tables, as
 #'     \code{\link{summary.ame}} does: the split rank-normalised R-hat and the
 #'     threshold the between-chain gate held the quantity to (from
 #'     \code{fit$rhat}; a coefficient monitored per period shows the period with
-#'     the largest R-hat), and the effective sample size of the pooled draws.
+#'     the largest R-hat), and the effective sample size of the pooled draws, the
+#'     total over all chains (the fewest over the periods for a coefficient
+#'     monitored per period; \code{fit$rhat$ess} counts effective draws per split
+#'     chain instead).
 #'     The print adds the gate's verdict: agreement on every monitored quantity,
 #'     or the quantities on which the chains disagree or hold too few effective
 #'     draws to be compared.}
@@ -85,7 +91,8 @@
 #' @return A list of class "summary.lame" containing:
 #'   \item{call}{The original function call}
 #'   \item{beta}{Matrix of regression coefficient estimates and statistics;
-#'     \code{z_value} and \code{p_value} are \code{NA} for a coefficient path}
+#'     \code{z_value} and \code{p_value} are \code{NA} for a coefficient path, which
+#'     the print shows apart from the other coefficients, without them}
 #'   \item{beta_path}{for a fit with coefficient paths, a named logical vector
 #'     marking them (\code{NULL} otherwise)}
 #'   \item{beta_dynamic_per_t, beta_dynamic_per_t_sd, beta_dynamic_per_t_lower,
@@ -104,13 +111,9 @@
 #'   \item{ab_data_reason}{the same reason read off the data alone: it differs
 #'     from \code{ab_var_unidentified_reason} when the effects prior was
 #'     supplied, in which case the rows are reported under that prior}
-#'   \item{ab_coef_reason}{\code{"sparse"}, \code{"saturated"} or
-#'     \code{"cap_shrunk"} when the
-#'     intercept and row-covariate coefficients are \code{NA} (an event rate
-#'     below 0.6, or 1.6 with a multiplicative term; a one-period cbin or frn
-#'     design whose rows are at the cap; a cbin or frn design of two periods or
-#'     more with a cap share of 0.5 or more and a posterior-mean \code{va} from
-#'     0.5 to 1.5), \code{NA} otherwise}
+#'   \item{ab_coef_reason}{\code{"sparse"} when the
+#'     intercept is \code{NA} (an event rate
+#'     below 0.6, or 1.6 with a multiplicative term), \code{NA} otherwise}
 #'   \item{prior_supplied}{\code{TRUE} when the fit's \code{prior} carried
 #'     \code{Sab0}, \code{eta0} or \code{etaab}; the print method then names
 #'     the prior the variances are reported under}
@@ -118,8 +121,6 @@
 #'     on families without an event rate), the rate the sparse-panel rules read}
 #'   \item{events_per_actor}{events per actor over the panel (\code{NULL} on
 #'     families without an event rate and on fits saved before it was recorded)}
-#'   \item{odmax_saturated_share}{share of observed rows at their nomination
-#'     cap, which sets the sampler's prior pooling and the one-period intercept rule (\code{NULL} off cbin / frn)}
 #'   \item{persistence_prior_check}{for dynamic fits, a data frame with one row
 #'     per reported persistence (\code{rho_uv}, \code{rho_ab}): the posterior
 #'     standard deviation \code{post_sd}, the standard deviation of the
@@ -226,8 +227,7 @@ summary.lame <- function(object, ...) {
 	# R-hat, threshold and ESS of a multi-chain fit
 	beta_table <- .lame_summary_chain_cols(beta_table, fit)
 
-	# a saturated nomination cap leaves row levels unfixed: withhold the
-	# intercept and row-covariate coefficients (draws stay in fit$BETA)
+	# a sparse panel leaves the intercept unfixed: withhold it (draws stay in fit$BETA)
 	coef_hide <- .lame_ab_coef_hidden_rows(
 		.lame_ab_coef_reason(fit),
 		rownames(beta_table)
@@ -268,16 +268,15 @@ summary.lame <- function(object, ...) {
 		ab_prior_text = if (ab_prior_supplied) .lame_ab_prior_text(fit) else NULL,
 		events_per_actor_period = fit$events_per_actor_period,
 		events_per_actor = fit$events_per_actor,
-		odmax_saturated_share = fit$odmax_saturated_share,
 		ab_coef_reason = .lame_ab_coef_reason(fit),
 		R = fit$R,
 		latent_strength = .lame_dim_strength(fit),
 		rank_text = .lame_rank_text(fit),
-		cells_hidden = fit$cells_hidden,
 		n.periods = n_periods,
 		symmetric = isTRUE(fit$symmetric),
 		mode = fit$mode %||% "unipartite",
 		family = fit$family,
+		dcor = fit$dcor,
 		dynamic_uv = isTRUE(fit$dynamic_uv),
 		dynamic_ab = isTRUE(fit$dynamic_ab),
 		dynamic_beta = isTRUE(fit$dynamic_beta),
@@ -360,7 +359,8 @@ summary.lame <- function(object, ...) {
 		dynamic_uv_kind = fit$dynamic_uv_kind,
 		refusal_share = fit$refusal_share,
 		bound_line = .lame_bound_share_line(fit),
-		fallback_line = .lame_fallback_share_line(fit)
+		fallback_line = .lame_fallback_share_line(fit),
+		unsettled_line = .lame_chain_unsettled_line(fit$auto_extend)
 	)
 
 	class(sum_obj) <- "summary.lame"
@@ -507,6 +507,7 @@ print.summary.lame <- function(x, digits = 3, ...) {
 		.lame_print_latent_lines(x)
 		if (!is.null(x$bound_line)) cli::cli_alert_info("{x$bound_line}", wrap = TRUE)
 		if (!is.null(x$fallback_line)) cli::cli_alert_info("{x$fallback_line}", wrap = TRUE)
+		if (!is.null(x$unsettled_line)) cli::cli_alert_warning("{x$unsettled_line}", wrap = TRUE)
 		if (isTRUE(x$dynamic_uv)) {
 			uv_parts <- c(
 				if (!is.null(x$dynamic_uv_kind)) paste0("kind = ", x$dynamic_uv_kind),
@@ -585,29 +586,33 @@ print.summary.lame <- function(x, digits = 3, ...) {
 			)
 		}
 
-		cli::cli_h3("Regression coefficients")
-		coef_table <- x$beta
-		coef_table <- round(coef_table, digits)
-		stars <- symnum(
-			x$beta[, "p_value"],
-			corr = FALSE,
-			na = FALSE,
-			cutpoints = c(0, 0.001, 0.01, 0.05, 0.1, 1),
-			symbols = c("***", "**", "*", ".", " ")
-		)
-		coef_table <- cbind(coef_table, " " = stars)
-		cli::cli_verbatim(utils::capture.output(print(coef_table, quote = FALSE, right = TRUE)))
-		cli::cli_verbatim(
-			"---",
-			"Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1"
-		)
-		cli::cli_bullets(c(
-			"i" = "Stars are a visual hint from the posterior mean / SD only; for inference use the credible intervals."
-		))
 		path_nms <- names(x$beta_path)[x$beta_path %in% TRUE]
-		if (length(path_nms)) {
+		coef_table <- x$beta[!rownames(x$beta) %in% path_nms, , drop = FALSE]
+		cli::cli_h3("Regression coefficients")
+		if (nrow(coef_table) > 0L) {
+			stars <- symnum(
+				coef_table[, "p_value"],
+				corr = FALSE,
+				na = FALSE,
+				cutpoints = c(0, 0.001, 0.01, 0.05, 0.1, 1),
+				symbols = c("***", "**", "*", ".", " ")
+			)
+			coef_table <- cbind(round(coef_table, digits), " " = stars)
+			cli::cli_verbatim(utils::capture.output(print(coef_table, quote = FALSE, right = TRUE)))
+			cli::cli_verbatim(
+				"---",
+				"Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1"
+			)
 			cli::cli_bullets(c(
-				"i" = "{.field {path_nms}} {?is a coefficient path/are coefficient paths}: the row gives the mean level over the periods and its interval, with no z or p-value. The periods are below."
+				"i" = "Stars are a visual hint from the posterior mean / SD only; for inference use the credible intervals."
+			))
+		}
+		if (length(path_nms)) {
+			if (nrow(coef_table) > 0L) cli::cli_h3("Coefficient paths")
+			path_tab <- x$beta[path_nms, setdiff(colnames(x$beta), c("z_value", "p_value")), drop = FALSE]
+			cli::cli_verbatim(utils::capture.output(print(round(path_tab, digits))))
+			cli::cli_bullets(c(
+				"i" = "{.field {path_nms}} {?is a coefficient path/are coefficient paths}: the row gives the mean level over the periods and its interval; R-hat is the largest and ESS the smallest over the periods. The periods are below."
 			))
 		}
 

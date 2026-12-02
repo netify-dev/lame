@@ -201,8 +201,6 @@ transform_to_response <- function(Z, family, s2 = 0, exposure = 1) {
 		# variance of its lognormal layer, exposure the offset
 		poisson = if (exposure == 0) Z * 0 else exp(Z + s2 / 2 + log(exposure)),
 		ordinal = Z, # link scale: no cutpoints here
-		cbin = pnorm(Z),
-		frn = Z,
 		Z # default passthrough
 	)
 }
@@ -213,7 +211,7 @@ transform_to_response <- function(Z, family, s2 = 0, exposure = 1) {
 #' stored draws of the mean response given each draw. For binary models these
 #' are tie probabilities, for normal models the linear predictor, and for
 #' ordinal models with explicit cutpoints the expected category value. For
-#' cbin, frn and data-induced ordinal models they are the average of ten
+#' data-induced ordinal models they are the average of ten
 #' outcomes replicated at each stored draw. For MCMC Poisson models, these are mean counts,
 #' \eqn{\exp(\eta + \sigma^2 / 2)}, at the posterior mean \eqn{\eta} of the
 #' linear predictor and the posterior mean \eqn{\sigma^2} of the residual
@@ -249,8 +247,7 @@ fitted.ame <- function(object, ...) {
 #' \tabular{ll}{
 #'   \strong{family} \tab \strong{variance} \cr
 #'   normal \tab \eqn{\sigma^2_e}, the posterior mean residual variance \cr
-#'   binary, cbin \tab \eqn{\mu (1 - \mu)} (a cbin cell is a nomination with
-#'     that marginal probability) \cr
+#'   binary \tab \eqn{\mu (1 - \mu)} \cr
 #'   poisson \tab \eqn{\mu + \mu^2 (e^{\sigma^2_e} - 1)}, the variance of a
 #'     count when \eqn{y \sim \mathrm{Poisson}(e^z)} and
 #'     \eqn{z \sim N(\eta, \sigma^2_e)} \cr
@@ -258,10 +255,7 @@ fitted.ame <- function(object, ...) {
 #'     posterior-mean linear predictor; with explicit cutpoints the
 #'     posterior-mean cutpoints, with data-induced cutpoints those that
 #'     reproduce the observed category shares (the rule the posterior
-#'     predictive draws use) \cr
-#'   frn \tab not defined: a rank within its row has a variance that depends on
-#'     the other cells of the row, and the call is an error of class
-#'     \code{lame_pearson_residuals}
+#'     predictive draws use)
 #' }
 #' A cell whose variance is zero has no standardised residual and is
 #' \code{NA}.
@@ -382,8 +376,8 @@ residuals.ame <- function(object, type = c("response", "pearson"), ...) {
 #'   \eqn{z \sim N(\eta, ve)} for \code{"poisson"}. For explicit ordinal models,
 #'   credible intervals summarize numeric category expectations using matched
 #'   saved cutpoints; prediction intervals summarize category draws including
-#'   unit Gaussian observation noise. For \code{"binary"}, \code{"cbin"},
-#'   \code{"frn"} and data-induced ordinal models, this option retains the
+#'   unit Gaussian observation noise. For \code{"binary"} and data-induced
+#'   ordinal models, this option retains the
 #'   existing credible interval convention and reports that choice. Ignored for in-sample
 #'   (\code{h = 0}) predictions.
 #'   Outcome forecasts preserve symmetric and within-dyad observation dependence.
@@ -688,12 +682,11 @@ fitted.lame <- function(object, ...) {
 #' Response residuals are \code{Y - fitted(object)} in each period. Pearson
 #' residuals scale them by the standard deviation the family assigns to a
 #' response with that fitted value, as in \code{\link{residuals.ame}}: the
-#' residual variance for the normal family, \eqn{\mu (1 - \mu)} for binary and
-#' cbin, \eqn{\mu + \mu^2 (e^{\sigma^2_e} - 1)} for Poisson (the fitted mean
+#' residual variance for the normal family, \eqn{\mu (1 - \mu)} for binary,
+#' \eqn{\mu + \mu^2 (e^{\sigma^2_e} - 1)} for Poisson (the fitted mean
 #' \eqn{\mu} carries the exposure of the period), and the variance of the
 #' category distribution at the posterior-mean linear predictor for ordinal
-#' fits. The frn family has no cell-wise variance and is an error of class
-#' \code{lame_pearson_residuals}. A cell whose variance is zero is \code{NA}.
+#' fits. A cell whose variance is zero is \code{NA}.
 #'
 #' @param object Fitted LAME model
 #' @param type Type of residuals ("response" or "pearson")

@@ -280,33 +280,18 @@ test_that('ame() draws the shift for bipartite fits without an intercept and rec
 test_that('every family of the bipartite ame() path without an intercept runs with the move', {
 	skip_on_cran()
 	set.seed(21)
-	nA = 12; nB = 9; cap = 3
+	nA = 12; nB = 9
 	z = outer(rnorm(nA, 0, .6), rnorm(nB, 0, .6), '+') + matrix(rnorm(nA * nB), nA, nB)
-	nom = function(fam) {
-		y = matrix(0, nA, nB)
-		for (i in seq_len(nA)) {
-			pos = which(z[i, ] > 0)
-			k = min(cap, length(pos))
-			if (k > 0) {
-				top = pos[order(z[i, pos], decreasing = TRUE)[seq_len(k)]]
-				y[i, top] = if (fam == 'cbin') 1 else rank(z[i, top])
-			}
-		}
-		y
-	}
 	data = list(
 		normal = z,
 		binary = 1 * (z > 0),
 		poisson = matrix(rpois(nA * nB, exp(0.5 + z / 2)), nA, nB),
-		ordinal = matrix(as.integer(cut(z, c(-Inf, -.5, .5, 1.2, Inf))), nA, nB),
-		cbin = nom('cbin'),
-		frn = nom('frn')
+		ordinal = matrix(as.integer(cut(z, c(-Inf, -.5, .5, 1.2, Inf))), nA, nB)
 	)
 	for (fam in names(data)) {
 		y = data[[fam]]
 		dimnames(y) = list(paste0('r', seq_len(nA)), paste0('c', seq_len(nB)))
 		args = list(y, family = fam, intercept = FALSE, R = 1)
-		if (fam %in% c('cbin', 'frn')) args$odmax = cap
 		f = do.call(ame_abs_fit, args)
 		expect_equal(unname(f$ab_shift_move['visits']), 60, label = fam)
 		expect_true(all(is.finite(f$APM)) && all(is.finite(f$BPM)), label = fam)

@@ -126,7 +126,9 @@ test_that("a weak product is reported and restores to the same fitted state howe
 	s = lame:::.ae_product_restore(w)
 	expect_identical(lame:::.ae_product_restore(s), s)
 	r = lame:::.ae_product_restore(w, state = FALSE)
-	expect_identical(r[c("coefficients", "a", "b", "U", "V", "UVPM")], w[c("coefficients", "a", "b", "U", "V", "UVPM")])
+	# columns without product dropped from the report (.ae_drop_empty_columns) come back in their reported form
+	ref = w; dr = w$eb$retirement$dropped; if (!is.null(dr)) for (k in intersect(c("U", "V", "UVPM"), names(dr))) ref[k] = list(dr[[k]])
+	expect_identical(r[c("coefficients", "a", "b", "U", "V", "UVPM")], ref[c("coefficients", "a", "b", "U", "V", "UVPM")])
 })
 
 test_that("bootstrap point estimates are the reported ones", {

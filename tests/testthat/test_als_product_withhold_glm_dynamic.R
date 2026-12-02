@@ -27,6 +27,8 @@ test_that("a binary or count product below the information threshold is reported
 	skip_on_cran()
 	for (fam in c("binary", "poisson")) {
 		weak = pw_fit(pw_glm(fam, 0.02, seed = 3))
+		# the fitted state, columns without product included (the report drops them, .ae_drop_empty_columns)
+		weak = lame:::.ae_product_restore(weak, state = FALSE)
 		info = weak$eb$variational$information
 		expect_true(
 			all(c("events", "per_loading", "signal", "signal_per_loading", "threshold") %in% names(info)),

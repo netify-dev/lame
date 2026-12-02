@@ -3,7 +3,7 @@ skip_on_cran()
 score_contract_private = function(name) get(name, envir = environment(lame::lame), inherits = TRUE)
 
 test_that("observed exact rank and cap score requests refuse the wrong likelihood", {
-	for (family in c("cbin", "frn", "ordinal")) {
+	for (family in c("ordinal")) {
 		expect_error(
 			score_contract_private(".lame_validate_score_request")(family, "data_induced", "observed_exact", TRUE),
 			class = "lame_observed_score_unsupported"
@@ -143,8 +143,7 @@ test_that("LOO guards latent, approximate, correlated and legacy scores explicit
 	expect_error(waic(fit), class = "lame_loo_contract_missing")
 	bad = list(
 		contract(method = "augmented"),
-		contract(family = "cbin", method = "observed_ghk"),
-		contract(family = "ordinal", cut = "data_induced", method = "observed_ghk"),
+		contract(family = "ordinal", cut = "data_induced", method = "observed_approx"),
 		contract(dcor = TRUE),
 		contract(rho = .3)
 	)
@@ -248,7 +247,7 @@ test_that("short ordinal intervals retain their original width in scores and Cow
 
 test_that("public rank scoring requests fail with actionable typed contracts", {
 	Y = matrix(rep(c(0, 1), 18), 6, 6);diag(Y) = NA
-	for (family in c("cbin", "frn", "ordinal")) {
+	for (family in c("ordinal")) {
 		expect_error(
 			suppressWarnings(ame(
 				Y,
@@ -282,23 +281,3 @@ test_that("public rank scoring requests fail with actionable typed contracts", {
 })
 
 
-test_that("explicit approximate AME diagnostics never become observed LOO", {
-	Y = matrix(rep(c(0, 1), 18), 6, 6);diag(Y) = NA
-	fit = suppressWarnings(ame(
-		Y,
-		family = "cbin",
-		R = 0,
-		nscan = 4,
-		burn = 2,
-		odens = 1,
-		verbose = FALSE,
-		gof = FALSE,
-		save_log_lik = TRUE,
-		log_lik_method = "observed_approx"
-	))
-	expect_identical(fit$log_lik_method, "observed_approx")
-	expect_identical(fit$log_lik_contract$response_scale, "approximate_proxy")
-	expect_false(fit$log_lik_contract$factorization$valid_for_loo)
-	expect_error(loo(fit), class = "lame_loo_factorization_unsupported")
-	expect_true(is.matrix(read_log_lik(fit)))
-})

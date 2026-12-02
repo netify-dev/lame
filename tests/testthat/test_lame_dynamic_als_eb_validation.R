@@ -239,9 +239,16 @@ test_that("the empirical-Bayes slopes are nearly unbiased where the penalised on
 	expect_gt(min(abs(slope_bias(none))), 6)
 	# the penalised fit shrinks both slopes towards zero, the empirical-Bayes one does not
 	expect_true(all(slope_bias(none) < 0))
-	# the levels and the deviation scale are recovered to within the sampling noise
-	hv = rowMeans(sapply(eb, function(f) c(f$eb$sab[1, 1], f$eb$sab[2, 2], f$rho_ab, f$sigma_ab)))
-	expect_equal(unname(hv), c(0.6, 0.6, 0.7, 0.35), tolerance = 0.25)
+	# the level variances are recovered to within the sampling noise (the persistence and innovation scale of the
+	# paths are working values of the search, not estimates)
+	hv = rowMeans(sapply(eb, function(f) c(f$eb$sab[1, 1], f$eb$sab[2, 2])))
+	expect_equal(unname(hv), c(0.6, 0.6), tolerance = 0.25)
+	# the persistence and innovation scale of the paths are checked where the data carry enough signal to determine them
+	det = Filter(function(f) isTRUE(f$eb$ab_dynamics$estimated), eb)
+	if (length(det)) {
+		expect_lt(abs(mean(vapply(det, function(f) f$eb$ab_dynamics$persistence, 0)) - 0.7), 0.2)
+		expect_lt(abs(mean(vapply(det, function(f) f$eb$ab_dynamics$innovation_sd, 0)) / 0.35 - 1), 0.25)
+	}
 	# the Laplace standard errors are of the order of the sampling spread (a coarse check)
 	B = do.call(rbind, lapply(eb, function(f) f$coefficients[c("x1_dyad", "x2_dyad")]))
 	S = do.call(rbind, lapply(eb, function(f) f$eb$se[c("x1_dyad", "x2_dyad")]))
@@ -466,7 +473,7 @@ test_that("a warm restart of a fit with moving positions stays at the fixed poin
 		expect_equal(unname(coef(g)), unname(coef(f)), tolerance = 1e-8)
 		# the product moves by one sweep of the position update at most
 		expect_equal(g$Oarr, f$Oarr, tolerance = 5e-3)
-		expect_equal(g$eb$uv_scale, f$eb$uv_scale)
+		expect_equal(g$eb$uv_dynamics$stationary_variance, f$eb$uv_dynamics$stationary_variance)
 	}
 })
 
@@ -485,17 +492,17 @@ test_that("a refit of moving positions on changed data searches the scale afresh
 	g = suppressWarnings(suppressMessages(ame_als_refit(f, Y_new = Yn)))
 	expect_true(g$converged)
 	expect_gt(g$iterations, 0)
-	expect_false(isTRUE(all.equal(g$eb$uv_scale, f$eb$uv_scale, tolerance = 1e-6)))
+	expect_false(isTRUE(all.equal(g$eb$uv_dynamics$stationary_variance, f$eb$uv_dynamics$stationary_variance, tolerance = 1e-6)))
 	Yl = lapply(seq_len(dim(Yn)[3L]), function(t) Yn[, , t])
 	names(Yl) = names(d$Y)
 	cold = eb_run(list(Y = Yl, X = d$X), R = 1, dynamic_uv = TRUE)
 	expect_equal(unname(coef(g)), unname(coef(cold)), tolerance = 2e-2)
-	expect_equal(g$eb$uv_scale, cold$eb$uv_scale, tolerance = 0.15)
-	expect_s3_class(g$eb$uv_search, "data.frame")
+	expect_equal(g$eb$uv_dynamics$stationary_variance, cold$eb$uv_dynamics$stationary_variance, tolerance = 0.15)
+	expect_s3_class(g$eb$uv_dynamics$search, "data.frame")
 	# the same data with a stricter tolerance is a search again, and lands where the fit was
 	h = suppressWarnings(suppressMessages(ame_als_refit(f, tol = 1e-8, max_iter = 200)))
 	expect_equal(unname(coef(h)), unname(coef(f)), tolerance = 5e-3)
-	expect_equal(h$eb$uv_scale, f$eb$uv_scale, tolerance = 0.1)
+	expect_equal(h$eb$uv_dynamics$stationary_variance, f$eb$uv_dynamics$stationary_variance, tolerance = 0.1)
 })
 
 test_that("a converged moving-position fit is within the tolerance of its fixed point on a slowly contracting panel", {
@@ -520,9 +527,9 @@ test_that("moving positions: an actor without an observed cell has the prior's s
 	f = eb_run(d, R = 1, dynamic_uv = TRUE)
 	expect_true(f$converged)
 	expect_true(all(f$U[3, , ] == 0) && all(f$V[3, , ] == 0))
-	expect_equal(unique(as.vector(f$U_sd[3, , ])), sqrt(f$eb$uv_scale))
-	expect_equal(unique(as.vector(f$V_sd[3, , ])), sqrt(f$eb$uv_scale))
-	expect_true(all(f$U_sd[-3, , ] < sqrt(f$eb$uv_scale)))
+	expect_equal(unique(as.vector(f$U_sd[3, , ])), sqrt(f$eb$uv_dynamics$stationary_variance))
+	expect_equal(unique(as.vector(f$V_sd[3, , ])), sqrt(f$eb$uv_dynamics$stationary_variance))
+	expect_true(all(f$U_sd[-3, , ] < sqrt(f$eb$uv_dynamics$stationary_variance)))
 })
 
 test_that("moving positions: an undirected panel with a changing composition is fitted and restarts at the fixed point", {
@@ -549,7 +556,7 @@ test_that("moving positions: two periods, and static additive effects, are fitte
 	d = vsim(n = 14, Tt = 4, seed = 85, mu = -1, R = 1, dyn_uv = TRUE, sigma_uv = 0.4)
 	fs = eb_run(d, R = 1, dynamic_uv = TRUE, dynamic_ab = FALSE)
 	expect_true(fs$converged)
-	expect_null(fs$rho_ab)
+	expect_null(fs$eb$ab_dynamics)
 	expect_no_warning(gs <- suppressMessages(ame_als_refit(fs)))
 	expect_equal(gs$iterations, 0)
 	expect_equal(unname(coef(gs)), unname(coef(fs)), tolerance = 1e-8)
@@ -602,8 +609,7 @@ test_that("moving positions: the slopes are nearly unbiased where ignoring the p
 		ob = array(FALSE, dim(f$d$truth$O))
 		for (t in seq_along(f$d$Y)) ob[, , t] = is.finite(f$d$Y[[t]])
 		expect_gt(stats::cor(f$uv$Oarr[ob], f$d$truth$O[ob]), 0.6)
-		expect_gt(f$uv$rho_uv, 0.6)
-		expect_lt(f$uv$rho_uv, 0.99)
+		expect_true(abs(f$uv$eb$uv_dynamics$persistence) < 1)
 	}
 })
 
@@ -692,9 +698,9 @@ test_that("strongly identified small panels settle: the quadrature follows the v
 			))
 		)
 		expect_true(isTRUE(f$converged), info = paste("seed", seed))
-		# the positions are large and the stationary variance of the order of the generating one (10)
-		expect_gt(f$eb$uv_scale, 3)
-		expect_lt(f$eb$uv_scale, 30)
+		# the positions are large and the working stationary variance of the order of the generating one (10)
+		expect_gt(f$eb$uv_dynamics$stationary_variance, 3)
+		expect_lt(f$eb$uv_dynamics$stationary_variance, 30)
 	}
 })
 

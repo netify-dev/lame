@@ -108,7 +108,7 @@ test_that("the unit of a normal response scales with the response and is one whe
 	set.seed(3)
 	n = 14
 	Y = matrix(rnorm(n * n, 2, 1.5), n) + outer(rnorm(n), rnorm(n), "+"); diag(Y) = NA
-	for (fam in c("binary", "ordinal", "cbin", "frn", "poisson")) {
+	for (fam in c("binary", "ordinal", "poisson")) {
 		expect_identical(lame:::.lame_unit_var(Y, fam), 1)
 		expect_identical(lame:::.lame_unit_sd(Y, fam), 1)
 		expect_identical(lame:::.lame_weight_prior_var(Y, fam), 1)
@@ -309,6 +309,9 @@ test_that("ame_als() and lame_als() fit c * y as y to their stopping tolerance",
 				expect_lt(rel(unname(fc$coefficients), cc * unname(f1$coefficients)), 3e-4, label = lab)
 				expect_lt(rel(fc$VC[["ve"]], cc^2 * f1$VC[["ve"]]), 3e-4, label = lab)
 				if (R > 0L) {
+					# the rank reported and the columns without product it drops (.ae_zero_columns) are unit free
+					expect_identical(fc$R, f1$R, label = lab)
+					expect_identical(fc$eb$retirement$empty_columns, f1$eb$retirement$empty_columns, label = lab)
 					# the product withholding decision (.ae_gauss_withhold) and the product are unit free
 					expect_identical(
 						lame:::.ae_product_is_withheld(fc),
@@ -344,11 +347,110 @@ test_that("tall and wide two-mode ame_als() fits of c * y are the fits of y: the
 		for (cc in c(1e-6, 1e6)) {
 			fc = fit(cc)
 			lab = sprintf("%d x %d c=%g", shape[1], shape[2], cc)
+			expect_identical(fc$R, f1$R, label = lab)
 			expect_lt(rel(unname(fc$coefficients), cc * unname(f1$coefficients)), 3e-4, label = lab)
 			expect_lt(rel(fc$VC[["ve"]], cc^2 * f1$VC[["ve"]]), 3e-4, label = lab)
 			expect_lt(rel(fc$UVPM, cc * f1$UVPM), 3e-4, label = lab)
 			# the scale settles more loosely than the product (about 5e-4 at c = 2 as well); a collapse moves it by orders
 			expect_lt(rel(fc$eb$sig2_u, cc^2 * f1$eb$sig2_u), 2e-3, label = lab)
+		}
+	}
+})
+
+test_that("a two-mode ame_als() fit with a rank-2 product keeps both columns in any unit", {
+	skip_on_cran()
+	# the size below which a column carries no product is in standard deviations of a normal response (.ae_zero_columns),
+	# so neither the report nor the zero hold of the variational stage depends on the unit
+	d = eq_net("bip", R = 2, n = 40, nB = 25, seed = 21)
+	fit = function(scale) suppressWarnings(suppressMessages(ame_als(
+		d$Y[[1]] * scale,
+		Xdyad = d$Xdyad[[1]],
+		Xrow = d$Xrow,
+		Xcol = d$Xcol,
+		R = 2,
+		mode = "bipartite",
+		family = "normal",
+		verbose = FALSE
+	)))
+	f1 = fit(1)
+	expect_identical(f1$R, 2L)
+	expect_null(f1$eb$retirement)
+	rel = function(x, y) max(abs(x - y)) / max(abs(y))
+	for (cc in c(1e-6, 1e6)) {
+		fc = fit(cc)
+		lab = sprintf("c=%g", cc)
+		expect_identical(fc$R, 2L, label = lab)
+		expect_null(fc$eb$retirement, label = lab)
+		expect_lt(rel(unname(fc$coefficients), cc * unname(f1$coefficients)), 3e-4, label = lab)
+		expect_lt(rel(fc$VC[["ve"]], cc^2 * f1$VC[["ve"]]), 3e-4, label = lab)
+		expect_lt(rel(c(fc$a, fc$b), cc * c(f1$a, f1$b)), 3e-4, label = lab)
+		expect_lt(rel(fc$UVPM, cc * f1$UVPM), 3e-4, label = lab)
+	}
+})
+
+test_that("the standard errors of ame_als() rank-2 fits are unit free: the factor-scale term and the gauge projection", {
+	skip_on_cran()
+	# the curvature of the factor-scale prior is in the units of the response (.ae_mf_scale_prior_curvature), and the
+	# gauge directions of a two-mode factor block are projected out with the side that carries the unit measured in
+	# them (.ae_eb_gauge_weights); a one-mode fit then follows the same trajectory in any unit
+	rel = function(x, y) max(abs(x - y)) / max(abs(y))
+	sds = function(f, cc) {
+		fp = lame:::.ae_factor_powers(f)
+		list(
+			se = sqrt(diag(vcov(f))) / cc,
+			vcov = f$eb$vcov / cc^2,
+			U_sd = f$U_sd / cc^fp[["U"]],
+			V_sd = f$V_sd / cc^fp[["V"]],
+			UVPM_sd = f$UVPM_sd / cc,
+			sd_log = f$eb$variational$scale$sd_log
+		)
+	}
+	for (mode in c("dir", "sym", "bip")) {
+		d = eq_net(mode, R = 2, n = 30, nB = 20, seed = 31)
+		fit = function(scale) {
+			a = list(d$Y[[1]] * scale, Xdyad = d$Xdyad[[1]], Xrow = d$Xrow, Xcol = d$Xcol, family = "normal", R = 2, verbose = FALSE)
+			if (mode == "bip") a$mode = "bipartite"
+			if (mode == "sym") a$symmetric = TRUE
+			suppressWarnings(suppressMessages(do.call(ame_als, a)))
+		}
+		s1 = sds(fit(1), 1)
+		for (cc in c(10, 1e3)) {
+			sc = sds(fit(cc), cc)
+			for (k in names(s1)) {
+				if (is.null(s1[[k]])) next
+				# one-mode fits agree to rounding; a two-mode fit agrees to its stopping tolerance (the reweighting steps of
+				# its first posterior mode, which only start the variational stage, are not unit free)
+				expect_lt(rel(sc[[k]], s1[[k]]), if (mode == "bip") 2e-3 else 1e-8, label = sprintf("%s %s c=%g", mode, k, cc))
+			}
+		}
+	}
+})
+
+test_that("the position sds of a two-mode dynamic fast fit with static factors are unit free", {
+	skip_on_cran()
+	# the receiver factor is held at unit scale, so the sender side carries the unit: the gauge is projected out with
+	# that side measured in units of the response (.lde_gauge_weights()), and its sds scale with the unit
+	rel = function(x, y) max(abs(x - y)) / max(abs(y))
+	for (shape in list(c(14, 10), c(10, 14))) {
+		d = eq_net("bip", R = 2, n = shape[1], nB = shape[2], Tt = 3)
+		fit = function(cc) suppressWarnings(suppressMessages(lame(
+			lapply(d$Y, function(y) y * cc),
+			Xdyad = d$Xdyad,
+			family = "normal",
+			mode = "bipartite",
+			R = 2,
+			method = "als",
+			dynamic_ab = TRUE,
+			verbose = FALSE
+		)))
+		f1 = fit(1)
+		for (cc in c(10, 1e3)) {
+			fc = fit(cc)
+			lab = sprintf("%d x %d c=%g", shape[1], shape[2], cc)
+			expect_lt(rel(abs(fc$U), cc * abs(f1$U)), 5e-3, label = lab)
+			expect_lt(rel(abs(fc$V), abs(f1$V)), 5e-3, label = lab)
+			expect_lt(rel(fc$U_sd, cc * f1$U_sd), 5e-3, label = lab)
+			expect_lt(rel(fc$V_sd, f1$V_sd), 5e-3, label = lab)
 		}
 	}
 })

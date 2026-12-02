@@ -15,7 +15,9 @@ test_that("count reciprocity inverts the exact cross-dyad covariance", {
 	expect_equal(lame:::.ae_poisson_pair_rho(yp, eta, log(2))$rho, -1)
 	yp[] = NA_real_;expect_false(lame:::.ae_poisson_pair_rho(yp, eta, .4)$identified)
 	expect_false(lame:::.ae_poisson_pair_rho(y, eta, 0)$identified)
-	expect_error(lame:::.ae_poisson_pair_rho(y, eta, 1000), class = 'lame_als_numerical')
+	# a covariance beyond the numeric range is not estimated, with the reason
+	big = lame:::.ae_poisson_pair_rho(y, eta, 1000)
+	expect_false(big$identified);expect_true(is.na(big$rho));expect_identical(big$reason, 'count covariance beyond the numeric range')
 })
 
 test_that("count prediction distinguishes zero variance from missing dependence", {
@@ -107,13 +109,13 @@ test_that("count reciprocity is not estimated when the latent variance is not di
 		utils::capture.output(print(f)),
 		collapse = "\n"
 	)
-	expect_match(out, "rho: not estimated", fixed = TRUE)
+	expect_match(out, "rho is not reported", fixed = TRUE)
 	out = paste(
 		utils::capture.output(print(summary(f)), type = "message"),
 		utils::capture.output(print(summary(f))),
 		collapse = "\n"
 	)
-	expect_match(out, "overdispersion test p", fixed = TRUE)
+	expect_match(gsub("[[:space:]|]+", " ", out), "dispersion test does not confirm the latent noise it describes (p = ", fixed = TRUE)
 	# simulation treats the counts as conditionally independent
 	expect_no_error(simulate(f, nsim = 2, seed = 1))
 	# overdispersed reciprocal counts keep their estimate

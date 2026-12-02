@@ -192,7 +192,7 @@ test_that('joint newdata maps named covariates and actors without replacing othe
 	expect_error(simulate(f, thin = 0), 'positive integer')
 })
 
-test_that('ordinal cutpoints and nomination budgets use the same latent field', {
+test_that('ordinal cutpoints use the same latent field', {
 	f = joint_fixture();f$family = 'ordinal';f$ordinal_cutpoints = 'explicit';f$ordinal_levels = 0:2
 	f$ALPHA = matrix(rep(.8, 12), ncol = 1)
 	a = simulate(f, nsim = 30, type = 'posterior', return_latent = TRUE, seed = 33)
@@ -200,11 +200,20 @@ test_that('ordinal cutpoints and nomination budgets use the same latent field', 
 		a$Y[[i]],
 		matrix(findInterval(as.vector(a$Z[[i]]), c(0, .8), left.open = TRUE), 4, 4, dimnames = dimnames(a$Z[[i]]))
 	)
-	f$family = 'frn';f$odmax = 1
+})
+
+test_that('data-induced ordinal replicates cut the same latent field at the observed shares', {
+	f = joint_fixture();f$family = 'ordinal';f$ordinal_cutpoints = 'data_induced'
+	rn = paste0('r', 1:4)
+	f$Y = matrix(c(NA, 0, 1, 2, 0, NA, 2, 1, 1, 1, NA, 0, 2, 0, 2, NA), 4, 4, dimnames = list(rn, rn))
 	a = simulate(f, nsim = 30, type = 'posterior', return_latent = TRUE, seed = 34)
 	for (i in seq_along(a$Y)) {
-		expect_true(all(rowSums(a$Y[[i]] > 0, na.rm = TRUE) <= 1))
-		expect_true(all(a$Z[[i]][which(a$Y[[i]] > 0)] > 0))
+		y = a$Y[[i]]; z = a$Z[[i]]
+		expect_true(all(is.na(diag(y))))
+		# each replicate keeps the observed category counts
+		expect_equal(tabulate(y[!is.na(y)] + 1, 3), c(4L, 4L, 4L))
+		# and orders its categories by the returned latent field
+		for (k in 0:1) expect_lt(max(z[which(y == k)]), min(z[which(y == k + 1)]))
 	}
 })
 

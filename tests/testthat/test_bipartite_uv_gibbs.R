@@ -1,8 +1,5 @@
 skip_on_cran()
 
-# 60-sweep fits are flagged as unsettled by the chain policy of ame() and lame(); these tests read the unsettled fit's draws
-suppressWarnings = function(expr) tryCatch(base::suppressWarnings(expr), lame_chain_unsettled = function(e) e$fit)
-
 # exact draws of the rows of the static factors of a bipartite product (R/bipartite_uv_gibbs.R)
 
 # the conditional of a row, by its definition: N(0, I) prior, regression of the observed residuals of the row on W

@@ -260,9 +260,10 @@ test_that("the divergences in the lower bound are those of the gaussians they na
 		kl(c(S$a, S$b), lame:::.ae_acov_full(S$Sc), solve(.ae_prec_dense(Lam))),
 		tolerance = 1e-8
 	)
-	# the lower bound is the expected log likelihood (nu = 1/2 on the ordered cells of an undirected network) less both
+	# the lower bound is the expected log likelihood (nu = 1/2 on the ordered cells of an undirected network) less both,
+	# plus the log density of the coefficient prior of a binary fit
 	el = res$elbo
-	expect_equal(el$elbo, el$ell - el$kl_actors - el$kl_factors)
+	expect_equal(el$elbo, el$ell - el$kl_actors - el$kl_factors + el$coef_prior)
 	expect_equal(rs$elbo$ell, 0.5 * rs$ev$ell)
 })
 
@@ -305,16 +306,17 @@ test_that("rescaling a factor column leaves the likelihood alone and the closed-
 	}
 })
 
-test_that("a refinement that cannot converge is refused with the convergence class, the state and the remedy", {
+test_that("a fit that cannot converge in its budget is returned unsettled; the refusal of a refinement carries the state and the remedy", {
 	d = vb_panel("directed", n = 20, R = 1, seed = 2)
-	# the mode does not settle in two steps
-	err = tryCatch(
-		suppressMessages(ame_als(d$Y[[1]], Xdyad = d$X[[1]], R = 1, family = "binary", verbose = FALSE, max_iter = 2)),
-		error = function(e) e
-	)
-	expect_s3_class(err, "lame_als_convergence")
-	expect_match(conditionMessage(err), "posterior mode did not reach")
-	expect_match(conditionMessage(err), "smaller rank")
+	# the mode does not settle in two steps: the last iterate is the fit
+	w = NULL
+	fit = suppressMessages(withCallingHandlers(
+		ame_als(d$Y[[1]], Xdyad = d$X[[1]], R = 1, family = "binary", verbose = FALSE, max_iter = 2),
+		lame_als_unsettled = function(e) { w <<- e; invokeRestart("muffleWarning") }
+	))
+	expect_s3_class(w, "lame_als_unsettled")
+	expect_false(fit$converged)
+	expect_identical(fit$eb$unsettled$stage, "posterior mode")
 	# the refinement itself: a record that stopped at its iteration limit is refused with its state
 	rec = list(termination = "iteration limit", iterations = 40L, residual = 3.2e-3, tolerance = 1e-6)
 	err2 = tryCatch(lame:::.ae_mf_refuse(rec, 3L), error = function(e) e)
@@ -387,6 +389,8 @@ test_that("an undirected variational fit keeps the sign pattern of the mode and 
 })
 
 test_that("a refit of a variational fit starts from the fit and agrees with it", {
+	# the cold start of the mode, whose trajectory this test follows (the default start is .ae_spectral_start)
+	testthat::local_mocked_bindings(.ae_spectral_start = function(ir0, R, start = NULL) start, .package = "lame")
 	skip_on_cran()
 	d = vb_panel("directed", n = 18, R = 1, seed = 12)
 	fit = vb_fit(d)
@@ -448,6 +452,8 @@ test_that("a longitudinal and a bipartite variational fit predict and summarise"
 })
 
 test_that("the certificate of a variational fit is the one of the mode it starts from", {
+	# the cold start of the mode, whose trajectory this test follows (the default start is .ae_spectral_start)
+	testthat::local_mocked_bindings(.ae_spectral_start = function(ir0, R, start = NULL) start, .package = "lame")
 	d = vb_panel("directed", n = 14, R = 1, seed = 18)
 	md = vb_start(d, 1)$ir
 	expect_true(isTRUE(md$stationarity$pass))

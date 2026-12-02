@@ -56,14 +56,25 @@
 	(Sc + t(Sc)) / 2
 }
 
+# weights of the row and column sides of the factor block in the metric of the gauge projection: the side
+# of a two-mode normal fit that carries the unit of the response (.ae_fixed_side) is measured in units of
+# the response's sd, so that the projected covariance, and the position and cell sds, are unit free.
+# one for every other fit, whose sides share their unit
+.ae_eb_gauge_weights <- function(prep, ab, R) {
+	if (!identical(ab$family, "normal") || !isTRUE(prep$bip) || R < 1L) return(c(1, 1))
+	ysd <- max(stats::sd(prep$Yarr[is.finite(prep$Yarr)]), .Machine$double.eps)
+	if (identical(.ae_fixed_side(prep, R, FALSE), "sender")) c(1, 1 / ysd) else c(1 / ysd, 1)
+}
+
 # what a report reads of the gauge-projected, centred covariance Sc of the factor block
 # (.ae_eb_factor_cov()), from the joint covariance `S` (.ae_ji_*()) whose factor block starts after
 # m0: for each pair of ranks (r, s) the diagonals `uu`, `vv` of the row-row and column-column blocks
 # and the row-by-column block `uv`. with P = I - Q Q' (Q a basis of the gauge directions) and C the
 # centring of each rank block, Sc = C A C with A = P Sff P: its entries are those of Sff less the
 # rank-R^2 terms of Q, and C subtracts the block means of A, A 1_b / n_b, formed by solves. an
-# undirected fit (a dense S) forms Sc itself, which it also returns with Sff
-.ae_eb_factor_cov_parts <- function(S, Fu, Fv, sg, sym, m0) {
+# undirected fit (a dense S) forms Sc itself, which it also returns with Sff. `w` weighs the row and
+# column sides in the metric of the projection (.ae_eb_gauge_weights)
+.ae_eb_factor_cov_parts <- function(S, Fu, Fv, sg, sym, m0, w = c(1, 1)) {
 	nr <- nrow(Fu); R <- ncol(Fu)
 	if (sym) {
 		jf <- m0 + seq_len(nr * R)
@@ -82,9 +93,11 @@
 	sizes <- c(rep(nr, R), rep(nc, R))
 	blk <- rep(seq_along(sizes), sizes)
 	jf <- m0 + seq_len(nf)
-	ff <- function(x) .ae_ji_mult(S, rbind(matrix(0, m0, ncol(x)), x))[jf, , drop = FALSE]
+	# the projection is formed in the weighted coordinates (w the weight of each side) and returned in the factors' own
+	dw <- c(rep(w[1L], R * nr), rep(w[2L], R * nc))
+	ff <- function(x) dw * .ae_ji_mult(S, rbind(matrix(0, m0, ncol(x)), dw * x))[jf, , drop = FALSE]
 	ones <- outer(blk, seq_along(sizes), "==") * 1
-	Td <- .ae_eb_gauge_dirs(Fu, Fv, sg, FALSE)
+	Td <- .ae_eb_gauge_dirs(w[1L] * Fu, w[2L] * Fv, sg, FALSE)
 	Q <- NULL
 	if (!is.null(Td)) {
 		Q <- qr.Q(qr(Td))
@@ -98,7 +111,7 @@
 	tb <- crossprod(ones, Z)
 	# Sc at pairs of factor positions x[k], y[k]
 	at_pairs <- function(x, y) {
-		a <- .ae_ji_ent(S, m0 + x, m0 + y)
+		a <- dw[x] * dw[y] * .ae_ji_ent(S, m0 + x, m0 + y)
 		if (!is.null(Q)) {
 			Qx <- Q[x, , drop = FALSE]; Qy <- Q[y, , drop = FALSE]
 			a <- a - rowSums(Qx * Y[y, , drop = FALSE]) - rowSums(Y[x, , drop = FALSE] * Qy) + rowSums((Qx %*% Hq) * Qy)
@@ -108,7 +121,7 @@
 	}
 	# Sc on the grid of one row block x and one column block y
 	at_grid <- function(x, y) {
-		a <- .ae_ji_sub(S, m0 + x, m0 + y)
+		a <- outer(dw[x], dw[y]) * .ae_ji_sub(S, m0 + x, m0 + y)
 		if (!is.null(Q)) {
 			Qx <- Q[x, , drop = FALSE]; Qy <- Q[y, , drop = FALSE]
 			a <- a - tcrossprod(Qx, Y[y, , drop = FALSE]) - tcrossprod(Y[x, , drop = FALSE], Qy) + tcrossprod(Qx %*% Hq, Qy)
@@ -118,11 +131,11 @@
 		a <- a - rep(Z[y, bx] / sizes[bx], each = length(x))
 		a + tb[bx, by] / (sizes[bx] * sizes[by])
 	}
-	ranks <- function(fun, x, y) lapply(seq_len(R), function(r) lapply(seq_len(R), function(s) fun(x(r), y(s))))
+	ranks <- function(fun, x, y, k) lapply(seq_len(R), function(r) lapply(seq_len(R), function(s) fun(x(r), y(s)) / k))
 	list(
-		uu = ranks(at_pairs, at_u, at_u),
-		vv = ranks(at_pairs, at_v, at_v),
-		uv = ranks(at_grid, at_u, at_v)
+		uu = ranks(at_pairs, at_u, at_u, w[1L]^2),
+		vv = ranks(at_pairs, at_v, at_v, w[2L]^2),
+		uv = ranks(at_grid, at_u, at_v, w[1L] * w[2L])
 	)
 }
 
@@ -192,13 +205,13 @@
 # so the position sds of a directed or bipartite fit are at least the variational row sds
 # `U_var`, `V_var` (same shape as U_sd, V_sd); a static fit passes them with the spread each row
 # takes from the other side (.ae_eb_weak_row_var())
-.ae_eb_widen_weak_positions <- function(out, info, U_var, V_var, align = FALSE) {
+.ae_eb_widen_weak_positions <- function(out, info, U_var, V_var, align = FALSE, w = c(1, 1)) {
 	stat <- .ae_product_statistic(out$family, info)
 	if (!isTRUE(out$symmetric) && is.finite(stat) && stat < info[["threshold"]] &&
 			identical(dim(U_var), dim(out$U_sd)) && identical(dim(V_var), dim(out$V_sd))) {
 		out$U_sd <- pmax(out$U_sd, U_var)
 		out$V_sd <- pmax(out$V_sd, V_var)
-		if (isTRUE(align)) out <- .ae_eb_scale_align_sd(out)
+		if (isTRUE(align)) out <- .ae_eb_scale_align_sd(out, w)
 	}
 	out
 }
@@ -210,15 +223,17 @@
 # is shrunk and the other grows: the error of an entry is e^t e_U + (e^t - 1) U and e^-t e_V +
 # (e^-t - 1) V, whose mean squares replace the sds. a balanced split (directed fits) gives t near 0.
 # taken by the dynamic report (`align`); the static floor, from the joint covariance of the fit, already
-# matched the aligned spread of the exact posterior of a weak bipartite product, and the step widens it
-.ae_eb_scale_align_sd <- function(out) {
+# matched the aligned spread of the exact posterior of a weak bipartite product, and the step widens it.
+# the sums are taken with each side in the metric of the gauge (`w`, .lde_gauge_weights()), so that t does not
+# depend on the unit of a side that carries the unit of the response
+.ae_eb_scale_align_sd <- function(out, w = c(1, 1)) {
 	U <- out$U; V <- out[["V"]]
 	if (!is.matrix(U) || !is.matrix(V) || !identical(dim(out$U_sd), dim(U)) || !identical(dim(out$V_sd), dim(V)) ||
 			!all(is.finite(U)) || !all(is.finite(V))) return(out)
 	# unequal ranks (bipartite): only the columns the two sides share form the product
 	for (r in seq_len(min(ncol(U), ncol(V)))) {
-		eu <- sum(out$U_sd[, r]^2); ev <- sum(out$V_sd[, r]^2)
-		den <- sum(U[, r]^2) + sum(V[, r]^2) + 2 * eu + 2 * ev
+		eu <- w[1L]^2 * sum(out$U_sd[, r]^2); ev <- w[2L]^2 * sum(out$V_sd[, r]^2)
+		den <- w[1L]^2 * sum(U[, r]^2) + w[2L]^2 * sum(V[, r]^2) + 2 * eu + 2 * ev
 		if (!is.finite(den) || !(den > 0)) next
 		t <- (ev - eu) / den
 		out$U_sd[, r] <- sqrt(exp(2 * t) * out$U_sd[, r]^2 + (exp(t) - 1)^2 * U[, r]^2)
@@ -236,8 +251,9 @@
 # centred, as for the linearised covariance (.ae_eb_factor_cov()); only the diagonal is formed,
 # from the block-diagonal covariance D and the gauge basis Q: diag(C P D P C), P = I - Q Q' (C the
 # identity with `centre = FALSE`).
-# `Fu`, `Fv` the factors of the fitted state; returns the variances of the factor block (rank-major)
-.ae_eb_weak_row_var <- function(Fu, Fv, Sig, Om, W, centre = TRUE) {
+# `Fu`, `Fv` the factors of the fitted state, `w` the weights of the sides in the metric of the projection
+# (.ae_eb_gauge_weights); returns the variances of the factor block (rank-major)
+.ae_eb_weak_row_var <- function(Fu, Fv, Sig, Om, W, centre = TRUE, w = c(1, 1)) {
 	R <- ncol(Fu); nr <- nrow(Fu); nc <- nrow(Fv)
 	if (length(dim(W)) == 3L) W <- rowSums(W, dims = 2L)
 	W[!is.finite(W)] <- 0
@@ -252,21 +268,23 @@
 			Si + Si %*% Mi %*% Si
 		}, matrix(0, R, R))
 	}
-	Cu <- array(row_cov(Sig, Om, t(W)), c(R, R, nr))
-	Cv <- array(row_cov(Om, Sig, W), c(R, R, nc))
+	# in the weighted coordinates, returned in the factors' own (`back`)
+	Cu <- w[1L]^2 * array(row_cov(Sig, Om, t(W)), c(R, R, nr))
+	Cv <- w[2L]^2 * array(row_cov(Om, Sig, W), c(R, R, nc))
+	back <- function(v) v / c(rep(w[1L]^2, R * nr), rep(w[2L]^2, R * nc))
 	at_u <- function(r) (r - 1L) * nr + seq_len(nr)
 	at_v <- function(r) R * nr + (r - 1L) * nc + seq_len(nc)
 	dD <- c(vapply(seq_len(R), function(r) Cu[r, r, ], numeric(nr)), vapply(seq_len(R), function(r) Cv[r, r, ], numeric(nc)))
 	# a held column gives no gauge direction
-	gd <- .ae_eb_gauge_dirs(Fu, Fv, rep(1, R), FALSE)
+	gd <- .ae_eb_gauge_dirs(w[1L] * Fu, w[2L] * Fv, rep(1, R), FALSE)
 	if (!is.null(gd)) gd <- gd[, colSums(gd^2) > 0, drop = FALSE]
 	sizes <- c(rep(nr, R), rep(nc, R))
 	blk <- rep(seq_along(sizes), sizes)
 	ones <- outer(blk, seq_along(sizes), "==") * 1
 	if (is.null(gd) || !ncol(gd)) {
-		if (!centre) return(dD)
+		if (!centre) return(back(dD))
 		# centred block-diagonal D: the row sums of D within a block are its diagonal
-		return(dD - 2 * dD / sizes[blk] + as.vector(rowsum(dD, blk))[blk] / sizes[blk]^2)
+		return(back(dD - 2 * dD / sizes[blk] + as.vector(rowsum(dD, blk))[blk] / sizes[blk]^2))
 	}
 	Q <- qr.Q(qr(gd))
 	# G = D Q, D block diagonal by row
@@ -279,13 +297,13 @@
 	# A = D - Q G' - G Q' + Q H Q': its diagonal, its row sums within each block and the block totals
 	dA <- dD - 2 * rowSums(Q * G) + rowSums((Q %*% H) * Q)
 	# positions reported uncentred (a dynamic fit) keep the projected diagonal
-	if (!centre) return(dA)
+	if (!centre) return(back(dA))
 	Qb <- crossprod(Q, ones); Gb <- crossprod(G, ones)
 	# A 1_b on the rows of block b (D 1_b there is the diagonal of D)
 	rA <- dD - rowSums(Q * t(Gb)[blk, , drop = FALSE]) - rowSums(G * t(Qb)[blk, , drop = FALSE]) +
 		rowSums((Q %*% H) * t(Qb)[blk, , drop = FALSE])
 	tA <- as.vector(rowsum(rA, blk))
-	dA - 2 * rA / sizes[blk] + tA[blk] / sizes[blk]^2
+	back(dA - 2 * rA / sizes[blk] + tA[blk] / sizes[blk]^2)
 }
 
 # sds and intervals of the eigenvalues of a symmetric product: the linearised sds `L_sd`, the
@@ -497,7 +515,7 @@
 	.ae_bulk_excess(M, PM, R, hold = 0.5)
 }
 
-.ae_eb_report_se <- function(S, ctx, ab, fit, vb = NULL, R = 0L, W = NULL, X = NULL) {
+.ae_eb_report_se <- function(S, ctx, ab, fit, vb = NULL, R = 0L, W = NULL, X = NULL, w = c(1, 1)) {
 	nr <- ctx$nr; nc <- ctx$nc; m0 <- ctx$m
 	sym <- identical(ab$kind, "symmetric")
 	d <- S$d
@@ -552,7 +570,7 @@
 			Gb <- add_fold(Gb, Vc, ubar, fc$iv, fc$iu, nc, nr)
 		}
 		# factor block with the gauge projected out, centred as reported
-		pt <- .ae_eb_factor_cov_parts(S, Fu, Fv, sg, sym, m0)
+		pt <- .ae_eb_factor_cov_parts(S, Fu, Fv, sg, sym, m0, w)
 		out$cells <- sqrt(.ae_eb_cell_var(Uc, Vc, pt$uu, pt$vv, pt$uv, sg))
 		# a directed binary column held at zero: its scale reads the rows' full second moments
 		# (.ae_mf_scale_target), under which a column below the bulk edge falls to the floor of its
@@ -583,7 +601,7 @@
 			stat <- .ae_product_statistic(ab$family, info)
 			if (is.finite(stat) && stat < info[["threshold"]] && !is.null(W) &&
 					identical(dim(fp$Sig), c(R, R, nr)) && identical(dim(fp$Om), c(R, R, nc))) {
-				vw <- tryCatch(.ae_eb_weak_row_var(Fu, Fv, fp$Sig, fp$Om, W), error = function(e) NULL)
+				vw <- tryCatch(.ae_eb_weak_row_var(Fu, Fv, fp$Sig, fp$Om, W, w = w), error = function(e) NULL)
 				if (length(vw) == (nr + nc) * R && all(is.finite(vw))) {
 					dw <- sqrt(pmax(vw, 0))
 					out$U_weak <- matrix(dw[seq_len(nr * R)], nr, R)

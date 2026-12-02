@@ -115,7 +115,7 @@
 	L2 <- tryCatch(chol(S2), error = function(e) NULL)
 	f <- list(form = "block", kind = K$kind, nr = nr, nc = nc, K = K, E = E, big_a = big_a, ok = !is.null(L2))
 	if (!f$ok) return(f)
-	f$d1 <- d1; f$G <- G; f$S2 <- S2; f$L2 <- L2
+	f$d1 <- d1; f[["G"]] <- G; f$S2 <- S2; f$L2 <- L2
 	f$ld <- sum(log(d1)) + 2 * sum(log(diag(L2)))
 	if (inverse) {
 		S2i <- chol2inv(L2)
@@ -148,9 +148,9 @@
 	i1 <- if (f$big_a) ia else ib
 	i2 <- if (f$big_a) ib else ia
 	B1 <- B[i1, , drop = FALSE]
-	x2 <- f$S2i %*% (B[i2, , drop = FALSE] - crossprod(f$G, B1))
+	x2 <- f$S2i %*% (B[i2, , drop = FALSE] - crossprod(f[["G"]], B1))
 	out <- B
-	out[i1, ] <- B1 / f$d1 - f$G %*% x2
+	out[i1, ] <- B1 / f$d1 - f[["G"]] %*% x2
 	out[i2, ] <- x2
 	if (vec) as.vector(out) else out
 }
@@ -158,8 +158,8 @@
 # K^-1 as a q x q matrix
 .ae_ak_full <- function(f) {
 	n1 <- length(f$d1)
-	GS <- f$G %*% f$S2i
-	A11 <- tcrossprod(GS, f$G)
+	GS <- f[["G"]] %*% f$S2i
+	A11 <- tcrossprod(GS, f[["G"]])
 	A11[cbind(seq_len(n1), seq_len(n1))] <- A11[cbind(seq_len(n1), seq_len(n1))] + 1 / f$d1
 	out <- rbind(cbind(A11, -GS), cbind(-t(GS), f$S2i))
 	if (f$big_a) return(out)
@@ -283,7 +283,7 @@
 # 2 is E' C^-1 E. NA where a factor fails or where side 1 is not the larger dimension of Z
 .ae_acov_logdet_sum <- function(tm) {
 	n1 <- length(tm[[1L]]$f$d1)
-	n2 <- ncol(tm[[1L]]$f$G)
+	n2 <- ncol(tm[[1L]]$f[["G"]])
 	J <- length(tm)
 	if (J * n2 >= n1) return(NA_real_)
 	Dg <- 0
@@ -296,7 +296,7 @@
 		Ni[ix, ix] <- f$S2 / w
 		ld_n <- ld_n + n2 * log(w) - 2 * sum(log(diag(f$L2)))
 	}
-	Z <- do.call(cbind, lapply(tm, function(t) t$f$G))
+	Z <- do.call(cbind, lapply(tm, function(t) t$f[["G"]]))
 	C <- Ni + crossprod(Z, Z / Dg)
 	Lc <- tryCatch(chol((C + t(C)) / 2), error = function(e) NULL)
 	if (is.null(Lc) || !all(Dg > 0)) return(NA_real_)
@@ -329,7 +329,7 @@
 		LM <- .ae_prec_mult(Lam, ctx$M)
 		H[ctx$i_s, ctx$i_g] <- -LM
 		H[ctx$i_g, ctx$i_s] <- t(-LM)
-		H[ctx$i_g, ctx$i_g] <- crossprod(ctx$M, LM)
+		H[ctx$i_g, ctx$i_g] <- crossprod(ctx$M, LM) + (if (!is.null(ctx$Pg)) ctx$Pg else 0)
 	}
 	H
 }
@@ -396,7 +396,7 @@
 	B <- rbind(t(ctx$C), if (pg > 0L) -t(LM))
 	Hrr <- matrix(0, pa + pg, pa + pg)
 	Hrr[th, th] <- ctx$Hth
-	if (pg > 0L) Hrr[g, g] <- crossprod(ctx$M, LM)
+	if (pg > 0L) Hrr[g, g] <- crossprod(ctx$M, LM) + (if (!is.null(ctx$Pg)) ctx$Pg else 0)
 	BD <- t(.ae_ak_solve(f, t(B)))
 	list(B = B, BD = BD, Sg = Hrr - tcrossprod(BD, B))
 }

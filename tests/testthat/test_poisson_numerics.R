@@ -63,9 +63,6 @@ test_that("square bipartite observation helpers retain every eligible cell", {
 	expect_true(all(simY_bin(ez, 0, bipartite = TRUE) == 1))
 	expect_equal(simY_nrm(ez, 0, 0, bipartite = TRUE), ez)
 	expect_true(all(is.finite(simY_ord(ez, 0, matrix(rep(1:3, 3), 3), bipartite = TRUE))))
-	ranks = simY_frn(ez, 0, 3, bipartite = TRUE)
-	expect_true(all(is.finite(ranks)));expect_true(all(rowSums(ranks > 0) == 3))
-	expect_true(all(is.na(diag(simY_frn(ez, 0, 3)))))
 })
 
 
@@ -87,7 +84,7 @@ test_that("public conditional simulation retains square bipartite observations",
 		YPM = matrix(0, n, n, dimnames = nm)
 	)
 	for (long in c(FALSE, TRUE)) for (start in c('posterior', 'random')) for (family in c(
-		'normal', 'binary', 'poisson', 'ordinal', 'frn', 'cbin'
+		'normal', 'binary', 'poisson', 'ordinal'
 	)) {
 		fit = f;fit$family = family
 		fit$BETA[] = if (family == 'poisson') log(2e6) else 0

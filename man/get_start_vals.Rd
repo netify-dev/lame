@@ -12,7 +12,6 @@ get_start_vals(
   rvar,
   cvar,
   R,
-  odmax = NULL,
   bip = FALSE,
   unit_var = 1
 )
@@ -35,8 +34,6 @@ effects}
 effects}
 
 \item{R}{Number of dimensions for multiplicative effects}
-
-\item{odmax}{vector of maximum ranks for cbin/frn families (optional)}
 
 \item{bip}{logical; \code{TRUE} for a bipartite (rectangular) panel, in
 which case the Poisson start values keep the diagonal of a square matrix

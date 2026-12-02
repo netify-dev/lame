@@ -275,39 +275,6 @@ test_that("disabled dynamic actor margins remain outside the conditional model",
 	}
 })
 
-test_that("centered nomination contrasts preserve their prior and all residuals", {
-	skip_on_cran()
-	set.seed(31331)
-	n = 5L
-	nt = 2L
-	S = matrix(c(.8, .25, .25, .6), 2)
-	Y = array(NA_real_, c(n, n, nt))
-	masks = lame:::.lame_nom_shift_masks(Y, FALSE)
-	Z = array(rnorm(n * n * nt), c(n, n, nt))
-	difference = t(replicate(3000, {
-		ab = matrix(rnorm(2 * n), n, 2) %*% chol(S)
-		ab = sweep(ab, 2, colMeans(ab))
-		a = ab[, 1]; b = ab[, 2]
-		z = lame:::.lame_nom_row_shift(
-			Z,
-			a,
-			b,
-			S,
-			rep(n, nt),
-			masks,
-			FALSE,
-			rep(TRUE, n),
-			center = TRUE
-		)
-		stopifnot(
-			abs(sum(z$a)) < 1e-10,
-			max(abs(sweep(z$Z, 1, z$a) - sweep(Z, 1, a))) < 1e-10
-		)
-		c(mean(z$a^2) - mean(a^2), mean(z$a * b) - mean(a * b))
-	}))
-	expect_lt(max(abs(prior_invariance_z(difference))), 6)
-})
-
 test_that("dynamic bipartite conditionals use full paths in static actor and G updates", {
 	set.seed(51629)
 	Y = lapply(1:3, function(t) matrix(rnorm(56), 7, 8))

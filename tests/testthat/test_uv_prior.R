@@ -17,7 +17,7 @@ test_that("the scale is the data scale for normal and one where the link fixes i
 	n = 30
 	Y = matrix(rnorm(n * n, 3, 2), n) + outer(rnorm(n, 0, 1.5), rnorm(n, 0, 1.5), "+"); diag(Y) = NA
 	for (fam in c(
-		"binary", "ordinal", "cbin", "frn", "poisson"
+		"binary", "ordinal", "poisson"
 	)) expect_identical(lame:::.lame_uv_prior_scale(Y, fam), 1)
 	# typical size of the additive effects: root mean variance of the row and column means of the centred response
 	# (u_i'v_j has the units of the response, so a scale in y^2 would give y and 1000 y different priors)
@@ -166,15 +166,11 @@ test_that("the link-fixed families take the data scale of their additive effects
 	)
 	Y2 = array(c(Yb, Yb), c(n, n, 2L))
 	expect_equal(lame:::.lame_uv_prior(Y2, "binary", 2L)[c("df", "scale")], pr[c("df", "scale")], tolerance = 1e-12)
-	# ordinal, cbin and frn: the probit moments of the additive prior; poisson: the log-rate moments
+	# ordinal: the probit moments of the additive prior; poisson: the log-rate moments
 	Yo = matrix(as.integer(cut(Z, c(-Inf, -.7, 0, .7, Inf))), n); diag(Yo) = NA
 	sc = lame:::.lame_probit_ab_scale(Yo, "ordinal")
 	po = lame:::.lame_uv_prior(Yo, "ordinal", 2L)
 	expect_equal(po$scale, sc$vscale); expect_equal(po$df, 6L)
-	Yc = Yb; Yc[is.na(Yc)] = NA
-	sc = lame:::.lame_probit_ab_scale(Yc, "cbin", rep(n, n))
-	pc = lame:::.lame_uv_prior(Yc, "cbin", 1L, rep(n, n))
-	expect_equal(pc$scale, sc$vscale); expect_equal(pc$df, as.integer(round(4 * sc$vdfmlt)))
 	Yp = matrix(rpois(n * n, exp(Z / 2)), n); diag(Yp) = NA
 	pp = lame:::.lame_uv_prior(Yp, "poisson", 2L)
 	expect_equal(pp$scale, lame:::.ame_pois_effect_scale(Yp)); expect_equal(pp$df, 6L)

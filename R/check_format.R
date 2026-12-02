@@ -336,10 +336,9 @@ check_format <- function(Y, Xdyad = NULL, Xrow = NULL, Xcol = NULL) {
 # (symmetric = TRUE fits the undirected model)
 .lame_inform_symmetric_y <- function(dcor, panel = FALSE, family = "binary") {
 	property <- if (isTRUE(dcor)) {
-		# the nominations of a rank family only draw rho toward one
 		paste0(
 			"The residuals of reciprocal cells are equal, so the posterior of the dyadic correlation {.code rho} ",
-			if (identical(family, "frn")) "is drawn toward one." else "concentrates near one."
+			"concentrates near one."
 		)
 	} else {
 		"The two equal cells of each dyad count as two observations."

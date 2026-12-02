@@ -1,5 +1,5 @@
 # R references of the compiled kernels of the Poisson translation moves, the symmetric actor-period
-# move, the nomination feasibility check and the tempered transition. each takes the arguments of its
+# move and the tempered transition. each takes the arguments of its
 # kernel, and local_move_r_engine() runs the moves on the references in place of the kernels
 
 # R reference of the transition, with the same steps, sums (long double, as in C++) and random numbers;
@@ -126,41 +126,11 @@
 	list(z = z, U = U, L = Lo, logacc = logacc, ll = ll)
 }
 
-# the rows that break the constraints, in R (the reference of nom_bad_rows_cpp)
-.lame_nom_bad_rows_r = function(Z, Y, YL, room, bip) {
-	nom = !is.na(Y) & Y > 0
-	nr = nrow(Z)
-	if (!any(nom)) return(rep(FALSE, nr))
-	non = !is.na(Y) & Y == 0
-	Zn = Z
-	Zn[!nom] = Inf
-	mn = apply(Zn, 1L, min)
-	Zo = Z
-	Zo[!non] = -Inf
-	mx = apply(Zo, 1L, max)
-	hrow = rowSums(.lame_nom_hidden_cells(Y, bip)) > 0L
-	room_chk = room & !hrow
-	bad = is.finite(mn) & (mn <= 0 | (is.finite(mx) & mx >= mn) | (room_chk & is.finite(mx) & mx >= 0))
-	if (!is.null(YL)) {
-		for (i in which(is.finite(mn) & !bad)) {
-			cols = YL[i, ]
-			cols = cols[!is.na(cols)]
-			if (length(cols) > 1L && any(diff(Z[i, cols]) <= 0)) bad[i] = TRUE
-		}
-	}
-	bad
-}
-
 # the tempered transition with the arguments of uv_temper_transition_cpp (`r` zero-based, the data as vectors)
 uv_temper_transition_r = function(z, U, L, r, Y, ok, off, root, lvar, bs, cycles, max_abs) {
 	N = length(off); n = as.integer(round(sqrt(length(z) / N))); R = length(L)
 	dt = list(Y = array(Y, c(n, n, N)), ok = array(ok == 1L, c(n, n, N)), off = off, n = n, N = N)
 	.lame_uv_sym_temper_r(array(U, c(n, R, N)), L, array(z, c(n, n, N)), dt, r + 1L, root, lvar, bs, cycles, max_abs)
-}
-
-# the rows that break the constraints with the arguments of nom_bad_rows_cpp (an empty `YL` for cbin)
-nom_bad_rows_r = function(Z, Y, YL, room, bip) {
-	.lame_nom_bad_rows_r(Z, Y, if (length(YL)) YL else NULL, room, bip)
 }
 
 # elliptical slice step of a Poisson translation d of total count `ys` and rate sum `s` (ess_pois_scalar_cpp)
@@ -315,8 +285,8 @@ pab_sym_period_r = function(Zt, Et, y, off, eff, m, v, centred, perm) {
 	list(Z = Zt, E = Et, eff = eff, pairs = pairs, evals = evals)
 }
 
-# runs the Poisson translation moves, the symmetric actor-period move, the nomination feasibility check and the
-# tempered transition of the calling frame on the R references in place of their compiled kernels
+# runs the Poisson translation moves, the symmetric actor-period move and the tempered transition of the calling
+# frame on the R references in place of their compiled kernels
 local_move_r_engine = function(env = parent.frame()) {
 	testthat::local_mocked_bindings(
 		ess_pois_scalar_cpp = ess_pois_scalar_r,
@@ -324,7 +294,6 @@ local_move_r_engine = function(env = parent.frame()) {
 		ltm_level_phase_cpp = ltm_level_phase_r,
 		ltm_uv_phase_cpp = ltm_uv_phase_r,
 		pab_sym_period_cpp = pab_sym_period_r,
-		nom_bad_rows_cpp = nom_bad_rows_r,
 		uv_temper_transition_cpp = uv_temper_transition_r,
 		.package = "lame",
 		.env = env

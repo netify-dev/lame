@@ -482,8 +482,6 @@ test_that("Poisson LFO integrates lognormal noise and held-out exposure", {
 	)))
 	res = suppressWarnings(lfo(f, periods = 2, refit = FALSE))
 	expect_equal(res$elpd_lfo, truth, tolerance = 2e-6)
-	f$family = "cbin"
-	expect_error(lfo(f, periods = 2, refit = FALSE), class = "lame_lfo_family")
 })
 
 test_that("symmetric LFO scores each unordered dyad once", {

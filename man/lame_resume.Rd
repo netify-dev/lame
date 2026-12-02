@@ -9,12 +9,11 @@ lame_resume(path, nscan_more = NULL, ..., .envir = NULL)
 \arguments{
 \item{path}{Checkpoint RDS file path, as written through
 \code{checkpoint_path}, or a fitted \code{lame} / \code{ame} object
-(for instance the \code{fit} carried by a \code{lame_chain_unsettled}
-error). A fit is continued from the state it stopped in, with the call that
+(for instance a fit returned with \code{fit$auto_extend$settled = FALSE}).
+A fit is continued from the state it stopped in, with the call that
 produced it, \code{burn = 0} and the seed advanced by the sweeps it ran.
 For a pooled multi-chain fit every chain is continued from its own final state,
-and the chains are checked and compared again (see \code{\link{ame}}); a single
-chain of a refused call is continued with \code{lame_resume(e$fits[[k]])}.}
+and the chains are checked and compared again (see \code{\link{ame}}).}
 
 \item{nscan_more}{Optional integer, the new \code{nscan} for the
 continuation. If \code{NULL}, the original \code{nscan} is used.}

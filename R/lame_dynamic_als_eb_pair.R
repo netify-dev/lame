@@ -305,8 +305,8 @@
 	} else {
 		# uninformative or non-concave pairs: a damped Newton step on the log
 		# posterior with the prior's curvature, which returns rho to the prior mean
-		g <- q$rs + 2 * .lame_rho_prior_power() * (-rho) / (1 - rho^2)
-		h <- 2 * .lame_rho_prior_power() * (1 + rho^2) / (1 - rho^2)^2
+		g <- q$rs + 2 * .ae_rho_prior_power() * (-rho) / (1 - rho^2)
+		h <- 2 * .ae_rho_prior_power() * (1 + rho^2) / (1 - rho^2)^2
 		new <- max(min(rho + max(min(g / h, 0.2), -0.2), 0.98), -0.98)
 	}
 	list(rho = new, rs = q$rs, rc = q$rc)

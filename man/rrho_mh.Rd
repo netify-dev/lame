@@ -18,8 +18,7 @@ dyadic noise (so it should absorb any additive/multiplicative effects).}
 
 \item{asp}{\code{NULL} (the default), \code{TRUE} or \code{FALSE}: the prior
 of rho. \code{NULL} is the prior of \code{\link{ame}} and \code{\link{lame}},
-\eqn{2\,\mathrm{Beta}(2, 2) - 1}, with density proportional to
-\eqn{1 - \rho^2}; \code{TRUE} is the arc-sine prior, with density
+flat on \eqn{(-1, 1)}; \code{TRUE} is the arc-sine prior, with density
 proportional to \eqn{(1 - \rho^2)^{-1/2}}; \code{FALSE} is the uniform
 prior.}
 }
@@ -38,8 +37,8 @@ truncated-proposal normaliser.
 \details{
 Exactly degenerate residual pairs (every pair exactly equal, or
 every pair exactly opposite) can make the correlation conditional improper
-on the full interval: with the default prior from four dyads, with the
-arc-sine prior from one and with the uniform prior from two. Such
+on the full interval: with the default (uniform) prior from two dyads and
+with the arc-sine prior from one. Such
 configurations raise an error before a proposal is drawn.
 }
 \author{

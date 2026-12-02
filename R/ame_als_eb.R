@@ -1,6 +1,6 @@
 # empirical-Bayes ALS estimator. the actor effects are random,
 # (a_i, b_i) ~ N(0, Sab) under the lame() hyperprior (Sab0, eta0; a directed binary or a normal fit
-# gives it the weight of one actor, .ae_eb_prior_weight), and node
+# gives it the weight of .ae_eb_prior_weight), and node
 # covariates enter as fixed effects gamma. (mu, beta, gamma, a, b) are solved
 # jointly at each IRLS weight, Sab takes an EM update whose fixed point is the
 # inverse-Wishart posterior mean (shift = -(d + 1)), and every cell score loses
@@ -13,48 +13,49 @@
 # BCD sweeps per reweighting step of an empirical-Bayes fit
 .ae_eb_sweeps <- 5L
 
-# the additive-effects prior lame() uses for binary data (probit-moment scale and
-# degrees of freedom from the first slice), so the penalty is the MCMC prior
+# the additive-effects prior lame() uses for binary data (probit-moment scale and degrees of
+# freedom), read from every period of the panel, so the penalty is the MCMC prior
 .ae_eb_hyperprior <- function(Yarr, bip) {
 	nact <- max(dim(Yarr)[1:2])
-	fallback <- list(Sab0 = diag(2), eta0 = round(4 + 3 * nact / 100))
-	Y1 <- matrix(Yarr[, , 1L], dim(Yarr)[1L], dim(Yarr)[2L])
-	ydist <- table(Y1)
+	fallback <- list(Sab0 = diag(2), eta0 = 4 + 3 * nact / 100)
+	ydist <- table(Yarr)
 	if (!length(ydist)) return(fallback)
 	ymode <- as.numeric(names(ydist)[ydist == max(ydist)])[1L]
-	YB <- 1 * (Y1 != ymode)
+	YB <- array(1 * (Yarr != ymode), dim(Yarr))
 	ybar <- mean(YB, na.rm = TRUE)
 	if (!is.finite(ybar) || ybar <= 0 || ybar >= 1) return(fallback)
 	E <- (YB - ybar) / stats::dnorm(stats::qnorm(ybar))
-	if (!bip && nrow(E) == ncol(E)) diag(E) <- 0
-	a_tmp <- rowMeans(E, na.rm = TRUE); a_tmp[is.na(a_tmp)] <- 0
-	b_tmp <- colMeans(E, na.rm = TRUE); b_tmp[is.na(b_tmp)] <- 0
+	if (!bip && dim(E)[1L] == dim(E)[2L]) for (t in seq_len(dim(E)[3L])) diag(E[, , t]) <- 0
+	a_tmp <- apply(E, 1L, mean, na.rm = TRUE); a_tmp[is.na(a_tmp)] <- 0
+	b_tmp <- apply(E, 2L, mean, na.rm = TRUE); b_tmp[is.na(b_tmp)] <- 0
 	vscale <- mean(c(stats::var(a_tmp), stats::var(b_tmp)))
 	if (!is.finite(vscale) || vscale <= 0) vscale <- 1
 	PHAT <- stats::pnorm(stats::qnorm(ybar) + outer(a_tmp, b_tmp, "+"))
 	vdfmlt <- 0.25 / mean(PHAT * (1 - PHAT))
 	if (!is.finite(vdfmlt) || vdfmlt < 1) vdfmlt <- 1
-	list(Sab0 = diag(2) * vscale, eta0 = round(4 * vdfmlt))
+	list(Sab0 = diag(2) * vscale, eta0 = 4 * vdfmlt)
 }
 
-# weight of the effect-covariance hyperprior of a normal or directed binary fit: one actor, as the
-# count prior has. the scale of a normal fit (.lame_ab_scale) is read from the row and column means,
-# which carry the noise and the latent product, so it lies well above the effect variance and the
-# sampler's weight of round(4 + 3 n / 100) actors pulls the estimate up. the probit-moment scale of
-# a binary fit is diagonal, and its eta0 pseudo-actors are exact effects while the data's actors are
-# estimated ones (about 0.6 of an actor each at 25 actors), so the sampler's weight pulls the
-# sender-receiver covariance to zero by far more than eta0 / n: the estimate followed 0.58 of the
-# realised covariance of the effects at 25 actors. a bipartite or undirected binary fit has no
-# covariance and keeps the sampler's weight, whose scale below the effect variance offsets the
-# upward bias of a posterior-mean variance. a network with no more actors on a side than the
-# sampler's weight (a binary network: no more than twice that, its actors counted at half an actor)
-# keeps it too: there the prior is the main information on the covariance, and one actor leaves its
-# inverse-wishart posterior barely proper (an 8-actor binary network then separated). internal option
-# lame.eb_unit_prior_weight: FALSE restores the sampler's weight, a positive number sets the weight
-.ae_eb_prior_weight <- function(eta0, n_act = Inf) {
-	w <- getOption("lame.eb_unit_prior_weight")
-	if (isFALSE(w)) return(eta0)
-	if (is.numeric(w) && length(w) == 1L && is.finite(w) && w > 0) return(as.numeric(w))
+# weight of the effect-covariance hyperprior of a normal or directed binary fit, n_act the actors of
+# the network (a binary network counts its actors at half an actor, the information a binary row
+# carries on its effect). the scale of a normal fit (.lame_ab_scale) is read from the row and column
+# means, which carry the noise and the latent product, so it lies well above the effect variance; the
+# probit-moment scale of a binary fit is diagonal and its eta0 pseudo-actors are exact effects while
+# the data's actors are estimated ones, so the sampler's weight eta0 pulls the variances to the scale
+# and the sender-receiver covariance to zero by far more than eta0 / n. a network of more than about
+# .ae_eb_weight_actors actors therefore takes about one actor; a smaller one keeps about the sampler's
+# weight, the main information on the covariance there (at one actor its inverse-wishart posterior is
+# barely proper and an 8-actor binary network separated). the weight moves smoothly with the size, so
+# no network sits at a step, and a held-out share of the cells does not change it
+.ae_eb_weight_actors <- 40
+.ae_eb_prior_weight <- function(eta0, n_act) {
+	1 + (eta0 - 1) / (1 + (n_act / .ae_eb_weight_actors)^4)
+}
+
+# the weight of a normal fit, whose scale overstates the effect variance at any size: one actor once the
+# network has more actors than the sampler's weight round(4 + 3 n / 100), which every network of more than
+# four actors on its shorter side has
+.ae_eb_prior_weight_normal <- function(eta0, n_act) {
 	if (n_act > eta0) 1 else eta0
 }
 
@@ -64,7 +65,7 @@
 	hp <- if (identical(family, "poisson")) .ae_eb_hyperprior_pois(prep$Yarr) else
 	if (identical(family, "normal")) .ae_eb_hyperprior_norm(prep$Yarr) else .ae_eb_hyperprior(prep$Yarr, prep$bip)
 	# a directed binary fit gives its sender-receiver covariance the weight of .ae_eb_prior_weight,
-	# its actors counted at half an actor each (the information a binary row carries on its effect)
+	# its actors counted at half an actor each
 	if (!family %in% c("poisson", "normal") && identical(kind, "directed")) {
 		hp$eta0 <- .ae_eb_prior_weight(hp$eta0, min(prep$nr, prep$nc) / 2)
 	}
@@ -112,6 +113,63 @@
 		out$family <- "normal"
 		out$ve_prior <- .ae_gauss_ve_prior(prep$Yarr, s20)
 	}
+	# a binary or count network takes the sampler's coefficient prior (.ae_eb_coef_prior)
+	if (family %in% c("binary", "poisson")) out$coef <- .ae_eb_coef_prior(prep, out)
+	out
+}
+
+# the Zellner prior of the sampler on the coefficients of a binary or count fit, .ae_eb_coef_weight of unit information:
+# precision .ae_eb_coef_weight X'X / g over the observed cells of the centred design, g = nr nc cells per period,
+# with the intercept flat (flat, the effects' equations still sum to the intercept's, so the effects of
+# a fit sum to zero as without the prior). the centred design leaves the slopes' prior free of the
+# intercept, and the node coefficients gamma take theirs from the cells their prior means reach (the
+# sender's and the receiver's), apart from the dyadic block. under
+# quasi-separation (a block of cells that covariates pick out without a tie) the likelihood has no finite
+# optimum and this prior gives the fit one. th: precision of (mu, beta); g: of gamma.
+# the weight is the sampler's strength, 1: on truth-known panels the fast fit then reproduces the sampler at
+# its default prior, where a weaker prior reproduces a near-flat sampler instead
+.ae_eb_coef_weight <- 1
+.ae_eb_coef_prior <- function(prep, ab) {
+	obs <- is.finite(prep$Yarr)
+	nobs <- sum(obs)
+	pa <- prep$p_dyad + 1L
+	cc <- .ae_eb_coef_weight / (prep$Tt * prep$nr * prep$nc)
+	S1 <- numeric(pa - 1L); S2 <- matrix(0, pa - 1L, pa - 1L)
+	if (pa > 1L) {
+		for (t in seq_len(prep$Tt)) {
+			o <- as.vector(obs[, , t])
+			x <- matrix(prep$X[, , , t], prep$nr * prep$nc, pa - 1L)[o, , drop = FALSE]
+			x[!is.finite(x)] <- 0
+			S1 <- S1 + colSums(x)
+			S2 <- S2 + crossprod(x)
+		}
+	}
+	xbar <- S1 / max(nobs, 1)
+	Pc <- matrix(0, pa, pa)
+	if (pa > 1L) Pc[-1L, -1L] <- cc * (S2 - nobs * tcrossprod(xbar))
+	A <- diag(pa)
+	if (pa > 1L) A[1L, -1L] <- xbar
+	th <- crossprod(A, Pc %*% A)
+	M <- .ae_eb_mean_design(ab)
+	g <- NULL
+	if (!is.null(M)) {
+		N <- rowSums(obs, dims = 2L)
+		Ma <- if (identical(ab$kind, "symmetric")) M else M[seq_len(ab$nr), , drop = FALSE]
+		Mb <- if (identical(ab$kind, "symmetric")) M else M[ab$nr + seq_len(ab$nc), , drop = FALSE]
+		g <- cc * (crossprod(Ma, rowSums(N) * Ma) + crossprod(Mb, colSums(N) * Mb) +
+			crossprod(Ma, N %*% Mb) + crossprod(Mb, crossprod(N, Ma)))
+	}
+	list(th = (th + t(th)) / 2, g = if (!is.null(g)) (g + t(g)) / 2)
+}
+
+# the coefficient part of the penalised objective (deviance scale, true cells): theta' P theta +
+# gamma' P_g gamma, 0 without a coefficient prior
+.ae_eb_coef_penalty <- function(f, ab) {
+	cp <- ab$coef
+	if (is.null(cp)) return(0)
+	th <- c(f$mu, f$beta)
+	out <- if (length(th) == nrow(cp$th)) sum(th * (cp$th %*% th)) else 0
+	if (!is.null(cp$g) && length(f$gamma) == nrow(cp$g)) out <- out + sum(f$gamma * (cp$g %*% f$gamma))
 	out
 }
 
@@ -209,7 +267,8 @@
 	pg <- if (is.null(M)) 0L else ncol(M)
 	q <- ab$q
 	list(
-		Hth = ab$nu * st$xtx,
+		Hth = ab$nu * st$xtx + (if (!is.null(ab$coef)) ab$coef$th else 0),
+		Pg = if (!is.null(ab$coef) && pg > 0L) ab$coef$g,
 		C = if (identical(ab$kind, "symmetric")) ab$nu * (st$gr + st$gc) else rbind(st$gr, st$gc),
 		kind = ab$kind,
 		nu = ab$nu,
@@ -434,7 +493,7 @@
 		A <- cbind(al_a, al_b)[ab$act_a, , drop = FALSE]
 		quad <- sum((A %*% solve(sab)) * A) + nrow(A) * log(det(sab))
 	}
-	(quad + ld) / ab$nu
+	(quad + ld + .ae_eb_coef_penalty(f, ab)) / ab$nu
 }
 
 # hyperprior part of the objective at `sab`, c log|Sab| + tr(eta0 Sab0 Sab^-1) with
@@ -937,7 +996,8 @@
 			vb,
 			if (is.null(Sf)) 0L else R,
 			W = Warr,
-			X = prep[["X"]]
+			X = prep[["X"]],
+			w = .ae_eb_gauge_weights(prep, ab, R)
 		),
 		error = function(e) {
 			.ae_note_failure("eb_report_se", "the standard errors of the actor effects and the latent product", e)

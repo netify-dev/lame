@@ -9,11 +9,11 @@
 }
 
 # additive-effects prior of ame() and lame() for normal data: scale .lame_ab_scale (R/normal_scale.R)
-# and the weight of one actor (.ae_eb_prior_weight; the sampler's is round(4 + 3 n / 100), n the
-# number of row actors)
+# and the weight of .ae_eb_prior_weight_normal (the sampler's is round(4 + 3 n / 100), n the number of
+# row actors)
 .ae_eb_hyperprior_norm <- function(Yarr) {
 	nact <- dim(Yarr)[1L]
-	list(Sab0 = diag(2) * .lame_ab_scale(Yarr), eta0 = .ae_eb_prior_weight(round(4 + 3 * nact / 100), min(dim(Yarr)[1:2])))
+	list(Sab0 = diag(2) * .lame_ab_scale(Yarr), eta0 = .ae_eb_prior_weight_normal(round(4 + 3 * nact / 100), min(dim(Yarr)[1:2])))
 }
 
 # floors for the noise variance and effect covariance: relative to the response scale for a normal
@@ -212,6 +212,12 @@
 # (identified) values of the intercept, effects and positions (.ae_report_fold)
 .ae_product_restore <- function(object, state = TRUE) {
 	object <- .lde_intercept_restore(object)
+	# columns without product that the report drops (.ae_drop_empty_columns) are back in the fitted state
+	dr <- object$eb$retirement$dropped
+	if (!is.null(dr)) {
+		for (k in setdiff(names(dr), "report")) object[k] <- list(dr[[k]])
+		if (!is.null(object$eb$report_fold) && !is.null(dr$report)) object$eb$report_fold$report <- dr$report
+	}
 	pw <- object$eb$product_withheld
 	if (!is.null(pw) && !is.null(pw$means)) {
 		m <- pw$means
@@ -315,4 +321,38 @@
 		) else "",
 		"Fitted values, predictions and residuals carry the variational posterior of the predictor."
 	)
+}
+
+# report of a settled fit whose columns `empty` carry no product (.ae_retire_columns): the estimates,
+# standard errors and variance components stay those of the fitted rank, the empty columns leave U, V,
+# L and their standard errors (with no column left, the product and its cells too), and fit$R counts the
+# columns kept. the reported slots are kept in fit$eb$retirement$dropped for the computations that start
+# from the fitted state (.ae_product_restore)
+.ae_drop_empty_columns <- function(out, empty) {
+	R <- .ae_fit_rank(out)
+	keep <- setdiff(seq_len(R), empty)
+	slots <- c("U", "V", "L", "U_sd", "V_sd", "UVPM", "UVPM_sd", "ULUPM", "R")
+	dropped <- out[intersect(slots, names(out))]
+	cut <- function(x) {
+		if (is.null(x) || !length(keep)) return(NULL)
+		if (is.matrix(x)) return(x[, keep, drop = FALSE])
+		if (is.array(x) && length(dim(x)) == 3L) return(x[, keep, , drop = FALSE])
+		if (is.list(x)) return(lapply(x, cut))
+		if (is.numeric(x) && length(x) == R) return(x[keep])
+		x
+	}
+	trim <- function(o) {
+		for (k in intersect(c("U", "V", "U_sd", "V_sd", "L"), names(o))) o[k] <- list(cut(o[[k]]))
+		if (!length(keep)) for (k in intersect(c("UVPM", "UVPM_sd", "ULUPM"), names(o))) o[k] <- list(NULL)
+		o
+	}
+	rf <- out$eb$report_fold
+	if (!is.null(rf)) {
+		dropped$report <- rf$report
+		out$eb$report_fold$report <- trim(rf$report)
+	}
+	out <- trim(out)
+	out$R <- length(keep)
+	out$eb$retirement$dropped <- dropped
+	out
 }

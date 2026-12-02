@@ -73,9 +73,7 @@ discrete families (\code{"binary"}, \code{"poisson"}, \code{"ordinal"})
 the randomised PIT of Czado, Gneiting & Held (2009) is used. Poisson forecasts
 integrate the Gaussian observation effect and future exposure. Ordinal scoring
 requires saved explicit posterior cutpoints; data-induced joint rank simulation
-does not define a fixed future threshold law. For rank
-families (\code{"cbin"}, \code{"frn"}) PIT is not
-implemented; the function returns NULL with an informational note.
+does not define a fixed future threshold law.
 Robust fits from \code{lame_robust()} use their genuine future latent states,
 matched persistent pair precisions and Gaussian or transient Student residual CDF.
 Fitted temporary observation precisions are never reused for future outcomes.

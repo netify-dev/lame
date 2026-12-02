@@ -246,9 +246,7 @@ uni_panel = function(family, seed, n = 8L, nt = 3L, sym = FALSE) {
 			binary = matrix(rbinom(n * n, 1, .2), n),
 			normal = matrix(rnorm(n * n), n),
 			poisson = matrix(rpois(n * n, .5), n),
-			ordinal = matrix(sample(1:4, n * n, TRUE, c(.5, .25, .15, .1)), n),
-			cbin = { y = matrix(0, n, n); for (i in 1:n) y[i, sample(n, sample(0:3, 1))] = 1; y },
-			frn = { y = matrix(0, n, n); for (i in 1:n) { k = sample(0:3, 1); if (k > 0) y[i, sample(n, k)] = seq_len(k) }; y }
+			ordinal = matrix(sample(1:4, n * n, TRUE, c(.5, .25, .15, .1)), n)
 		)
 		if (sym) m[lower.tri(m)] = t(m)[lower.tri(m)]
 		diag(m) = NA
@@ -265,7 +263,6 @@ uni_run = function(Y, family, prior = list(), sym = FALSE, ...) suppressMessages
 	family = family,
 	symmetric = sym,
 	R = 0L,
-	odmax = if (family %in% c('cbin', 'frn')) 3L else NULL,
 	dynamic_ab = TRUE,
 	burn = 15,
 	nscan = 40,
@@ -280,7 +277,7 @@ uni_run = function(Y, family, prior = list(), sym = FALSE, ...) suppressMessages
 
 test_that('lame() runs the update for unipartite directed and symmetric dynamic_ab fits of every family and records it', {
 	skip_on_cran()
-	for (fam in c('binary', 'normal', 'poisson', 'ordinal', 'cbin', 'frn')) {
+	for (fam in c('binary', 'normal', 'poisson', 'ordinal')) {
 		Y = uni_panel(fam, 3600L + nchar(fam))
 		on = uni_run(Y, fam)
 		expect_equal(unname(on$ab_hyper_move['attempts']), 55 * 8)
@@ -326,7 +323,7 @@ test_that('lame() runs the update for unipartite directed and symmetric dynamic_
 test_that('lame() runs the update for bipartite dynamic_ab fits of every family', {
 	skip_on_cran()
 	nA = 9L; nB = 11L; nt = 3L
-	for (fam in c('normal', 'poisson', 'ordinal', 'cbin', 'frn')) {
+	for (fam in c('normal', 'poisson', 'ordinal')) {
 		set.seed(3900L + nchar(fam))
 		rn = sprintf('r%02d', 1:nA); cn = sprintf('c%02d', 1:nB)
 		Y = lapply(1:nt, function(t) {
@@ -334,9 +331,7 @@ test_that('lame() runs the update for bipartite dynamic_ab fits of every family'
 				fam,
 				normal = matrix(rnorm(nA * nB), nA),
 				poisson = matrix(rpois(nA * nB, .5), nA),
-				ordinal = matrix(sample(1:4, nA * nB, TRUE, c(.5, .25, .15, .1)), nA),
-				cbin = { y = matrix(0, nA, nB); for (i in 1:nA) y[i, sample(nB, sample(0:3, 1))] = 1; y },
-				frn = { y = matrix(0, nA, nB); for (i in 1:nA) { k = sample(0:3, 1); if (k > 0) y[i, sample(nB, k)] = seq_len(k) }; y }
+				ordinal = matrix(sample(1:4, nA * nB, TRUE, c(.5, .25, .15, .1)), nA)
 			)
 			dimnames(y) = list(rn, cn); y })
 		names(Y) = paste0('p', 1:nt)
@@ -346,7 +341,6 @@ test_that('lame() runs the update for bipartite dynamic_ab fits of every family'
 			family = fam,
 			R_row = 0L,
 			R_col = 0L,
-			odmax = if (fam %in% c('cbin', 'frn')) 3L else NULL,
 			dynamic_ab = TRUE,
 			burn = 15,
 			nscan = 40,

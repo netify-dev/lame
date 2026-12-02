@@ -15,16 +15,19 @@
 #'
 #' @return A list that can be passed to \code{start_vals}. For a dynamic ALS
 #'   fit it also carries \code{rho_uv}, \code{sigma_uv}, \code{rho_ab}, and
-#'   \code{sigma_ab}, so the MCMC run starts its AR(1) hyperparameters from
-#'   the ALS solution. The dyadic \code{rho} start is the single pooled
+#'   \code{sigma_ab}, so the MCMC run starts its AR(1) hyperparameters at the
+#'   values the fast route's search ended with
+#'   (\code{fit$eb$uv_dynamics}, \code{fit$eb$ab_dynamics}), whatever their
+#'   \code{estimated} flag: values under the \code{lame()} hyperprior, estimates
+#'   only where the data carry enough signal to determine them, which the
+#'   sampler then estimates. The dyadic \code{rho} start is the single pooled
 #'   correlation in \code{fit$VC["rho"]}, matching ALS simulation. Period-specific
 #'   \code{rho_path} / \code{residual_rho_path} values are residual diagnostics,
 #'   including in legacy objects labelled \code{dynamic_rho = TRUE}, and are
 #'   not used as covariance-path starting values. A MCMC model requesting
 #'   \code{dynamic_rho = TRUE} expands this scalar initial value; explicit
 #'   MCMC path starts remain available through its \code{start_vals} argument.
-#'   For a dynamic empirical-Bayes fit these are estimates under the
-#'   \code{lame()} hyperpriors. For a binary fit the intercept is shifted so
+#'   For a binary fit the intercept is shifted so
 #'   that the implied tie rate, \code{mean(pnorm(EZ))}, equals the observed
 #'   one, with everything else held at the ALS values; the shift is stored in
 #'   \code{attr(, "level_shift")}. The ALS intercept sits within a few
@@ -168,10 +171,24 @@ als_start_vals <- function(fit, jitter = 0, seed = NULL) {
 	boundary_rho <- abs(out$rho) == 1
 	out$rho[boundary_rho] <- sign(out$rho[boundary_rho]) * 0.99
 
-	if (!is.null(fit$rho_uv)) out$rho_uv <- fit$rho_uv
-	if (!is.null(fit$sigma_uv)) out$sigma_uv <- fit$sigma_uv
-	if (!is.null(fit$rho_ab)) out$rho_ab <- fit$rho_ab
-	if (!is.null(fit$sigma_ab)) out$sigma_ab <- fit$sigma_ab
+	# the AR(1) hyperparameters start at the values of a dynamic empirical-Bayes fit
+	# (fit$eb$uv_dynamics, fit$eb$ab_dynamics, whatever their estimated flag), or at the settings of the penalised fit that warm-starts the sampler
+	sm_uv <- if (is.list(fit$eb)) fit$eb$uv_dynamics
+	sm_ab <- if (is.list(fit$eb)) fit$eb$ab_dynamics
+	if (!is.null(sm_uv)) {
+		out$rho_uv <- sm_uv$persistence
+		out$sigma_uv <- sm_uv$innovation_sd
+	} else {
+		if (!is.null(fit$rho_uv)) out$rho_uv <- fit$rho_uv
+		if (!is.null(fit$sigma_uv)) out$sigma_uv <- fit$sigma_uv
+	}
+	if (!is.null(sm_ab)) {
+		out$rho_ab <- sm_ab$persistence
+		out$sigma_ab <- sm_ab$innovation_sd
+	} else {
+		if (!is.null(fit$rho_ab)) out$rho_ab <- fit$rho_ab
+		if (!is.null(fit$sigma_ab)) out$sigma_ab <- fit$sigma_ab
+	}
 	if (!is.null(fit[["G"]])) out[["G"]] <- add_jitter(fit[["G"]], jitter / 5)
 
 	# shift a binary intercept so the implied tie rate matches the data; the

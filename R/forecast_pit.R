@@ -189,9 +189,7 @@ if (getRversion() >= "2.15.1") {
 #' the randomised PIT of Czado, Gneiting & Held (2009) is used. Poisson forecasts
 #' integrate the Gaussian observation effect and future exposure. Ordinal scoring
 #' requires saved explicit posterior cutpoints; data-induced joint rank simulation
-#' does not define a fixed future threshold law. For rank
-#' families (\code{"cbin"}, \code{"frn"}) PIT is not
-#' implemented; the function returns NULL with an informational note.
+#' does not define a fixed future threshold law.
 #' Robust fits from \code{lame_robust()} use their genuine future latent states,
 #' matched persistent pair precisions and Gaussian or transient Student residual CDF.
 #' Fitted temporary observation precisions are never reused for future outcomes.
@@ -276,12 +274,8 @@ forecast_pit <- function(
 	if (inherits(fit, "lame_robust"))
 		return(.forecast_pit_robust(fit, y_future, h, n_draws, newdata, newdesign, newexposure))
 	family <- fit$family
-	if (length(family) != 1L || !family %in% c("normal", "binary", "poisson", "ordinal", "cbin", "frn"))
+	if (length(family) != 1L || !family %in% c("normal", "binary", "poisson", "ordinal"))
 		cli::cli_abort("Unsupported PIT observation family.")
-	if (family %in% c("cbin", "frn")) {
-		cli::cli_inform("PIT is not implemented for rank-based observation families.")
-		return(invisible(NULL))
-	}
 	if (family == "ordinal" && !identical(fit$ordinal_cutpoints, "explicit"))
 		cli::cli_abort(
 			c(

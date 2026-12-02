@@ -1,12 +1,11 @@
 # scale of residuals(type = "pearson"): the family's standard deviation at the
 # fitted value mu (YPM, which carries a period's exposure)
 #   normal        ve
-#   binary, cbin  mu (1 - mu)
+#   binary        mu (1 - mu)
 #   poisson       mu + mu^2 (exp(ve) - 1), for y ~ Poisson(exp(z)), z ~ N(eta, ve)
 #   ordinal       category variance at the posterior-mean predictor, using the
 #                 posterior-mean cutpoints, or for data-induced cutpoints those
 #                 that reproduce the observed category shares (as simY_ord does)
-#   frn           none: the response is a rank within its row
 # a cell with zero variance has no residual (NA)
 
 # variance of the ordinal levels at predictor eta (probit, unit latent
@@ -60,8 +59,7 @@
 	switch(
 		family,
 		normal = mu * 0 + .pearson_ve(fit),
-		binary = ,
-		cbin = mu * (1 - mu),
+		binary = mu * (1 - mu),
 		poisson = mu + mu^2 * expm1(.pearson_ve(fit)),
 		ordinal = {
 			if (is.null(eta)) {
@@ -93,7 +91,6 @@
 		cli::cli_abort(
 			c(
 				"Pearson residuals are not defined for {.code family = \"{family}\"}.",
-				"i" = "A fixed-rank nomination is a rank within its row, so the variance of a cell depends on the other cells of the row.",
 				"i" = "Use {.code type = \"response\"}."
 			),
 			class = "lame_pearson_residuals"

@@ -84,7 +84,7 @@ per-period dyadic correlation of \code{dynamic_rho} fits
 }
 
 A quantity the model fixes draws no panel: the error variance of the
-binary, ordinal, cbin and frn families (fixed at 1), the dyadic correlation
+binary and ordinal families (fixed at 1), the dyadic correlation
 and sender-receiver covariance of bipartite fits, the dyadic correlation of
 a fit with \code{dcor = FALSE} and the receiver terms of a symmetric fit.
 Such a quantity is left out only when its draws are constant, so a stuck

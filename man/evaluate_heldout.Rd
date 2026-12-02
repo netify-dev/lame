@@ -9,7 +9,9 @@ evaluate_heldout(y_obs, y_pred, mask, family = "binary", fit = NULL)
 \arguments{
 \item{y_obs}{Observed outcomes. For longitudinal fits, a list of
 per-period matrices; for cross-sectional, a single matrix. Cells
-not in \code{mask} are ignored.}
+not in \code{mask} are ignored. With \code{family = "binary"} an outcome
+with values other than 0 and 1 is thresholded at zero, with a warning, as
+the fitters do, and the scored cells must hold both classes.}
 
 \item{y_pred}{Predicted probabilities / means on the response scale.
 Same shape as \code{y_obs}.}
@@ -29,7 +31,7 @@ variance sets the predictive density of \code{mean_logdens}; without it
 \value{
 A one-row data frame with columns appropriate to the family:
 \code{n_eval}, plus \code{auroc} + \code{auprc} + \code{brier} +
-\code{logloss} (binary / cbin), or \code{rmse} + \code{mae} +
+\code{logloss} (binary), or \code{rmse} + \code{mae} +
 \code{mean_logdens} (normal), or \code{mean_logdens} +
 \code{rmse} (poisson).
 

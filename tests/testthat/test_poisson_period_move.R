@@ -328,9 +328,12 @@ pp_geweke_scale = function(
 			s$rho^2,
 			s$rho * log(s$s2),
 			as.vector(per),
+			# the diagonal cells of a period are n draws of N(0, s2 (1 + rho)) under the joint law, so their scaled sum of squares
+			# passes its chi-square 99% point with probability 0.01 before and after a correct move: a bounded statistic, where
+			# the scaled sum itself is too heavy-tailed after a wrong move (rho near -1 under the flat prior) to be told apart
 			if (diag_t && !bip) sapply(
 				seq_len(nt),
-				function(t) mean(diag(e[, , t])^2) / (s$s2 * (1 + if (two) s$rho else 0))
+				function(t) 1 * (sum(diag(e[, , t])^2) / (s$s2 * (1 + if (two) s$rho else 0)) > stats::qchisq(0.99, nr))
 			)
 		)
 	}

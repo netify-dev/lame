@@ -5063,7 +5063,7 @@ print.summary.lame_dynamic_als <- function(x, digits = 4, ...) {
 		cli::cli_text("")
 		cli::cli_text("{.strong Variance summaries}")
 		if (is.null(x$vc_table)) {
-			cli::cli_verbatim(utils::capture.output(print(round(x$VC, digits))))
+			cli::cli_verbatim(utils::capture.output(print(round(x$VC[is.finite(x$VC)], digits))))
 		} else {
 			cli::cli_verbatim(utils::capture.output(print(round(x$vc_table, digits))))
 		}

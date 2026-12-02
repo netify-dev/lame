@@ -48,9 +48,10 @@ test_that("normal reciprocity refusal uses an exact conservative observed-data c
 	pairs = which(upper.tri(Y), arr.ind = TRUE)
 	for (k in seq_len(nrow(pairs))) full_columns$X[pairs[k, 1L], pairs[k, 2L], k] = 1
 	expect_equal(do.call(check, full_columns)$antisymmetric_rank_bound, 35L)
-	# disconnected components are counted exactly, isolated actors included; the posterior is improper once the pairs
-	# exceed the rank bound by four, the excess the 2 Beta(2, 2) - 1 prior absorbs
-	expect_identical(lame:::.lame_rho_improper_dyads(), 4L)
+	# disconnected components are counted exactly, isolated actors included; under the flat prior the posterior is
+	# improper once the pairs exceed the rank bound by two (an excess of one is proper)
+	expect_identical(lame:::.lame_rho_improper_dyads(), 2L)
+	flat = function(e) gsub("[[:space:]]+", " ", conditionMessage(e))
 	graph = function(edges) {
 		g = args
 		g$Y[, ] = NA_real_
@@ -58,12 +59,18 @@ test_that("normal reciprocity refusal uses an exact conservative observed-data c
 		g
 	}
 	clique = function(nodes) combn(nodes, 2L, simplify = FALSE)
-	# a triangle: 3 pairs, rank 2, one pair too many
+	# a triangle: 3 pairs, rank 2, one pair over the bound: the largest excess that is proper
 	certificate = do.call(check, graph(clique(1:3)))
 	expect_equal(certificate$reciprocal_pairs, 3L)
 	expect_equal(certificate$actor_rank_bound, 2L)
-	# four actors all paired: 6 pairs, rank 3, three too many
-	expect_equal(do.call(check, graph(clique(1:4)))$reciprocal_pairs, 6L)
+	# four actors with five of their six pairs: 5 pairs, rank 3, two over: the smallest excess that is refused
+	e = expect_error(do.call(check, graph(clique(1:4)[-6])), class = "lame_improper_normal_reciprocity")
+	expect_match(flat(e), "All 5 observed reciprocal pairs")
+	expect_match(flat(e), "exceed that rank by 2")
+	expect_match(flat(e), "symmetric = TRUE")
+	expect_match(flat(e), "dcor = FALSE")
+	# four actors all paired: 6 pairs, rank 3, three over
+	expect_error(do.call(check, graph(clique(1:4))), class = "lame_improper_normal_reciprocity")
 	# four too many: the same four actors plus a fifth tied to two of them (8 pairs, rank 4)
 	expect_error(
 		do.call(check, graph(c(clique(1:4), list(c(1L, 5L), c(2L, 5L))))),
@@ -71,8 +78,10 @@ test_that("normal reciprocity refusal uses an exact conservative observed-data c
 	)
 	# separate components add their ranks: a four-clique and a triangle (9 pairs, rank 5), the eighth actor isolated
 	expect_error(do.call(check, graph(c(clique(1:4), clique(5:7)))), class = "lame_improper_normal_reciprocity")
-	# a four-clique and a path of two pairs (8 pairs, rank 6) is three too many
-	expect_equal(do.call(check, graph(c(clique(1:4), list(c(5L, 6L), c(6L, 7L)))))$reciprocal_pairs, 8L)
+	# a four-clique and a path of two pairs (8 pairs, rank 5) is three over
+	expect_error(do.call(check, graph(c(clique(1:4), list(c(5L, 6L), c(6L, 7L))))), class = "lame_improper_normal_reciprocity")
+	# a four-cycle and a separate pair (5 pairs, rank 4) is one over and proper
+	expect_equal(do.call(check, graph(list(c(1L, 2L), c(2L, 3L), c(3L, 4L), c(1L, 4L), c(5L, 6L))))$reciprocal_pairs, 5L)
 })
 
 test_that("proper forest initialization uses one unchanged Gaussian conditional draw", {
@@ -135,33 +144,32 @@ test_that("a design with cycles the prior lets stand gets the same exact refresh
 	check = getFromNamespace(".ame_check_normal_reciprocity", "lame")
 	refresh = getFromNamespace(".ame_normal_reciprocity_initial_draw", "lame")
 	Sab = matrix(c(.8, .23, .23, 1.1), 2L, 2L)
+	# a cycle of n actors: n pairs against an actor rank of n - 1, one over the bound, proper under the flat prior
 	for (n in 3:4) {
-		Y = matrix(.4, n, n)
-		diag(Y) = NA_real_
+		Y = matrix(NA_real_, n, n)
+		cycle = cbind(seq_len(n), c(seq_len(n)[-1L], 1L))
+		Y[cycle] = .4; Y[cycle[, 2:1]] = .4
 		X = precomputeX(design_array(n = n, intercept = TRUE))
 		certificate = check(Y, X, TRUE, TRUE, TRUE, FALSE, 0, "normal")
-		expect_equal(certificate$reciprocal_pairs, n * (n - 1L) / 2L)
+		expect_equal(certificate$reciprocal_pairs, n)
 		# not a forest: the actor rank is n - 1
 		expect_lt(certificate$actor_rank_bound, certificate$reciprocal_pairs)
 		Z = matrix(.4, n, n)
 		EZ = matrix(0, n, n)
+		# the complete latent pairs are at least the two dyads from which the conditional of rho is improper
 		set.seed(47334001)
 		actual = refresh(Z, EZ, Sab, .2, X, 1.4, EZ, 4, certificate, TRUE, TRUE)
-		if (n == 3L) {
-			# three dyads: the conditional of rho is proper without it
-			expect_null(actual)
-		} else {
-			set.seed(47334001)
-			expect_identical(actual, rbeta_ab_fc(Z, Sab, .2, X, 1.4, offset = EZ, g = 4))
-			# without actor effects there is nothing to draw and the rho update returns the state itself
-			expect_null(refresh(Z, EZ, Sab, .2, X, 1.4, EZ, 4, certificate, FALSE, FALSE))
-			expect_null(refresh(Z, EZ, Sab, .2, X, 1.4, EZ, 0, certificate, TRUE, TRUE))
-		}
+		set.seed(47334001)
+		expect_identical(actual, rbeta_ab_fc(Z, Sab, .2, X, 1.4, offset = EZ, g = 4))
+		# without actor effects there is nothing to draw and the rho update returns the state itself
+		expect_null(refresh(Z, EZ, Sab, .2, X, 1.4, EZ, 4, certificate, FALSE, FALSE))
+		expect_null(refresh(Z, EZ, Sab, .2, X, 1.4, EZ, 0, certificate, TRUE, TRUE))
 	}
 })
 
-test_that("ame() fits a complete symmetric four-actor panel that the arc-sine prior had to refuse", {
-	Y = matrix(c(NA, .4, .8, 1.1, .4, NA, 1.2, .3, .8, 1.2, NA, .6, 1.1, .3, .6, NA), 4L, 4L)
+test_that("ame() fits an exactly symmetric four-actor cycle one pair over the actor bound and refuses two over", {
+	# a cycle a-b-c-d-a: four pairs against an actor rank of three
+	Y = matrix(c(NA, .4, NA, 1.1, .4, NA, 1.2, NA, NA, 1.2, NA, .6, 1.1, NA, .6, NA), 4L, 4L)
 	dimnames(Y) = list(letters[1:4], letters[1:4])
 	set.seed(47334002)
 	before = .Random.seed
@@ -179,12 +187,9 @@ test_that("ame() fits a complete symmetric four-actor panel that the arc-sine pr
 	expect_s3_class(fit, "ame")
 	expect_true(all(is.finite(fit$VC)))
 	expect_true(all(abs(fit$VC[, "rho"]) < 1))
-	# the same panel with five actors is improper under the prior and refused
-	Y5 = matrix(0, 5L, 5L)
-	Y5[upper.tri(Y5)] = seq(.2, 1.1, length.out = 10L)
-	Y5 = Y5 + t(Y5)
-	diag(Y5) = NA_real_
-	dimnames(Y5) = list(letters[1:5], letters[1:5])
+	# the cycle with one chord: five pairs, two over the actor rank, improper under the prior and refused
+	Y5 = Y
+	Y5[1, 3] = Y5[3, 1] = .8
 	expect_message(
 		expect_error(
 			ame(
@@ -294,16 +299,16 @@ test_that("higher-rank normal refusal uses only its sufficient complete-pair bou
 	pairs = which(upper.tri(Y), arr.ind = TRUE)
 	for (k in seq_len(nrow(pairs))) full_columns[pairs[k, 1L], pairs[k, 2L], k] = 1
 	expect_null(check(Y, full_columns, TRUE, TRUE, TRUE, FALSE, 1L, "normal"))
-	# refusal needs the pairs to exceed the actor-plus-factor bound (7 + 8) by the four dyads the prior absorbs
+	# refusal needs the pairs to exceed the actor-plus-factor bound (7 + 8) by two (an excess of one is proper)
 	threshold = matrix(NA_real_, n, n)
 	tree = cbind(seq_len(n - 1L), seq_len(n - 1L) + 1L)
 	remaining = pairs[!(pairs[, 2L] == pairs[, 1L] + 1L), , drop = FALSE]
 	connected = rbind(tree, remaining)
 	for (k in seq_len(15L)) threshold[connected[k, 1L], connected[k, 2L]] = threshold[connected[k, 2L], connected[k, 1L]] = 1
 	expect_null(check(threshold, X, TRUE, TRUE, TRUE, FALSE, 1L, "normal"))
-	for (k in 16:18) threshold[connected[k, 1L], connected[k, 2L]] = threshold[connected[k, 2L], connected[k, 1L]] = 1
+	threshold[connected[16L, 1L], connected[16L, 2L]] = threshold[connected[16L, 2L], connected[16L, 1L]] = 1
 	expect_null(check(threshold, X, TRUE, TRUE, TRUE, FALSE, 1L, "normal"))
-	threshold[connected[19L, 1L], connected[19L, 2L]] = threshold[connected[19L, 2L], connected[19L, 1L]] = 1
+	threshold[connected[17L, 1L], connected[17L, 2L]] = threshold[connected[17L, 2L], connected[17L, 1L]] = 1
 	expect_error(
 		check(threshold, X, TRUE, TRUE, TRUE, FALSE, 1L, "normal"),
 		class = "lame_improper_normal_reciprocity"

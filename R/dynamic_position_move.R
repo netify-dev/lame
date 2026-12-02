@@ -385,7 +385,7 @@
 # N(0, kappa^2 I)); the resets again. every step is exact for the path and its resets, and a period change
 # can pass between a reset and a drift without the latent array or the neighbouring periods holding it.
 # `family` "binary": the latent array integrated out given the shared dyad factor and redrawn after the
-# visit; "poisson": the latent array moves with the predictor; "gaussian" (normal, ordinal, cbin, frn): the
+# visit; "poisson": the latent array moves with the predictor; "gaussian" (normal, ordinal): the
 # Gaussian density of each latent cell given its reciprocal partner (variance s2, correlation rho_t per
 # period), the latent array held. `snap` = list(pi, kappa, delta_u, delta_v). `mode` "bip" takes the
 # interaction matrix `G` (lines weighted by V_t G' and U_t G), "sym" the weights `Ld` of U_t diag(Ld) U_t'

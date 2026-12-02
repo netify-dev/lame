@@ -1,15 +1,10 @@
 # saved scores distinguish observed marginal predictions from likelihood factors.
 .lame_validate_score_request <- function(family, cutpoints, method, enabled) {
 	if (!enabled || !identical(method, "observed_exact")) return(invisible(NULL))
-	unsupported <- family %in% c("cbin", "frn") ||
-		(identical(family, "ordinal") && !identical(cutpoints, "explicit"))
+	unsupported <- identical(family, "ordinal") && !identical(cutpoints, "explicit")
 	if (unsupported) {
-		reason <- if (family == "ordinal")
-			"The data-induced ordinal model is a rank likelihood, not an empirical-cutpoint cumulative-probit likelihood." else
-			"Nomination caps and rank constraints are not independent Bernoulli observations."
-		guidance <- if (family == "ordinal")
-			"Refit with ordinal_cutpoints = 'explicit' to obtain supported observed marginal scores." else
-			"Use log_lik_method = 'observed_ghk' in lame() or 'observed_approx' in ame() for explicitly approximate diagnostics, or disable save_log_lik."
+		reason <- "The data-induced ordinal model is a rank likelihood, not an empirical-cutpoint cumulative-probit likelihood."
+		guidance <- "Refit with ordinal_cutpoints = 'explicit' to obtain supported observed marginal scores."
 		cli::cli_abort(
 			c(
 				"Observed exact scoring is unavailable for family {.val {family}}.",
@@ -105,7 +100,7 @@
 		(!isTRUE(dcor) && (is.null(rho) || all(is.finite(rho) & rho == 0)))
 	valid <- !latent && !approximate && independent
 	reason <- if (latent) "Augmented Z scores are latent diagnostics, not observed-data likelihood factors." else
-	if (approximate) "This rank/cap/empirical-threshold score is an approximate diagnostic, not the fitted observed-data likelihood." else
+	if (approximate) "This empirical-cutpoint score is an approximate diagnostic, not the fitted observed-data likelihood." else
 	if (!independent) "Directed cell marginals do not factorize when residual dyad correlation is estimated or nonzero; joint dyad likelihood factors are required." else
 		"Observed conditional likelihood factors use unique cells (unordered dyads for symmetric fits)."
 	list(
@@ -115,8 +110,7 @@
 		response_scale = if (latent) "latent" else if (approximate) "approximate_proxy" else "observed",
 		estimand = if (latent) "latent_gaussian_diagnostic" else if (approximate) "approximate_diagnostic" else "observed_cell_marginal",
 		numerical_method = if (family == "poisson" && !latent) "adaptive_log_integral_with_concavity_tail_bounds" else
-		if (approximate && method == "observed_ghk") "legacy_approximate_GHK_rank_estimator" else
-		if (approximate) "legacy_approximate_response_proxy" else
+		if (approximate) "empirical_cutpoint_cumulative_probit" else
 		if (family == "ordinal") "normal_CDF_with_scaled_short_interval_integral" else "closed_form",
 		numerical_accuracy = if (family == "poisson" && !latent)
 			list(

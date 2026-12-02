@@ -16,7 +16,8 @@ longitudinal AME model using the \code{lame} function}
 A list of class "summary.lame" containing:
 \item{call}{The original function call}
 \item{beta}{Matrix of regression coefficient estimates and statistics;
-\code{z_value} and \code{p_value} are \code{NA} for a coefficient path}
+\code{z_value} and \code{p_value} are \code{NA} for a coefficient path, which
+the print shows apart from the other coefficients, without them}
 \item{beta_path}{for a fit with coefficient paths, a named logical vector
 marking them (\code{NULL} otherwise)}
 \item{beta_dynamic_per_t, beta_dynamic_per_t_sd, beta_dynamic_per_t_lower,
@@ -35,13 +36,9 @@ them there (\code{NA} when they are reported)}
 \item{ab_data_reason}{the same reason read off the data alone: it differs
 from \code{ab_var_unidentified_reason} when the effects prior was
 supplied, in which case the rows are reported under that prior}
-\item{ab_coef_reason}{\code{"sparse"}, \code{"saturated"} or
-\code{"cap_shrunk"} when the
-intercept and row-covariate coefficients are \code{NA} (an event rate
-below 0.6, or 1.6 with a multiplicative term; a one-period cbin or frn
-design whose rows are at the cap; a cbin or frn design of two periods or
-more with a cap share of 0.5 or more and a posterior-mean \code{va} from
-0.5 to 1.5), \code{NA} otherwise}
+\item{ab_coef_reason}{\code{"sparse"} when the
+intercept is \code{NA} (an event rate
+below 0.6, or 1.6 with a multiplicative term), \code{NA} otherwise}
 \item{prior_supplied}{\code{TRUE} when the fit's \code{prior} carried
 \code{Sab0}, \code{eta0} or \code{etaab}; the print method then names
 the prior the variances are reported under}
@@ -49,8 +46,6 @@ the prior the variances are reported under}
 on families without an event rate), the rate the sparse-panel rules read}
 \item{events_per_actor}{events per actor over the panel (\code{NULL} on
 families without an event rate and on fits saved before it was recorded)}
-\item{odmax_saturated_share}{share of observed rows at their nomination
-cap, which sets the sampler's prior pooling and the one-period intercept rule (\code{NULL} off cbin / frn)}
 \item{persistence_prior_check}{for dynamic fits, a data frame with one row
 per reported persistence (\code{rho_uv}, \code{rho_ab}): the posterior
 standard deviation \code{post_sd}, the standard deviation of the
@@ -89,13 +84,19 @@ each period, as \code{coef()} and \code{confint()} report it.}
 \item{vb}{Variance of additive receiver/column effects}
 \item{rho}{Dyadic correlation (reciprocity)}
 \item{ve}{Residual variance}
-}}
+}
+The print leaves out a row the model does not have: \code{ve} of a
+binary or ordinal model (fixed at 1), \code{rho} of a fit with
+\code{dcor = FALSE}, \code{cab} and \code{rho} of a bipartite model.}
 \item{Rhat, Threshold and ESS}{A fit of two or more chains adds the
 columns \code{Rhat}, \code{Threshold} and \code{ESS} to both tables, as
 \code{\link{summary.ame}} does: the split rank-normalised R-hat and the
 threshold the between-chain gate held the quantity to (from
 \code{fit$rhat}; a coefficient monitored per period shows the period with
-the largest R-hat), and the effective sample size of the pooled draws.
+the largest R-hat), and the effective sample size of the pooled draws, the
+total over all chains (the fewest over the periods for a coefficient
+monitored per period; \code{fit$rhat$ess} counts effective draws per split
+chain instead).
 The print adds the gate's verdict: agreement on every monitored quantity,
 or the quantities on which the chains disagree or hold too few effective
 draws to be compared.}

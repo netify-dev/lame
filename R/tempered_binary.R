@@ -774,7 +774,7 @@
 			"i" = "Use {.code family = \"binary\", symmetric = TRUE, dynamic_ab = TRUE, dynamic_uv = FALSE, R > 0}, with {.arg dynamic_beta} unset."
 		))
 	for (nm in c(
-		"Xrow", "Xcol", "R_row", "R_col", "odmax", "dynamic_beta_per_actor",
+		"Xrow", "Xcol", "R_row", "R_col", "dynamic_beta_per_actor",
 		"time_index", "period_exposure", "log_lik_path", "out_file"
 	)) {
 		if (!is.null(get(nm, envir = e, inherits = FALSE)))

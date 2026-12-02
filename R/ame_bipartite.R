@@ -21,7 +21,6 @@ ame_bipartite <- function(
 	R_col = 0,
 	family = "normal",
 	intercept = !(family == "ordinal"),
-	odmax = NULL,
 	prior = list(),
 	g = NA,
 	seed = 6886,
@@ -182,18 +181,6 @@ ame_bipartite <- function(
 			Z[!is.na(Y) & Y == 0] <- -abs(Z[!is.na(Y) & Y == 0])
 		} else if (family == "ordinal") {
 			Z <- matrix(qnorm((Y + 0.5) / (max(Y, na.rm = TRUE) + 1)), nA, nB)
-		} else if (family == "cbin") {
-			Z <- matrix(rnorm(nA * nB), nA, nB)
-			Z[!is.na(Y) & Y == 1] <- abs(Z[!is.na(Y) & Y == 1])
-			Z[!is.na(Y) & Y == 0] <- -abs(Z[!is.na(Y) & Y == 0])
-		} else if (family == "frn") {
-			Z <- matrix(rnorm(nA * nB), nA, nB)
-			for (i in 1:nA) {
-				if (any(Y[i, ] > 0, na.rm = TRUE)) {
-					ranked <- which(Y[i, ] > 0)
-					Z[i, ranked] <- sort(abs(rnorm(length(ranked))), decreasing = TRUE)
-				}
-			}
 		} else if (family == "poisson") {
 			# zero cells start at the mean rate (see .ame_pois_init_z); the square-bipartite diagonal is a real cell
 			Z <- .ame_pois_init_z(Y, unipartite = FALSE)
@@ -265,20 +252,14 @@ ame_bipartite <- function(
 					mean(c(stats::var(a_tmp), stats::var(b_tmp)))
 				} else 1
 			},
-			# cbin and frn read the scale off the rows below their cap (a missing odmax is the largest outdegree)
+			# ordinal: the probit-moment scale
 			{
-				sc_ab <- .lame_probit_ab_scale(
-					Y,
-					family,
-					if (is.null(odmax)) max(rowSums(Y > 0, na.rm = TRUE)) else odmax
-				)
+				sc_ab <- .lame_probit_ab_scale(Y, family)
 				sc_ab$vscale
 			}
 		)
 		if (!is.finite(vscale_ab) || vscale_ab <= 0) vscale_ab <- unit_var
 		Sab0 <- diag(2) * vscale_ab
-		# cbin and frn take one scale per side (see .lame_probit_ab_scale)
-		if (family %in% c("cbin", "frn")) Sab0 <- diag(c(sc_ab$vscale_row, sc_ab$vscale_col))
 		# a normal response starts its effect covariance at the prior scale of its own unit
 		if (identical(family, "normal") && !sab_start_given) Sab <- Sab0
 	}
@@ -478,50 +459,7 @@ ame_bipartite <- function(
 		}
 	}
 
-	# rank-family bookkeeping for the row constraints
-	if (family %in% c("cbin", "frn")) {
-		odobs_bip <- apply(Y > 0, 1, sum, na.rm = TRUE)
-		# a hidden cell holds a nomination when its current latent is positive; cells of an absent
-		# actor never do (.lame_nom_room)
-		nom_hid_bip <- .lame_nom_hidden_cells(Y, TRUE)
-		.odobs_room_bip <- function(Zc) .lame_nom_room(odobs_bip, nom_hid_bip, Zc)
-		if (!is.null(odmax) && !(length(odmax) %in% c(1L, nA))) {
-			cli::cli_abort(c(
-				"{.arg odmax} must be a single value or one value per row.",
-				"i" = "Got length {length(odmax)} for {nA} rows."
-			))
-		}
-		odmax_vec <- if (is.null(odmax)) {
-			rep(max(odobs_bip, na.rm = TRUE), nA)
-		} else if (length(odmax) == 1L) {
-			rep(odmax, nA)
-		} else odmax
-		odmax_vec <- pmin(odmax_vec, nB)
-		odmax <- odmax_vec
-		# posterior-predictive template (.lame_nom_predictive_yo)
-		YO_pred <- .lame_nom_predictive_yo(Y, TRUE)
-		# ranked receiver positions by row
-		if (family == "frn") {
-			ymax_global <- max(Y, na.rm = TRUE)
-			if (is.finite(ymax_global) && ymax_global >= 1) {
-				YL_bip <- matrix(NA_integer_, nA, ymax_global)
-				for (i in seq_len(nA)) {
-					yi <- Y[i, ]
-					if (any(yi > 0, na.rm = TRUE)) {
-						YL_bip[i, ] <- match(seq_len(ymax_global), yi)
-					}
-				}
-			} else {
-				YL_bip <- matrix(NA_integer_, nA, 1L)
-			}
-		} else {
-			YL_bip <- NULL
-		}
-	} else {
-		odobs_bip <- NULL; odmax_vec <- NULL; YL_bip <- NULL
-	}
-
-	# latent-array update by family; ordinal, cbin and frn respect their row and nomination constraints
+	# latent-array update by family; ordinal respects its rank constraints
 	update_Z_fn <- switch(
 		family,
 		# missing cells are imputed from their conditional so every sufficient statistic sees a full matrix
@@ -564,12 +502,6 @@ ame_bipartite <- function(
 		ordinal = function(Z, EZ, s2, Y) {
 			rZ_ord_bip_fc(Z, EZ, Y)
 		},
-		cbin = function(Z, EZ, s2, Y) {
-			rZ_cbin_bip_fc(Z, EZ, Y, odmax_vec, .odobs_room_bip(Z))
-		},
-		frn = function(Z, EZ, s2, Y) {
-			rZ_frn_bip_fc(Z, EZ, Y, YL_bip, odmax_vec, .odobs_room_bip(Z))
-		},
 		cli::cli_abort(paste("Unknown family:", family))
 	)
 
@@ -604,25 +536,12 @@ ame_bipartite <- function(
 
 	iter_save <- 0
 
-	# cbin / frn: each sender's level moves with its latent row once per sweep (.lame_nom_row_shift)
-	nom_shift <- family %in% c("cbin", "frn") && isTRUE(rvar)
-	if (nom_shift) nom_shift_masks <- .lame_nom_shift_masks(array(Y, c(nA, nB, 1L)), TRUE)
-	# and each receiver's level with its latent column (.lame_nom_col_shift); prior$actor_move = FALSE
-	# switches it off, prior$actor_move_every sets the sweeps between moves (default 1)
-	nom_col_move <- family %in% c("cbin", "frn") && isTRUE(cvar) && min(nA, nB) >= 3L
-	if (!is.null(prior[["actor_move"]])) nom_col_move <- nom_col_move && isTRUE(prior[["actor_move"]])
-	nom_col_stats <- c(visits = 0, col_calls = 0, col_skips = 0)
-	if (nom_col_move) nom_col_every <- max(1L, as.integer(prior[["actor_move_every"]] %||% 1L))
 	# the levels are not centred, so the intercept and the level means share a flat ridge
 	# exact draw along it (.lame_nom_ridge_bip) for every family but binary, which draws it in its own update
 	ridge_move <- !identical(family, "binary") && isTRUE(intercept) && p > 0 && (isTRUE(rvar) || isTRUE(cvar))
 	if (!is.null(prior[["actor_move"]])) ridge_move <- ridge_move && isTRUE(prior[["actor_move"]])
 	ridge_every <- max(1L, as.integer(prior[["actor_move_every"]] %||% 1L))
 	ridge_calls <- 0
-	# cbin / frn level move (.lame_nom_level_shift): rows free above move with the intercept against the rows with room
-	nom_lvl_move <- family %in% c("cbin", "frn") && ridge_move && isTRUE(rvar) && nA >= 3L
-	nom_lvl_stats <- c(visits = 0, calls = 0, free_rows = 0)
-	if (nom_lvl_move) nom_lvl_masks <- .lame_nom_shift_masks(array(Y, c(nA, nB, 1L)), TRUE)
 	# exact draw of the shift a + c, b - c of a fit without an intercept (R/ab_shift.R)
 	ab_shift_on <- !isTRUE(intercept) && isTRUE(rvar) && isTRUE(cvar) && !identical(prior[["ab_shift_move"]], FALSE)
 	ab_shift_stats <- c(visits = 0, moved = 0)
@@ -727,37 +646,6 @@ ame_bipartite <- function(
 		EZ_curr <- EZ_cache
 
 		Z <- update_Z_fn(Z, EZ_curr, s2, Y)
-		if (nom_shift) {
-			nom_sh <- .lame_nom_row_shift(
-				array(Z, c(nA, nB, 1L)),
-				a,
-				b,
-				Sab,
-				odmax_vec,
-				nom_shift_masks,
-				TRUE,
-				rep(TRUE, nA)
-			)
-			Z[] <- nom_sh$Z
-			a <- nom_sh$a
-		}
-		if (nom_col_move && (iter %% nom_col_every == 0L)) {
-			nom_cs <- .lame_nom_col_shift(
-				array(Z, c(nA, nB, 1L)),
-				array(Y, c(nA, nB, 1L)),
-				family,
-				if (family == "frn") list(YL_bip) else NULL,
-				odmax_vec,
-				a,
-				b,
-				Sab,
-				TRUE,
-				rep(TRUE, nB)
-			)
-			Z[] <- nom_cs$Z
-			b <- nom_cs$b
-			nom_col_stats <- nom_col_stats + c(1, nom_cs$calls, nom_cs$skips)
-		}
 
 		if (p > 0) {
 			resid <- Z
@@ -932,30 +820,6 @@ ame_bipartite <- function(
 		if (cvar) for (j in 1:nB) EZ_cache[, j] <- EZ_cache[, j] + b[j]
 		EZ_cache <- EZ_cache + UV_cache
 
-		if (nom_lvl_move && (iter %% ridge_every == 0L)) {
-			nom_lv <- .lame_nom_level_shift(
-				array(Z, c(nA, nB, 1L)),
-				a,
-				b,
-				Sab,
-				odmax_vec,
-				nom_lvl_masks,
-				TRUE,
-				rep(TRUE, nA),
-				as.numeric(beta),
-				diag(p) / (g * s20_beta),
-				center = FALSE
-			)
-			Z[] <- nom_lv$Z
-			a <- nom_lv$a
-			beta[] <- nom_lv$beta
-			EZ_cache <- matrix(0, nA, nB)
-			for (k in 1:p) EZ_cache <- EZ_cache + beta[k] * X[, , k]
-			if (rvar) EZ_cache <- EZ_cache + a
-			if (cvar) for (j in 1:nB) EZ_cache[, j] <- EZ_cache[, j] + b[j]
-			EZ_cache <- EZ_cache + UV_cache
-			nom_lvl_stats <- nom_lvl_stats + c(1, nom_lv$calls, nom_lv$free)
-		}
 		if (ridge_move && (iter %% ridge_every == 0L)) {
 			rg <- .lame_nom_ridge_bip(
 				as.numeric(beta),
@@ -1269,12 +1133,6 @@ ame_bipartite <- function(
 				} else if (family == "ordinal") {
 					# categories from the observed frequencies, as in the unipartite sampler
 					simY_ord(EZ_curr, 0, Y, bipartite = TRUE)
-				} else if (family == "cbin") {
-					# nominations from a latent draw around the predictor; hidden cells may hold a nomination,
-					# cells of an absent actor stay out (.lame_nom_predictive_yo)
-					1 * (simY_frn(EZ_curr, 0, odmax_vec, YO = YO_pred, bipartite = TRUE) > 0)
-				} else if (family == "frn") {
-					simY_frn(EZ_curr, 0, odmax_vec, YO = YO_pred, bipartite = TRUE)
 				} else if (family == "poisson") {
 					# include the latent overdispersion: y ~ Pois(exp(z)), z ~ N(EZ, s2)
 					z_sim <- EZ_curr + matrix(rnorm(nA * nB, 0, sqrt(s2)), nA, nB)
@@ -1375,8 +1233,6 @@ ame_bipartite <- function(
 		X = X,
 		Y = Y,
 		family = family,
-		# per-row nomination cap of cbin / frn, for simulate()
-		odmax = odmax,
 		R = max(R_row, R_col),
 		R_row = R_row,
 		R_col = R_col,
@@ -1419,13 +1275,6 @@ ame_bipartite <- function(
 	if (osm_on && osm_stats[["visits"]] > 0) fit$ordinal_scale_move <- osm_stats
 	if (bso_on && bso_stats[["visits"]] > 0) fit$binary_scale_move <- bso_stats
 	if (ppm_scale_on && ppm_stats[["visits"]] > 0) fit$poisson_period_move <- ppm_stats
-	if (nom_col_move && nom_col_stats[["visits"]] > 0) fit$actor_move <- nom_col_stats
-	if (nom_lvl_move && nom_lvl_stats[["visits"]] > 0)
-		fit$actor_move <- c(
-			if (is.null(fit$actor_move)) c(visits = nom_lvl_stats[["visits"]]) else fit$actor_move,
-			level_calls = nom_lvl_stats[["calls"]],
-			level_rows = nom_lvl_stats[["free_rows"]]
-		)
 	if (ridge_move && ridge_calls > 0)
 		fit$actor_move <- c(
 			if (is.null(fit$actor_move)) c(visits = ridge_calls) else fit$actor_move,
@@ -1478,4 +1327,30 @@ ame_bipartite <- function(
 	}
 
 	return(fit)
+}
+
+# intercept-means ridge of a bipartite fit with uncentred levels (ame()):
+# beta_0 - c1 - c2, a + c1, b + c2 leaves the likelihood unchanged, so (c1, c2)
+# is an exact Gaussian draw from the conditional prior of the shift. a level not
+# in the model is left out.
+.lame_nom_ridge_bip <- function(beta, a, b, iV0, va, vb, rvar = TRUE, cvar = TRUE) {
+	none <- list(beta = beta, a = a, b = b, calls = 0)
+	act <- c(isTRUE(rvar) && is.finite(va) && va > 0, isTRUE(cvar) && is.finite(vb) && vb > 0)
+	if (!any(act) || !length(beta)) return(none)
+	m1 <- drop(iV0 %*% beta)[1L]
+	v0 <- iV0[1L, 1L]
+	P <- matrix(v0, 2L, 2L) + diag(c(length(a) / va, length(b) / vb), 2L)
+	h <- c(m1 - sum(a) / va, m1 - sum(b) / vb)
+	P <- P[act, act, drop = FALSE]
+	h <- h[act]
+	ch <- tryCatch(chol(P), error = function(e) NULL)
+	if (is.null(ch) || !all(is.finite(h))) {
+		.lame_fallback_note('nomination_ridge')
+		return(none)
+	}
+	cc <- solve(P, h) + backsolve(ch, stats::rnorm(length(h)))
+	if (act[1L]) a <- a + cc[1L]
+	if (act[2L]) b <- b + cc[sum(act)]
+	beta[1L] <- beta[1L] - sum(cc)
+	list(beta = beta, a = a, b = b, calls = 1)
 }

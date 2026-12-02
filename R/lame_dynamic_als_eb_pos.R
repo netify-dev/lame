@@ -942,6 +942,9 @@
 	lapse = 50L
 ) {
 	st <- st0
+	.lde_run_inner()
+	# the record each kept evaluation is formed again from (.lde_reeval())
+	rec <- .lde_ev_record(.lde_eval_dyn, list(ctx, st, tol, freeze_ab = freeze_ab, move_ve = !(isTRUE(st$seeded) && !settle)))
 	ev <- .lde_eval_dyn(ctx, st, tol, freeze_ab = freeze_ab, move_ve = !(isTRUE(st$seeded) && !settle))
 	trace <- data.frame(
 		iter = 0L,
@@ -978,13 +981,20 @@
 	kappa_eff <- kappa
 	jump_ref <- NA_real_
 	n_fail <- 0L
-	while (!converged && it < max_iter) {
+	while (!converged && it < max_iter && .lde_run_left()) {
 		it <- it + 1L
 		g <- ev$cand
 		cand <- if (omega < 1) .lde_blend_dyn(ctx, ev$st, g, omega, pos0 = ev$pos_in) else g
 		jumped <- FALSE
 		rem_jump <- Inf
-		evc <- tryCatch(.lde_eval_dyn(ctx, cand, tol, freeze_ab = freeze_ab), error = function(e) NULL)
+		# the evaluation being left keeps only what the pass reads
+		ev <- .lde_ev_slim(ev)
+		rec_c <- .lde_ev_record(.lde_eval_dyn, list(ctx, cand, tol, freeze_ab = freeze_ab))
+		evc <- tryCatch(.lde_eval_dyn(ctx, cand, tol, freeze_ab = freeze_ab), error = function(e) if (inherits(e, "lame_lde_diverged")) e else NULL)
+		if (inherits(evc, "lame_lde_diverged")) {
+			termination <- "diverged predictor"
+			break
+		}
 		if (is.null(evc) || !is.finite(evc$cert$merit) || !is.finite(evc$objective)) {
 			termination <- "no improving step"
 			break
@@ -1029,6 +1039,7 @@
 				if (is.null(xs) || any(!is.finite(xs))) break
 				# an extrapolated state with an invalid hyperparameter fails or warns when evaluated and is rejected
 				cx <- tryCatch(.lde_dyn_put(ctx, cand, xs), error = function(e) NULL, warning = function(w) NULL)
+				rec_x <- if (is.null(cx)) NULL else .lde_ev_record(.lde_eval_dyn, list(ctx, cx, tol, freeze_ab = freeze_ab))
 				ex <- if (is.null(cx)) NULL else tryCatch(
 					.lde_eval_dyn(ctx, cx, tol, freeze_ab = freeze_ab),
 					error = function(e) NULL,
@@ -1043,7 +1054,7 @@
 					# still to come
 					rem_jump <- if (shrink == 0) abs(ex$objective - evc$objective) else Inf
 					jump_ref <- evc$cert$merit
-					cand <- cx; evc <- ex; jumped <- TRUE
+					cand <- cx; evc <- ex; rec_c <- rec_x; jumped <- TRUE
 					break
 				}
 			}
@@ -1057,11 +1068,16 @@
 		}
 		st <- cand
 		ev <- evc
+		rec <- rec_c
+		# no second reference keeps the evaluation alive through the next one
+		evc <- NULL
+		ex <- NULL
+		.lde_run_pass(ev$cert$merit, ev$objective)
 		if (pln_t) hs <- if (jumped) matrix(
 			.lde_tail_scalars(ctx, ev$st),
 			nrow = 1L
 		) else rbind(hs, .lde_tail_scalars(ctx, ev$st))
-		if (is.null(best) || ev$cert$merit < best$ev$cert$merit) best <- list(st = st, ev = ev)
+		if (is.null(best) || ev$cert$merit < best$merit) best <- list(st = st, merit = ev$cert$merit, rec = rec)
 		hist_obj <- c(hist_obj, ev$objective)
 		if (jumped) {
 			v_old <- .lde_hvec(ctx, ev$cand)
@@ -1114,12 +1130,15 @@
 			}
 		}
 	}
+	if (!converged && termination == "iteration limit" && it < max_iter) termination <- "pass budget"
+	# a loop left after its evaluation was thinned returns that evaluation in full
+	if (isTRUE(ev$slim)) ev <- .lde_reeval(rec)
 	if (pln_t) {
 		ve_rate <- if (nrow(hs) >= 5L) .lde_tail(hs[, 1L])$rate else NA_real_
 		st$ve_rate <- ve_rate
 		ev$st$ve_rate <- ve_rate
 	}
-	if (!converged && !is.null(best) && best$ev$cert$merit < ev$cert$merit) { st <- best$st; ev <- best$ev }
+	if (!converged && !is.null(best) && best$merit < ev$cert$merit) { st <- best$st; ev <- .lde_reeval(best$rec) }
 	# objective at the fixed point: extrapolated from a clean tail (the last three changes of one sign
 	# and shrinking) when the iteration stopped short, else the objective of the last state
 	rem_end <- if (converged) 0 else .lde_dyn_remaining(hist_obj)
@@ -1142,11 +1161,16 @@
 
 # scale of the positions
 
+# the fixed bounds to which the search of the position scale extends its range (in the unit of the
+# positions): the starting range [0.08, 4] extends by its width (a factor of 50) on the side of an edge
+# minimiser, to 1e-5 below and 1e4 above
+.lde_pos_scale_bounds <- c(1e-5, 1e4)
+
 # golden-section search of a function of S over [lower, upper] on the log scale, resolving S to the
 # factor exp(width * phi^n_iter). a best evaluation within that resolution of an outer edge extends
 # the range by its own width on that side, at most `max_ext` times. returns every evaluation and
 # whether the best one is still at an edge
-.lde_golden_log <- function(at, lower, upper, n_iter = 7L, max_ext = 2L) {
+.lde_golden_log <- function(at, lower, upper, n_iter = 7L, bounds = .lde_pos_scale_bounds) {
 	gr <- (sqrt(5) - 1) / 2
 	S <- numeric(0)
 	v <- numeric(0)
@@ -1171,14 +1195,17 @@
 	width <- b_all - a_all
 	tol_edge <- width * gr^n_iter
 	search(a_all, b_all)
-	for (ext in seq_len(max_ext)) {
+	# a best evaluation at an edge extends the range by its width on that side, up to the fixed `bounds`
+	repeat {
 		lb <- log(S[which.min(v)])
-		if (lb > b_all - tol_edge) {
-			search(b_all, b_all + width)
-			b_all <- b_all + width
-		} else if (lb < a_all + tol_edge) {
-			search(a_all - width, a_all)
-			a_all <- a_all - width
+		if (lb > b_all - tol_edge && b_all < log(bounds[2L]) - 1e-9) {
+			b_new <- min(b_all + width, log(bounds[2L]))
+			search(b_all, b_new)
+			b_all <- b_new
+		} else if (lb < a_all + tol_edge && a_all > log(bounds[1L]) + 1e-9) {
+			a_new <- max(a_all - width, log(bounds[1L]))
+			search(a_new, a_all)
+			a_all <- a_new
 		} else break
 	}
 	lb <- log(S[which.min(v)])
@@ -1294,15 +1321,28 @@
 			cur <- cc[[which.min(abs(log(vapply(cc, function(z) z$S, numeric(1))) - log(S)))]]$st
 		}
 		cur$hyp$uv <- .lde_pos_hp(S, cur$hyp$uv$rho)
+		# with the pass budget spent the scale is not evaluated
+		if (!.lde_run_left()) {
+			cache[[key(S)]] <<- list(S = S, st = cur, converged = FALSE, iterations = 0L, value = Inf)
+			return(Inf)
+		}
 		vals <- vapply(cache, function(z) z$value, numeric(1))
-		fit <- .lde_fit_core_dyn(
-			ctx_s,
-			cur,
-			max_iter = min(max_inner, max_iter),
-			tol = tol_inner,
-			freeze_ab = TRUE,
-			obj_ref = if (any(is.finite(vals))) min(vals[is.finite(vals)])
+		fit <- tryCatch(
+			.lde_fit_core_dyn(
+				ctx_s,
+				cur,
+				max_iter = min(max_inner, max_iter),
+				tol = tol_inner,
+				freeze_ab = TRUE,
+				obj_ref = if (any(is.finite(vals))) min(vals[is.finite(vals)])
+			),
+			# a scale whose first evaluation diverges is no candidate
+			lame_lde_diverged = function(e) NULL
 		)
+		if (is.null(fit)) {
+			cache[[key(S)]] <<- list(S = S, st = cur, converged = FALSE, iterations = 0L, value = Inf)
+			return(Inf)
+		}
 		# the objective at the fixed point of this S (extrapolated from a clean tail if the cap was reached)
 		val <- fit$objective_limit
 		if (!is.finite(val)) val <- Inf
@@ -1319,7 +1359,7 @@
 		val
 	}
 	gs <- if (is.null(quick)) {
-		.lde_golden_log(at, lower, upper, n_iter = n_iter)
+		.lde_golden_log(at, lower, upper, n_iter = n_iter, bounds = .lde_pos_scale_bounds * .lde_pos_scale(ctx))
 	} else {
 		.lde_quad_search_log(at, quick$centre, w = quick$w, max_extra = quick$max_extra, span = quick$span)
 	}
@@ -1335,10 +1375,12 @@
 	# that stopped at the cap are continued, up to the whole budget, until one fails to settle
 	unsettled <- FALSE
 	for (round in 1:3) {
+		if (!.lde_run_left()) break
 		nr <- nearest(values())
 		todo <- nr$near[!vapply(nr$near, function(k) isTRUE(cache[[key(ss[k])]]$converged), logical(1))]
 		if (!length(todo) || unsettled) break
 		for (k in todo) {
+			if (!.lde_run_left()) break
 			ent <- cache[[key(ss[k])]]
 			# as in the search, a point far above the best of the others need not settle as tightly
 			others <- values()[-k]
@@ -1406,6 +1448,7 @@
 	cl <- cache[[which.min(abs(log(vapply(cache, function(z) z$S, numeric(1))) - log(s_star)))]]
 	start <- cl$st
 	start$hyp$uv <- .lde_pos_hp(s_star, start$hyp$uv$rho)
+	.lde_run_stage(paste0(.lde_run$stage, ", polish"), if (verbose) paste0("Polishing the fit at position scale S = ", format(s_star, digits = 3), " with every hyperparameter free."))
 	fit <- .lde_fit_core_dyn(ctx, start, max_iter = max_iter, tol = tol)
 	grid <- data.frame(
 		S = vapply(cache, function(z) z$S, numeric(1)),
@@ -1439,8 +1482,17 @@
 	ctx_i$pc <- NULL
 	st_i <- st0
 	st_i$hyp$rho_d <- NULL
+	.lde_run_stage("position-scale search, independent cells", if (verbose) "Searching the position scale with the cells of a dyad independent.")
 	pi <- .lde_pos_profile(ctx_i, st_i, tol = tol, max_iter = max_iter, verbose = verbose)
 	s_i <- pi$S
+	# with the pass budget spent the independent-cell fit is the fit, without the dyadic correlation
+	if (!.lde_run_left()) {
+		pi$unsettled <- TRUE
+		pi$ctx_used <- ctx_i
+		pi$ctx_used$dcor_requested <- TRUE
+		pi$independent <- list(S = s_i, grid = pi$grid, iterations = pi$fit$iterations)
+		return(pi)
+	}
 	# every inner fit starts from the independent solution (positions, paths, levels), with the
 	# additive hyperparameters held at the start's values as in the full search and the correlation at zero
 	st1 <- pi$fit$st
@@ -1452,6 +1504,7 @@
 	# (or the golden search over S_i exp(+-width) under options(lame.dcor_golden_search = TRUE))
 	golden <- isTRUE(getOption("lame.dcor_golden_search", FALSE))
 	pr <- NULL
+	.lde_run_stage("position-scale search, dyadic pairs", if (verbose) "Searching the position scale with the two cells of a dyad as a bivariate pair.")
 	if (!golden && !isTRUE(pi$at_edge) && !isTRUE(pi$unsettled)) {
 		pr <- .lde_pos_profile(
 			ctx,

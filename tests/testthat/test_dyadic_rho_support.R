@@ -42,17 +42,19 @@ test_that("near-boundary correlation moves match a covariance-density oracle", {
 	z = matrix(c(NA, .2, .4, .21, NA, -.3, .39, -.28, NA), 3)
 	# ame() and lame() share one prior: the default of rrho_mh() and of the compiled lame() kernel
 	package_prior = lame:::.lame_rho_prior_power()
-	expect_identical(package_prior, 1)
+	expect_identical(package_prior, 0)
 	for (rho in c(-.9998, .9998)) for (seed in 1:12) {
 		for (prior in c(-.5, 0, 1)) {
 			set.seed(47332900 + seed)
 			expected = oracle(z, rho, prior)
 			end = .Random.seed
-			# rrho_mh(): the package prior by default, the arc-sine (asp = TRUE) and uniform (asp = FALSE) priors on request
-			set.seed(47332900 + seed)
-			actual = rrho_mh(z, rho, asp = switch(as.character(prior), `-0.5` = TRUE, `0` = FALSE, `1` = NULL))
-			expect_equal(actual, expected, tolerance = 1e-12)
-			expect_identical(.Random.seed, end)
+			# rrho_mh(): the package prior (uniform) by default or with asp = FALSE, the arc-sine prior with asp = TRUE
+			for (asp in switch(as.character(prior), `-0.5` = list(TRUE), `0` = list(NULL, FALSE), `1` = list())) {
+				set.seed(47332900 + seed)
+				actual = rrho_mh(z, rho, asp = asp)
+				expect_equal(actual, expected, tolerance = 1e-12)
+				expect_identical(.Random.seed, end)
+			}
 			# the compiled kernel of lame(), given the same exponent
 			set.seed(47332900 + seed)
 			actual = lame:::rrho_mh_rep_cpp(array(z, c(3, 3, 1)), rho, 1, 0, prior)
@@ -75,7 +77,7 @@ test_that("collapsed AME reciprocity proposes from the prior it shares with lame
 	cx = lame:::.lame_binary_dynamic_collapsed_rho_context(array(NA_real_, c(2, 2, 1)))
 	set.seed(47332953)
 	expected = replicate(100, {
-		r = 2 * rbeta(1, 2, 2) - 1
+		r = 2 * rbeta(1, 1, 1) - 1
 		runif(1)
 		r
 	})
@@ -104,12 +106,13 @@ test_that("collapsed AME reciprocity proposes from the prior it shares with lame
 		)$rho
 	)
 	expect_identical(shared, expected)
-	# the law is 2 Beta(2, 2) - 1: no mass piled at the ends as the arc-sine prior has
+	# the law is uniform on (-1, 1): variance 1/3 and mass 0.05 beyond |0.95| (0.0037 under 2 Beta(2, 2) - 1, 0.202 under
+	# the arc-sine prior)
 	set.seed(47332954)
 	big = replicate(20000, lame:::.lame_rho_prior_draw())
 	expect_lt(abs(mean(big)), 0.02)
-	expect_lt(abs(var(big) - 0.2), 0.01)
-	expect_lt(mean(abs(big) > .95), 0.01)
+	expect_lt(abs(var(big) - 1 / 3), 0.01)
+	expect_lt(abs(mean(abs(big) > .95) - 0.05), 0.01)
 })
 
 test_that("dyadic variance arithmetic preserves representable extreme scales", {
@@ -175,7 +178,8 @@ test_that("improper exact-boundary conditionals fail before drawing", {
 	set.seed(47332964)
 	before = .Random.seed
 	# the prior (1 - rho^2)^power leaves the conditional improper from 2 + 2 power exactly degenerate dyads
-	expect_identical(lame:::.lame_rho_improper_dyads(), 4L)
+	expect_identical(lame:::.lame_rho_improper_dyads(), 2L)
+	expect_identical(lame:::.lame_rho_improper_dyads(1), 4L)
 	expect_identical(lame:::.lame_rho_improper_dyads(-0.5), 1L)
 	expect_identical(lame:::.lame_rho_improper_dyads(0), 2L)
 	for (sign in c(-1, 1)) {
@@ -186,14 +190,15 @@ test_that("improper exact-boundary conditionals fail before drawing", {
 		big = matrix(0, 4, 4)
 		big[upper.tri(big)] = .2
 		big[lower.tri(big)] = sign * .2
-		# one dyad: improper under the arc-sine prior only, three dyads: proper under the package prior and the uniform one
+		# one dyad: improper under the arc-sine prior only; three dyads: improper under the package (uniform) prior and the
+		# arc-sine prior, proper under 2 Beta(2, 2) - 1
 		expect_error(rrho_mh(two, .2, asp = TRUE), "improper")
 		expect_error(rrho_mh(three, .2, asp = FALSE), "improper")
 		expect_error(rrho_mh(three, .2, asp = TRUE), "improper")
 		expect_identical(.Random.seed, before)
 		expect_true(is.finite(rrho_mh(two, .2, asp = FALSE)))
 		expect_true(is.finite(rrho_mh(two, .2)))
-		expect_true(is.finite(rrho_mh(three, .2)))
+		expect_error(rrho_mh(three, .2), "improper")
 		set.seed(47332964)
 		expect_error(rrho_mh(big, .2), "improper")
 		expect_identical(.Random.seed, before)
@@ -202,7 +207,8 @@ test_that("improper exact-boundary conditionals fail before drawing", {
 		expect_error(lame:::rrho_mh_rep_cpp(array(two, c(2, 2, 1)), .2, 1, 0.1, -0.5), "improper")
 		expect_error(lame:::rrho_mh_rep_cpp(array(three, c(3, 3, 1)), .2, 1, 0.1, 0), "improper")
 		expect_identical(.Random.seed, before)
-		expect_true(is.finite(lame:::rrho_mh_rep_cpp(array(three, c(3, 3, 1)), .2, 1)))
+		expect_error(lame:::rrho_mh_rep_cpp(array(three, c(3, 3, 1)), .2, 1), "improper")
+		expect_true(is.finite(lame:::rrho_mh_rep_cpp(array(three, c(3, 3, 1)), .2, 1, 0.1, 1)))
 		set.seed(47332964)
 	}
 	# an exponent that leaves the prior non-integrable is refused

@@ -856,37 +856,6 @@ test_that("#8 deep-tail truncated draws stay finite for the ordinal kernel", {
 	}
 })
 
-test_that("#4 observed_ghk poisson pointwise log-lik == overdispersed marginal", {
-	# the GHK poisson branch uses the adaptive Gauss-Hermite marginal of the default log_lik path, not the
-	# equidispersed plug-in dpois(round(y), exp(eta))
-	set.seed(3)
-	n_obs = 40
-	y_obs = rpois(n_obs, 3)
-	ez_obs = rnorm(n_obs, 1, 0.7)
-	obs_idx = cbind(i = rep(1:8, each = 5), j = rep(1:5, 8), t = rep(1L, n_obs))
-	s2 = 0.8
-	ghk = lame:::.pointwise_loglik_observed_ghk(
-		y_obs,
-		ez_obs,
-		rnorm(n_obs),
-		obs_idx,
-		family = "poisson",
-		s2 = s2
-	)
-	marg = lame:::.lame_pois_marginal_loglik(round(y_obs), ez_obs, s2)
-	expect_equal(ghk, marg)
-	# the rank dispatcher sends poisson through the same path
-	ghk_rank = lame:::.pointwise_loglik_observed_ghk_rank(
-		y_obs,
-		ez_obs,
-		rnorm(n_obs),
-		obs_idx,
-		family = "poisson",
-		s2 = s2
-	)
-	expect_equal(ghk_rank, marg)
-})
-
 test_that("#9/#13 summary(lame)$coefficients aliases $beta", {
 	set.seed(913)
 	n = 8; Tt = 3
@@ -1552,46 +1521,3 @@ test_that("bipartite dynamic_ab recovers full-strength coefficients", {
 	expect_gt(acf(xd[, 1], plot = FALSE)$acf[2], -0.3)
 })
 
-test_that("simulate() supports cbin fits", {
-	skip_on_cran()
-	set.seed(1); n = 14
-	X = matrix(rnorm(n * n), n, n)
-	Z = -0.3 + 0.5 * X + matrix(rnorm(n * n), n, n)
-	Y = matrix(0, n, n)
-	for (i in 1:n) {
-		zi = Z[i, ]; zi[i] = -Inf; pos = which(zi > 0)
-		m = min(length(pos), 4)
-		if (m > 0) Y[i, pos[order(zi[pos], decreasing = TRUE)][1:m]] = 1
-	}
-	diag(Y) = NA; rownames(Y) = colnames(Y) = paste0("a", 1:n)
-	Xa = array(X, c(n, n, 1), dimnames = list(rownames(Y), colnames(Y), "x"))
-	fit = ame(
-		Y,
-		Xdyad = Xa,
-		family = "cbin",
-		odmax = rep(4, n),
-		nscan = 100,
-		burn = 30,
-		odens = 5,
-		verbose = FALSE,
-		gof = FALSE,
-		plot = FALSE
-	)
-	s = simulate(fit, nsim = 2)
-	expect_length(s$Y, 2)
-	expect_true(all(unlist(s$Y) %in% c(0, 1, NA)))
-	fl = lame(
-		list(t1 = Y, t2 = Y),
-		Xdyad = list(Xa, Xa),
-		family = "cbin",
-		odmax = rep(4, n),
-		nscan = 60,
-		burn = 20,
-		odens = 5,
-		verbose = FALSE,
-		gof = FALSE,
-		plot = FALSE
-	)
-	sl = simulate(fl, nsim = 2)
-	expect_length(sl$Y, 2)
-})

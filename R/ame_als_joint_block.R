@@ -82,7 +82,7 @@
 	if (pg > 0L) {
 		Bt[rl(0L), r_g] <- -v$LM1
 		Hrr[r_e, r_g] <- -v$LM2
-		Hrr[r_g, r_g] <- crossprod(ctx$M, LM)
+		Hrr[r_g, r_g] <- crossprod(ctx$M, LM) + (if (!is.null(ctx$Pg)) ctx$Pg else 0)
 	}
 	for (r in seq_len(R)) {
 		f1 <- v$F1[, r]; f2 <- v$F2[, r]
@@ -173,11 +173,11 @@
 	if (!f$ok || !inverse) return(f)
 	k <- J$k
 	f$Srr <- chol2inv(Lr)
-	f$X <- f$Gt %*% f$Srr
+	f[["X"]] <- f$Gt %*% f$Srr
 	Sll <- f$Dinv
 	at <- function(a) seq.int(a, by = k, length.out = J$n1)
 	for (a in seq_len(k)) for (b in a:k) {
-		x <- Sll[a, b, ] + rowSums(f$X[at(a), , drop = FALSE] * f$Gt[at(b), , drop = FALSE])
+		x <- Sll[a, b, ] + rowSums(f[["X"]][at(a), , drop = FALSE] * f$Gt[at(b), , drop = FALSE])
 		Sll[a, b, ] <- x
 		Sll[b, a, ] <- x
 	}
@@ -289,7 +289,7 @@
 		slot = slot,
 		Dinv = f$Dinv,
 		Gt = f$Gt,
-		X = f$X,
+		X = f[["X"]],
 		Srr = f$Srr,
 		Sll = f$Sll,
 		info = list(rows = J$rows, n2 = J$n2, r_e = match(J$nat_e, J$r_nat), r_g = match(J$nat_g, J$r_nat), M1 = J$M1, M2 = J$M2)

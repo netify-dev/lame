@@ -1,5 +1,4 @@
-# a sparse directed binary panel reports va, vb and its intercept as not estimated (see ?lame);
-# a saturated nomination cap withholds only the intercept of a one-period design
+# a sparse directed binary panel reports va, vb and its intercept as not estimated (see ?lame)
 
 .sparse_panel = function(n, TT, rate, seed = 6886) {
 	set.seed(seed)
@@ -42,8 +41,8 @@ test_that("the reporting rules read the measured rates", {
 	fp = modifyList(f, list(events_per_actor_period = 0.5, prior_supplied = TRUE))
 	expect_true(is.na(lame:::.lame_ab_var_unident_reason(fp)))
 	expect_identical(lame:::.lame_ab_coef_reason(fp), "sparse")
-	# count families and nominations report at any rate
-	for (fam in c("cbin", "frn", "poisson")) {
+	# count families report at any rate
+	for (fam in c("poisson")) {
 		expect_true(is.na(lame:::.lame_ab_var_unident_reason(list(
 			family = fam,
 			mode = "unipartite",
@@ -144,85 +143,4 @@ test_that("a supplied effects prior is recorded", {
 	expect_false(lame:::.lame_ab_prior_given(list(rho_uv_mean = 0.5)))
 	expect_false(lame:::.lame_ab_prior_given(list()))
 	expect_false(lame:::.lame_ab_prior_given(NULL))
-})
-
-.sat_panel = function(n = 20, TT = 3, k = 3, seed = 6886) {
-	set.seed(seed)
-	nm = paste0("a", seq_len(n))
-	lapply(seq_len(TT), function(t) {
-		m = matrix(0, n, n)
-		for (i in seq_len(n)) m[i, sample(setdiff(seq_len(n), i), k)] = 1
-		diag(m) = NA; dimnames(m) = list(nm, nm); m
-	})
-}
-
-.sat_panel = function(n = 20, TT = 3, k = 3, seed = 6886) {
-	set.seed(seed)
-	nm = paste0("a", seq_len(n))
-	lapply(seq_len(TT), function(t) {
-		m = matrix(0, n, n)
-		for (i in seq_len(n)) m[i, sample(setdiff(seq_len(n), i), k)] = 1
-		diag(m) = NA; dimnames(m) = list(nm, nm); m
-	})
-}
-
-test_that("a one-period saturated cap withholds the intercept and reports va, vb and cab", {
-	skip_on_cran()
-	Y = .sat_panel(n = 20, TT = 1, k = 3, seed = 7)[[1]]
-	msgs = character()
-	f = withCallingHandlers(
-		suppressWarnings(ame(
-			Y,
-			family = "cbin",
-			odmax = 3,
-			R = 0,
-			nscan = 100,
-			burn = 50,
-			odens = 5,
-			verbose = FALSE,
-			plot = FALSE,
-			gof = FALSE
-		)),
-		message = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") }
-	)
-	expect_match(.flat(msgs), "The intercept and any row-covariate coefficient are not estimated")
-	expect_identical(lame:::.lame_ab_coef_reason(f), "saturated")
-	expect_true(is.na(lame:::.lame_ab_data_reason(f)))
-	s = summary(f)
-	expect_false(any(is.na(s$variance[c("va", "vb", "cab"), c("Estimate", "StdError")])))
-	expect_true(all(is.na(s$coefficients["intercept", ])))
-	expect_true(all(is.na(confint(f, parm = "intercept"))))
-	expect_false(any(is.na(confint(f, parm = "va"))))
-	td = tidy(f)
-	expect_true(is.na(td$estimate[td$term == "intercept"]))
-	expect_match(.flat(capture.output(print(s))), "nothing bounds the level of a row above")
-	expect_match(.printed(f), "not estimated")
-})
-
-test_that("a multi-period saturated cap reports the intercept and the variances", {
-	skip_on_cran()
-	set.seed(11)
-	n = 20; nm = paste0("a", seq_len(n))
-	Y = lapply(1:3, function(t) {
-		m = matrix(0, n, n)
-		for (i in seq_len(n)) if (runif(1) < 0.9) m[i, sample(setdiff(seq_len(n), i), 1)] = 1
-		diag(m) = NA; dimnames(m) = list(nm, nm); m
-	})
-	fit = suppressMessages(suppressWarnings(lame(
-		Y,
-		family = "cbin",
-		odmax = 1,
-		R = 0,
-		nscan = 100,
-		burn = 50,
-		odens = 5,
-		verbose = FALSE,
-		plot = FALSE,
-		gof = FALSE
-	)))
-	expect_gte(fit$odmax_saturated_share, lame:::.lame_odmax_sat_threshold)
-	expect_true(is.na(lame:::.lame_ab_coef_reason(fit)))
-	s = summary(fit)
-	expect_false(any(is.na(s$variance[c("va", "vb", "cab"), ])))
-	expect_false(any(is.na(s$coefficients["intercept", ])))
 })

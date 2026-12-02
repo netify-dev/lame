@@ -461,7 +461,7 @@
 # coefficient uncertainty from the unknown factor-prior scale (cavity rule, as .ae_mf_scale_uncertainty()):
 # a normal in the log scale multiplier with precision c_data + c_prior, and the coefficient response
 # J = d theta / d log f, both from two refits with the scales held at exp(+-h); returns J, `var` and `sd_log`
-.lde_fac_scale_uncertainty <- function(ctx, st, h = 0.15, tol = 1e-5, max_iter = 200L) {
+.lde_fac_scale_uncertainty <- function(ctx, st, h = 0.15, tol = 1e-3, max_iter = 200L) {
 	cx <- .lde_fac_cx(ctx)
 	ctx1 <- ctx
 	ctx1$hold_scale <- TRUE

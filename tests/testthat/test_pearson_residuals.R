@@ -4,9 +4,9 @@ library(lame)
 
 # residuals(type = "pearson") scales the response residual by the standard
 # deviation the family assigns to a response with that fitted value: the
-# residual variance for normal, mu (1 - mu) for binary and cbin,
+# residual variance for normal, mu (1 - mu) for binary,
 # mu + mu^2 (exp(ve) - 1) for the Poisson-lognormal count, the variance of the
-# category distribution for ordinal; frn has none
+# category distribution for ordinal
 
 quick = list(nscan = 60, burn = 20, odens = 2, verbose = FALSE, plot = FALSE, gof = FALSE)
 fit_ame = function(d, family, ...) {
@@ -30,10 +30,9 @@ test_that("the variance functions are those of the model", {
 	# normal: the posterior mean of the residual variance
 	fit = list(family = "normal", VC = cbind(va = c(1, 1), ve = c(1, 3)))
 	expect_equal(pearson_variance(fit, matrix(0, 2, 2)), matrix(2, 2, 2))
-	# binary and cbin: the Bernoulli variance of the fitted probability
+	# binary: the Bernoulli variance of the fitted probability
 	p = c(.05, .5, .8)
 	expect_equal(pearson_variance(list(family = "binary"), p), p * (1 - p))
-	expect_equal(pearson_variance(list(family = "cbin"), p), p * (1 - p))
 	# poisson: a count with mean mu and lognormal layer of variance ve
 	eta = 0.4; ve = 0.5
 	z = rnorm(1e6, eta, sqrt(ve))
@@ -51,8 +50,6 @@ test_that("the variance functions are those of the model", {
 		category = lev[findInterval(e + rnorm(4e5), alpha, left.open = TRUE) + 1]
 		expect_equal(lame:::.ordinal_response_variance(e, alpha, lev), var(category), tolerance = 0.02)
 	}
-	# frn is refused
-	expect_error(pearson_variance(list(family = "frn"), matrix(1, 2, 2)), class = "lame_pearson_residuals")
 })
 
 test_that("data-induced cutpoints reproduce the category shares of the observed matrix", {
@@ -77,10 +74,6 @@ test_that("ame() Pearson residuals use each family's variance", {
 	d = simulate_test_network(n = n, family = "binary", seed = 4)
 	f = fit_ame(d, "binary")
 	expect_equal(residuals(f, "pearson"), (f$Y - f$YPM) / sqrt(f$YPM * (1 - f$YPM)))
-	# cbin: the same marginal Bernoulli variance
-	d = simulate_test_network(n = n, family = "cbin", odmax = 3, seed = 5)
-	f = fit_ame(d, "cbin", odmax = 3)
-	expect_equal(residuals(f, "pearson"), (f$Y - f$YPM) / sqrt(f$YPM * (1 - f$YPM)))
 	# poisson: mu + mu^2 (exp(ve) - 1)
 	d = simulate_test_network(n = n, family = "poisson", seed = 6)
 	f = fit_ame(d, "poisson")
@@ -91,11 +84,6 @@ test_that("ame() Pearson residuals use each family's variance", {
 	expect_equal(residuals(f), f$Y - f$YPM)
 	# the diagonal and missing cells stay missing
 	expect_true(all(is.na(diag(residuals(f, "pearson")))))
-	# frn has no cell-wise variance
-	d = simulate_test_network(n = n, family = "frn", odmax = 3, seed = 7)
-	f = fit_ame(d, "frn", odmax = 3)
-	expect_error(residuals(f, "pearson"), class = "lame_pearson_residuals")
-	expect_true(is.matrix(residuals(f)))
 })
 
 test_that("ame() ordinal Pearson residuals use the variance of the category distribution", {
@@ -177,10 +165,6 @@ test_that("lame() Pearson residuals use each family's variance in every period",
 		expect_equal(sign(r[[t]][ok]), sign((ylist(f)[[t]] - f$YPM[[t]])[ok]))
 	}
 	expect_equal(residuals(f)[[1]], ylist(f)[[1]] - f$YPM[[1]])
-	# frn is refused
-	d = simulate_test_network(n = n, n_time = 2, family = "frn", odmax = 3, seed = 13)
-	f = fit_lame(d, "frn", odmax = 3)
-	expect_error(residuals(f, "pearson"), class = "lame_pearson_residuals")
 })
 
 test_that("bipartite fits have Pearson residuals on the rectangular matrix", {

@@ -4,7 +4,7 @@ test_that("all observed Poisson scores use period exposure and saved parameters"
 	Y = lapply(1:3, function(t) {y = matrix(rpois(36, 2), 6, 6); diag(y) = NA; y})
 	Y[[1]][is.finite(Y[[1]])] = 0
 	Y[[1]][1, 2] = NA
-	for (method in c("observed_exact", "observed_ghk")) {
+	for (method in c("observed_exact", "observed_approx")) {
 		fit = lame(
 			Y,
 			family = "poisson",

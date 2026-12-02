@@ -17,21 +17,13 @@ A list of class "summary.ame" containing:
 \item{call}{The original function call}
 \item{beta}{Matrix of regression coefficient estimates and statistics}
 \item{variance}{Matrix of variance component estimates; every row is
-reported (a single period carries no event-rate rule), with a note on
-the intercept where a saturated cap withholds it}
+reported (a single period carries no event-rate rule)}
 \item{ab_var_unidentified}{\code{TRUE} when variance rows are \code{NA}}
-\item{ab_coef_reason}{\code{"saturated"} when a cbin or frn fit whose
-rows are all at the cap, or half of them with cells hidden, withholds
-the intercept and row-covariate coefficients (\code{NA} otherwise); a
-row at its cap leaves the level of the rows unbounded above, and in
-simulated one-period designs the intercept interval covered 0.64 of the
-panels with every row at the cap and 0.84 of those with cells hidden
-and a share from 0.5, against 0.98 or more elsewhere}
+\item{ab_coef_reason}{the reason the intercept is withheld; \code{NA}
+for a single network, where no rule withholds it}
 \item{prior_supplied}{\code{TRUE} when the fit's \code{prior} carried
 \code{Sab0}, \code{eta0} or \code{etaab}; the print method names the
 prior}
-\item{odmax_saturated_share}{share of observed rows at their nomination
-cap, which sets the sampler's prior pooling and the intercept rule (\code{NULL} off cbin / frn)}
 }
 \description{
 Summarizes a fitted AME (Additive and Multiplicative Effects) model,
@@ -56,7 +48,10 @@ the draws, and the full posterior is in the BETA matrix.}
 \item{rho}{Dyadic correlation (reciprocity in directed networks)}
 \item{ve}{Residual variance}
 }
-For symmetric networks, only va and ve are estimated.}
+For symmetric networks, only va and ve are estimated. The print leaves out
+a row the model does not have: \code{ve} of a binary or ordinal model
+(fixed at 1), \code{rho} of a fit with \code{dcor = FALSE}, \code{cab}
+and \code{rho} of a bipartite model.}
 \item{Rhat, Threshold and ESS}{A fit of two or more chains adds the
 columns \code{Rhat}, \code{Threshold} and \code{ESS} to both tables.
 \code{Rhat} is the split rank-normalised R-hat of Vehtari et al. (2021)
@@ -68,8 +63,10 @@ R-hat settled chains with its effective draws reach by chance when every
 monitored quantity is compared, whichever is larger. The print names any
 monitored quantity on which the chains disagree or hold too few effective
 draws to be compared, or that they agree on every one. \code{ESS} is
-the effective sample size of the pooled draws. A one-chain fit has none
-of these columns: R-hat compares chains.}
+the effective sample size of the pooled draws, the total over all chains
+(\code{fit$rhat$ess} counts effective draws per split chain instead); for a
+coefficient monitored per period it is the fewest over the periods. A
+one-chain fit has none of these columns: R-hat compares chains.}
 }
 }
 \seealso{

@@ -34,8 +34,9 @@ else \code{\link{ame}}), \code{"ame"} (force cross-sectional), or
 \value{
 If combine_method = "pool": A single ame object with pooled chains
 If combine_method = "list": A list of ame objects, one per chain.
-A call whose chains are not settled after the extensions stops with
-an error of class \code{lame_chain_unsettled} (see \code{\link{ame}}).
+A call whose chains are not settled after the extensions returns the
+fit with a warning of class \code{lame_chain_unsettled} and
+\code{fit$auto_extend$settled = FALSE} (see \code{\link{ame}}).
 }
 \description{
 \code{ame_parallel(Y, n_chains = k, ...)} is \code{ame(Y, chains = k, ...)}:

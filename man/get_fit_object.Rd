@@ -27,7 +27,6 @@ get_fit_object(
   rho_ab = NULL,
   rho_uv = NULL,
   family = NULL,
-  odmax = NULL,
   nA = NULL,
   nB = NULL,
   n_time = NULL,
@@ -56,7 +55,7 @@ get_fit_object(
 
 \item{YPS}{sum over the stored draws of the mean response given each draw
 (binary, normal and explicit-cutpoint ordinal), of the average of ten
-replicated outcomes per draw (cbin, frn, data-induced ordinal) or of the
+replicated outcomes per draw (data-induced ordinal) or of the
 replicated outcome (Poisson). For a Poisson fit the
 fitted values \code{YPM} are not formed from it: they are the mean counts
 at the posterior means of the linear predictor and of the residual variance}
@@ -98,8 +97,6 @@ defaults to \code{NULL} (unipartite).}
 \item{rho_uv}{temporal correlation parameter for multiplicative effects (optional)}
 
 \item{family}{character string specifying the model family (e.g., "binary", "normal", "poisson")}
-
-\item{odmax}{vector of maximum ranks for ordinal or fixed rank nomination families}
 
 \item{nA}{number of actors in first mode (for bipartite networks)}
 

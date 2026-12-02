@@ -337,13 +337,6 @@ simulate.ame <- function(
 		} else if (family == "poisson") {
 			# latent overdispersion layer: Y ~ Poisson(exp(Z)), Z ~ N(EZ, s2 * Sigma_rho)
 			Y_sim <- simY_pois(simZ(EZ, rho, s2, bipartite = bip), bipartite = bip)
-		} else if (family == "cbin") {
-			# censored binary: an frn draw thresholded at zero, as in the fitter's GOF draws
-			odmax <- if (!is.null(fit$odmax)) fit$odmax else rep(Inf, n_row)
-			Y_sim <- 1 * (simY_frn(EZ, rho, odmax, bipartite = bip) > 0)
-		} else if (family == "frn") {
-			odmax <- if (!is.null(fit$odmax)) fit$odmax else rep(Inf, n_row)
-			Y_sim <- simY_frn(EZ, rho, odmax, bipartite = bip)
 		} else {
 			cli::cli_abort(paste0("Family ", family, " not yet implemented for simulation"))
 		}

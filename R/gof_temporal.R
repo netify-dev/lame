@@ -9,7 +9,7 @@
 #' slope central in the predictive distribution).
 #'
 #' @param fit A fitted \code{lame} object.
-#' @param stat One of \code{"auto"} (default: density for binary, cbin and
+#' @param stat One of \code{"auto"} (default: density for binary and
 #'   ordinal fits, otherwise mean), \code{"density"}, \code{"mean"},
 #'   \code{"reciprocity"}, or \code{"transitivity"}. Density is the fraction
 #'   of nonzero observed cells. Mean is the mean observed value. Unipartite
@@ -72,7 +72,7 @@ gof_temporal <- function(
 	if (n_time < 3L) cli::cli_abort("{.fn gof_temporal} requires at least 3 time periods.")
 	family <- tolower(fit$family %||% "normal")
 	bip <- identical(fit$mode, "bipartite")
-	if (stat == "auto") stat <- if (family %in% c("binary", "bin", "cbin", "ordinal"))
+	if (stat == "auto") stat <- if (family %in% c("binary", "bin", "ordinal"))
 		"density" else "mean"
 	if ((bip && stat %in% c("reciprocity", "transitivity")) ||
 			(isTRUE(fit$symmetric) && stat == "reciprocity"))

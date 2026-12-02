@@ -448,31 +448,28 @@ test_that("invalid dynamic_beta_kind aborts", {
 	)
 })
 
-test_that("log_lik_method = 'observed_ghk' emits the bias note", {
-	expect_message(
-		.fit_dynamic_beta_alt(ll_method = "observed_ghk", suppress_messages = FALSE),
-		"biased downward"
-	)
-})
-
-test_that("observed_ghk produces a finite log-lik matrix on binary", {
+test_that("observed_approx stores the observed_exact scores on binary", {
 	data(YX_bin_list, envir = environment())
-	set.seed(7)
-	fit = suppressWarnings(suppressMessages(lame(
+	fit = function(method) suppressWarnings(lame(
 		YX_bin_list$Y,
 		YX_bin_list$X,
 		family = "binary",
 		R = 0,
-		log_lik_method = "observed_ghk",
+		log_lik_method = method,
 		save_log_lik = TRUE,
 		nscan = 60,
 		burn = 20,
 		odens = 5,
+		seed = 7,
 		verbose = FALSE,
 		plot = FALSE
-	)))
-	expect_true(!is.null(fit[["log_lik"]]))
-	expect_true(all(is.finite(fit[["log_lik"]])))
+	))
+	ex = suppressMessages(fit("observed_exact"))
+	# no note: the binary scores are the closed form of observed_exact
+	expect_no_message(gh <- fit("observed_approx"))
+	expect_true(all(is.finite(gh[["log_lik"]])))
+	expect_identical(gh[["log_lik"]], ex[["log_lik"]])
+	expect_identical(gh$log_lik_contract$numerical_method, "closed_form")
 })
 
 test_that("log_lik_method = 'augmented' is accepted silently", {

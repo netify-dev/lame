@@ -4,8 +4,8 @@ using namespace arma;
 using namespace Rcpp;
 
 // orthogonal dyad coordinates avoid subtracting nearly equal quadratics. the
-// prior of rho is proportional to (1 - rho^2)^prior_power (the package prior,
-// 2 Beta(2, 2) - 1, has power 1: .lame_rho_prior_power() in R/rho_prior.R)
+// prior of rho is proportional to (1 - rho^2)^prior_power (the samplers' prior,
+// flat on (-1, 1), has power 0: .lame_rho_prior_power() in R/rho_prior.R)
 static inline double rrho_log_target_cpp(
 	double r, int m, double plus_norm, double minus_norm, double prior_power
 ) {
@@ -17,7 +17,7 @@ static inline double rrho_log_target_cpp(
 
 // metropolis update for the dyadic correlation with independent replicate data
 //'
-//' @usage rrho_mh_rep_cpp(ET, rho, s2, p_wide = 0.1, prior_power = 1)
+//' @usage rrho_mh_rep_cpp(ET, rho, s2, p_wide = 0.1, prior_power = 0)
 //' @param ET Array of square residual relational matrix series. The third
 //' dimension of the array is for different replicates. Each slice of the array
 //' according to the third dimension is a square residual relational matrix.
@@ -31,7 +31,7 @@ static inline double rrho_log_target_cpp(
 //' Uniform(-0.99, 0.99) ignores the current value and can cross the whole
 //' range in one step. \code{p_wide = 0} gives the random walk alone.
 //' @param prior_power exponent of \eqn{1 - \rho^2} in the prior density of
-//' rho: 1 is the prior of ame() and lame(), \eqn{2\,\mathrm{Beta}(2, 2) - 1}.
+//' rho: 0 is the prior of ame() and lame(), flat on (-1, 1).
 //' The callers read it from \code{.lame_rho_prior_power()}.
 //' @return a new value of rho
 //' @author Shahryar Minhas
@@ -40,7 +40,7 @@ static inline double rrho_log_target_cpp(
 
 // [[Rcpp::export]]
 double rrho_mh_rep_cpp(
-	arma::cube ET, double rho, double s2, double p_wide = 0.1, double prior_power = 1.0
+	arma::cube ET, double rho, double s2, double p_wide = 0.1, double prior_power = 0.0
 ) {
 	if (ET.n_rows != ET.n_cols || !std::isfinite(rho) || std::abs(rho) >= 1 ||
 		!std::isfinite(s2) || s2 <= 0 || !std::isfinite(p_wide) || p_wide < 0 || p_wide > 1) {

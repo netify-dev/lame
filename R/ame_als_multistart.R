@@ -95,6 +95,15 @@
 	sum((ir$W + ref$W) / 2 * (ir$eta - ref$eta)^2, na.rm = TRUE)
 }
 
+# deviance units below which two converged modes are one optimum (.ae_irls_distance): the distance is the
+# Fisher-weighted squared difference of the two predictors, the quadratic approximation of the deviance between
+# them. two modes that pass the stationarity certificate (scores below sqrt(tol) = 1e-3 of their information) and
+# lie at one optimum differ by the certificate's slack, below about 1e-6 (the starts of the chapter's panels at one
+# optimum: 1e-18 to 6e-8); two distinct optima are separated by a barrier on the deviance and lie at least
+# .ae_multistart_material (one deviance unit) apart where the warning compares them (70 to 300 units in the
+# book's data), so a distance below 1e-6 cannot hold two optima
+.ae_mode_same <- 1e-6
+
 # the start an IRLS multistart keeps, the value each start is compared by, each start's
 # distance from the kept one, and which converged starts reached a different optimum
 .ae_irls_select <- function(irs, ab_prior, tol = .ae_multistart_material) {
@@ -128,6 +137,51 @@
 		material = any(different),
 		criterion = criterion
 	)
+}
+
+# standard errors by which the reported coefficients of the refined best alternative start may differ from
+# the kept fit's before the fit warns of different optima (.ae_multistart_compare)
+.ae_multistart_se_tol <- 0.1
+
+# the comparison of the kept fit `out` with the refined best start at a materially different mode
+# (`alt`, from the multistart of .ae_run): the largest difference of their reported coefficients in the
+# kept fit's standard errors, recorded and warned about (class lame_als_multistart) when it exceeds
+# .ae_multistart_se_tol, or when the alternative could not be refined and assembled
+.ae_multistart_compare <- function(out, alt) {
+	b <- out$coefficients
+	se <- sqrt(diag(as.matrix(out$eb$vcov)))
+	a <- alt$coefficients
+	ok <- !is.null(a) && identical(names(a), names(b)) && !is.null(names(se)) && all(names(b) %in% names(se))
+	d <- if (ok) abs(a - b) / se[names(b)] else NA_real_
+	worst <- if (ok && any(is.finite(d))) names(b)[which.max(d)] else NA_character_
+	rec <- list(
+		start = alt$start,
+		distance = alt$distance,
+		excess = alt$excess,
+		coefficients = a,
+		se_difference = if (ok) d else NULL,
+		max_se_difference = if (ok) max(d, na.rm = TRUE) else NA_real_,
+		tolerance = .ae_multistart_se_tol,
+		warned = !ok || isTRUE(max(d, na.rm = TRUE) > .ae_multistart_se_tol)
+	)
+	if (rec$warned) {
+		crit <- alt$criterion
+		n_far <- alt$n_far
+		n_cmp <- alt$n_cmp
+		gap <- signif(alt$gap, 2)
+		j <- alt$start
+		how <- if (ok) {
+			dd <- signif(rec$max_se_difference, 2)
+			"Refined as the kept start was, the best of them (start {j}) reports coefficients up to {dd} standard error{?s} from the kept fit's (largest for {.val {worst}})."
+		} else "The best of them (start {j}) could not be refined and assembled to compare its reported coefficients with the kept fit's."
+		cli::cli_warn(c(
+			"Multi-start found materially different local optima.",
+			"i" = "{n_far} of the {n_cmp} other converged start{?s} ended at a fitted predictor more than one deviance unit from the kept start's; their {crit} is higher by up to {gap}.",
+			"i" = how,
+			"i" = "The converged start with the lowest {crit} is kept; inspect {.code fit$multistart_alternative}, {.code fit$multistart_sse} and {.code fit$multistart_distance}."
+		), class = "lame_als_multistart")
+	}
+	rec
 }
 
 # relative Frobenius distance of a start's product from the kept start's (a vanishing
@@ -164,4 +218,28 @@
 		}
 	}
 	list(coefficients = coefficients, product_distance = distance)
+}
+
+# start of a binary rank-R posterior mode of a directed one-mode network (.ae_run): the effects,
+# coefficients and actor covariance of the rank-0 mode `ir0`, and factors at the leading R singular pairs
+# of its working residual averaged over the periods with the reweighting weights,
+# rbar_ij = sum_t w_ijt (z_ijt - eta_ijt) / sum_t w_ijt, u = u_k sqrt(d_k), v = v_k sqrt(d_k). the cold start
+# (.ae_bcd_fit on the rank scores, with the factor ridge at the prior scale) shrinks a product of moderate
+# strength to zero, which the alternating update keeps. a multistart start (`start`) keeps its own factors
+.ae_spectral_start <- function(ir0, R, start = NULL) {
+	f0 <- ir0$fit
+	w <- ir0$W; r <- ir0$Z - ir0$eta
+	ok <- is.finite(w) & is.finite(r)
+	w[!ok] <- 0; r[!ok] <- 0
+	rbar <- rowSums(w * r, dims = 2L) / pmax(rowSums(w, dims = 2L), .Machine$double.eps)
+	if (nrow(rbar) == ncol(rbar)) diag(rbar) <- 0
+	init <- list(mu = f0$mu, beta = f0$beta, a = f0$a, b = f0$b, sab = f0$sab, gamma = f0$gamma)
+	if (!is.null(start$U)) {
+		init$U <- start$U; init[["V"]] <- start[["V"]]
+	} else {
+		sv <- svd(rbar, nu = R, nv = R)
+		d <- sqrt(sv$d[seq_len(R)])
+		init$U <- sweep(sv$u, 2L, d, "*"); init[["V"]] <- sweep(sv$v, 2L, d, "*")
+	}
+	init
 }

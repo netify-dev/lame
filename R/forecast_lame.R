@@ -497,7 +497,7 @@
 			mu[is.na(eta)] <- NA_real_
 			out[, , k, d] <- mu
 		}
-	} else if (type == "response" && family %in% c("binary", "bin", "cbin")) {
+	} else if (type == "response" && family %in% c("binary", "bin")) {
 		out <- array(stats::pnorm(out), dim = dim(out), dimnames = dimnames(out))
 	}
 

@@ -46,9 +46,7 @@ ba_panel = function(family, nt = 1L, seed = 3L, nA = 14L, nB = 10L) {
 			family,
 			normal = z,
 			binary = 1 * (z > 0),
-			ordinal = matrix(findInterval(z, c(-0.3, 0.8, 1.6)), nA, nB),
-			cbin = { y = 0 * z; for (i in 1:nA) y[i, order(z[i, ], decreasing = TRUE)[1:3]] = 1; y },
-			frn = { y = 0 * z; for (i in 1:nA) y[i, order(z[i, ], decreasing = TRUE)[1:3]] = 3:1; y }
+			ordinal = matrix(findInterval(z, c(-0.3, 0.8, 1.6)), nA, nB)
 		)
 		dimnames(y) = list(nms_r, nms_c); Y[[t]] = y
 		X[[t]] = array(x1, c(nA, nB, 1), dimnames = list(nms_r, nms_c, 'x1'))
@@ -59,7 +57,6 @@ ba_panel = function(family, nt = 1L, seed = 3L, nA = 14L, nB = 10L) {
 
 ba_fit = function(family, lame_fit, prior = list(), nscan = 40, burn = 20, seed = 5) {
 	d = ba_panel(family, nt = if (lame_fit) 2L else 1L)
-	extra = if (family %in% c('cbin', 'frn')) list(odmax = 3L) else list()
 	if (lame_fit) suppressMessages(suppressWarnings(do.call(
 		lame::lame,
 		c(
@@ -77,8 +74,7 @@ ba_fit = function(family, lame_fit, prior = list(), nscan = 40, burn = 20, seed 
 				gof = FALSE,
 				plot = FALSE,
 				prior = prior
-			),
-			extra
+			)
 		)
 	)))
 	else suppressMessages(suppressWarnings(do.call(
@@ -98,8 +94,7 @@ ba_fit = function(family, lame_fit, prior = list(), nscan = 40, burn = 20, seed 
 				gof = FALSE,
 				plot = FALSE,
 				prior = prior
-			),
-			extra
+			)
 		)
 	)))
 }

@@ -11,7 +11,7 @@
 // the likelihood factor of a line is a probit factor per observed cell (binary: the latent array integrated
 // out given the shared dyad factor), the Poisson factor of its cells (the latent array moving with the
 // predictor, so no residual changes) or the Gaussian density of its latent cells given their reciprocal
-// partners (normal, ordinal, cbin and frn, the latent array held)
+// partners (normal and ordinal, the latent array held)
 #include <Rcpp.h>
 #include <cmath>
 #include <limits>

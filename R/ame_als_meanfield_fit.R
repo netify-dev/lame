@@ -160,15 +160,12 @@
 	if (!is.null(res$scale) && identical(res$scale$rule, "cavity") && isTRUE(defer_uncertainty)) {
 		pending <- list(prep = prep, ab = ab, R = R, symmetric = cx$sym, link = link, res = res)
 	} else if (!is.null(res$scale) && identical(res$scale$rule, "cavity") && .ae_mf_uncertainty_on()) {
-		su <- tryCatch(.ae_mf_scale_uncertainty(prep, ab, R, cx$sym, link, res), error = function(e) {
-			.ae_note_failure("mf_scale_uncertainty", "the uncertainty of the factor-prior scale in the standard errors", e)
-			NULL
-		})
-		if (!is.null(su) && is.finite(su$sd_log) && isTRUE(su$ok)) {
+		st <- .ae_mf_scale_or_note(prep, ab, R, cx$sym, link, res)
+		record$uncertainty_terms <- c(record$uncertainty_terms, scale = st$path)
+		su <- st$term
+		if (!is.null(su)) {
 			extra <- list(J = su$J, var = su$sd_log^2, J_fold = su$J_fold, J_cells = su$J_cells)
 			record$scale$sd_log <- su$sd_log
-		} else if (!is.null(su)) {
-			.ae_note_failure("mf_scale_uncertainty", "the uncertainty of the factor-prior scale in the standard errors", "the refits at the shifted scale did not converge or gave no curvature")
 		}
 	}
 	# a count fit holds the noise variance of its mode: its uncertainty enters as well (.ae_mf_ve_term())
@@ -180,6 +177,18 @@
 		} else {
 			vt <- tryCatch(.ae_mf_ve_term(prep, ab, R, cx$sym, link, res, ve_curve), error = function(e) NULL)
 			if (!is.null(vt)) extra <- c(if (!is.null(extra)) list(extra), list(vt))
+		}
+	}
+	# a binary fit: the uncertainty of the variance components too (.ae_mf_vc_term())
+	if (!cx$gauss && !cx$pln && .ae_mf_uncertainty_on()) {
+		if (isTRUE(defer_uncertainty)) {
+			if (is.null(pending)) pending <- list(prep = prep, ab = ab, R = R, symmetric = cx$sym, link = link, res = res, scale_on = FALSE)
+			pending$vc <- TRUE
+		} else {
+			vt_c <- .ae_mf_vc_or_note(prep, ab, R, cx$sym, link, res)
+			record$uncertainty_terms <- c(record$uncertainty_terms, components = vt_c$path)
+			vc <- vt_c$term
+			if (!is.null(vc)) extra <- c(if (!is.null(extra$var)) list(extra) else extra, vc)
 		}
 	}
 	if (!is.null(res$pair)) record$pair <- res$pair
@@ -306,23 +315,44 @@
 
 # add the scale uncertainty a refinement with `defer_uncertainty` left out to the
 # reported fit `ir` (the same computation and state as in .ae_mf_refine)
-.ae_mf_finish <- function(ir) {
+.ae_mf_finish <- function(ir, separated = 0L) {
 	pd <- ir$mf_pending
 	ir$mf_pending <- NULL
 	if (is.null(pd) || !.ae_mf_uncertainty_on()) return(ir)
-	vt <- if (!is.null(pd$ve_curve)) tryCatch(.ae_mf_ve_term(pd$prep, pd$ab, pd$R, pd$symmetric, pd$link, pd$res, pd$ve_curve), error = function(e) NULL)
-	su <- if (isFALSE(pd$scale_on)) NULL else tryCatch(
-		.ae_mf_scale_uncertainty(pd$prep, pd$ab, pd$R, pd$symmetric, pd$link, pd$res),
-		error = function(e) {
-			.ae_note_failure("mf_scale_uncertainty", "the uncertainty of the factor-prior scale in the standard errors", e)
-			NULL
+	# latent factors that fit observed cells with probability 1 leave the objective without a finite
+	# optimum, where the refits at a shifted scale or shifted components cannot converge: they are not run
+	# which path gave each term (.ae_mf_term_retry), in the record of the variational iteration
+	paths <- character(0)
+	if (isTRUE(separated > 0L)) {
+		why <- "not run: the latent factors fit observed cells with probability 1, so the refits have no optimum"
+		if (!isFALSE(pd$scale_on)) {
+			.ae_note_failure("mf_scale_uncertainty", "the uncertainty of the factor-prior scale in the standard errors", why)
+			paths["scale"] <- "not run"
 		}
-	)
-	if (!is.null(su) && (!is.finite(su$sd_log) || !isTRUE(su$ok))) {
-		.ae_note_failure("mf_scale_uncertainty", "the uncertainty of the factor-prior scale in the standard errors", "the refits at the shifted scale did not converge or gave no curvature")
-		su <- NULL
+		if (isTRUE(pd$vc)) {
+			.ae_note_failure("mf_vc_uncertainty", "the uncertainty of the variance components in the standard errors", why)
+			paths["components"] <- "not run"
+		}
+		if (length(paths)) ir$fit$eb_mf$record$uncertainty_terms <- paths
+		if (is.null(pd$ve_curve)) return(ir)
+		pd$scale_on <- FALSE
+		pd$vc <- FALSE
 	}
-	if (is.null(su) && is.null(vt)) return(ir)
+	vt <- if (!is.null(pd$ve_curve)) tryCatch(.ae_mf_ve_term(pd$prep, pd$ab, pd$R, pd$symmetric, pd$link, pd$res, pd$ve_curve), error = function(e) NULL)
+	su <- NULL
+	if (!isFALSE(pd$scale_on)) {
+		st <- .ae_mf_scale_or_note(pd$prep, pd$ab, pd$R, pd$symmetric, pd$link, pd$res)
+		su <- st$term
+		paths["scale"] <- st$path
+	}
+	vct <- NULL
+	if (isTRUE(pd$vc)) {
+		vt_c <- .ae_mf_vc_or_note(pd$prep, pd$ab, pd$R, pd$symmetric, pd$link, pd$res)
+		vct <- vt_c$term
+		paths["components"] <- vt_c$path
+	}
+	if (length(paths)) ir$fit$eb_mf$record$uncertainty_terms <- paths
+	if (is.null(su) && is.null(vt) && is.null(vct)) return(ir)
 	f <- ir$fit
 	# a covariance that could not be formed stays as it is
 	if (!is.null(f$eb_vcov$vcov)) {
@@ -336,7 +366,7 @@
 				eta = pd$vcov$eta,
 				link = pd$link,
 				vb = pd$vcov$vb,
-				extra = c(if (!is.null(su)) list(list(J = su$J, var = su$sd_log^2, J_fold = su$J_fold)), if (!is.null(vt)) list(vt)),
+				extra = c(if (!is.null(su)) list(list(J = su$J, var = su$sd_log^2, J_fold = su$J_fold)), if (!is.null(vt)) list(vt), vct),
 				report = FALSE
 			),
 			error = function(e) {
@@ -353,6 +383,10 @@
 			if (!is.null(su) && !is.null(cells) && identical(dim(su$J_cells), dim(cells))) {
 				f$eb_vcov$report_se$cells <- sqrt(cells^2 + su$sd_log^2 * su$J_cells^2)
 				f$eb_vcov$report_se$cells_scale <- c(f$eb_vcov$report_se$cells_scale, list(su$sd_log * su$J_cells))
+			}
+			for (ex in vct) if (!is.null(f$eb_vcov$report_se$cells) && identical(dim(ex$J_cells), dim(f$eb_vcov$report_se$cells))) {
+				f$eb_vcov$report_se$cells <- sqrt(f$eb_vcov$report_se$cells^2 + ex$var * ex$J_cells^2)
+				f$eb_vcov$report_se$cells_scale <- c(f$eb_vcov$report_se$cells_scale, list(sqrt(ex$var) * ex$J_cells))
 			}
 			if (!is.null(su)) f$eb_mf$record$scale$sd_log <- su$sd_log
 		}
@@ -387,10 +421,45 @@
 	list(S = Si, ev = ev)
 }
 
+# step and refit budget of the uncertainty terms (.ae_mf_scale_uncertainty(), .ae_mf_vc_term()); a term
+# whose refits fail is tried once more at half the step with four times the budget (.ae_mf_term_retry())
+.ae_mf_term_h <- 0.15
+.ae_mf_term_max_iter <- 200L
+
+# one uncertainty term from its refits `run(h, max_iter)`: at the default step and budget, then, when that
+# fails (an error, or a value `usable()` rejects), once at half the step with four times the budget. returns
+# the term (NULL when both fail), the path that gave it ("first try", "retry" or "dropped") and the first
+# try's failure, which the note of a dropped term reports
+.ae_mf_term_retry <- function(run, usable) {
+	tries <- list(c(h = 1, budget = 1), c(h = 0.5, budget = 4))
+	first <- NULL
+	for (k in seq_along(tries)) {
+		tr <- tries[[k]]
+		out <- tryCatch(run(tr[["h"]] * .ae_mf_term_h, as.integer(tr[["budget"]] * .ae_mf_term_max_iter)), error = function(e) e)
+		if (!inherits(out, "error") && usable(out)) return(list(term = out, path = if (k == 1L) "first try" else "retry"))
+		if (k == 1L) first <- out
+	}
+	list(term = NULL, path = "dropped", failure = first)
+}
+
+# the factor-scale term (.ae_mf_scale_uncertainty()) with its retry, or NULL with the failure noted
+.ae_mf_scale_or_note <- function(prep, ab, R, symmetric, link, res) {
+	tr <- .ae_mf_term_retry(
+		function(h, max_iter) .ae_mf_scale_uncertainty(prep, ab, R, symmetric, link, res, h = h, max_iter = max_iter),
+		function(su) is.finite(su$sd_log) && isTRUE(su$ok)
+	)
+	if (identical(tr$path, "dropped")) {
+		why <- if (inherits(tr$failure, "error")) tr$failure else "the refits at the shifted scale did not converge or gave no curvature"
+		.ae_note_failure("mf_scale_uncertainty", "the uncertainty of the factor-prior scale in the standard errors", why)
+	}
+	tr
+}
+
 # uncertainty of the coefficients from the scale of the factor prior: the log scale
 # has precision c = c_data + c_prior, so the covariance gains J J' / c with
-# J = d coefficients / d log scale, both from two fits at the scale times exp(+-h)
-.ae_mf_scale_uncertainty <- function(prep, ab, R, symmetric, link, res, h = 0.15, tol = 1e-4, max_iter = 200L) {
+# J = d coefficients / d log scale, both from two fits at the scale times exp(+-h). the refits of a
+# normal fit stop at 1e-6, the tolerance of the fit, so that the differences are unit free to that tolerance
+.ae_mf_scale_uncertainty <- function(prep, ab, R, symmetric, link, res, h = .ae_mf_term_h, tol = if (identical(link, "identity")) 1e-6 else 1e-4, max_iter = .ae_mf_term_max_iter) {
 	S <- res$S
 	one <- function(sgn) {
 		S1 <- S
@@ -436,6 +505,152 @@
 		sd_log = if (is.finite(cc) && cc > 0) 1 / sqrt(cc) else NA_real_,
 		ok = a$ok && b$ok
 	)
+}
+
+# uncertainty of the variance components in the coefficients of a variational fit (Kass and Steffey,
+# 1989): the coefficients are those at the estimated components phi, so their covariance gains
+# J Sigma J', J = d coefficients / d phi and Sigma the covariance of phi. phi holds the free entries
+# of the effect covariance (va; va, vb; or va, cab, vb) and, when estimated, the dyadic correlation
+# rho; the factor-prior scale has its own term (.ae_mf_scale_uncertainty). each component is moved by
+# +-h of its size, h * sd for a variance, h * sqrt(va vb) (1 - r^2) for cab (r their correlation),
+# h (1 - rho^2) for rho, and the fit is redone with phi held; J is the central difference of the
+# coefficients (and of the effects, the grand mean and the cells of the product), and the precision
+# of phi is the central difference of the score of the bound. the score of the effect covariance at
+# held phi is that of its EM step (.ae_eb_update_sab), n' / 2 S^-1 (S_em - S) S^-1 with
+# n' = actors + eta0 + shift its denominator; that of rho is the pairs' score plus the log prior's
+# derivative, and its own precision the inverse variance of its posterior (.ae_pair_rho_sd), the rule
+# its update follows. returns the term as rank-one terms var J J' (an eigen decomposition of Sigma),
+# NULL when a refit does not converge or the precision is not positive definite
+.ae_mf_vc_term <- function(prep, ab, R, symmetric, link, res, h = .ae_mf_term_h, tol = 1e-4, max_iter = .ae_mf_term_max_iter) {
+	S <- res$S
+	cx <- res$cx
+	sab <- S$sab
+	kind <- ab$kind
+	has_rho <- !is.null(cx$pair) && isTRUE(cx$pair_update) && !cx$gauss && is.finite(S$rho)
+	comp <- if (identical(kind, "symmetric")) "va" else if (identical(kind, "bipartite")) c("va", "vb") else c("va", "cab", "vb")
+	if (has_rho) comp <- c(comp, "rho")
+	r_ab <- if (identical(kind, "directed")) sab[1L, 2L] / sqrt(sab[1L, 1L] * sab[2L, 2L]) else 0
+	delta <- c(
+		va = h * sab[1L, 1L],
+		cab = h * sqrt(sab[1L, 1L] * sab[2L, 2L]) * (1 - r_ab^2),
+		vb = h * sab[2L, 2L],
+		rho = if (has_rho) h * (1 - S$rho^2) else NA_real_
+	)[comp]
+	shift <- function(S1, k, d) {
+		if (k == "rho") { S1$rho <- S1$rho + d; return(S1) }
+		if (k == "va") { S1$sab[1L, 1L] <- S1$sab[1L, 1L] + d; if (identical(kind, "symmetric")) S1$sab[2L, 2L] <- S1$sab[1L, 1L] }
+		if (k == "vb") S1$sab[2L, 2L] <- S1$sab[2L, 2L] + d
+		if (k == "cab") S1$sab[1L, 2L] <- S1$sab[2L, 1L] <- S1$sab[1L, 2L] + d
+		S1
+	}
+	n_a <- sum(ab$act_a) + ab$eta0 + ab$shift
+	n_b <- if (identical(kind, "bipartite")) sum(ab$act_b) + ab$eta0 + ab$shift else n_a
+	# score of the bound in phi at a state whose phi is held
+	score <- function(r1) {
+		tg <- .ae_mf_target(r1$cx, r1$S, r1$ev, 3L)
+		Sg <- r1$S$sab; Se <- tg$sab
+		g <- if (identical(kind, "symmetric")) {
+			c(va = n_a / 2 * (Se[1L, 1L] - Sg[1L, 1L]) / Sg[1L, 1L]^2)
+		} else if (identical(kind, "bipartite")) {
+			c(va = n_a / 2 * (Se[1L, 1L] - Sg[1L, 1L]) / Sg[1L, 1L]^2, vb = n_b / 2 * (Se[2L, 2L] - Sg[2L, 2L]) / Sg[2L, 2L]^2)
+		} else {
+			Si <- solve(Sg)
+			G <- n_a / 2 * Si %*% (Se - Sg) %*% Si
+			c(va = G[1L, 1L], cab = 2 * G[1L, 2L], vb = G[2L, 2L])
+		}
+		if (has_rho) {
+			lp <- function(x) .lame_rho_prior_log(x, .ae_rho_prior_power())
+			e <- 1e-6
+			g <- c(g, rho = cx$nu * r1$ev$pair$rs + (lp(r1$S$rho + e) - lp(r1$S$rho - e)) / (2 * e))
+		}
+		g
+	}
+	one <- function(S1) {
+		r1 <- .ae_mf_fit(
+			prep,
+			NULL,
+			ab,
+			R,
+			symmetric,
+			link,
+			NULL,
+			max_iter = max_iter,
+			tol = tol,
+			start = S1,
+			scale = "fixed",
+			ve_fixed = isTRUE(cx$ve_fixed),
+			pair = if (!is.null(cx$pair)) list(rho = S1$rho, quad = cx$pair_quad, update = FALSE),
+			sab_fixed = TRUE
+		)
+		gm <- if (R < 1L) 0 else if (isTRUE(symmetric)) sum(r1$S$sg * colMeans(r1$S$F)^2) else
+			sum(colMeans(r1$S$U) * colMeans(r1$S[["V"]]))
+		cells <- if (R < 1L) NULL else if (isTRUE(symmetric)) {
+			Fc <- sweep(r1$S$F, 2L, colMeans(r1$S$F))
+			Fc %*% (r1$S$sg * t(Fc))
+		} else tcrossprod(sweep(r1$S$U, 2L, colMeans(r1$S$U)), sweep(r1$S[["V"]], 2L, colMeans(r1$S[["V"]])))
+		list(
+			theta = c(r1$S$mu, r1$S$beta, r1$S$gamma),
+			s = if (isTRUE(symmetric)) r1$S$a else c(r1$S$a, r1$S$b),
+			gm = gm,
+			cells = cells,
+			g = score(r1),
+			ok = isTRUE(r1$converged)
+		)
+	}
+	k_n <- length(comp)
+	fd <- lapply(comp, function(k) {
+		up <- one(shift(S, k, delta[[k]]))
+		dn <- one(shift(S, k, -delta[[k]]))
+		d2 <- 2 * delta[[k]]
+		list(
+			J = (up$theta - dn$theta) / d2,
+			J_s = (up$s - dn$s) / d2,
+			J_fold = (up$gm - dn$gm) / d2,
+			J_cells = if (!is.null(up$cells)) (up$cells - dn$cells) / d2,
+			dg = (up$g - dn$g) / d2,
+			ok = up$ok && dn$ok
+		)
+	})
+	if (!all(vapply(fd, function(x) x$ok, logical(1)))) return(NULL)
+	# precision of phi: minus the symmetrised derivative of the score; rho's own entry is its posterior's
+	Q <- -do.call(cbind, lapply(fd, function(x) x$dg))
+	dimnames(Q) <- list(comp, comp)
+	Q <- (Q + t(Q)) / 2
+	if (has_rho) {
+		sd_rho <- .ae_pair_rho_sd(res$ev$pair, S$rho)
+		if (!isTRUE(is.finite(sd_rho) && sd_rho > 0)) return(NULL)
+		Q["rho", "rho"] <- 1 / sd_rho^2
+	}
+	eg <- eigen(Q, symmetric = TRUE)
+	if (!all(is.finite(eg$values)) || min(eg$values) <= 0) return(NULL)
+	Jm <- do.call(cbind, lapply(fd, function(x) x$J))
+	Jsm <- do.call(cbind, lapply(fd, function(x) x$J_s))
+	Jfm <- vapply(fd, function(x) x$J_fold, numeric(1))
+	if (!all(is.finite(c(Jm, Jsm, Jfm)))) return(NULL)
+	# J Sigma J' as rank-one terms: Sigma = sum_i q_i q_i' / lambda_i
+	lapply(seq_len(k_n), function(i) {
+		q <- eg$vectors[, i]
+		list(
+			J = as.vector(Jm %*% q),
+			J_s = as.vector(Jsm %*% q),
+			J_fold = sum(Jfm * q),
+			J_cells = if (!is.null(fd[[1L]]$J_cells)) Reduce(`+`, Map(function(x, w) w * x$J_cells, fd, q)),
+			var = 1 / eg$values[i]
+		)
+	})
+}
+
+# the variance-component term (.ae_mf_vc_term()) with its retry, or NULL with the failure noted
+.ae_mf_vc_or_note <- function(prep, ab, R, symmetric, link, res) {
+	tr <- .ae_mf_term_retry(
+		function(h, max_iter) .ae_mf_vc_term(prep, ab, R, symmetric, link, res, h = h, max_iter = max_iter),
+		function(vc) !is.null(vc)
+	)
+	if (identical(tr$path, "dropped")) {
+		why <- if (inherits(tr$failure, "error")) tr$failure else "the refits at the shifted components did not converge or gave no positive-definite precision"
+		.ae_note_failure("mf_vc_uncertainty", "the uncertainty of the variance components in the standard errors", why)
+	}
+	tr
 }
 
 # uncertainty of the held count noise variance in the coefficients of a variational fit
@@ -669,6 +884,9 @@
 	ir$mf_pending <- vb$pending
 	ir
 }
+
+# budget multiple of a refinement run again after it stopped at its iteration limit (settle in .ae_run)
+.ae_mf_extend <- 5L
 
 # the iteration budget and tolerance of the refinement for the caller's
 # `max_iter` and `tol`: the variational iteration is a damped fixed point and

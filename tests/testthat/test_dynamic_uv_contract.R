@@ -213,31 +213,29 @@ test_that("front-door dynamic ALS handles aliases, ignored controls, and update 
 	# the aliases are honoured: the family alias resolves, the ALS iteration
 	# cap reaches the fitter, and MCMC-only controls are reported as ignored
 	warns = character()
-	err = withCallingHandlers(
-		expect_error(
-			lame(
-				Y,
-				family = "bin",
-				R = 0,
-				method = "als",
-				dynamic_ab = TRUE,
-				nscan = 10,
-				burn = 2,
-				odens = 1,
-				keep_snap_draws = "draws",
-				time_index = c(1, 3),
-				period_exposure = c(1, 2),
-				checkpoint_path = tempfile(),
-				als_max_iter = 2,
-				verbose = FALSE
-			),
-			class = "lame_als_convergence"
+	classes = character()
+	fit = withCallingHandlers(
+		lame(
+			Y,
+			family = "bin",
+			R = 0,
+			method = "als",
+			dynamic_ab = TRUE,
+			nscan = 10,
+			burn = 2,
+			odens = 1,
+			keep_snap_draws = "draws",
+			time_index = c(1, 3),
+			period_exposure = c(1, 2),
+			checkpoint_path = tempfile(),
+			als_max_iter = 2,
+			verbose = FALSE
 		),
-		warning = function(w) { warns <<- c(warns, conditionMessage(w)); invokeRestart("muffleWarning") }
+		warning = function(w) { warns <<- c(warns, conditionMessage(w)); classes <<- c(classes, class(w)); invokeRestart("muffleWarning") }
 	)
 	expect_true(any(grepl("ignored MCMC-only arguments", warns)))
-	# two iterations cannot meet the convergence criterion: the fit is refused and its state is in the condition
-	fit = err$fit
+	# two iterations cannot meet the convergence criterion: the last iterate is returned with a warning
+	expect_true("lame_als_unsettled" %in% classes)
 	expect_s3_class(fit, "lame_dynamic_als")
 	expect_false(fit$converged)
 	expect_equal(fit$family, "binary")

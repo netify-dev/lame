@@ -162,9 +162,9 @@ test_that('a Poisson dynamic_ab fit records the translations and ab_period_move 
 			)
 		)
 	)
-	f = tryCatch(fit(list()), lame_chain_unsettled = function(e) e$fit)
+	f = catch_unsettled(fit(list()))$fit
 	expect_true(!is.null(f$ab_period_move) && f$ab_period_move[['visits']] > 0)
-	g = tryCatch(fit(list(ab_period_move = FALSE)), lame_chain_unsettled = function(e) e$fit)
+	g = catch_unsettled(fit(list(ab_period_move = FALSE)))$fit
 	expect_null(g$ab_period_move)
 	expect_error(fit(list(ab_period_move = 'yes')), 'ab_period_move')
 })

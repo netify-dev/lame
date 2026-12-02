@@ -2,8 +2,8 @@
 # by every Suv update, every move that integrates Suv out and the empirical-Bayes ALS
 # estimators. directed rows (u_i, v_i) ~ N(0, Suv) with Suv ~ IW(df, psi I), written in
 # ame() as kappa0 = df and Suv0 = (psi / df) I (Hoff's convention in amen). Suv0 = s I
-# with s the additive-effect scale of the data (probit moments for binary, ordinal,
-# cbin and frn, log rates for poisson, a square root for normal so that u_i'v_j has the
+# with s the additive-effect scale of the data (probit moments for binary and ordinal,
+# log rates for poisson, a square root for normal so that u_i'v_j has the
 # units of y), and df = round((2R + 2) m) with m the inverse Bernoulli information per
 # cell (m = 1 for ordinal, poisson and normal). symmetric and bipartite factors have
 # their own priors and are not covered here
@@ -50,15 +50,13 @@
 }
 
 # the data scale s and the multiplier m of the degrees of freedom of the factor prior of a family whose link fixes the
-# scale (see the header); odmax the nomination cap of cbin and frn
-.lame_uv_prior_moments <- function(Y, family, odmax = NULL) {
+# scale (see the header)
+.lame_uv_prior_moments <- function(Y, family) {
 	switch(
 		family,
 		binary = .lame_binary_probit_scale(Y),
-		ordinal = ,
-		cbin = ,
-		frn = {
-			sc <- .lame_probit_ab_scale(Y, family, odmax)
+		ordinal = {
+			sc <- .lame_probit_ab_scale(Y, family)
 			list(vscale = sc$vscale, vdfmlt = sc$vdfmlt)
 		},
 		poisson = list(vscale = .ame_pois_effect_scale(Y), vdfmlt = 1),
@@ -69,7 +67,7 @@
 # the default prior of a directed network of rank R: df, psi = df * s, and ame()'s
 # kappa0 = df and Suv0 = s I (NULL without a latent rank); `directed = FALSE` gives the
 # unit prior the moves of a symmetric fit read
-.lame_uv_prior <- function(Y, family, R, odmax = NULL, directed = TRUE) {
+.lame_uv_prior <- function(Y, family, R, directed = TRUE) {
 	if (is.null(R) || R < 1L) return(NULL)
 	base <- .lame_uv_prior_df(R)
 	if (identical(family, "normal") || !isTRUE(directed)) {
@@ -77,7 +75,7 @@
 		s <- .lame_uv_prior_scale(Y, family)
 		m <- 1
 	} else {
-		mo <- .lame_uv_prior_moments(Y, family, odmax)
+		mo <- .lame_uv_prior_moments(Y, family)
 		s <- mo$vscale
 		m <- mo$vdfmlt
 		df <- as.integer(round(base * m))

@@ -4,7 +4,7 @@
 # term added to the running sum YPS at a stored draw: the mean of the replicate
 # given that draw where the family has one in closed form (binary, normal,
 # explicit-cutpoint ordinal), otherwise the average of the replicate and m - 1
-# further ones from `draw` (cbin, frn, ordinal with data-induced cutpoints), or
+# further ones from `draw` (ordinal with data-induced cutpoints), or
 # the replicate itself when no `draw` is given. s2 is the residual variance the
 # binary replicate was drawn with. the further replicates come from a stream
 # seeded by `seed` and the stored-draw `index`, and the sampler's stream is
@@ -24,7 +24,7 @@
 ) {
 	explicit_ordinal <- identical(family, "ordinal") && !is.null(alpha)
 	closed_form <- family %in% c("binary", "normal") || explicit_ordinal
-	replicated <- !closed_form && family %in% c("cbin", "frn", "ordinal") && is.function(draw)
+	replicated <- !closed_form && identical(family, "ordinal") && is.function(draw)
 	if (!closed_form && !replicated) return(Ys)
 	if (isTRUE(symmetric)) {
 		if (length(dim(EZ)) == 3L) {

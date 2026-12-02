@@ -65,8 +65,8 @@ that mean: a draw from \eqn{N(\eta, ve)} per posterior draw and cell for
 \eqn{z \sim N(\eta, ve)} for \code{"poisson"}. For explicit ordinal models,
 credible intervals summarize numeric category expectations using matched
 saved cutpoints; prediction intervals summarize category draws including
-unit Gaussian observation noise. For \code{"binary"}, \code{"cbin"},
-\code{"frn"} and data-induced ordinal models, this option retains the
+unit Gaussian observation noise. For \code{"binary"} and data-induced
+ordinal models, this option retains the
 existing credible interval convention and reports that choice. Ignored for in-sample
 (\code{h = 0}) predictions.
 Outcome forecasts preserve symmetric and within-dyad observation dependence.

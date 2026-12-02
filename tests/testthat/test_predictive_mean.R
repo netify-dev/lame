@@ -31,7 +31,7 @@ test_that("the predictive mean term is the closed-form mean of each family", {
 	)
 
 	# families without a closed form, and rank ordinal, keep the replicate
-	for (fam in c("cbin", "frn", "poisson", "ordinal")) {
+	for (fam in c("poisson", "ordinal")) {
 		expect_identical(predictive_mean_term(Ys, EZ, fam), Ys)
 	}
 
@@ -162,56 +162,4 @@ test_that("YPM keeps the missing-value pattern of the replicates", {
 	for (k in 1:2) {
 		expect_identical(unname(is.na(fit$YPM[[k]])), row(Y) == col(Y))
 	}
-})
-
-test_that("cbin, frn and rank ordinal average ten replicates drawn on their own stream", {
-	skip_on_cran()
-	set.seed(21)
-	n = 6
-	EZ = matrix(rnorm(n * n), n, n)
-	draw = function() lame:::simY_frn(EZ, 0, 2)
-	Ys = draw()
-	before = .Random.seed
-	term = predictive_mean_term(Ys, EZ, "frn", draw = draw, seed = 5, index = 3)
-	# the caller's stream is untouched, also when a replicate fails
-	expect_identical(.Random.seed, before)
-	expect_error(predictive_mean_term(Ys, EZ, "cbin", draw = function() stop("no draw"), seed = 5, index = 4))
-	expect_identical(.Random.seed, before)
-
-	set.seed(lame:::.predictive_stream_seed(5, 3))
-	reps = c(list(Ys), lapply(1:9, function(r) draw()))
-	expect_equal(term, Reduce(`+`, reps) / 10)
-	expect_identical(is.na(term), is.na(Ys))
-	expect_identical(predictive_mean_term(Ys, EZ, "frn", draw = draw, seed = 5, index = 3), term)
-	expect_false(identical(predictive_mean_term(Ys, EZ, "frn", draw = draw, seed = 5, index = 4), term))
-})
-
-test_that("a short cbin fit has YPM on the grid of ten replicates per draw", {
-	skip_on_cran()
-	set.seed(22)
-	n = 12
-	nm = sprintf("a%02d", seq_len(n))
-	z = matrix(rnorm(n * n), n, n) + outer(rnorm(n), rnorm(n), "+")
-	diag(z) = NA
-	Y = t(apply(z, 1, function(r) 1 * (rank(-r, na.last = TRUE) <= 3 & r > 0)))
-	diag(Y) = NA
-	Y[2, 5] = NA
-	dimnames(Y) = list(nm, nm)
-	fit = suppressMessages(suppressWarnings(ame(
-		Y,
-		R = 0,
-		family = "cbin",
-		odmax = 3,
-		burn = 10,
-		nscan = 40,
-		odens = 2,
-		chains = 1,
-		verbose = FALSE
-	)))
-	draws = nrow(fit$VC)
-	p = fit$YPM[row(Y) != col(Y)]
-	# the diagonal stays missing and the hidden cell is predicted, as with one replicate
-	expect_identical(unname(is.na(fit$YPM)), row(Y) == col(Y))
-	expect_lt(max(abs(p * 10 * draws - round(p * 10 * draws))), 1e-6)
-	expect_true(any(abs(p * draws - round(p * draws)) > 1e-6))
 })

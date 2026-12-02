@@ -9,10 +9,15 @@ compute_mcmc_diagnostics(chain_list)
 \arguments{
 \item{chain_list}{A list of independently seeded fits from the same model:
 either \code{ame}/\code{lame} objects carrying \code{BETA}, or
-\code{lame_robust} objects. Do not mix fit classes.}
+\code{lame_robust} objects. Do not mix fit classes. A single fit made with
+\code{chains} of two or more is accepted too, and its stored diagnostics are
+returned.}
 }
 \value{
-A list with \code{rhat}, \code{rhat_classic}, \code{ess},
+A list with \code{rhat}, \code{rhat_classic}, \code{ess} (the total
+effective draws over all chains, the \code{ESS} column of \code{summary()}; the
+\code{ess} and \code{ess_chain} columns of \code{fit$rhat} count effective draws
+per split chain instead),
 \code{rhat_threshold}, \code{informative}, \code{param_names} (over
 \code{BETA} and \code{VC}), \code{n_chains} and \code{n_samples}. For robust fits, additionally returns \code{ess_bulk},
 \code{ess_tail}, a full \code{diagnostics} data frame, and \code{pass}.

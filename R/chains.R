@@ -66,11 +66,11 @@
 }
 
 # one chain call; its warnings and messages are kept for the parent to re-signal,
-# and a chain that is still moving comes back as its condition
+# and a chain that stops comes back as its condition
 .lame_chain_worker <- function(fun, args) {
 	conds <- list()
 	res <- withCallingHandlers(
-		tryCatch(do.call(fun, args), lame_chain_unsettled = function(e) e, error = function(e) e),
+		tryCatch(do.call(fun, args), error = function(e) e),
 		warning = function(w) { conds[[length(conds) + 1L]] <<- w; invokeRestart("muffleWarning") },
 		message = function(m) { conds[[length(conds) + 1L]] <<- m; invokeRestart("muffleMessage") }
 	)
@@ -91,8 +91,8 @@
 # the monitored series of one chain, a matrix of stored draws by series
 .lame_gate_series <- function(fit) {
 	reason <- .lame_ab_var_unident_reason(fit)
-	hidden <- character(0)
-	if (!is.na(reason)) hidden <- .lame_ab_var_hidden_rows(reason)
+	hidden <- .lame_vc_absent(fit)
+	if (!is.na(reason)) hidden <- c(hidden, .lame_ab_var_hidden_rows(reason))
 	coef_reason <- .lame_ab_coef_reason(fit)
 	cols <- list()
 	B <- fit$BETA
@@ -230,14 +230,11 @@
 	matrix(stats::qnorm((r - 3 / 8) / (length(m) + 1 / 4)), nrow(m), ncol(m))
 }
 
-# R-hat of a draws-by-chains matrix with the effective draws per split chain (pooled over the chains,
-# and of the chain with the fewest), the split length and the split count; the effective draws come
-# from the autocorrelation of each whole chain, rank normalised, the smaller of the bulk and folded
-.lame_rhat_parts <- function(x) {
-	out <- c(rhat = NA_real_, ess = NA_real_, ess_chain = NA_real_, n = NA_real_, chains = NA_real_)
+# effective draws per split chain of a draws-by-chains matrix, pooled over the chains and of the chain
+# with the fewest, from the autocorrelation of each whole chain, rank normalised, the smaller of the
+# bulk and folded; the one definition summary(), fit$rhat and compute_mcmc_diagnostics() report
+.lame_ess_split <- function(x) {
 	x <- as.matrix(x)
-	out["rhat"] <- .lame_rhat_chains(x)
-	if (!is.finite(out["rhat"])) return(out)
 	zb <- .lame_rank_z(x)
 	zt <- .lame_rank_z(abs(x - stats::median(x)))
 	tau <- function(cols) {
@@ -249,8 +246,34 @@
 		if (is.finite(t)) t else 1
 	}
 	half <- nrow(x) %/% 2L
-	out["ess"] <- min(half, half / tau(seq_len(ncol(x))))
-	out["ess_chain"] <- min(half, half / vapply(seq_len(ncol(x)), tau, numeric(1)))
+	c(
+		ess = min(half, half / tau(seq_len(ncol(x)))),
+		ess_chain = min(half, half / vapply(seq_len(ncol(x)), tau, numeric(1)))
+	)
+}
+
+# variance-table columns the model does not have: ve of a binary or ordinal family (fixed at 1), cab
+# and rho of a bipartite model, rho of a fit without a dyadic correlation
+.lame_vc_absent <- function(x) {
+	c(
+		if (isTRUE(x$family %in% c("binary", "ordinal"))) "ve",
+		if (identical(x$mode, "bipartite")) c("cab", "rho"),
+		if (isFALSE(x$dcor)) "rho"
+	)
+}
+
+# R-hat of a draws-by-chains matrix with the effective draws per split chain (pooled over the chains,
+# and of the chain with the fewest), the split length and the split count; the effective draws come
+# from the autocorrelation of each whole chain, rank normalised, the smaller of the bulk and folded
+.lame_rhat_parts <- function(x) {
+	out <- c(rhat = NA_real_, ess = NA_real_, ess_chain = NA_real_, n = NA_real_, chains = NA_real_)
+	x <- as.matrix(x)
+	out["rhat"] <- .lame_rhat_chains(x)
+	if (!is.finite(out["rhat"])) return(out)
+	e <- .lame_ess_split(x)
+	half <- nrow(x) %/% 2L
+	out["ess"] <- e[["ess"]]
+	out["ess_chain"] <- e[["ess_chain"]]
 	out["n"] <- half
 	out["chains"] <- 2 * ncol(x)
 	out
@@ -419,7 +442,7 @@
 		rs <- .lame_chains_map(chains, function(j) .lame_chain_worker(fn, chain_args(j, r, prev)), cores)
 		.lame_chains_resignal(rs, seen)
 		res <- lapply(rs, `[[`, "res")
-		errs <- Filter(function(x) inherits(x, "error") && !inherits(x, "lame_chain_unsettled"), res)
+		errs <- Filter(function(x) inherits(x, "error"), res)
 		if (length(errs) > 0L) stop(errs[[1L]])
 		res
 	}
@@ -437,11 +460,11 @@
 	offset <- 0
 	nscan_r <- nscan
 	prev <- NULL
+	unsettled <- NULL
 	res <- run_round(0L, NULL)
 	say(0L, res)
 	repeat {
-		own <- Filter(function(x) inherits(x, "lame_chain_unsettled"), res)
-		fits <- lapply(res, function(x) if (inherits(x, "lame_chain_unsettled")) x$fit else x)
+		fits <- res
 		if (identical(fun, "lame") && is.null(resolved)) {
 			resolved <- fits[[1L]]$prior
 			if (!is.null(fits[[1L]]$refit_options$prior)) input_prior <- fits[[1L]]$refit_options$prior
@@ -480,43 +503,15 @@
 			break
 		}
 		if (r >= K) {
-			pooled <- .lame_chains_pool(
-				fits,
-				seeds,
-				burn,
-				nscan_r,
-				r,
-				triggers,
-				call,
-				args,
-				gate,
-				input_prior,
-				as_list = FALSE,
-				refused = TRUE,
-				discarded = offset
-			)
-			cli::cli_abort(
-				c(
-					if (r == 0L && K == 0L) "The chains were not settled when they stopped and {.code prior$chain_extensions} is 0, so they were not extended: {c(drift_txt, rhat_txt)}."
-					else if (r == 0L) "The chains were not settled when they stopped: {c(drift_txt, rhat_txt)}."
-					else "The chains were still not settled after {r} extension{?s} ({format(offset, big.mark = ',')} sweeps discarded): {c(drift_txt, rhat_txt)}.",
-					"i" = "The pooled fit of the last block is in the {.field fit} field of the condition and the per-chain fits in {.field fits}; the offending series are in {.field rhat}. Continue every chain with {.code lame_resume(e$fit, nscan = {(.lame_gate_nscan(bad, nscan_r, odens))})}, or one chain with {.code lame_resume(e$fits[[k]], nscan = {(.lame_gate_nscan(bad, nscan_r, odens))})}, where {.code e} is the caught condition."
-				),
-				class = "lame_chain_unsettled",
-				fit = pooled,
-				fits = fits,
-				rhat = gate,
-				moving = c(drift_txt, rhat_txt),
-				extensions = as.integer(r),
-				call = caller
-			)
+			unsettled <- c(drift_txt, rhat_txt)
+			break
 		}
 		triggers[[length(triggers) + 1L]] <- c(drift_txt, rhat_txt)
 		offset <- offset + nscan_r
 		# series short of effective draws get a block long enough to hold them
 		if (any(short)) nscan_r <- min(max(nscan_r, .lame_gate_nscan(bad[short, , drop = FALSE], nscan_r, odens)), .lame_chain_nscan_max * nscan)
 		prev <- lapply(fits, .lame_chain_state)
-		rm(fits, res, own)
+		rm(fits, res)
 		r <- r + 1L
 		res <- run_round(r, prev)
 		say(r, res)
@@ -533,9 +528,18 @@
 		gate,
 		input_prior,
 		as_list = as_list,
-		refused = FALSE,
+		unsettled = unsettled,
 		discarded = offset
 	)
+	if (!is.null(unsettled)) {
+		cli::cli_warn(
+			.lame_chain_unsettled_text(unsettled, r, nscan_r, K, "moving", what = "chains"),
+			class = "lame_chain_unsettled",
+			moving = unsettled,
+			extensions = as.integer(r),
+			call = caller
+		)
+	}
 	pooled
 }
 
@@ -552,13 +556,13 @@
 	gate,
 	input_prior,
 	as_list = FALSE,
-	refused = FALSE,
+	unsettled = NULL,
 	discarded = extensions * nscan
 ) {
 	chains <- length(fits)
 	K <- as.integer(.lame_chain_limit(args$prior %||% list()))
 	next_seeds <- seeds + burn + discarded + nscan
-	rec <- .lame_chain_record(K, extensions, nscan, triggers, NA_real_)
+	rec <- .lame_chain_record(K, extensions, nscan, triggers, NA_real_, settled = is.null(unsettled))
 	rec$discarded_sweeps <- as.integer(discarded)
 	rec$block_nscan <- as.integer(nscan)
 	rec$next_seed <- NULL
@@ -568,7 +572,7 @@
 	rec$rhat <- gate
 	rec$chains <- chains
 	rec$next_seeds <- next_seeds
-	if (refused) { rec$refused <- TRUE; rec$call_args <- args }
+	if (!is.null(unsettled)) { rec$moving <- unsettled; rec$call_args <- args }
 	for (j in seq_len(chains)) fits[[j]]$chain_id <- j
 	if (as_list) {
 		for (j in seq_len(chains)) fits[[j]]$auto_extend <- rec

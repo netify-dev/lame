@@ -33,14 +33,15 @@ test_that("factor balancing preserves predictions and minimizes the gauge penalt
 	}
 })
 
-test_that("a Poisson fit stopped after one iteration is refused", {
+test_that("a Poisson fit stopped after one iteration is returned at its last iterate with a warning", {
 	set.seed(995217L)
 	nr = 24L;nc = 20L;nt = 2L;a = rnorm(nr, sd = .4);b = rnorm(nc, sd = .4)
 	x = lapply(seq_len(nt), function(t) matrix(rnorm(nr * nc), nr))
 	y = lapply(x, function(xx) matrix(rpois(nr * nc, exp(.2 + 1.1 * xx + outer(a, b, '+'))), nr))
 	for (t in seq_len(nt)) y[[t]][1, 2] = NA_real_
 	xx = lapply(x, function(z) array(z, c(nr, nc, 1)))
-	err = tryCatch(
+	w = NULL
+	fit = withCallingHandlers(
 		lame_als(
 			y,
 			Xdyad = xx,
@@ -51,9 +52,11 @@ test_that("a Poisson fit stopped after one iteration is refused", {
 			tol = 1e-14,
 			verbose = FALSE
 		),
-		error = identity
+		lame_als_unsettled = function(e) { w <<- e; invokeRestart('muffleWarning') }
 	)
-	expect_s3_class(err, 'lame_als_convergence')
+	expect_s3_class(w, 'lame_als_unsettled')
+	expect_false(fit$converged)
+	expect_identical(fit$eb$unsettled$termination, 'iteration limit')
 })
 
 test_that("a symmetric zero product retains its updated variance scale", {

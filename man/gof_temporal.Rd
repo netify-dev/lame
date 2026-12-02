@@ -14,7 +14,7 @@ gof_temporal(
 \arguments{
 \item{fit}{A fitted \code{lame} object.}
 
-\item{stat}{One of \code{"auto"} (default: density for binary, cbin and
+\item{stat}{One of \code{"auto"} (default: density for binary and
 ordinal fits, otherwise mean), \code{"density"}, \code{"mean"},
 \code{"reciprocity"}, or \code{"transitivity"}. Density is the fraction
 of nonzero observed cells. Mean is the mean observed value. Unipartite

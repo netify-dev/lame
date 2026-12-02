@@ -1,4 +1,4 @@
-# the empirical-cutpoint ordinal pointwise log-likelihood (log_lik_method = "observed_ghk" for ordinal fits)
+# the empirical-cutpoint ordinal pointwise log-likelihood (log_lik_method = "observed_approx" for ordinal fits)
 # and the joint refinement of a directed Poisson dynamic_uv penalised ALS fit that stops short of its criterion
 
 test_that("the ordinal pointwise log-likelihood is the cumulative-probit cell probability at the empirical cutpoints", {
@@ -15,7 +15,7 @@ test_that("the ordinal pointwise log-likelihood is the cumulative-probit cell pr
 	expect_equal(lame:::.ordinal_pointwise_loglik(c(1, 2), c(40, 0))[1], log(1e-12))
 })
 
-test_that("an ordinal fit stores finite observed_ghk scores, one per stored draw and observed cell", {
+test_that("an ordinal fit stores finite observed_approx scores, one per stored draw and observed cell", {
 	set.seed(5); n = 8; nm = sprintf("a%02d", 1:n)
 	Y = lapply(
 		1:3,
@@ -33,11 +33,12 @@ test_that("an ordinal fit stores finite observed_ghk scores, one per stored draw
 		gof = FALSE,
 		plot = FALSE,
 		save_log_lik = TRUE,
-		log_lik_method = "observed_ghk"
+		log_lik_method = "observed_approx"
 	)))
 	ll = read_log_lik(fit)
 	expect_equal(dim(ll), c(10L, 3L * n * (n - 1L)))
 	expect_true(all(is.finite(ll) & ll <= 0))
+	expect_identical(fit$log_lik_contract$numerical_method, "empirical_cutpoint_cumulative_probit")
 	# the scores are approximate diagnostics, which loo() refuses
 	skip_if_not_installed("loo")
 	expect_error(loo::loo(fit), class = "lame_loo_factorization_unsupported")

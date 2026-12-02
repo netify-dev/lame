@@ -205,7 +205,7 @@ test_that("symmetric predictions ignore antisymmetric design perturbations acros
 	avg = (x + t(x)) / 2
 	X = f$X; X[, , 1] = x
 	average_design = X; average_design[, , 1] = avg
-	for (family in c("normal", "binary", "poisson", "ordinal", "cbin", "frn")) {
+	for (family in c("normal", "binary", "poisson", "ordinal")) {
 		f$family = family
 		set.seed(47328316)
 		perturbed = lame:::.predictive_observation(x, f, 1)

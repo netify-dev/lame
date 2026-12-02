@@ -18,7 +18,7 @@ internally is \eqn{\eta_0 \cdot Sab0}, so the prior mean of Sab is
 \eqn{\eta_0 Sab0/(\eta_0-3) \approx Sab0} and the prior mode is
 \eqn{\eta_0 Sab0/(\eta_0+3)}. Every call site in the package (ame()
 unipartite and bipartite, lame() unipartite and bipartite, and the
-raSab_bin/cbin/frn joint updates) passes \code{Sab0} raw under this
+raSab_bin joint update) passes \code{Sab0} raw under this
 same convention, so a given \code{prior$Sab0} means the same prior
 everywhere. Default is diag(2) (weakly informative).}
 

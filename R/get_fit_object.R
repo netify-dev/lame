@@ -5,7 +5,7 @@
 #' @param UVPS summed multiplicative random effects
 #' @param YPS sum over the stored draws of the mean response given each draw
 #'   (binary, normal and explicit-cutpoint ordinal), of the average of ten
-#'   replicated outcomes per draw (cbin, frn, data-induced ordinal) or of the
+#'   replicated outcomes per draw (data-induced ordinal) or of the
 #'   replicated outcome (Poisson). For a Poisson fit the
 #'   fitted values \code{YPM} are not formed from it: they are the mean counts
 #'   at the posterior means of the linear predictor and of the residual variance
@@ -29,7 +29,6 @@
 #' @param rho_ab temporal correlation parameter for additive effects (optional)
 #' @param rho_uv temporal correlation parameter for multiplicative effects (optional)
 #' @param family character string specifying the model family (e.g., "binary", "normal", "poisson")
-#' @param odmax vector of maximum ranks for ordinal or fixed rank nomination families
 #' @param nA number of actors in first mode (for bipartite networks)
 #' @param nB number of actors in second mode (for bipartite networks)
 #' @param n_time number of time periods (for longitudinal models)
@@ -82,7 +81,6 @@ get_fit_object <- function(
 	rho_ab = NULL,
 	rho_uv = NULL,
 	family = NULL,
-	odmax = NULL,
 	nA = NULL,
 	nB = NULL,
 	n_time = NULL,
@@ -496,7 +494,6 @@ get_fit_object <- function(
 			model.name = model.name,
 			family = family,
 			symmetric = symmetric,
-			odmax = odmax,
 			mode = if (bip) "bipartite" else "unipartite"
 		)
 		if (dynamic_ab && is.matrix(APM)) {
@@ -523,7 +520,6 @@ get_fit_object <- function(
 			model.name = model.name,
 			family = family,
 			symmetric = symmetric,
-			odmax = odmax,
 			mode = if (bip) "bipartite" else "unipartite"
 		)
 		if (dynamic_ab && is.matrix(APM)) {

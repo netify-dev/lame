@@ -40,7 +40,7 @@
 	if (!is.numeric(d) || length(d) != 1L || !is.finite(d) || min(d, 1 - d) >= lo) return(invisible(NULL))
 	d_txt <- format(round(d, 3), nsmall = 3)
 	cli::cli_warn(c(
-		"!" = "Binary network with density {d_txt}: outside {lo} to {1 - lo} the fast route tends to pull slopes toward zero and bias the intercept, and its intervals cover less often than stated.",
+		"!" = "Binary network with density {d_txt}: outside {lo} to {1 - lo} the fast route tends to pull slopes toward zero and bias the intercept, and its intervals cover less often than stated. With a multiplicative term, a lagged-outcome covariate can absorb structure the fit does not recover, which pushes its coefficient up.",
 		"i" = "The sampler ({.fn {sampler}}) is more accurate there."
 	), class = "lame_fast_binary_density")
 	invisible(d)

@@ -91,20 +91,22 @@ test_that("a flagged chain is continued as a block with the same number of draws
 	expect_identical(fit$start_vals, cont$start_vals)
 })
 
-test_that("a chain still moving after the extensions is refused with the last block", {
+test_that("a chain still moving after the extensions is returned with the last block and a warning", {
 	skip_on_cran()
 	d = chain_panel()
 	local_mocked_bindings(.lame_chain_moving = flag_until(Inf), .package = "lame")
-	e = tryCatch(suppressMessages(suppressWarnings(do.call(lame, lame_args(d)))), error = function(e) e)
-	expect_s3_class(e, "lame_chain_unsettled")
+	e = catch_unsettled(suppressMessages(do.call(lame, lame_args(d))))
+	expect_s3_class(e$cond, "lame_chain_unsettled")
 	expect_s3_class(e$fit, "lame")
 	expect_equal(nrow(e$fit$BETA), 20L)
 	expect_identical(e$fit$auto_extend$extensions, 3L)
-	expect_true(e$fit$auto_extend$refused)
-	expect_equal(e$moving, "intercept (0 to 1)")
-	expect_match(conditionMessage(e), "intercept")
-	expect_match(conditionMessage(e), "lame_resume(e$fit, nscan = 100)", fixed = TRUE)
-	# the refused fit is continued with lame_resume(), which checks the new block again
+	expect_false(e$fit$auto_extend$settled)
+	expect_equal(e$cond$moving, "intercept (0 to 1)")
+	expect_match(conditionMessage(e$cond), "had not settled")
+	expect_match(conditionMessage(e$cond), "intercept")
+	expect_match(conditionMessage(e$cond), "lame_resume(fit, nscan = 100)", fixed = TRUE)
+	expect_match(lame:::.lame_chain_unsettled_line(e$fit$auto_extend), "Not settled")
+	# the unsettled fit is continued with lame_resume(), which checks the new block again
 	local_mocked_bindings(.lame_chain_moving = flag_until(0L), .package = "lame")
 	r = suppressMessages(suppressWarnings(lame_resume(e$fit, nscan = 60)))
 	expect_s3_class(r, "lame")
@@ -112,35 +114,29 @@ test_that("a chain still moving after the extensions is refused with the last bl
 	expect_identical(r$auto_extend$extensions, 0L)
 })
 
-test_that("prior$chain_extensions sets the number of extensions, 0 refuses at the first flag", {
+test_that("prior$chain_extensions sets the number of extensions, 0 returns the fit unsettled at the first flag", {
 	skip_on_cran()
 	d = chain_panel()
 	local_mocked_bindings(.lame_chain_moving = flag_until(Inf), .package = "lame")
-	e0 = tryCatch(
-		suppressMessages(suppressWarnings(do.call(lame, lame_args(d, prior = list(chain_extensions = 0))))),
-		error = function(e) e
-	)
-	expect_s3_class(e0, "lame_chain_unsettled")
-	expect_identical(e0$extensions, 0L)
-	expect_match(conditionMessage(e0), "chain_extensions")
-	e1 = tryCatch(
-		suppressMessages(suppressWarnings(do.call(lame, lame_args(d, prior = list(chain_extensions = 1))))),
-		error = function(e) e
-	)
-	expect_identical(e1$extensions, 1L)
+	e0 = catch_unsettled(suppressMessages(do.call(lame, lame_args(d, prior = list(chain_extensions = 0)))))
+	expect_s3_class(e0$cond, "lame_chain_unsettled")
+	expect_identical(e0$cond$extensions, 0L)
+	expect_match(conditionMessage(e0$cond), "chain_extensions")
+	e1 = catch_unsettled(suppressMessages(do.call(lame, lame_args(d, prior = list(chain_extensions = 1)))))
+	expect_identical(e1$cond$extensions, 1L)
 	expect_error(do.call(lame, lame_args(d, prior = list(chain_extensions = -1))), "non-negative whole number")
 	expect_error(do.call(lame, lame_args(d, prior = list(chain_extensions = 1.5))), "non-negative whole number")
 })
 
-test_that("a single chain refused at the first flag returns a lame fit that resumes and predicts", {
+test_that("a single chain unsettled at the first flag returns a lame fit that resumes and predicts", {
 	skip_on_cran()
 	d = chain_panel()
 	args = lame_args(d, chains = 1, prior = list(chain_extensions = 0))
 	local_mocked_bindings(.lame_chain_moving = flag_until(Inf), .package = "lame")
-	e = tryCatch(suppressMessages(suppressWarnings(do.call(lame, args))), error = function(e) e)
-	expect_s3_class(e, "lame_chain_unsettled")
+	e = catch_unsettled(suppressMessages(do.call(lame, args)))
+	expect_s3_class(e$cond, "lame_chain_unsettled")
 	expect_identical(class(e$fit), c("lame", "ame"))
-	expect_true(e$fit$auto_extend$refused)
+	expect_false(e$fit$auto_extend$settled)
 	# its draws are those of the same call that settled
 	local_mocked_bindings(.lame_chain_moving = flag_until(0L), .package = "lame")
 	settled = suppressMessages(suppressWarnings(do.call(lame, args)))
@@ -160,7 +156,7 @@ test_that("an extended fit leaves the global random stream where it found it", {
 	expect_identical(runif(1), r0)
 })
 
-test_that("ame() extends, refuses and resumes the same way", {
+test_that("ame() extends, returns an unsettled fit and resumes the same way", {
 	skip_on_cran()
 	set.seed(3)
 	n = 14; nm = paste0("a", seq_len(n))
@@ -196,8 +192,9 @@ test_that("ame() extends, refuses and resumes the same way", {
 		)))
 		expect_identical(fit$BETA, cont$BETA)
 		local_mocked_bindings(.lame_chain_moving = flag_until(Inf), .package = "lame")
-		e = tryCatch(run(), error = function(e) e)
-		expect_s3_class(e, "lame_chain_unsettled")
+		e = catch_unsettled(suppressMessages(do.call(ame, c(case, list(burn = 20, nscan = 100, odens = 5, seed = 3, verbose = FALSE)))))
+		expect_s3_class(e$cond, "lame_chain_unsettled")
+		expect_false(e$fit$auto_extend$settled)
 		expect_equal(nrow(e$fit$BETA), 20L)
 		local_mocked_bindings(.lame_chain_moving = flag_until(0L), .package = "lame")
 		r = suppressMessages(suppressWarnings(lame_resume(e$fit, nscan = 50)))
@@ -209,5 +206,32 @@ test_that("ame() extends, refuses and resumes the same way", {
 test_that("print() reports an extension", {
 	rec = lame:::.lame_chain_record(3L, 2L, 100L, list("sigma_ab (0.4 to 0.3)", "sigma_ab (0.35 to 0.3)"))
 	expect_match(lame:::.lame_chain_print_line(rec), "extended 2 times .* sigma_ab")
+	expect_match(lame:::.lame_chain_print_line(lame:::.lame_chain_record(3L, settled = FALSE)), "Not settled")
 	expect_null(lame:::.lame_chain_print_line(lame:::.lame_chain_record(3L)))
+})
+
+test_that("a deliberately short chain on a hard case comes back with draws, the warning and settled = FALSE", {
+	skip_on_cran()
+	# a covariate that separates a binary response, with the scale move off: the intercept is still sinking when 1200 sweeps end
+	set.seed(3)
+	n = 20
+	nm = sprintf("a%02d", seq_len(n))
+	x1 = matrix(rnorm(n * n), n, n)
+	x2 = matrix(rnorm(n * n), n, n)
+	Y = 1 * (x1 > 0.5); diag(Y) = NA; dimnames(Y) = list(nm, nm)
+	X = array(c(x1, x2), c(n, n, 2), dimnames = list(nm, nm, c("x1", "x2")))
+	r = catch_unsettled(suppressMessages(ame(
+		Y, Xdyad = X, family = "binary", dcor = TRUE, burn = 200, nscan = 1200, odens = 1, seed = 5, verbose = FALSE,
+		gof = FALSE, plot = FALSE, chains = 1, prior = list(binary_scale_move = FALSE, chain_extensions = 0)
+	)))
+	expect_s3_class(r$cond, "lame_chain_unsettled")
+	expect_s3_class(r$fit, "ame")
+	expect_equal(nrow(r$fit$BETA), 1200L)
+	expect_true(all(is.finite(r$fit$BETA)))
+	expect_false(r$fit$auto_extend$settled)
+	expect_match(r$fit$auto_extend$moving, "intercept")
+	expect_match(conditionMessage(r$cond), "had not settled")
+	expect_match(conditionMessage(r$cond), "intercept")
+	expect_output(print(r$fit), "Not settled")
+	expect_output(print(summary(r$fit)), "Not settled")
 })

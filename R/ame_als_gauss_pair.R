@@ -3,7 +3,7 @@
 
 # posterior mean and sd of rho from the pair statistics A = sum E[e_ij^2 + e_ji^2], B = sum E[e_ij e_ji]
 # and their count P, on a grid of rho = sin(theta), refined on a rho grid when sd < 0.05
-.ae_gauss_rho_post <- function(A, B, P, ve, power = .lame_rho_prior_power(), ngrid = 1201L) {
+.ae_gauss_rho_post <- function(A, B, P, ve, power = .ae_rho_prior_power(), ngrid = 1201L) {
 	# log density of rho up to a constant, and its grid moments
 	lden <- function(r) {
 		q <- 1 - r^2
@@ -134,7 +134,7 @@
 	) else
 		lapply(seq_len(prep$Tt), function(tt) array(0, c(n, n, 0L)))
 	bound <- .lame_panel_reciprocity_bound(Y, Xlist, TRUE, TRUE, R)$rank
-	excess <- .lame_rho_improper_dyads()
+	excess <- .lame_rho_improper_dyads(.ae_rho_prior_power())
 	if (m - bound >= excess) {
 		cli::cli_abort(
 			c(

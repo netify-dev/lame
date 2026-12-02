@@ -11,7 +11,6 @@
 #' @param cvar logical indicating whether to include receiver random
 #' effects
 #' @param R Number of dimensions for multiplicative effects
-#' @param odmax vector of maximum ranks for cbin/frn families (optional)
 #' @details In addition to the slots listed below, any of the dynamic
 #'   hyperparameter scalars \code{rho_uv}, \code{sigma_uv}, \code{rho_ab},
 #'   and \code{sigma_ab} present in \code{start_vals} (for example from
@@ -40,7 +39,6 @@ get_start_vals <- function(
 	rvar,
 	cvar,
 	R,
-	odmax = NULL,
 	bip = FALSE,
 	unit_var = 1
 ) {
@@ -80,28 +78,6 @@ get_start_vals <- function(
 			if (family == "poisson") {
 				# zero cells start at the period's mean rate (see .ame_pois_init_z in ame_unipartite.R)
 				Z[, , t] <- .ame_pois_init_z(Y[, , t], unipartite = !bip)
-			}
-
-			if (is.element(family, c("cbin", "frn"))) {
-				if (is.null(odmax)) {
-					cli::cli_abort("odmax must be provided for family=cbin/frn")
-				}
-				Z[, , t] <- Y[, , t]
-				for (i in 1:nrow(Y[, , t])) {
-					yi <- Y[i, , t]
-					zi <- zscores(yi)
-					rnkd <- which(!is.na(yi) & yi > 0)
-					if (length(rnkd) > 0 && min(zi[rnkd]) < 0) {
-						zi[rnkd] <- zi[rnkd] - min(zi[rnkd]) + 1e-3
-					}
-
-					if (length(rnkd) < odmax[i]) {
-						urnkd <- which(!is.na(yi) & yi == 0)
-						if (length(urnkd) > 0 && max(zi[urnkd]) > 0) { zi[urnkd] <- zi[urnkd] - max(zi[urnkd]) - 1e-3 }
-					}
-
-					Z[i, , t] <- zi
-				}
 			}
 		}
 

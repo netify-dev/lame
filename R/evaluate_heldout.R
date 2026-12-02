@@ -23,7 +23,9 @@
 #'
 #' @param y_obs Observed outcomes. For longitudinal fits, a list of
 #'   per-period matrices; for cross-sectional, a single matrix. Cells
-#'   not in \code{mask} are ignored.
+#'   not in \code{mask} are ignored. With \code{family = "binary"} an outcome
+#'   with values other than 0 and 1 is thresholded at zero, with a warning, as
+#'   the fitters do, and the scored cells must hold both classes.
 #' @param y_pred Predicted probabilities / means on the response scale.
 #'   Same shape as \code{y_obs}.
 #' @param mask Logical mask of the same shape as \code{y_obs} marking
@@ -38,7 +40,7 @@
 #'
 #' @return A one-row data frame with columns appropriate to the family:
 #'   \code{n_eval}, plus \code{auroc} + \code{auprc} + \code{brier} +
-#'   \code{logloss} (binary / cbin), or \code{rmse} + \code{mae} +
+#'   \code{logloss} (binary), or \code{rmse} + \code{mae} +
 #'   \code{mean_logdens} (normal), or \code{mean_logdens} +
 #'   \code{rmse} (poisson).
 #'
@@ -82,7 +84,18 @@ evaluate_heldout <- function(y_obs, y_pred, mask, family = "binary", fit = NULL)
 	y <- y[keep]; p <- p[keep]
 	n_eval <- length(y)
 
-	if (family %in% c("binary", "cbin")) {
+	if (family %in% "binary") {
+		# an outcome with values other than 0/1 is thresholded at zero, as ame_als(), ame() and lame() do
+		if (!all(y %in% c(0, 1))) {
+			.ae_warn_thresholded()
+			y <- 1 * (y > 0)
+		}
+		if (length(unique(y)) < 2L) {
+			cli::cli_abort(c(
+				"The held-out cells hold a single class ({.val {unique(y)}}).",
+				"i" = "AUROC and PR-AUC need both 0 and 1 among the scored cells; mask more cells."
+			))
+		}
 		# keep p inside (0, 1) so the log loss is finite
 		p_c <- pmin(pmax(p, 1e-12), 1 - 1e-12)
 		brier <- mean((p_c - y)^2)

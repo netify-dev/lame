@@ -18,35 +18,73 @@
 # sds of the paths (q x Tt), of their presence-weighted time averages and of the
 # levels of the q active effects, each centred over the actors of its margin as
 # reported (within each period for the paths); `wts` holds the averaging weights
-# (q x Tt) and `marg` the margin of each effect
+# (q x Tt) and `marg` the margin of each effect. a selected inverse: the marginal
+# variances of the paths come from the posterior recursion, and the centring and the
+# averaging need the posterior covariance times one right-hand side per actor (its
+# averaging weights over the periods) and one per margin and period (the margin's
+# indicator), q + G Tt columns where every centred functional would take q (Tt + 2)
 .lde_effect_sd <- function(ctx, fac, wts, marg) {
 	q <- ctx$q; Tt <- ctx$Tt
 	qs <- nrow(fac$Si[[1L]]); nz <- nrow(fac$Szi)
 	post <- .lde_posterior(fac, cond = FALSE)
-	# centring contrasts within each margin
-	Cm <- diag(q)
-	for (g in unique(marg)) {
-		k <- which(marg == g)
-		Cm[k, k] <- Cm[k, k] - 1 / length(k)
-	}
-	# one column per path state (q x Tt), time average (q) and level (q)
-	nf <- q * Tt + 2L * q
+	iq <- seq_len(q)
+	groups <- unique(marg)
+	ng <- length(groups)
+	gi <- lapply(groups, function(g) which(marg == g))
+	gn <- vapply(gi, length, 1L)
+	gk <- match(marg, groups)
+	# column of margin k and period s
+	gcol <- function(k, s) q + (k - 1L) * Tt + s
+	nf <- q + ng * Tt
 	RS <- lapply(seq_len(Tt), function(t) {
 		m <- matrix(0, qs, nf)
-		m[seq_len(q), (t - 1L) * q + seq_len(q)] <- Cm
-		m[seq_len(q), q * Tt + seq_len(q)] <- t(t(Cm) * wts[, t])
+		m[cbind(iq, iq)] <- wts[, t]
+		for (k in seq_len(ng)) m[gi[[k]], gcol(k, t)] <- 1
 		m
 	})
-	RZ <- matrix(0, nz, nf)
-	RZ[seq_len(q), q * Tt + q + seq_len(q)] <- Cm
-	w <- .lde_solve_mat(fac, RS, RZ)
-	v <- colSums(RZ * w$z)
-	for (t in seq_len(Tt)) v <- v + colSums(RS[[t]] * w$s[[t]])
-	v <- sqrt(pmax(v, 0))
+	w <- .lde_solve_mat(fac, RS, matrix(0, nz, nf))
+	# S[[k]][i, t, s]: covariance of the path of effect i at period t with the sum of margin k at period s
+	S <- lapply(seq_len(ng), function(k) {
+		a <- array(0, c(q, Tt, Tt))
+		for (t in seq_len(Tt)) a[, t, ] <- w$s[[t]][iq, gcol(k, seq_len(Tt)), drop = FALSE]
+		a
+	})
+	# M[[k]][t, s]: covariance of the sums of margin k at periods t and s
+	M <- lapply(seq_len(ng), function(k) {
+		vapply(seq_len(Tt), function(s) vapply(seq_len(Tt), function(t) sum(S[[k]][gi[[k]], t, s]), 0), numeric(Tt))
+	})
+	path <- matrix(0, q, Tt)
+	bar <- numeric(q)
+	for (k in seq_len(ng)) {
+		ik <- gi[[k]]; n <- gn[k]
+		# an effect centred over a margin of its own is zero
+		if (n == 1L) next
+		# within each period: var(x_it) - 2 cov(x_it, m_t) + var(m_t), m_t the margin's mean
+		own <- vapply(seq_len(Tt), function(t) S[[k]][ik, t, t], numeric(length(ik)))
+		own <- matrix(own, length(ik), Tt)
+		path[ik, ] <- post$var_s[ik, , drop = FALSE] - 2 * own / n + rep(diag(M[[k]]), each = length(ik)) / n^2
+		# time average sum_t w_it (x_it - m_t)
+		W <- wts[ik, , drop = FALSE]
+		A <- numeric(length(ik))
+		for (t in seq_len(Tt)) A <- A + W[, t] * w$s[[t]][cbind(ik, ik)]
+		B <- numeric(length(ik))
+		for (t in seq_len(Tt)) B <- B + W[, t] * rowSums(W * matrix(S[[k]][ik, t, ], length(ik), Tt))
+		C <- rowSums((W %*% M[[k]]) * W)
+		bar[ik] <- A - 2 * B / n + C / n^2
+	}
+	# levels: the border's marginal covariance, centred within each margin
+	Sl <- fac$Szi[iq, iq, drop = FALSE]
+	level <- numeric(q)
+	for (k in seq_len(ng)) {
+		ik <- gi[[k]]; n <- gn[k]
+		if (n == 1L) next
+		Sk <- Sl[ik, ik, drop = FALSE]
+		level[ik] <- diag(Sk) - 2 * rowSums(Sk) / n + sum(Sk) / n^2
+	}
 	list(
-		path = matrix(v[seq_len(q * Tt)], q, Tt),
-		bar = v[q * Tt + seq_len(q)],
-		level = v[q * Tt + q + seq_len(q)],
+		path = sqrt(pmax(path, 0)),
+		bar = sqrt(pmax(bar, 0)),
+		level = sqrt(pmax(level, 0)),
 		post = post
 	)
 }
@@ -156,6 +194,15 @@
 	sqrt(.lde_cell_var(jt$U, jt$V, Suu, Svv, Suv))
 }
 
+# weights of the sender and receiver sides of a static factor block in the metric of the gauge projection: a
+# two-mode normal fit under the cavity rule holds the receiver factor at unit scale (.lde_fac_prior_init()),
+# so the sender side carries the unit of the response and is measured in units of its sd (ctx$ysd), and the
+# position sds are unit free (as .ae_eb_gauge_weights() for the static route); one for every other fit
+.lde_gauge_weights <- function(ctx) {
+	if (!isTRUE(ctx$nrm) || !identical(ctx$kind, "bipartite") || ctx$R < 1L || !identical(ctx$fscale, "cavity")) return(c(1, 1))
+	c(1 / max(ctx$ysd, .Machine$double.eps), 1)
+}
+
 # sds of the reported static positions from the joint Laplace factorisation of
 # .lde_fac_joint(), formed as the static route forms them (.ae_eb_report_se()): directed
 # and bipartite rows with the directions that leave the product unchanged projected out
@@ -179,8 +226,17 @@
 		Sig <- array(Sig, c(R, R, na))
 		return(list(U = es$U, L = es$L, L_Sig = Sig, prior_u = sqrt(rep_len(prior$tau, R))))
 	}
-	gd <- .ae_eb_gauge_dirs(jt$U, jt$V, rep(1, R), FALSE)
-	Sc <- .ae_eb_factor_cov(Sf, gd, c(rep(na, R), rep(nb, R)), centre = FALSE)
+	# the gauge is projected out in the metric of .lde_gauge_weights(): a two-mode normal fit measures the
+	# sender side, which carries the unit of the response, in units of the response's sd
+	w <- .lde_gauge_weights(ctx)
+	if (all(w == 1)) {
+		gd <- .ae_eb_gauge_dirs(jt$U, jt$V, rep(1, R), FALSE)
+		Sc <- .ae_eb_factor_cov(Sf, gd, c(rep(na, R), rep(nb, R)), centre = FALSE)
+	} else {
+		dw <- c(rep(w[1L], R * na), rep(w[2L], R * nb))
+		gd <- .ae_eb_gauge_dirs(w[1L] * jt$U, w[2L] * jt$V, rep(1, R), FALSE)
+		Sc <- .ae_eb_factor_cov(outer(dw, dw) * Sf, gd, c(rep(na, R), rep(nb, R)), centre = FALSE) / outer(dw, dw)
+	}
 	rp <- .lde_fac_report(ctx, st$pos)
 	Qr <- rp$rotation
 	turn <- function(C) sqrt(pmax(diag(crossprod(Qr, C %*% Qr)), 0))
@@ -215,7 +271,7 @@
 	# in the reported gauge (the rotation is orthogonal, so the gauge projection commutes with it)
 	if (!is.null(S_v) && !is.null(S_v$Sig) && !is.null(S_v$Om)) {
 		turn_cov <- function(A) array(vapply(seq_len(dim(A)[3L]), function(i) crossprod(Qr, matrix(A[, , i], R, R) %*% Qr), matrix(0, R, R)), c(R, R, dim(A)[3L]))
-		vw <- tryCatch(.ae_eb_weak_row_var(S_v$U %*% Qr, S_v[["V"]] %*% Qr, turn_cov(S_v$Sig), turn_cov(S_v$Om), W_v, centre = FALSE), error = function(e) NULL)
+		vw <- tryCatch(.ae_eb_weak_row_var(S_v$U %*% Qr, S_v[["V"]] %*% Qr, turn_cov(S_v$Sig), turn_cov(S_v$Om), W_v, centre = FALSE, w = w), error = function(e) NULL)
 		if (length(vw) == (na + nb) * R && all(is.finite(vw))) {
 			rv$U_sd <- matrix(sqrt(pmax(vw[seq_len(na * R)], 0)), na, R)
 			rv$V_sd <- matrix(sqrt(pmax(vw[na * R + seq_len(nb * R)], 0)), nb, R)
@@ -240,8 +296,9 @@
 
 # a weak static product: the position sds of a directed or bipartite fit are at least the
 # variational row sds, the rule of the static route (.ae_eb_widen_weak_positions()), read
-# against the signal statistic the fit reports (.lde_withhold_product())
-.lde_widen_weak_positions <- function(out) {
+# against the signal statistic the fit reports (.lde_withhold_product()); `w` the weights of the sides in the
+# metric of the gauge (.lde_gauge_weights())
+.lde_widen_weak_positions <- function(out, w = c(1, 1)) {
 	vs <- out$eb$position_sd_variational
 	if (is.null(vs) || is.null(out$U_sd)) return(out)
 	# an undirected one: eigenvalue sign and eigenvector direction not determined, as in the static
@@ -250,7 +307,7 @@
 		margin <- if (identical(out$family, "normal")) 1 else .lde_glm_sign_margin
 		return(.ae_eb_weak_symmetric(out, out$eb$information, vs$L_Sig, centred = FALSE, L_extra = .lde_eigen_scale_var(out), margin = margin, cells = FALSE))
 	}
-	.ae_eb_widen_weak_positions(out, out$eb$information, vs$U, vs$V, align = TRUE)
+	.ae_eb_widen_weak_positions(out, out$eb$information, vs$U, vs$V, align = TRUE, w = w)
 }
 
 # variance of the row means u_it' vbar_t (and column means ubar_t' v_jt) of the moving

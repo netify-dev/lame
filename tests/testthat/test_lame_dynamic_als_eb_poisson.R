@@ -227,16 +227,17 @@ test_that("a dynamic count fit is an empirical-Bayes fit of the Poisson-lognorma
 	expect_equal(tail(f$dev_history, 1), f$objective, tolerance = 1e-10)
 	expect_null(f$bias_correct)
 	expect_null(f$bias_correct)
-	# the noise variance is a fitted hyperparameter, the path persistence is estimated, and the predictor is on the latent scale
+	# the noise variance is a fitted hyperparameter, the working persistence of the paths moves off the prior mean, and the
+	# predictor is on the latent scale
 	ve = unname(f$VC["ve"])
 	expect_gt(ve, 0.1)
 	expect_lt(ve, 0.7)
 	expect_identical(f$s2, ve)
 	expect_identical(f$pois_latent_var, ve)
 	expect_identical(f$eb$ve, ve)
-	expect_false(isTRUE(all.equal(f$rho_ab, 0.8)))
-	expect_gt(f$rho_ab, 0.2)
-	expect_lt(f$rho_ab, 0.98)
+	expect_false(isTRUE(all.equal(f$eb$ab_dynamics$persistence, 0.8)))
+	expect_gt(f$eb$ab_dynamics$persistence, 0.2)
+	expect_lt(f$eb$ab_dynamics$persistence, 0.98)
 	expect_equal(f$fitted[[1]], exp(f$EZ[[1]] + ve / 2))
 	# coefficients near the truth, Laplace standard errors finite and the right size
 	expect_lt(max(abs(f$coefficients[-1] - d$truth$beta)), 0.15)
@@ -268,7 +269,7 @@ test_that("the penalised fit stays available to package code and the empirical-B
 	expect_equal(fn$rho_ab, 0.8)
 	fe = pln_fit(d)
 	expect_null(fe$bias_correct)
-	expect_false(isTRUE(all.equal(fe$rho_ab, 0.8)))
+	expect_false(isTRUE(all.equal(fe$eb$ab_dynamics$persistence, 0.8)))
 	# the empirical-Bayes estimator also serves the normal family
 	fnn = lame:::lame_dynamic_als(
 		lapply(d$Y, function(y) y + 0.5),

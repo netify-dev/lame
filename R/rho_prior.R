@@ -1,12 +1,14 @@
-# prior of the dyadic correlation rho, density proportional to (1 - rho^2)^power
-# on (-1, 1); every update of rho in ame() and lame() reads it from here
+# priors of the dyadic correlation rho, density proportional to (1 - rho^2)^power on (-1, 1)
 
-# the exponent of (1 - rho^2) in the density of the prior
-.lame_rho_prior_power <- function() 1
+# the samplers' prior, flat on (-1, 1): every update of rho in ame() and lame() reads it from here
+.lame_rho_prior_power <- function() 0
+
+# the fast route's prior, 2 Beta(2, 2) - 1 (power 1): ame_als() and lame_als() read it from here
+.ae_rho_prior_power <- function() 1
 
 # note for panels with few mutual dyads: the absence of mutual ties is information too
 .lame_rho_few_mutual_text <- paste(
-	"Its posterior can stay near the prior, proportional to {.code 1 - rho^2} on (-1, 1), or move well away from it,",
+	"Its posterior can stay near the prior, flat on (-1, 1), or move well away from it,",
 	"toward -1 when the fitted means predict more mutual ties than the panel has; compare {.code fit$VC[, \"rho\"]} with that prior.",
 	"{.code dcor = FALSE} fits a model without reciprocal residual dependence."
 )

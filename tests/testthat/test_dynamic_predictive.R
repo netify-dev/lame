@@ -159,7 +159,7 @@ test_that("the cells of an actor with no observed cell carry that actor's prior 
 	d$Y = lapply(d$Y, function(y) { y[3, ] = NA; y[, 3] = NA; y })
 	fit = dpr_fit(d, "binary")
 	ve = fit$eb$predictive$var_effects
-	prior = fit$eb$sab[1, 1] + fit$sigma_ab^2 / (1 - fit$rho_ab^2)
+	prior = fit$eb$sab[1, 1] + fit$eb$ab_dynamics$stationary_variance
 	expect_gt(min(ve[3, -3, ]), prior)
 	expect_true(all(ve[1, 2, ] < prior))
 	expect_true(all(is.finite(unlist(fitted(fit))[!is.na(unlist(fit$EZ))])))

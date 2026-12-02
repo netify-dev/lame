@@ -616,14 +616,6 @@ simulate.lame <- function(
 				} else {
 					Y_sim <- simY_pois(Z_od, bipartite = bip)
 				}
-			} else if (family == "cbin") {
-				# censored binary: an frn draw thresholded at zero, as in the fitter's GOF
-				# draws; an actor absent from the period cannot be nominated
-				odmax <- if (!is.null(fit$odmax)) fit$odmax else rep(Inf, n_row)
-				Y_sim <- 1 * (simY_frn(EZ, rho, odmax, YO = .sim_absent_yo(fit, t, n_row, bip), bipartite = bip) > 0)
-			} else if (family == "frn") {
-				odmax <- if (!is.null(fit$odmax)) fit$odmax else rep(Inf, n_row)
-				Y_sim <- simY_frn(EZ, rho, odmax, YO = .sim_absent_yo(fit, t, n_row, bip), bipartite = bip)
 			} else {
 				cli::cli_abort(paste0("Family ", family, " not yet implemented for simulation"))
 			}
@@ -667,21 +659,6 @@ simulate.lame <- function(
 	return(result)
 }
 
-# template for the nomination draw under changing composition: actors absent
-# from period t are left out of contention, as in the sampler (see
-# .lame_nom_predictive_yo); NULL when every actor is present
-.sim_absent_yo <- function(fit, t, n, bip) {
-	if (isTRUE(bip) || !is.list(fit$YPM) || length(fit$YPM) < t) return(NULL)
-	yp <- fit$YPM[[t]]
-	if (is.null(yp) || nrow(yp) == n || is.null(rownames(yp))) return(NULL)
-	an <- names(fit$APM) %||% rownames(fit$APM) %||% rownames(yp)
-	if (length(an) != n || !all(rownames(yp) %in% an)) return(NULL)
-	out <- !(an %in% rownames(yp))
-	YO <- matrix(0, n, n)
-	YO[out, ] <- NA
-	YO[, out] <- NA
-	YO
-}
 # cut a simulated period matrix, drawn over every actor of the fit, to the
 # actors the fit reports for that period (fit$YPM[[t]]) when the two differ
 .sim_period_grid <- function(M, fit, t, bip) {

@@ -54,7 +54,7 @@
 		fine <- seq(-1.4, 1.4, length.out = 2801L)
 		lpf <- stats::splinefun(th, lg, method = "fmm")(fine)
 		rf <- sin(fine)
-		lw <- lpf + .lame_rho_prior_log(rf, .lame_rho_prior_power()) + log(cos(fine))
+		lw <- lpf + .lame_rho_prior_log(rf, .ae_rho_prior_power()) + log(cos(fine))
 		wt <- exp(lw - max(lw))
 		mu <- sum(wt * rf) / sum(wt)
 		list(mean = mu, sd = sqrt(sum(wt * (rf - mu)^2) / sum(wt)))

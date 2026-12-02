@@ -411,12 +411,9 @@ test_that('on a panel that one covariate separates, the move gives the coefficie
 	skip_on_cran()
 	run = function(mode, arm, n) {
 		# the arms are compared at one run length: an arm still moving at the end (the stuck one is) is
-		# refused at the first flag rather than continued, and its fit is taken from the condition
+		# returned unsettled at the first flag rather than continued
 		prior = c(if (identical(arm, 'off')) list(binary_scale_move = FALSE) else list(), list(chain_extensions = 0))
-		fit = tryCatch(
-			bso_fit(mode, 1L, sep = TRUE, n = n, nscan = 1200, burn = 200, prior = prior),
-			lame_chain_unsettled = function(e) e$fit
-		)
+		fit = catch_unsettled(bso_fit(mode, 1L, sep = TRUE, n = n, nscan = 1200, burn = 200, prior = prior))$fit
 		fit$BETA[, 'x1_dyad']
 	}
 	on = run('dir', 'on', 20L); off = run('dir', 'off', 20L)

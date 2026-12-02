@@ -23,7 +23,7 @@
 #' multiplicative latent-factor term (rank \code{R}). The observation
 #' model is \eqn{Y_{ij} \sim F(\eta_{ij}, \theta)} with \eqn{F}
 #' specified by \code{family} (Gaussian for \code{"normal"}, probit
-#' for \code{"binary"} / \code{"cbin"}, etc.). For unipartite
+#' for \code{"binary"}, etc.). For unipartite
 #' (\code{symmetric = FALSE}) the residual error has dyad-level
 #' correlation \eqn{\rho} between \eqn{(i, j)} and \eqn{(j, i)}; for
 #' bipartite, dyad correlation is fixed at 0.
@@ -34,8 +34,7 @@
 #' \eqn{u_i, v_j} are independent Normal with covariance
 #' \eqn{\Sigma_{uv}} (Inverse-Wishart prior with scale \code{kappa0 * Suv0}
 #' and \code{kappa0} degrees of freedom);
-#' the dyad-correlation \eqn{\rho} has the prior \eqn{2\,\mathrm{Beta}(2, 2) - 1}
-#' on \eqn{(-1, 1)} (density proportional to \eqn{1-\rho^2}, the prior
+#' the dyad-correlation \eqn{\rho} has a flat prior on \eqn{(-1, 1)} (the prior
 #' \code{\link{lame}} uses), updated with Metropolis steps. See
 #' \code{prior_summary(fit)} for the priors actually used.
 #'
@@ -88,8 +87,7 @@
 #'   \item Additive effects: \eqn{(a_i, b_i)' \sim N(0, \Sigma_{ab})} jointly
 #'   \item Covariance: \eqn{\Sigma_{ab} \sim IW(\eta_0, \eta_0 S_{ab0})} (inverse-Wishart)
 #'   \item Multiplicative effects: Hierarchical shrinkage via \eqn{\eta_0}
-#'   \item Dyadic correlation: \eqn{2\,\mathrm{Beta}(2, 2) - 1} prior on
-#'         \eqn{(-1, 1)}, density \eqn{p(\rho) \propto 1-\rho^2} (the prior of
+#'   \item Dyadic correlation: flat prior on \eqn{(-1, 1)} (the prior of
 #'         \code{\link{lame}}), with Metropolis updates
 #' }
 #'
@@ -107,7 +105,7 @@
 #' \code{vb} for a bipartite fit) that the fast route (\code{\link{ame_als}})
 #' estimates for the same network, design and rank; where that fit fails, the
 #' centre is the variance of the centred log row and column rates. The
-#' \code{"binary"}, \code{"ordinal"}, \code{"cbin"} and \code{"frn"} families
+#' \code{"binary"} and \code{"ordinal"} families
 #' apply the same idea to a probit-moment residual, but
 #' only when \code{start_vals} is not supplied and the design has at least one
 #' column; otherwise they fall back to \code{Sab0 = diag(2)} with
@@ -161,13 +159,6 @@
 #' is not identifiable with data-induced cutpoints. Explicit cutpoints anchored
 #' at zero support an intercept.
 #'
-#' "cbin": An AME model for censored binary data (probit link with censoring). The value of
-#' 'odmax' specifies the maximum number of links each row may have.
-#'
-#' "frn": An AME model for fixed rank nomination networks. A higher value of
-#' the rank indicates a stronger relationship. The value of 'odmax' specifies
-#' the maximum number of links each row may have.
-#'
 #' "poisson": An overdispersed Poisson-lognormal model for counts (negative
 #' or non-integer observed values are an error):
 #' \eqn{Y \sim \mathrm{Poisson}(e \exp(z))} with
@@ -212,60 +203,11 @@
 #' @param mode character: either "unipartite" (default) for square networks or "bipartite" for rectangular networks.
 #' Not all combinations of \code{family} and \code{mode} are supported -- see the table under \strong{Supported
 #' family x mode combinations} below.
-#' @param family character: one of "normal","binary","ordinal","cbin","frn","poisson". See the
+#' @param family character: one of "normal","binary","ordinal","poisson". See the
 #' \strong{Supported family x mode combinations} table below for which combinations are valid; see \strong{Details}
 #' for the model assumptions behind each family.
 #' @param intercept logical: fit model with an intercept?
 #' @param symmetric logical: Is the sociomatrix symmetric by design?
-#' @param odmax a scalar integer or vector of length n giving the maximum
-#' number of nominations that each node may make - used for "frn" and "cbin"
-#' families. A cap below a row's observed out-degree contradicts \code{Y} and
-#' is an error.
-#'   A cap that most rows' observed outdegrees reach erases the cross-row
-#'   spread in outdegree that the sender effects rest on: a row at its cap
-#'   shows only that its level is high enough to fill the cap. The sampler
-#'   pools the prior scale of the row side with the column side once
-#'   `r round(100 * .lame_odmax_sat_threshold)` percent of the observed rows
-#'   (`r round(100 * .lame_odmax_sat_threshold_single)` percent in a single
-#'   period) nominate the full \code{odmax}, counting a row with hidden cells
-#'   by what a full cap thins to at its observed share;
-#'   \code{fit$odmax_saturated_share} records the share and
-#'   \code{fit$odmax_sat_threshold} the threshold. \code{va}, \code{vb} and
-#'   \code{cab} are reported at every share: on simulated panels of 24 to 30
-#'   actors their 95 percent intervals covered the generating values in 0.88
-#'   to 1.00 of the panels at every share, with and without a fifth of the
-#'   cells hidden and at generating sender sds of 0.25, 0.5 and 1 (at 0.25
-#'   the posterior mean of \code{va} runs up to 2.3 times the generating
-#'   variance while the interval still covers). \code{va} and the level of the rows follow the design. A design of two periods
-#'   or more with a cap share of 0.5 or more and a posterior-mean \code{va} from
-#'   0.5 to 1.5 reports the intercept and the row-covariate coefficients as not
-#'   estimated: the rows below the cap carry too little of the spread of the
-#'   senders and the posterior of \code{va} sits near its prior. In simulated
-#'   panels (24 actors, 4 and 6 periods, one chain at the package defaults,
-#'   1440 fits at generating sender sds of 0.5, 1 and 1.5) the intercept was
-#'   covered in 0.89 of the 312 panels in that region (0.76 at sd 0.5 and 1.5,
-#'   0.97 at sd 1) and in 0.96 of the 1128 outside it. \code{va} is reported in
-#'   the region: its interval covered 0.91 of the 312 panels (0.79 at sd 0.5,
-#'   1.00 at sd 1, 0.72 at sd 1.5) and 0.99 outside it. The posterior mean
-#'   of \code{va} ran 0.18 and 0.23 above the generating variance at sd 0.5
-#'   (shares 0.3 and 0.7), 0.08 and 0.00 above it at sd 1 and 0.02 and 0.18
-#'   below it at sd 1.5. In a single period (\code{ame()} and
-#'   one-period \code{lame()} fits) a row at its cap leaves the level of the
-#'   rows unbounded above: with every row at the cap the intercept interval
-#'   covered 0.64 of the panels, and with cells hidden and a share from 0.5 it
-#'   covered 0.84, against 0.98 or more elsewhere. The intercept and any
-#'   row-covariate coefficient are reported as not estimated there, with the
-#'   draws kept in \code{fit$BETA}. On 200 simulated 170 by 100 bipartite panels
-#'   (cap 10, shares 0.3 and 0.7) the intercept was covered in 1.00 of the
-#'   panels, \code{vb} in 0.98 to 1.00 and \code{va} in 0.90 to 1.00, its
-#'   posterior mean 0.09 to 0.15 below the generating variance; nothing is withheld there.
-#'   When the effects prior is supplied (\code{prior$Sab0}, \code{eta0} or
-#'   \code{etaab}), the fit names the prior in the summary
-#'   (\code{fit$prior_supplied} records it); a prior on the effects does not
-#'   fix the level of a row, so the intercept stays withheld in those designs, and
-#'   \code{va} is reported under that prior.
-#'   A cap the design itself imposes cannot be relaxed: read \code{APM} /
-#'   \code{BPM} as relative sender and receiver levels there.
 #' @param prior a list containing hyperparameters for the prior distributions.
 #' Available options and their defaults:
 #' \describe{
@@ -277,10 +219,7 @@
 #'         sender/receiver heterogeneity in \code{Y} (unconditionally for the
 #'         continuous families, conditionally for the discrete ones); a
 #'         bipartite fit is scaled the same way, with one scale for both
-#'         sides (a single period is too little to read the sender side of a
-#'         capped \code{"cbin"} or \code{"frn"} panel on its own, so the
-#'         scale is read over every row, not only the rows below the cap as
-#'         for panels; see \code{Sab0} in \code{\link{lame}}). See the note on the
+#'         sides. See the note on the
 #'         additive-effects variance scale in Details. Pass \code{diag(2)}
 #'         explicitly for a fixed unit-scale prior.}
 #'   \item{eta0}{Prior degrees of freedom for the additive-effects covariance
@@ -322,8 +261,8 @@
 #'         estimated from the data, the one the default \code{Sab0} reads: for
 #'         \code{"binary"}, the variance of the actor means of the
 #'         standardised residuals \eqn{(y - \bar y) / \phi(\Phi^{-1}(\bar y))}
-#'         of the less frequent value; for \code{"ordinal"}, \code{"cbin"} and
-#'         \code{"frn"}, the same probit moments of the ranks; for
+#'         of the less frequent value; for \code{"ordinal"}, the same probit
+#'         moments of the ranks; for
 #'         \code{"poisson"}, the variance of the centred log row and column
 #'         rates; for \code{"normal"}, the square root of the mean variance of
 #'         the row and column means of the centred response (in the unit of the
@@ -341,8 +280,8 @@
 #'         \eqn{m = 0.25 / \overline{p(1 - p)}}, the inverse Bernoulli
 #'         information of the cells relative to a cell at \eqn{p = 1/2}, with
 #'         \eqn{p} the probit fit of
-#'         the additive moments, for the \code{"binary"}, \code{"cbin"} and
-#'         \code{"frn"} families (\eqn{m \ge 1}), and \eqn{m = 1} for the
+#'         the additive moments, for the \code{"binary"} family
+#'         (\eqn{m \ge 1}), and \eqn{m = 1} for the
 #'         others. A sparse network has little information per cell about its
 #'         factors, and the prior then holds \eqn{\Sigma_{uv}} near the data
 #'         scale \eqn{s I} with more pseudo-observations; \eqn{m} depends on
@@ -374,31 +313,21 @@
 #'         intercept also draws, exactly, along the ridge that the intercept
 #'         shares with the means of its (uncentred) additive effects (a shift of
 #'         the intercept and the opposite shift of the levels changes no
-#'         predictor, so the draw has no likelihood term). For directed
-#'         \code{"cbin"} and \code{"frn"} fits (unipartite or bipartite), each
-#'         receiver's level is translated together with its latent column, an
-#'         exact draw from the prior of the level cut to the interval the order
-#'         constraints of the column leave (the augmented sweep moves a receiver
-#'         nobody nominates by the same slow step), the rows free above translate
-#'         with the intercept against the rows with room, and a directed fit with
-#'         \code{dcor = TRUE} updates the dyadic correlation with the
-#'         non-nominations integrated out (see the Details of
-#'         \code{\link{lame}}). \code{FALSE} omits them; the work is recorded in
+#'         predictor, so the draw has no likelihood term). \code{FALSE} omits them; the work is recorded in
 #'         \code{fit$actor_move}.}
 #'   \item{chain_extensions}{Number of times the chains are continued while the
 #'   drift check or the between-chain check flags them (a drifting chain, an R-hat
 #'   above its threshold, or a series with too few effective draws to compare the
 #'   chains; default 3). Chains that still drift or disagree after the last
-#'   extension are refused with an error of class \code{lame_chain_unsettled};
+#'   extension are returned with a warning of class \code{lame_chain_unsettled}
+#'   and \code{fit$auto_extend$settled = FALSE};
 #'   chains still too short to compare are returned with a warning of class
 #'   \code{lame_chain_not_compared}; 0 decides on the first block. An extension is
 #'   a block of \code{nscan} sweeps, longer when series are short of effective
 #'   draws (see the convergence policy).}
 #'   \item{actor_move_every}{Number of sweeps between visits of that update
-#'         (default 10, and 2 for the Poisson translations; 1 for the translations of \code{"cbin"} and
-#'         \code{"frn"} fits, whose reciprocity update runs on every tenth
-#'         visit, and for the draw along the intercept ridge of bipartite fits
-#'         of the other families).}
+#'         (default 10, and 2 for the Poisson translations; 1 for the draw along
+#'         the intercept ridge of bipartite fits).}
 #'   \item{uv_g_scale_move}{Logical, default \code{TRUE}. For bipartite fits with
 #'         positions: each sweep also draws, exactly, the factors by which the
 #'         columns of the positions and the rows and columns of the interaction
@@ -420,17 +349,16 @@
 #'         (\code{dynamic_uv = TRUE}, directed and bipartite), and with
 #'         \code{prior$uv_rotation_move} the orientation of each period of directed
 #'         paths at \code{R >= 2}. Recorded in \code{fit$uv_split_move}.}
-#'   \item{sparse_position_move}{Logical, default \code{TRUE}. For directed \code{"cbin"},
-#'         \code{"frn"} and \code{"ordinal"} fits with latent factors (\code{R > 0}): each
+#'   \item{sparse_position_move}{Logical, default \code{TRUE}. For directed
+#'         \code{"ordinal"} fits with latent factors (\code{R > 0}): each
 #'         sweep also draws the position of every sender and receiver together with the
 #'         latent values of its row or column, exactly. Moving \eqn{u_i} changes the
 #'         predictor of row \eqn{i} by a different amount in each column; carrying the
 #'         latent values along changes no residual, so the conditional of the position is
 #'         its prior times the indicator that the shifted row is still a latent row the
 #'         data allow, drawn by an elliptical slice step. Actors the data bound on one
-#'         side only (no nominations, no nominators, only the lowest category) move across
-#'         their wide posterior in a few sweeps instead of by random walk. Not applied to
-#'         \code{"cbin"} / \code{"frn"} panels with hidden cells. Recorded in
+#'         side only (only the lowest category) move across
+#'         their wide posterior in a few sweeps instead of by random walk. Recorded in
 #'         \code{fit$sparse_position_move}.
 #'         An ordinal fit that runs it visits the level translations of
 #'         \code{actor_move} every sweep unless \code{actor_move_every} says otherwise.}
@@ -441,8 +369,7 @@
 #'         the rows): each sweep also draws, exactly, the amount by which the
 #'         coefficient and the additive effects of that margin trade against one
 #'         another without changing any cell's predictor. The two conditional
-#'         draws cross this ridge slowly (a row coefficient had 18 to 44 effective
-#'         draws of 1,600 in a nomination panel). Directed unipartite fits of \code{ame()} and
+#'         draws cross this ridge slowly. Directed unipartite fits of \code{ame()} and
 #'         \code{lame()} (static or dynamic additive effects, static coefficients) take the same
 #'         draw. \code{FALSE} omits it.}
 #'   \item{ab_shift_move}{Logical, default \code{TRUE}. For bipartite fits without an
@@ -502,6 +429,15 @@
 #' covariate for a slope, so the unit of a covariate only rescales its
 #' coefficient. A finite positive \code{g} is required when regression
 #' coefficients are fitted; invalid scales are not replaced or clipped.
+#' The default is a unit-information prior on the scale of a unit-variance
+#' Gaussian response. In a binary model a cell carries about a tenth of that
+#' information, so the default acts like about ten cells. On sparse or weak data
+#' it stabilises the coefficients and holds separated ones finite; when the
+#' signal is very strong it pulls slopes toward zero by about ten cells over the
+#' number of observed cells, 1 to 2 percent on networks of 500 to 1,000 cells.
+#' A larger \code{g} weakens the prior. In a unipartite fit \code{ame()} leaves
+#' the intercept nearly flat, while \code{lame()} gives it the same unit
+#' information, so the two can differ on a covariate collinear with the intercept.
 #' \emph{Note:} \code{g} is a top-level argument to \code{ame()},
 #' \strong{not} an element of \code{prior = list(...)}; passing
 #' \code{prior = list(g = 0.1)} is a no-op (warned about).
@@ -597,10 +533,9 @@
 #' @param log_lik_method \code{"observed_exact"} (default) supports normal,
 #'   binary, Poisson-lognormal and explicit-cutpoint ordinal marginal scores.
 #'   Poisson integration uses an adaptive log-integral with concavity tail
-#'   bounds. Capped
-#'   nominations, fixed ranks and data-induced ordinal models are refused.
+#'   bounds. Data-induced ordinal models are refused.
 #'   \code{"observed_approx"} retains the existing approximate diagnostic
-#'   scores for these families without claiming an observed likelihood.
+#'   scores for them without claiming an observed likelihood.
 #'   AME does not save latent Z draws for augmented scoring. Inspect
 #'   \code{fit$log_lik_contract}; approximate diagnostics cannot be used
 #'   for observed-data LOO or WAIC.
@@ -625,8 +560,6 @@
 #'   normal           \tab yes                 \tab yes                \cr
 #'   binary           \tab yes                 \tab yes                \cr
 #'   ordinal          \tab yes                 \tab yes                \cr
-#'   cbin             \tab yes                 \tab yes                \cr
-#'   frn              \tab yes                 \tab yes                \cr
 #'   poisson          \tab yes                 \tab yes                \cr
 #' }
 #'
@@ -642,10 +575,7 @@
 #' \code{family = "ordinal"} with \code{symmetric = TRUE} is supported via the
 #' unit-variance unordered-dyad samplers for either cutpoint convention,
 #' which mirror upper-triangle draws to the lower
-#' triangle so \eqn{Z = t(Z)} holds at every sweep. The rank-nomination
-#' families (\code{"cbin"}, \code{"frn"}) model each actor's own ranked
-#' nominations and are directed by construction, so \code{symmetric = TRUE}
-#' is rejected for them.
+#' triangle so \eqn{Z = t(Z)} holds at every sweep.
 #'
 #' \strong{Symmetric input with one triangle missing.} When
 #' \code{symmetric = TRUE} and one triangle of \code{Y} is fully \code{NA}
@@ -663,17 +593,15 @@
 #' \pkg{network} object and only need a plain adjacency matrix,
 #' \code{\link{as_lame_y}} is still available as a small convenience helper.
 #'
-#' Directed normal MCMC models with estimated reciprocity use the prior
-#' \eqn{2\,\mathrm{Beta}(2, 2) - 1} on the full open interval \eqn{(-1,1)},
-#' with density proportional to \eqn{1 - \rho^2}. If every observed reciprocal
+#' Directed normal MCMC models with estimated reciprocity use a flat prior
+#' on the full open interval \eqn{(-1,1)}. If every observed reciprocal
 #' response pair is exactly equal, the posterior can be improper at
 #' \eqn{\rho = 1}. A conservative structural check counts reciprocal pairs and
 #' bounds the antisymmetric actor/regression design dimension. With
 #' multiplicative rank \code{R}, it also includes a conservative \code{n * R}
 #' factor bound. The check refuses cases where the pair count exceeds that
-#' combined bound by four or more (the posterior is improper from that excess
-#' under this prior; under the arc-sine prior of versions before 1.4.0 it was
-#' improper from an excess of one); it does not certify propriety of other
+#' combined bound by two or more (the posterior is improper from that excess
+#' under this prior); it does not certify propriety of other
 #' designs. For an undirected network,
 #' use \code{symmetric = TRUE}; to fix reciprocity at zero in a directed
 #' model, use \code{dcor = FALSE}. An exactly symmetric \code{Y} fitted with
@@ -814,7 +742,9 @@
 #' monitored series with its effective draws per split chain, pooled \code{ess} and
 #' of the least-mixing chain \code{ess_chain}, its \code{threshold}, whether the
 #' chains hold enough effective draws to be compared on it, \code{informative}, and
-#' how many that takes, \code{ess_needed}), the state each chain stopped in, and the \code{chain_indicator}
+#' how many that takes, \code{ess_needed}; \code{ess} and \code{ess_chain} count effective
+#' draws per split chain, half of one chain, while the \code{ESS} column of \code{summary()} is
+#' the total over all chains), the state each chain stopped in, and the \code{chain_indicator}
 #' that \code{as_draws()} and \code{trace_plot()} use. Two chains cost twice the CPU
 #' time and about the same wall time on a multicore machine.
 #'
@@ -858,19 +788,21 @@
 #' holds the draws of the last block, and \code{fit$auto_extend} records the
 #' extensions, the sweeps discarded, the length of the last block
 #' (\code{block_nscan}) and the quantities that triggered each. If a chain of the
-#' last block still drifts or an R-hat is still above its threshold, \code{ame()}
-#' stops with an error of class \code{lame_chain_unsettled}: its \code{fits} field
-#' holds the chains, \code{fit} the pooled fit of the last block, \code{rhat} the
-#' monitored table (R-hat, effective draws, threshold and verdict of every series)
-#' and \code{moving} the offending quantities with the reason, and
-#' \code{lame_resume(e$fit, nscan = nscan)} continues every chain
-#' (\code{lame_resume(e$fits[[k]], nscan = nscan)} one). If the chains of the last
+#' last block still drifts or an R-hat is still above its threshold (or
+#' \code{prior$chain_extensions} is 0), \code{ame()} returns the fit with its draws and
+#' a warning of class \code{lame_chain_unsettled} that names the quantities still
+#' moving; \code{fit$auto_extend$settled} is \code{FALSE}, \code{fit$auto_extend$moving}
+#' lists them, \code{fit$rhat} holds the monitored table (R-hat, effective draws,
+#' threshold and verdict of every series), \code{print()} and \code{summary()} say
+#' that the chain had not settled, and \code{lame_resume(fit, nscan = nscan)} continues
+#' every chain. Inspect the traces or run longer before relying on such a fit. If the chains of the last
 #' block only hold too few effective draws on some series, the fit is returned with
 #' a warning of class \code{lame_chain_not_compared} that names them and the
 #' \code{nscan} that would be enough, and \code{fit$rhat} marks them
 #' \code{informative = FALSE}. \code{prior = list(chain_extensions = 0)} decides on
 #' the first block; \code{chains = 1} runs one chain with the drift check only. No
-#' fit is returned with a drifting chain or an R-hat above its threshold. The
+#' chain that still drifts, or an R-hat still above its threshold, after the last
+#' extension is returned with its draws. The
 #' measured rates are in \code{\link{lame}}.
 #'
 #' @return
@@ -903,8 +835,8 @@
 #' \item{YPM}{Stored response-scale fitted value: the average over the stored
 #' draws of the mean response given each draw, which is the tie probability for
 #' binary fits, the linear predictor for normal fits and the expected category
-#' value for ordinal fits with explicit cutpoints. For cbin, frn and
-#' data-induced ordinal fits it is the average of ten outcomes replicated at
+#' value for ordinal fits with explicit cutpoints. For data-induced ordinal
+#' fits it is the average of ten outcomes replicated at
 #' each stored draw. For Poisson fits it is the mean count
 #' \eqn{\exp(\eta + \sigma^2 / 2)} at the posterior means of the linear
 #' predictor and of the residual variance; see the Poisson model details.}
@@ -964,14 +896,7 @@
 #' likelihood evaluations they used (\code{level_evals}, \code{uv_evals}), the
 #' steps that failed to terminate (\code{stuck}) and, for bipartite fits, the
 #' draws along the ridge of the intercept and the additive-effect means
-#' (\code{ridge_calls}); for \code{"cbin"} and \code{"frn"} fits, the work of
-#' the receiver-level translation: \code{visits}, the
-#' receivers moved (\code{col_calls}) and the receivers left to the sampler
-#' because the current state lay outside the interval the translation needs
-#' (\code{col_skips}), the sweeps in which the level update moved a set of rows
-#' (\code{level_calls}) and the rows it moved (\code{level_rows}), the proposals
-#' and accepts of the reciprocity update (\code{rho_attempts},
-#' \code{rho_accepts}) and, for a bipartite fit, \code{ridge_calls}; for the
+#' (\code{ridge_calls}); for the
 #' other families of a bipartite fit with an intercept, \code{visits} and the
 #' draws along the ridge of the intercept and the level means
 #' (\code{ridge_calls}); absent when the updates did not run (see
@@ -979,10 +904,7 @@
 #' \item{symmetric}{Logical indicating if network is symmetric}
 #' \item{R}{Dimension of multiplicative effects}
 #' \item{prior_supplied}{\code{TRUE} when \code{prior} carried \code{Sab0},
-#'   \code{eta0} or \code{etaab}: where the data alone leave the effect
-#'   variances to the prior (a saturated nomination cap, see \code{odmax}),
-#'   the reporting methods then show them under the supplied prior instead of
-#'   as not estimated}
+#'   \code{eta0} or \code{etaab}}
 #'
 #' \strong{Optional Posterior Samples (if requested via posterior_options):}
 #' \item{U_samples}{Samples of U (n x R x iterations array)}
@@ -1045,7 +967,6 @@ ame <- function(
 	family = "normal",
 	intercept = !(family == "ordinal"),
 	symmetric = FALSE,
-	odmax = rep(max(apply(Y > 0, 1, sum, na.rm = TRUE)), nrow(Y)),
 	prior = list(),
 	g = NA,
 	seed = 6886,
@@ -1163,7 +1084,7 @@ ame <- function(
 			"bootstrap", "bootstrap_type",
 			"bootstrap_block_length", "bootstrap_seed",
 			"multistart", "dcor",
-			"verbose", "seed", "method", "intercept", "odmax", "prior",
+			"verbose", "seed", "method", "intercept", "prior",
 			# cosmetic MCMC arguments are absorbed silently
 			"model.name"
 		)
@@ -1296,7 +1217,7 @@ ame <- function(
 	# valid families, with the short amen spellings as aliases
 	valid_families <- c(
 		"normal", "binary", "ordinal",
-		"cbin", "frn", "poisson"
+		"poisson"
 	)
 	amen_aliases <- c(
 		nrm = "normal", bin = "binary", ord = "ordinal",
@@ -1331,17 +1252,7 @@ ame <- function(
 		dcor
 	)
 	.lame_validate_score_request(family, ordinal_cutpoints, log_lik_method, want_log_lik)
-	# cbin and frn model each actor's ranked nominations row by row, so they are directed
-	if (isTRUE(symmetric) && !identical(mode, "bipartite") &&
-			family %in% c("cbin", "frn")) {
-		cli::cli_abort(c(
-			"{.arg symmetric} = TRUE is not supported for {.code family = \"{family}\"}.",
-			"i" = "The {.val cbin} and {.val frn} families model each actor's own ranked nominations, so they are directed by construction.",
-			"i" = "Fit with {.code symmetric = FALSE}, or recode the ties and use {.val binary} / {.val ordinal} for a symmetric fit."
-		))
-	}
-
-	# bipartite ordinal, cbin, frn and Poisson use the rectangular samplers in R/rZ_bipartite.R
+	# bipartite ordinal and Poisson use the rectangular samplers in R/rZ_bipartite.R
 
 	# validate Y and the key MCMC arguments up front
 	if (!is.matrix(Y) && !is.array(Y)) {
@@ -1402,9 +1313,9 @@ ame <- function(
 		))
 	}
 	# a constant response cannot be fit under any family
-	eff_y <- if (family %in% c("binary", "cbin")) 1 * (obs_y > 0) else obs_y
+	eff_y <- if (family %in% "binary") 1 * (obs_y > 0) else obs_y
 	if (length(unique(eff_y)) == 1L) {
-		hint <- if (family %in% c("binary", "cbin")) {
+		hint <- if (family %in% "binary") {
 			c(
 				"i" = "All observed cells threshold to {.val {unique(eff_y)}}.",
 				"i" = "If your edgelist lists only the ties that occurred, absent dyads should enter as 0s (in {.pkg netify}, revisit {.arg missing_to_zero}), not be missing."
@@ -1451,15 +1362,8 @@ ame <- function(
 		))
 	}
 	if (family == "poisson") .lame_check_poisson_counts(obs_y)
-	# a nomination cap below a row's observed out-degree contradicts Y
-	if (family %in% c("cbin", "frn") && !is.null(odmax) && !anyNA(odmax) &&
-			length(odmax) %in% c(1L, nrow(Y))) {
-		Y_od <- Y
-		if (!identical(mode, "bipartite")) diag(Y_od) <- NA
-		.lame_check_odmax_outdegree(rowSums(Y_od > 0, na.rm = TRUE), odmax, rownames(Y))
-	}
-	# binary and cbin threshold observed values at zero
-	if (family %in% c("binary", "cbin")) {
+	# binary thresholds observed values at zero
+	if (family %in% "binary") {
 		uy <- unique(obs_y)
 		if (any(!uy %in% c(0, 1))) {
 			cli::cli_warn(c(
@@ -1479,7 +1383,7 @@ ame <- function(
 		}
 	}
 	# below 2 percent density few mutual dyads are expected; the note says what that means for rho
-	if (family %in% c("binary", "cbin") && isTRUE(dcor) &&
+	if (family %in% "binary" && isTRUE(dcor) &&
 			mode == "unipartite" && !symmetric) {
 		dens <- mean(obs_y > 0)
 		if (is.finite(dens) && dens < 0.02) {
@@ -1500,42 +1404,11 @@ ame <- function(
 			))
 		}
 	}
-	# complete separation by a single dyadic covariate: the data do not bound its
-	# coefficient, so the posterior is set by the prior
-	if (family %in% c("binary", "cbin") && !is.null(Xdyad) &&
-			length(dim(Xdyad)) == 3L) {
-		yb <- 1 * (Y > 0)
-		sep_k <- integer(0)
-		sep_above <- logical(0)
-		for (k in seq_len(dim(Xdyad)[3L])) {
-			xk <- Xdyad[, , k]
-			ok <- !is.na(yb) & !is.na(xk)
-			x1 <- xk[ok & yb == 1]
-			x0 <- xk[ok & yb == 0]
-			if (length(x1) > 0L && length(x0) > 0L &&
-					(min(x1) > max(x0) || max(x1) < min(x0))) {
-				sep_k <- c(sep_k, k)
-				sep_above <- c(sep_above, min(x1) > max(x0))
-			}
-		}
-		if (length(sep_k) > 0L) {
-			sep_sd <- .ame_separation_prior_sd(Y, Xdyad, Xrow, Xcol, intercept, mode, g, prior, sep_k)
-			for (j in seq_along(sep_k)) {
-				nm_k <- dimnames(Xdyad)[[3L]][sep_k[j]] %||% as.character(sep_k[j])
-				dir_word <- if (sep_above[j]) "above" else "below"
-				sd_txt <- if (is.finite(sep_sd[j])) paste0(
-					", a normal with sd ",
-					signif(sep_sd[j], 2L),
-					","
-				) else ""
-				cli::cli_warn(c(
-					"{.arg Xdyad} covariate {.val {nm_k}} separates the ties from the non-ties: every tie lies {dir_word} every non-tie on it.",
-					"i" = "The likelihood increases with its coefficient without a bound, so the data do not determine it: its posterior is its prior{sd_txt} carried out to where the dyads nearest the boundary are classified. Read its sign and the fitted probabilities, not its size.",
-					"i" = if (identical(family, "binary")) "The sampler draws the scale of the coefficients and additive effects exactly ({.code prior$binary_scale_move}), so the posterior does not depend on the number of sweeps."
-					else "The censored-binary sampler has no exact draw of the scale and crosses that direction slowly (3 to 10 effective draws of 2,000 stored on a 30-actor panel)."
-				))
-			}
-		}
+	# separation of the coefficients, read from the data alone as the fast route reads it
+	# (.ae_coef_separation): along a separated direction the data do not bound the likelihood, so the
+	# posterior there is set by the prior
+	if (family %in% "binary" && (!is.null(Xdyad) || !is.null(Xrow) || !is.null(Xcol))) {
+		.ame_separation_warn(Y, Xdyad, Xrow, Xcol, intercept, mode, symmetric, g, prior)
 	}
 	# an exactly symmetric Y under the directed model pushes rho towards one; point at symmetric = TRUE
 	if (!symmetric && mode == "unipartite" && nrow(Y) == ncol(Y) &&
@@ -1823,19 +1696,11 @@ ame <- function(
 		))
 	}
 
-	# share of rows at the nomination cap (cbin / frn), read by the intercept
-	# reporting rule (.lame_cap_level_unreported)
-	.odmax_sat_share <- .lame_odmax_saturated_share(Y, odmax, family)
-	.cells_hidden <- family %in% c("cbin", "frn") && is.matrix(Y) &&
-		any(.lame_nom_hidden_cells(Y, identical(mode[1L], "bipartite")))
 	# a supplied effects prior (Sab0, eta0 or etaab) means the effect variances are reported under it
 	.ab_prior_supplied <- .lame_ab_prior_given(prior)
 	for (st_ in .lame_ab_statements(list(
 		family = family,
 		mode = mode[1L],
-		odmax_saturated_share = .odmax_sat_share,
-		cells_hidden = .cells_hidden,
-		n_time = 1L,
 		prior_supplied = .ab_prior_supplied
 	))) {
 		cli::cli_inform(c("i" = "{st_}"))
@@ -1871,7 +1736,6 @@ ame <- function(
 			family = family,
 			intercept = intercept,
 			symmetric = symmetric,
-			odmax = odmax,
 			prior = prior,
 			g = g,
 			seed = seed,
@@ -1914,7 +1778,6 @@ ame <- function(
 			R_col = R_col,
 			family = family,
 			intercept = intercept,
-			odmax = odmax,
 			prior = prior,
 			g = g,
 			seed = seed,
@@ -1936,27 +1799,15 @@ ame <- function(
 		fit$call <- mc
 	}
 	if (!isTRUE(.blk$record)) fit$chain_summary <- NULL
-	# nomination cap share and effects-prior flag for the reporting methods
-	if (is.finite(.odmax_sat_share)) {
-		fit$odmax_saturated_share <- .odmax_sat_share
-		fit$odmax_sat_threshold <- .lame_odmax_sat_threshold_single
-	}
-	fit$cells_hidden <- .cells_hidden
+	# effects-prior flag for the reporting methods
 	fit$prior_supplied <- .ab_prior_supplied
 	fit$coefficient_prior <- if (identical(mode, "bipartite")) {
 		list(
-			kind = "independent_fixed", description = "Regression coefficients have independent N(0, g * s20) priors, with fixed s20 = prior$s20 (default 1 on the latent scale of the binary, ordinal, cbin, frn and Poisson families, the variance of the response for the normal family)."
+			kind = "independent_fixed", description = "Regression coefficients have independent N(0, g * s20) priors, with fixed s20 = prior$s20 (default 1 on the latent scale of the binary, ordinal and Poisson families, the variance of the response for the normal family)."
 		)
 	} else {
 		list(
 			kind = "single_design", description = "Regression coefficients have a zero-mean design-based Gaussian g-prior, independent of residual s2, with a proportional numerical ridge and additional intercept variance; see rbeta_ab_fc()."
-		)
-	}
-	# cbin / frn with hidden cells: effective sample size of the intercept (.lame_nom_hidden_ess)
-	if (family %in% c("cbin", "frn") && is.matrix(Y)) {
-		fit$hidden_cell_ess <- .lame_nom_hidden_ess(
-			fit,
-			any(.lame_nom_hidden_cells(Y, identical(mode, "bipartite")))
 		)
 	}
 
@@ -2002,7 +1853,7 @@ ame <- function(
 	n_iter <- nrow(fit$BETA)
 	# a symmetric relation is scored once per unordered dyad
 	bip <- identical(fit$mode, "bipartite") || (is.null(fit$mode) && nrow(Y) != ncol(Y))
-	if (family %in% c("binary", "cbin")) Y <- 1 * (Y > 0)
+	if (family %in% "binary") Y <- 1 * (Y > 0)
 	index <- .lame_score_index(Y, bip, isTRUE(fit$symmetric))
 	obs_idx <- index[, 1L] + (index[, 2L] - 1L) * nrow(Y)
 	n_obs <- length(obs_idx)
@@ -2109,8 +1960,7 @@ ame <- function(
 				sd = sqrt(ve_s),
 				log = TRUE
 			)
-		} else if (family == "binary" || family == "cbin") {
-			# cbin uses the pointwise marginal approximation
+		} else if (family == "binary") {
 			ll[s, ] <- .binary_pointwise_loglik(y_obs, eta_obs)
 		} else if (family == "poisson") {
 			if (!"ve" %in% colnames(fit$VC))
@@ -2124,20 +1974,6 @@ ame <- function(
 			ll[s, ] <- .lame_explicit_ordinal_loglik(y_obs, eta_obs, alpha, levels)
 		} else if (family == "ordinal") {
 			ll[s, ] <- .ordinal_pointwise_loglik(y_obs, eta_obs)
-		} else {
-			# frn falls back to the augmented-Z normal density
-			if (s == 1L) {
-				cli::cli_warn(c(
-					"!" = "The requested rank score is an approximate Gaussian response proxy, not an observed likelihood or a saved-Z density.",
-					"i" = "This diagnostic cannot be used for observed-data LOO or WAIC."
-				))
-			}
-			ll[s, ] <- stats::dnorm(
-				y_obs,
-				mean = eta_obs,
-				sd = sqrt(ve_s),
-				log = TRUE
-			)
 		}
 	}
 	ll

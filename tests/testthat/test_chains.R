@@ -15,6 +15,7 @@ cross_section = function(n = 12L, seed = 42) {
 }
 quiet = function(expr) suppressMessages(suppressWarnings(expr))
 fit_ame = function(Y, ...) quiet(ame(Y, R = 1, burn = 20, nscan = 100, odens = 5, seed = 7, verbose = FALSE, ...))
+fit_ame_unsettled = function(Y, ...) catch_unsettled(suppressMessages(ame(Y, R = 1, burn = 20, nscan = 100, odens = 5, seed = 7, verbose = FALSE, ...)))
 
 test_that("the default is two chains and chains = 1 is the single-chain fit", {
 	Y = cross_section()
@@ -210,27 +211,29 @@ test_that("chains too short to compare get a longer block and are returned, not 
 	expect_s3_class(g, "ame")
 	expect_identical(g$auto_extend$extensions, 3L)
 	expect_identical(g$auto_extend$block_nscan, 400L)
-	expect_false(isTRUE(g$auto_extend$refused))
+	expect_true(g$auto_extend$settled)
 })
 
-test_that("chains that disagree are extended together and then refused with every chain", {
+test_that("chains that disagree are extended together and then returned unsettled", {
 	Y = cross_section()
 	bad = data.frame(parameter = "intercept", rhat = 1.4, stringsAsFactors = FALSE)
 	local_mocked_bindings(.lame_gate_table = function(fits) bad, .package = "lame")
-	e = tryCatch(fit_ame(Y, chains = 2), error = function(e) e)
-	expect_s3_class(e, "lame_chain_unsettled")
-	expect_identical(e$extensions, 3L)
-	expect_length(e$fits, 2L)
-	expect_equal(e$rhat$rhat, 1.4)
+	e = fit_ame_unsettled(Y, chains = 2)
+	expect_s3_class(e$cond, "lame_chain_unsettled")
+	expect_identical(e$cond$extensions, 3L)
 	expect_identical(e$fit$chains, 2L)
-	expect_match(conditionMessage(e), "intercept")
-	expect_match(conditionMessage(e), "R-hat 1.400 above 1.050", fixed = TRUE)
-	expect_match(conditionMessage(e), "lame_resume", fixed = TRUE)
+	expect_false(e$fit$auto_extend$settled)
+	expect_equal(e$fit$rhat$rhat, 1.4)
+	expect_equal(nrow(e$fit$BETA), 40L)
+	expect_match(conditionMessage(e$cond), "intercept")
+	expect_match(conditionMessage(e$cond), "R-hat 1.400 above 1.050", fixed = TRUE)
+	expect_match(conditionMessage(e$cond), "lame_resume", fixed = TRUE)
 	expect_identical(e$fit$auto_extend$alpha, lame:::.lame_chain_alpha)
 	# no extension at all
-	e0 = tryCatch(fit_ame(Y, chains = 2, prior = list(chain_extensions = 0)), error = function(e) e)
-	expect_identical(e0$extensions, 0L)
-	# a refused fit continues: every chain, or one
+	e0 = fit_ame_unsettled(Y, chains = 2, prior = list(chain_extensions = 0))
+	expect_identical(e0$cond$extensions, 0L)
+	expect_false(e0$fit$auto_extend$settled)
+	# an unsettled fit continues with every chain
 	local_mocked_bindings(
 		.lame_gate_table = function(fits) data.frame(parameter = character(0), rhat = numeric(0)),
 		.package = "lame"
@@ -238,9 +241,7 @@ test_that("chains that disagree are extended together and then refused with ever
 	r = quiet(lame_resume(e$fit, nscan = 50))
 	expect_identical(r$chains, 2L)
 	expect_equal(nrow(r$BETA), 20L)
-	r1 = quiet(lame_resume(e$fits[[2]], nscan = 50))
-	expect_null(r1$chains)
-	expect_equal(nrow(r1$BETA), 10L)
+	expect_true(r$auto_extend$settled)
 })
 
 test_that("a pooled fit that settled resumes every chain from its own state", {

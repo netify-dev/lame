@@ -1,4 +1,4 @@
-# ame() and lame() share the dyadic correlation prior 2 Beta(2, 2) - 1, density proportional to 1 - rho^2
+# ame() and lame() share the dyadic correlation prior, flat on (-1, 1)
 # (R/rho_prior.R): the shared definition, exactness of each ame() update of rho, prior-only runs in every family,
 # and agreement of ame() with a single-period lame()
 
@@ -18,22 +18,22 @@ rp_pairs = function(n, rho, s2 = 1) {
 }
 
 test_that('ame() and lame() read one prior of the dyadic correlation', {
-	expect_identical(lame:::.lame_rho_prior_power(), 1)
-	# the draw is 2 Beta(2, 2) - 1 and the log density is 1 - rho^2 up to a constant
+	expect_identical(lame:::.lame_rho_prior_power(), 0)
+	# the draw is uniform on (-1, 1): mean 0, variance 1/3, fourth moment 1/5, mass 0.1 beyond |0.9|; the log density is constant
 	set.seed(5101)
 	draws = replicate(40000, lame:::.lame_rho_prior_draw())
 	expect_lt(abs(mean(draws)), 0.01)
-	expect_lt(abs(var(draws) - 0.2), 0.005)
-	expect_lt(abs(mean(draws^4) - 3 / 35), 0.003)
-	expect_lt(mean(abs(draws) > 0.9), 0.02)
+	expect_lt(abs(var(draws) - 1 / 3), 0.005)
+	expect_lt(abs(mean(draws^4) - 1 / 5), 0.003)
+	expect_lt(abs(mean(abs(draws) > 0.9) - 0.1), 0.01)
 	r = c(-0.7, 0, 0.3, 0.95)
-	expect_equal(diff(lame:::.lame_rho_prior_log(r)), diff(log(1 - r^2)))
+	expect_equal(diff(lame:::.lame_rho_prior_log(r)), rep(0, 3))
+	expect_equal(diff(lame:::.lame_rho_prior_log(r, power = 1)), diff(log(1 - r^2)))
 	expect_equal(diff(lame:::.lame_rho_prior_log(r, power = -0.5)), diff(-0.5 * log(1 - r^2)))
 	# the arc-sine and uniform priors of rrho_mh() are the exponents -1/2 and 0
 	set.seed(5102)
 	expect_equal(mean(abs(replicate(20000, lame:::.lame_rho_prior_draw(-0.5))) > 0.9), 0.295, tolerance = 0.05)
-	# every update reads the same exponent: the nomination update by default, the compiled kernel through its argument
-	expect_identical(eval(formals(lame:::.lame_nom_rho_collapsed)$pw), lame:::.lame_rho_prior_power())
+	# every update reads the same exponent: the compiled kernel through its argument
 	expect_null(formals(rrho_mh)$asp)
 	# the collapsed binary updates of ame() and lame() propose from the same prior
 	cx = lame:::.lame_binary_dynamic_collapsed_rho_context(array(NA_real_, c(3, 3, 1)))
@@ -79,12 +79,12 @@ test_that('the compiled kernel and the binary update of lame() leave the joint l
 		d = rbind(d, rp_fun(lame:::rrho_mh_rep_cpp(z, rho, s2, 0.1, lame:::.lame_rho_prior_power())) - rp_fun(rho))
 	}
 	expect_lt(max(abs(rp_z(d))), 4.6)
-	# mutant: the arc-sine exponent against the package prior
+	# mutant: the 1 - rho^2 exponent against the package (uniform) prior
 	d = NULL
 	for (k in 1:12000) {
 		rho = lame:::.lame_rho_prior_draw()
 		z = array(c(rp_pairs(4L, rho), rp_pairs(4L, rho)), c(4, 4, 2))
-		d = rbind(d, rp_fun(lame:::rrho_mh_rep_cpp(z, rho, 1, 0.1, -0.5)) - rp_fun(rho))
+		d = rbind(d, rp_fun(lame:::rrho_mh_rep_cpp(z, rho, 1, 0.1, 1)) - rp_fun(rho))
 	}
 	expect_gt(max(abs(rp_z(d))), 8)
 	set.seed(5252)
@@ -135,7 +135,7 @@ test_that('ame() with next to no data returns the prior of the dyadic correlatio
 	skip_on_cran()
 	n = 6L
 	nm = sprintf('a%02d', 1:n)
-	for (family in c('normal', 'binary', 'poisson', 'ordinal', 'cbin', 'frn')) {
+	for (family in c('normal', 'binary', 'poisson', 'ordinal')) {
 		# two observed cells in different dyads carry no information on rho
 		Y = matrix(NA_real_, n, n, dimnames = list(nm, nm))
 		Y[1, 2] = switch(family, normal = 0.3, binary = 1, poisson = 2, ordinal = 2, 1)
@@ -149,55 +149,13 @@ test_that('ame() with next to no data returns the prior of the dyadic correlatio
 			odens = 1,
 			seed = 1,
 			verbose = FALSE,
-			gof = FALSE,
-			odmax = if (family %in% c('cbin', 'frn')) 2 else NULL
+			gof = FALSE
 		)))
 		rho = fit$VC[, 'rho']
-		# 2 Beta(2, 2) - 1 has variance 0.2 and little mass beyond 0.9; the arc-sine prior has variance 0.5
-		expect_lt(abs(var(rho) - 0.2), 0.07)
-		expect_lt(mean(abs(rho) > 0.9), 0.05)
+		# the uniform prior has variance 1/3 and mass 0.1 beyond |0.9| (2 Beta(2, 2) - 1: 0.2; the arc-sine prior: 0.5)
+		expect_lt(abs(var(rho) - 1 / 3), 0.07)
+		expect_lt(abs(mean(abs(rho) > 0.9) - 0.1), 0.05)
 		expect_lt(abs(mean(rho)), 0.2)
-	}
-})
-
-test_that('the nomination update of ame() leaves the joint law unchanged under the package prior', {
-	skip_on_cran()
-	# with the exponent omitted the update reads the package prior
-	n = 6L; nt = 2L
-	set.seed(5401)
-	draw = function(family) {
-		rho = lame:::.lame_rho_prior_draw()
-		a = rnorm(n, 0, .6); b = rnorm(n, 0, .6)
-		Z = EZ = Y = array(NA_real_, c(n, n, nt))
-		for (t in seq_len(nt)) {
-			eta = -1.1 + outer(a, b, '+')
-			E = rp_pairs(n, rho)
-			diag(E) = rnorm(n, 0, sqrt(1 + rho))
-			z = eta + E
-			y = matrix(0, n, n)
-			for (i in seq_len(n)) {
-				zi = z[i, ]; zi[i] = -Inf
-				pos = which(zi > 0); k = min(2, length(pos))
-				if (k > 0) { top = pos[order(zi[pos], decreasing = TRUE)[seq_len(k)]]; y[i, top] = if (family == 'cbin') 1 else rank(zi[top]) }
-			}
-			diag(y) = NA
-			Z[, , t] = z; EZ[, , t] = eta; Y[, , t] = y
-		}
-		YL = if (family == 'frn') lapply(seq_len(nt), function(t) {
-			mx = max(c(0, Y[, , t]), na.rm = TRUE); m = matrix(NA_integer_, n, max(mx, 1))
-			for (i in seq_len(n)) for (r in seq_len(mx)) { j = which(Y[i, , t] == r); if (length(j)) m[i, r] = j }
-			m
-		}) else NULL
-		list(rho = rho, Z = Z, EZ = EZ, Y = Y, YL = YL)
-	}
-	for (family in c('cbin', 'frn')) {
-		d = NULL
-		for (r in 1:2000) {
-			s = draw(family)
-			o = lame:::.lame_nom_rho_collapsed(s$Z, s$EZ, s$rho, s$Y, family, s$YL, rep(2, n))
-			d = rbind(d, rp_fun(o$rho) - rp_fun(s$rho))
-		}
-		expect_lt(max(abs(rp_z(d))), 4.6)
 	}
 })
 

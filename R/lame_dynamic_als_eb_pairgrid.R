@@ -227,11 +227,12 @@
 # options(lame.pair_family_bytes)
 .lde_pair_family <- function(plan, rho, vmask, threads, tier) {
 	N <- plan$N
-	# refuse a table of more than 2 GB (the positions reproduce the panel exactly)
+	# a table of more than 2 GB needs predictors of order 1e6: a diverged state, which the reweighting
+	# loop that met it ends at its last accepted iterate (termination "diverged predictor")
 	if (as.double(N)^2 * .lde_pair_tab_cols * 8 > 2e9) {
-		cli::cli_abort(c(
-			"The pair quadrature needs a table of {N} x {N} nodes: the noise of the predictors is too wide.",
-			"i" = "The positions or factors reproduce the panel exactly (their scale is not identified); lower {.arg R} or fit with {.code dcor = FALSE}."
+		stop(structure(
+			class = c("lame_lde_diverged", "error", "condition"),
+			list(message = paste0("The pair quadrature would need a table of ", N, " x ", N, " nodes: the cell predictors diverged."), call = NULL)
 		))
 	}
 	n <- if (!.lde_pair_family_on()) 1L else if (tier <= 1L) 4L else 6L

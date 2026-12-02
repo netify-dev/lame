@@ -176,11 +176,11 @@ test_that('dynamic additive effects of a symmetric binary or ordinal fit with a 
 	# every period of the draws x coefficients x periods array
 	expect_lt(max(abs(on$BETA[, 'xn_node', ])), 2)
 	# without the tie the static coefficient walks along its ridge and the scale runs away; the chain
-	# policy refuses that arm, so the fit comes from the condition. both arms drop the intercept
+	# policy returns that arm unsettled. both arms drop the intercept
 	on0 = stn_fit(d, 'binary', burn = 300L, nscan = 1700L, dynamic_ab = TRUE, intercept = FALSE)
 	expect_lt(mean(tail(on0$sigma_ab, 100)), 1)
 	expect_lt(max(abs(on0$BETA[, 'xn_node'])), 2)
-	off = tryCatch(
+	off = catch_unsettled(
 		stn_fit(
 			d,
 			'binary',
@@ -189,9 +189,8 @@ test_that('dynamic additive effects of a symmetric binary or ordinal fit with a 
 			nscan = 1700L,
 			dynamic_ab = TRUE,
 			intercept = FALSE
-		),
-		lame_chain_unsettled = function(e) e$fit
-	)
+		)
+	)$fit
 	expect_gt(mean(tail(off$sigma_ab, 100)), 3)
 	# the same for the ordinal family
 	set.seed(2)

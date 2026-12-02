@@ -54,7 +54,6 @@ mk_xs = function(
 	nA = 18,
 	nB = 14,
 	seed = 40010L,
-	odmax_val = 3L,
 	beta_true = c(0.6, -0.4)
 ) {
 	set.seed(seed)
@@ -76,14 +75,6 @@ mk_xs = function(
 	} else if (family == "ordinal") {
 		Y = as.integer(cut(Z, c(-Inf, -0.5, 0.3, 1.0, Inf), labels = FALSE))
 		dim(Y) = c(nA, nB)
-	} else if (family == "cbin") {
-		Y = matrix(0L, nA, nB)
-		for (i in seq_len(nA))
-			Y[i, order(Z[i, ], decreasing = TRUE)[seq_len(odmax_val)]] = 1L
-	} else if (family == "frn") {
-		Y = matrix(0L, nA, nB)
-		for (i in seq_len(nA))
-			Y[i, order(Z[i, ], decreasing = TRUE)[seq_len(odmax_val)]] = seq_len(odmax_val)
 	}
 	dimnames(Y) = list(paste0("r", seq_len(nA)), paste0("c", seq_len(nB)))
 	list(Y = Y, X = X)
@@ -171,37 +162,6 @@ test_that("bipartite initialization works", {
 	expect_equal(dim(init$V), c(7, 3, 2))
 	expect_equal(dim(init$G), c(2, 3))
 	expect_null(init$rho)
-})
-
-test_that("bipartite frn start values follow the nomination ranks", {
-	set.seed(17)
-	nA = 6; nB = 8; Tn = 2
-	Y = array(0, c(nA, nB, Tn))
-	for (t in seq_len(Tn)) for (i in seq_len(nA)) {
-		k = sample(0:3, 1)
-		if (k > 0) Y[i, sample(nB, k), t] = sample(k)
-	}
-	Y[1, 1, 1] = NA
-	init = lame:::init_bipartite_startvals(
-		Y,
-		family = "frn",
-		nA = nA,
-		nB = nB,
-		RA = 1,
-		RB = 1,
-		Tn = Tn,
-		odmax = rep(3, nA)
-	)
-	for (t in seq_len(Tn)) for (i in seq_len(nA)) {
-		y = Y[i, , t]; z = init$Z[i, , t]
-		nom = which(y > 0)
-		# nominated cells are positive, observed non-nominations negative
-		expect_true(all(z[nom] > 0))
-		expect_true(all(z[which(y == 0)] < 0))
-		# a higher rank starts higher
-		if (length(nom) > 1L) expect_identical(order(z[nom]), order(y[nom]))
-	}
-	expect_true(is.finite(init$Z[1, 1, 1]))
 })
 
 # parameter recovery (ame and lame)
@@ -607,65 +567,6 @@ test_that("bipartite ordinal runs and recovers the sign of a strong covariate", 
 	expect_lt(m2, 0)
 })
 
-# bipartite cbin
-
-test_that("bipartite cbin runs and respects the row nomination cap", {
-	skip_if_too_slow()
-	d = mk_bip_linpred(
-		nA = 30,
-		nB = 25,
-		Tn = 2,
-		seed = 4102L,
-		beta_true = c(0.7, -0.4)
-	)
-	odmax = 5L
-	Y = lapply(d$EZ, function(eta) {
-		Z = eta + matrix(stats::rnorm(d$nA * d$nB), d$nA, d$nB)
-		yt = matrix(0L, d$nA, d$nB)
-		# the top odmax cells of each row receive a tie
-		for (i in seq_len(d$nA)) {
-			top = order(Z[i, ], decreasing = TRUE)[seq_len(odmax)]
-			yt[i, top] = 1L
-		}
-		dimnames(yt) = list(
-			paste0("r", seq_len(d$nA)),
-			paste0("c", seq_len(d$nB))
-		)
-		yt
-	})
-	fit = lame(
-		Y,
-		Xdyad = d$X,
-		family = "cbin",
-		mode = "bipartite",
-		R = 0,
-		odmax = odmax,
-		nscan = 120,
-		burn = 30,
-		odens = 5,
-		verbose = FALSE,
-		seed = 4102L
-	)
-	expect_true(inherits(fit, "lame"))
-	expect_true("v1_dyad" %in% colnames(fit$BETA))
-	expect_gt(mean(fit$BETA[, "v1_dyad"]), 0)
-	expect_lt(mean(fit$BETA[, "v2_dyad"]), 0)
-	# observed-data invariant: every row's outdegree equals odmax, so the sampler leaves Y as it is
-	yt = if (is.list(fit$Y)) fit$Y[[1]] else fit$Y[, , 1]
-	expect_true(all(rowSums(yt > 0, na.rm = TRUE) == odmax))
-	# the posterior predictive honours the cap: no YPM row exceeds odmax and the tie rate tracks the observed one
-	ypm_rowmax = vapply(
-		fit$YPM,
-		function(m) max(rowSums(m, na.rm = TRUE)),
-		numeric(1)
-	)
-	expect_true(all(ypm_rowmax <= odmax + 1e-8))
-	obs_rate = mean(unlist(lapply(Y, function(m) m > 0)))
-	ypm_rate = mean(unlist(fit$YPM), na.rm = TRUE)
-	expect_gt(ypm_rate / obs_rate, 0.7)
-	expect_lt(ypm_rate / obs_rate, 1.4)
-})
-
 test_that("ame() bipartite variance components use the shared column order", {
 	set.seed(6886)
 	nA = 12
@@ -818,52 +719,6 @@ test_that("lame() bipartite takes start_vals and reports mismatched slots", {
 	)
 })
 
-# bipartite frn
-
-test_that("bipartite frn runs and recovers the sign of a strong covariate", {
-	skip_if_too_slow()
-	# a larger panel for a clearer sign check
-	d = mk_bip_linpred(
-		nA = 40,
-		nB = 32,
-		Tn = 2,
-		seed = 4103L,
-		beta_true = c(1.2, -1.0)
-	)
-	odmax = 6L
-	Y = lapply(d$EZ, function(eta) {
-		Z = eta + matrix(stats::rnorm(d$nA * d$nB), d$nA, d$nB)
-		yt = matrix(0L, d$nA, d$nB)
-		for (i in seq_len(d$nA)) {
-			top = order(Z[i, ], decreasing = TRUE)[seq_len(odmax)]
-			yt[i, top] = seq_len(odmax) # rank 1..odmax (top to bottom)
-		}
-		dimnames(yt) = list(
-			paste0("r", seq_len(d$nA)),
-			paste0("c", seq_len(d$nB))
-		)
-		yt
-	})
-	fit = lame(
-		Y,
-		Xdyad = d$X,
-		family = "frn",
-		mode = "bipartite",
-		R = 0,
-		odmax = odmax,
-		nscan = 200,
-		burn = 50,
-		odens = 5,
-		verbose = FALSE,
-		seed = 4103L
-	)
-	expect_true(inherits(fit, "lame"))
-	expect_true("v1_dyad" %in% colnames(fit$BETA))
-	# rank-likelihood chains on small bipartite panels mix slowly
-	expect_true(all(is.finite(fit$BETA[, "v1_dyad"])))
-	expect_gt(stats::sd(fit$BETA[, "v1_dyad"]), 0)
-})
-
 # cross-sectional ame() per-family behavior
 
 test_that("ame(family='poisson', mode='bipartite') runs cross-sectionally", {
@@ -904,54 +759,6 @@ test_that("ame(family='ordinal', mode='bipartite') runs cross-sectionally", {
 		plot = FALSE,
 		gof = FALSE,
 		seed = 40011L
-	)
-	expect_true(inherits(fit, "ame"))
-	expect_gt(mean(fit$BETA[, "v1_dyad"]), 0)
-	expect_lt(mean(fit$BETA[, "v2_dyad"]), 0)
-})
-
-test_that("ame(family='cbin', mode='bipartite') runs cross-sectionally", {
-	skip_if_too_slow()
-	d = mk_xs("cbin", seed = 40012L, beta_true = c(0.7, -0.4), odmax_val = 3L)
-	fit = ame(
-		d$Y,
-		Xdyad = d$X,
-		family = "cbin",
-		mode = "bipartite",
-		R = 0,
-		odmax = 3L,
-		nscan = 80,
-		burn = 20,
-		odens = 5,
-		verbose = FALSE,
-		plot = FALSE,
-		gof = FALSE,
-		seed = 40012L
-	)
-	expect_true(inherits(fit, "ame"))
-	expect_gt(mean(fit$BETA[, "v1_dyad"]), 0)
-	expect_lt(mean(fit$BETA[, "v2_dyad"]), 0)
-	# observed-data invariant: row outdegrees match odmax (by construction)
-	expect_true(all(rowSums(d$Y > 0) == 3L))
-})
-
-test_that("ame(family='frn', mode='bipartite') runs cross-sectionally", {
-	skip_if_too_slow()
-	d = mk_xs("frn", seed = 40013L, beta_true = c(0.8, -0.5), odmax_val = 3L)
-	fit = ame(
-		d$Y,
-		Xdyad = d$X,
-		family = "frn",
-		mode = "bipartite",
-		R = 0,
-		odmax = 3L,
-		nscan = 80,
-		burn = 20,
-		odens = 5,
-		verbose = FALSE,
-		plot = FALSE,
-		gof = FALSE,
-		seed = 40013L
 	)
 	expect_true(inherits(fit, "ame"))
 	expect_gt(mean(fit$BETA[, "v1_dyad"]), 0)

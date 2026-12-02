@@ -104,19 +104,11 @@ lame_multi <- function(Y_list, Xdyad_list, ...) {
 	panel_names <- names(Y_list)
 	for (k in seq_len(K)) {
 		panel_warnings <- list()
-		fits[[k]] <- tryCatch(
-			withCallingHandlers(
-				suppressMessages(lame(Y_list[[k]], Xdyad = Xdyad_list[[k]], ...)),
-				warning = function(w) {
-					panel_warnings[[length(panel_warnings) + 1L]] <<- w
-					invokeRestart("muffleWarning")
-				}
-			),
-			lame_chain_unsettled = function(e) {
-				# the panel's own error, labelled by panel; the fit continues with lame_resume()
-				e$message <- paste0("Panel ", k, " of ", K, ": ", conditionMessage(e))
-				e$panel <- k
-				stop(e)
+		fits[[k]] <- withCallingHandlers(
+			suppressMessages(lame(Y_list[[k]], Xdyad = Xdyad_list[[k]], ...)),
+			warning = function(w) {
+				panel_warnings[[length(panel_warnings) + 1L]] <<- w
+				invokeRestart("muffleWarning")
 			}
 		)
 		if (length(panel_warnings)) {

@@ -26,7 +26,6 @@ lame(
   family = "normal",
   intercept = !(family == "ordinal"),
   symmetric = FALSE,
-  odmax = NULL,
   prior = list(),
   g = NA,
   seed = 6886,
@@ -57,7 +56,7 @@ lame(
   max_seconds = Inf,
   checkpoint_path = NULL,
   checkpoint_every = 100L,
-  log_lik_method = c("observed_exact", "observed_ghk", "augmented"),
+  log_lik_method = c("observed_exact", "observed_approx", "augmented"),
   ordinal_cutpoints = c("data_induced", "explicit"),
   method = c("mcmc", "als"),
   als_stability = c("none", "quick", "validation"),
@@ -86,7 +85,7 @@ names. A longitudinal \pkg{netify} object is also accepted and converted with
 omitted, the value inferred by \pkg{netify} is used. See family below for
 data types.}
 
-\item{Xdyad}{a T length list of n x n x pd arrays of covariates}
+\item{Xdyad}{a T length list of n x n x pd arrays of covariates. A lagged-tie covariate absorbs latent structure the model does not capture (moving positions fitted as static or not at all, or a multiplicative term too weak to be recovered on a sparse network), which biases the same-direction lag coefficient upward on both routes, more on the fast route.}
 
 \item{Xrow}{a T length list of n x pr matrices of nodal row covariates. In a symmetric model (\code{symmetric = TRUE}) each node covariate enters a dyad through both of its actors.}
 
@@ -103,9 +102,8 @@ name them in the warning about ignored arguments.}
 \code{rvar} for \code{method = "als"}.}
 
 \item{dcor}{logical: fit a dyadic correlation (asymmetric case)? The
-correlation \eqn{\rho} of the two residuals of a dyad carries the prior
-\eqn{p(\rho) \propto 1 - \rho^2} on \eqn{(-1, 1)}, which vanishes at the
-boundaries. Information about it depends on joint presence and absence
+correlation \eqn{\rho} of the two residuals of a dyad carries a flat prior
+on \eqn{(-1, 1)}. Information about it depends on joint presence and absence
 of ties and the fitted means. With fewer than one mutual dyad per
 period, or fewer than 30 in all, the data inform it mainly through the
 absence of mutual ties, and a message gives the count. Its posterior can
@@ -127,7 +125,7 @@ near one (with \code{dcor = FALSE} the two cells of a dyad count as two
 observations); a message says so and points at \code{symmetric = TRUE},
 which fits the undirected model. A normal model with \code{dcor = TRUE}
 has no proper posterior once the reciprocal pairs of the panel outnumber
-what its mean parameters absorb by four (the bound \code{\link{ame}}
+what its mean parameters absorb by two (the bound \code{\link{ame}}
 applies, pooled over the periods: they share \eqn{\rho}, so the excess of
 every period adds, and a parameter they share absorbs its contrasts
 once): \eqn{\rho} runs to one, with static or dynamic positions or none,
@@ -195,12 +193,15 @@ estimated by the dynamic empirical-Bayes estimator: \code{fit$U} and
 \code{fit$V} are the posterior means
 (n x R x T) with posterior standard deviations \code{fit$U_sd} and
 \code{fit$V_sd}, \code{fit$Oarr} (alias \code{fit$UVPM}) is the
-posterior-mean product, \code{fit$rho_uv} and \code{fit$sigma_uv} are the
-persistence and innovation scale of the positions, smoothing settings chosen
-by the fit rather than estimates (prediction, simulation and warm starts
-read them; the sampler estimates the persistence with an interval), and
-\code{fit$eb$uv_scale} and \code{fit$eb$uv_search} are the stationary
-variance and the search that chose it. Directed, bipartite (\code{R_row} and \code{R_col} may differ: the
+posterior-mean product, and \code{fit$eb$uv_dynamics} holds the persistence,
+innovation sd and stationary variance of the positions' AR(1) law with the
+search over the stationary variance, the signal statistic (the product signal per
+loading in units of its weak-product threshold), its threshold (2) and
+\code{estimated}: the values are estimates under the \code{lame()}
+hyperprior when \code{estimated} is \code{TRUE}, and working values of the fast
+route's search otherwise (\code{als_start_vals()} starts the sampler at them
+either way); use \code{method = "mcmc"} to estimate them when the data carry
+too little signal. Directed, bipartite (\code{R_row} and \code{R_col} may differ: the
 interaction has rank \code{min(R_row, R_col)}) and undirected networks are
 covered.}
 
@@ -214,6 +215,9 @@ For example, an actor's tendency to form outgoing ties might gradually increase 
 decrease across observation periods. The AR(1) specification ensures temporal smoothness
 while allowing for actor-specific evolution patterns. Implementation uses conjugate
 updates where possible and C++ for computational efficiency. Default FALSE.
+With an intercept (every family but ordinal), \code{dynamic_ab = TRUE} also makes the
+intercept a dynamic coefficient, a random-walk path over the periods that \code{summary()}
+reports with the coefficient paths.
 Each dynamic effect is a per-actor level plus a zero-mean AR(1)
 deviation: the level is pooled over every period (its variance is the
 reported \code{va} / \code{vb}) and the deviation carries the
@@ -465,14 +469,12 @@ ALS Student-t dynamic UV fits attach the final local transition-weight
 matrices as \code{fit$lambda_u} and \code{fit$lambda_v} (n x T, one in the
 first period).}
 
-\item{family}{character: one of "normal","binary","ordinal","cbin","frn","poisson" - see
+\item{family}{character: one of "normal","binary","ordinal","poisson" - see
 the details below}
 
 \item{intercept}{logical: fit model with an intercept?}
 
-\item{symmetric}{logical: is the sociomatrix symmetric? Not available for
-the \code{"cbin"} and \code{"frn"} families, whose per-actor ranked
-nominations are directed by construction. A symmetric fit needs a
+\item{symmetric}{logical: is the sociomatrix symmetric? A symmetric fit needs a
 symmetric \code{Y} in every period and symmetric \code{Xdyad} slices, as
 in \code{\link{ame}}: the regression term of a symmetric fit is
 symmetric, so an asymmetric slice is an error (class
@@ -480,56 +482,6 @@ symmetric, so an asymmetric slice is an error (class
 so is it with \code{method = "als"}.
 Replace it by \code{(X + t(X)) / 2}. A value missing in one triangle of a
 slice is not an asymmetry: it is filled from the other triangle.}
-
-\item{odmax}{a scalar integer or vector of length n giving the maximum
-number of nominations that each node may make - used for "frn" and "cbin"
-families. A cap below a row's observed out-degree contradicts \code{Y} and
-is an error.
-A cap that most rows' observed outdegrees reach erases the cross-row
-spread in outdegree that the sender effects rest on: a row at its cap
-shows only that its level is high enough to fill the cap. The sampler
-pools the prior scale of the row side with the column side once
-80 percent of the observed rows
-(60 percent in a single
-period) nominate the full \code{odmax}, counting a row with hidden cells
-by what a full cap thins to at its observed share;
-\code{fit$odmax_saturated_share} records the share and
-\code{fit$odmax_sat_threshold} the threshold. \code{va}, \code{vb} and
-\code{cab} are reported at every share: on simulated panels of 24 to 30
-actors their 95 percent intervals covered the generating values in 0.88
-to 1.00 of the panels at every share, with and without a fifth of the
-cells hidden and at generating sender sds of 0.25, 0.5 and 1 (at 0.25
-the posterior mean of \code{va} runs up to 2.3 times the generating
-variance while the interval still covers). \code{va} and the level of the rows follow the design. A design of two periods
-or more with a cap share of 0.5 or more and a posterior-mean \code{va} from
-0.5 to 1.5 reports the intercept and the row-covariate coefficients as not
-estimated: the rows below the cap carry too little of the spread of the
-senders and the posterior of \code{va} sits near its prior. In simulated
-panels (24 actors, 4 and 6 periods, one chain at the package defaults,
-1440 fits at generating sender sds of 0.5, 1 and 1.5) the intercept was
-covered in 0.89 of the 312 panels in that region (0.76 at sd 0.5 and 1.5,
-0.97 at sd 1) and in 0.96 of the 1128 outside it. \code{va} is reported in
-the region: its interval covered 0.91 of the 312 panels (0.79 at sd 0.5,
-1.00 at sd 1, 0.72 at sd 1.5) and 0.99 outside it. The posterior mean
-of \code{va} ran 0.18 and 0.23 above the generating variance at sd 0.5
-(shares 0.3 and 0.7), 0.08 and 0.00 above it at sd 1 and 0.02 and 0.18
-below it at sd 1.5. In a single period (\code{ame()} and
-one-period \code{lame()} fits) a row at its cap leaves the level of the
-rows unbounded above: with every row at the cap the intercept interval
-covered 0.64 of the panels, and with cells hidden and a share from 0.5 it
-covered 0.84, against 0.98 or more elsewhere. The intercept and any
-row-covariate coefficient are reported as not estimated there, with the
-draws kept in \code{fit$BETA}. On 200 simulated 170 by 100 bipartite panels
-(cap 10, shares 0.3 and 0.7) the intercept was covered in 1.00 of the
-panels, \code{vb} in 0.98 to 1.00 and \code{va} in 0.90 to 1.00, its
-posterior mean 0.09 to 0.15 below the generating variance; nothing is withheld there.
-When the effects prior is supplied (\code{prior$Sab0}, \code{eta0} or
-\code{etaab}), the fit names the prior in the summary
-(\code{fit$prior_supplied} records it); a prior on the effects does not
-fix the level of a row, so the intercept stays withheld in those designs, and
-\code{va} is reported under that prior.
-A cap the design itself imposes cannot be relaxed: read \code{APM} /
-\code{BPM} as relative sender and receiver levels there.}
 
 \item{prior}{a list containing hyperparameters for the prior distributions.
 Available options and their defaults:
@@ -549,23 +501,16 @@ matrix where Sab0\[1,1\] is the prior variance for row effects,
 Sab0\[2,2\] is the prior variance for column effects, and off-diagonals
 control correlation between row and column effects. For the
 \code{"normal"} and \code{"poisson"} families, and for unipartite
-\code{"binary"}, \code{"ordinal"}, \code{"cbin"} and \code{"frn"},
+\code{"binary"} and \code{"ordinal"},
 this defaults to \code{diag(2)} scaled to the observed
-sender/receiver heterogeneity in \code{Y} (for the ordinal, cbin
-and frn families, of its probit-moment scores) rather than to a
-fixed \code{diag(2)}; see \code{\link{ame}} for the rationale. For
-\code{"cbin"} and \code{"frn"} panels of at least two periods the
-two sides get their own scale, the row side read with the rows at
-their nomination cap as censored observations. This keeps the
-receiver spread from setting the sender's prior scale when capped
-outdegrees contain little sender information. Where the rows
-at the cap reach the reporting threshold of \code{odmax} the pooled
-scale is kept. Bipartite
+sender/receiver heterogeneity in \code{Y} (for the ordinal
+family, of its probit-moment scores) rather than to a
+fixed \code{diag(2)}; see \code{\link{ame}} for the rationale. Bipartite
 fits of the probit-scale families use \code{diag(2)}. Pass
 \code{diag(2)} explicitly for a fixed unit-scale prior.}
 \item{eta0}{Prior degrees of freedom for the additive-effects covariance
 \eqn{\Sigma_{ab}} (default: round(4 \\* vdfmlt) for unipartite
-\code{"binary"}, \code{"ordinal"}, \code{"cbin"} and \code{"frn"}
+\code{"binary"} and \code{"ordinal"}
 fits, where vdfmlt is a probit-moment variance multiplier estimated
 from \code{Y}, and round(4 + 3 \\* n/100) otherwise, where n is the
 number of actors; 1 for a \code{"poisson"} fit, whose default
@@ -694,8 +639,8 @@ default this was, are unchanged.}
 on \eqn{\sigma_{uv}^2}.}
 \item{uv_max_abs}{For dynamic_uv=TRUE: absolute bound on each free
 latent coordinate. Each actor-vector conditional rejects proposals
-outside this joint prior support. Default 8 for binary, ordinal,
-cbin and frn families and 50 for normal and Poisson families (the
+outside this joint prior support. Default 8 for the binary and ordinal
+families and 50 for normal and Poisson families (the
 bound of a unipartite normal fit is multiplied by the square root of
 \code{sd(Y)}: its coordinates carry the square root of the unit of the
 response).
@@ -711,13 +656,13 @@ fell outside it in at most 1 of 10000 sweeps, and the coefficients,
 variance components, fitted values and posterior mean of the product
 \eqn{U G V'} with and without the box differed by about as much as
 two chains of the same fit do (at most 0.0014 root-mean-square for
-the product, and none for the cbin and Poisson panels, where no
+the product, and none for the Poisson panels, where no
 proposal came near the box). It matters when a fit separates the data:
 without it the product runs away.}
 \item{G_max}{For bipartite fits with a static interaction matrix: absolute
 bound on entries of \eqn{G}. A joint Gaussian conditional proposal
-outside the bound is rejected. Default 20 for binary, ordinal,
-cbin and frn families with dynamic_uv=TRUE and 100 otherwise
+outside the bound is rejected. Default 20 for the binary and ordinal
+families with dynamic_uv=TRUE and 100 otherwise
 (multiplied by \code{sd(Y)} for the normal family: the interaction
 matrix carries the unit of the response).
 Set to \code{Inf} to remove this prior restriction. On the
@@ -734,11 +679,11 @@ of a latent coordinate path. This is joint prior support for
 A finite cap also constrains the residual-variance update for normal
 responses. The bound is a multiple of
 the observation variance for the normal family and absolute on the
-latent scale otherwise: the binary, ordinal, cbin and frn families fix
+latent scale otherwise: the binary and ordinal families fix
 that variance at one, and for the Poisson family the latent scale is
 the log rate, whose overdispersion variance does not enter.
 Default 4 for the binary,
-Poisson, ordinal, cbin and frn families and \code{Inf} for the normal
+Poisson and ordinal families and \code{Inf} for the normal
 family. In a bipartite fit the interaction matrix carries the scale of the
 paths and the data do not identify it, so the posterior of the stationary
 variance lies against this bound (within 10 percent of the default in 29
@@ -748,7 +693,7 @@ to 76). Between a cap of 4, a cap of 16 and none the coefficients and the
 variance components of the validation fit moved by at most 1.2 percent,
 while \code{rho_uv}, \code{sigma_uv} and the norms of \code{U} and
 \code{V} follow the cap: read a bipartite fit through the product
-\eqn{U G V'}, not through its factors. For the binary, ordinal, cbin and frn families \code{uv_max_abs}
+\eqn{U G V'}, not through its factors. For the binary and ordinal families \code{uv_max_abs}
 also defaults to 8 and \code{G_max} to 20 rather than 50 and 100, so that
 once a fit separates the data the product \eqn{U G V'} is bounded on the
 latent scale instead of running away.}
@@ -774,21 +719,16 @@ against one another without changing any cell's predictor, up to a
 constant of each period that the latent array absorbs. The conditional draws cross
 this ridge slowly (the coefficient of a period-varying nodal covariate had
 38 to 99 effective draws of 800 on a 170-actor ordinal panel). \code{FALSE} omits it.}
-\item{sparse_position_move}{For directed \code{"cbin"},
-\code{"frn"} and \code{"ordinal"} fits with latent factors (\code{R > 0}, not \code{dynamic_uv}): each
+\item{sparse_position_move}{For directed \code{"ordinal"} fits with latent factors (\code{R > 0}, not \code{dynamic_uv}): each
 sweep also draws the position of every sender and receiver together with the
 latent values of its row or column, exactly. Moving \eqn{u_i} changes the
 predictor of row \eqn{i} by a different amount in each column; carrying the
 latent values along changes no residual, so the conditional of the position is
 its prior times the indicator that the shifted row is still a latent row the
 data allow, drawn by an elliptical slice step. Actors the data bound on one
-side only (no nominations, no nominators, only the lowest category) move across
-their wide posterior in a few sweeps instead of by random walk. Not applied to
-\code{"cbin"} / \code{"frn"} panels with hidden cells. Recorded in
+side only (only the lowest category) move across
+their wide posterior in a few sweeps instead of by random walk. Recorded in
 \code{fit$sparse_position_move}.
-The coordinate paths of \code{"cbin"} and \code{"frn"} fits with \code{dynamic_uv} of the \code{"ar1"}
-kind (bipartite or directed) move in the same way, each path as a whole, every second sweep unless
-\code{sparse_position_every} says otherwise.
 An ordinal fit that runs it visits the level translations of
 \code{actor_move} every sweep unless \code{actor_move_every} says otherwise.}
 \item{sparse_position_every}{Sweeps between visits of \code{sparse_position_move}
@@ -1020,46 +960,27 @@ any additive margin and static coefficients or \code{dynamic_beta} of kind
 \code{"ar1"} or \code{"rw1"}, incomplete panels included; or bipartite with
 an additive margin or static positions, with static coefficients or
 \code{dynamic_beta} of kind \code{"ar1"} or \code{"rw1"}): run the
-collapsed per-actor update (default \code{TRUE}). For \code{"cbin"} and
-\code{"frn"} fits (unipartite or bipartite, static or \code{dynamic_ab}
-levels, static coefficients or \code{dynamic_beta} of kind \code{"ar1"} or
-\code{"rw1"} on the unit period grid, with or without
-\code{dynamic_beta_per_actor}): run the receiver-level translation, with an
-intercept the level update, and for directed fits with \code{dcor = TRUE}
-the reciprocity update; the sender translation of a \code{dynamic_ab} fit
-runs under the same switch (default \code{TRUE}). With
+collapsed per-actor update (default \code{TRUE}). With
 \code{dynamic_uv}, Poisson and binary fits also redraw the position paths
 (\code{actor_move_paths}). See Details.}
 \item{chain_extensions}{Number of times the chains are continued while the
 drift check or the between-chain check flags them (a drifting chain, an R-hat
 above its threshold, or a series with too few effective draws to compare the
 chains; default 3). Chains that still drift or disagree after the last
-extension are refused with an error of class \code{lame_chain_unsettled};
+extension are returned with a warning of class \code{lame_chain_unsettled}
+and \code{fit$auto_extend$settled = FALSE};
 chains still too short to compare are returned with a warning of class
 \code{lame_chain_not_compared}; 0 decides on the first block. An extension is
 a block of \code{nscan} sweeps, longer when series are short of effective
 draws (see the convergence policy).}
 \item{actor_move_every}{Number of sweeps between visits of the collapsed
 per-actor update (default 10), of the translations of the Poisson (default
-2) and ordinal (default 10) families or of the receiver-level translation and the
-level, period and room updates of \code{"cbin"} and \code{"frn"} fits, and
-of the sender translation of their \code{dynamic_ab} fits (default 1; their
-reciprocity update runs on every tenth visit). The position paths of a
+2) and ordinal (default 10) families. The position paths of a
 \code{dynamic_uv_kind = "snap"} fit are visited every sweep (a binary fit by
 default; the other families always, Poisson with its translations).}
 \item{actor_move_rho}{For directed fits with \code{dcor = TRUE}, also
 update the dyadic correlation with the latent responses integrated out at
-each visit of the collapsed per-actor update (default \code{TRUE}); for
-\code{"cbin"} and \code{"frn"} fits it switches the reciprocity update.}
-\item{actor_move_period}{For \code{"cbin"} and \code{"frn"} fits with a
-\code{dynamic_beta} intercept: also translate the intercept of the periods
-that the rows with room do not tie together, period by period (default
-\code{TRUE}; \code{FALSE} keeps the common translation of the level update
-only). See Details.}
-\item{actor_move_room}{For \code{"cbin"} and \code{"frn"} fits with a
-\code{dynamic_beta} intercept: also move the intercept of each period that
-has rows with room, with the non-nominations of those rows integrated out
-(default \code{TRUE}). See Details.}
+each visit of the collapsed per-actor update (default \code{TRUE}).}
 \item{beta_hyper_nc}{For \code{dynamic_beta} fits: run the interweaving
 step that moves the hyperparameters of the coefficient paths with the path
 (default \code{TRUE}); \code{FALSE} omits it and keeps the draws at every
@@ -1181,7 +1102,15 @@ covariate, with or without paths. In both modes the unit of a covariate only
 rescales its coefficient. The g-prior
 controls the variance of regression coefficients: larger values allow for
 larger coefficient values. Can be a vector of length p for parameter-specific
-control.}
+control. The default is a unit-information prior on the scale of a
+unit-variance Gaussian response. In a binary model a cell carries about a
+tenth of that information, so the default acts like about ten cells. On sparse
+or weak data it stabilises the coefficients and holds separated ones finite;
+when the signal is very strong it pulls slopes toward zero by about ten cells
+over the number of observed cells, 1 to 2 percent on networks of 500 to 1,000
+cells. A larger \code{g} weakens the prior. In a unipartite fit \code{lame()}
+gives the intercept the same unit information, while \code{ame()} leaves it
+nearly flat, so the two can differ on a covariate collinear with the intercept.}
 
 \item{seed}{random seed for the MCMC sampler (default 6886). The sampler
 is seeded internally with this value, so results are reproducible by
@@ -1201,7 +1130,12 @@ lengthen a finished chain use \code{\link{lame_resume}}.}
 
 \item{plot}{logical: plot results while running?}
 
-\item{verbose}{logical: print progress while running? Default FALSE.}
+\item{verbose}{logical: print progress while running? Default FALSE.
+A dynamic fit with \code{method = "als"} names each stage as it starts
+(the start fit, the position-scale search and its polish), prints a line
+every 25 passes (the pass count and budget, the stage, the inner fit, the
+largest scaled residual, the objective and the elapsed time), and closes
+with the passes and inner fits of the whole fit.}
 
 \item{gof}{logical: calculate goodness of fit statistics?}
 
@@ -1217,10 +1151,12 @@ state. Recognised slots are \code{Z}, \code{beta}, \code{a}, \code{b},
 fits, the scalars \code{rho_uv}, \code{sigma_uv}, \code{rho_ab} and
 \code{sigma_ab}; bipartite fits also take \code{G}, use a slot only
 when its shape matches the panel and warn about the ones they skip.
-The \code{rho_uv} and \code{rho_ab} values that
-\code{\link{als_start_vals}} emits are the penalty settings of the ALS
-fit rather than estimates (for an empirical-Bayes fit, the default for
-normal, binary and Poisson panels, they are estimates); they only seed the chain.}
+The \code{rho_uv}, \code{sigma_uv}, \code{rho_ab} and \code{sigma_ab}
+values that \code{\link{als_start_vals}} emits only seed the chain: for the
+empirical-Bayes fit of normal, binary and Poisson panels they are the values of its
+search under the \code{lame()} hyperprior (\code{fit$eb$uv_dynamics},
+\code{fit$eb$ab_dynamics}), estimates where their \code{estimated} flag is
+\code{TRUE} and working values otherwise.}
 
 \item{periodic_save}{logical: indicating whether to periodically save MCMC results}
 
@@ -1408,34 +1344,25 @@ continue.}
 checkpoint writes. Default \code{100L}.}
 
 \item{log_lik_method}{one of \code{"observed_exact"} (default),
-\code{"observed_ghk"}, or \code{"augmented"}. Observed marginal scores
+\code{"observed_approx"}, or \code{"augmented"}. Observed marginal scores
 are supported for normal, binary, Poisson-lognormal and explicit-cutpoint
 ordinal fits. Poisson integration uses an adaptive log-integral with
-concavity bounds on omitted tails. Capped nominations, fixed ranks and data-induced ordinal
+concavity bounds on omitted tails. Data-induced ordinal
 models do not have the cellwise observed likelihood claimed by
-\code{"observed_exact"}; such requests fail explicitly. The existing
-\code{"observed_ghk"} rank estimators are approximate diagnostics,
-and \code{"augmented"} stores Gaussian-on-Z latent diagnostics;
-\code{loo()} and \code{waic()} refuse both with an error of class
+\code{"observed_exact"}; such requests fail explicitly.
+\code{"observed_approx"} stores the scores of \code{"observed_exact"} for
+those fits and, for a data-induced ordinal fit, the closed-form
+cumulative-probit score at cutpoints set from the observed category
+shares, an approximate diagnostic. \code{"augmented"} stores
+Gaussian-on-Z latent diagnostics. \code{loo()} and \code{waic()}
+refuse the approximate ordinal and the augmented scores with an error of class
 \code{"lame_loo_factorization_unsupported"}, and \code{read_log_lik()}
 returns the scores. Even correct cell
 marginal scores require independent residual cells, or unique unordered
 dyads in symmetric fits, before LOO or WAIC can use them. Directed
 correlated cell marginals require joint dyad factors, which are not
 supplied by this interface. Inspect \code{fit$log_lik_contract}. \code{"augmented"} uses the augmented-data Gaussian-on-\eqn{Z}
-contribution. Note the GHK cost grows exponentially with the
-per-row dimension \eqn{D} (the number of observed dyads in a
-sender row): the per-row Monte Carlo budget escalates to
-\code{min(2048, max(64, 8 * 2^D))} draws across a bank of 8
-randomized Halton sequences, once per stored draw, so
-\code{"observed_ghk"} on a unipartite \code{"frn"} fit with more
-than roughly 12 actors (where \eqn{D = n - 1}) is expensive; rows
-with \eqn{D > 15} fall back to a fast pairwise-normal
-approximation. Power users can fix the per-row budget exactly via
-\code{prior$ghk_n_mc} (a single positive integer), which both
-raises the 2048 ceiling and lowers the \code{8 * 2^D} accuracy
-floor; lower budgets increase the downward Jensen bias of the
-log-lik estimate.}
+contribution.}
 
 \item{ordinal_cutpoints}{character: cutpoint convention for
 \code{family = "ordinal"}. \code{"data_induced"} (default) uses the
@@ -1451,7 +1378,10 @@ Ignored for other families.}
 \code{"als"} (the fast, MCMC-free empirical-Bayes fit, which reports a
 standard error for every estimate). With no dynamic
 arguments, \code{method = "als"} uses the pooled-static
-\code{\link{lame_als}} estimator. Both methods return named actors
+\code{\link{lame_als}} estimator; when that fit keeps fewer multiplicative
+dimensions than \code{R} it says so with a warning of class
+\code{"lame_als_retirement"} (for a binary panel, that a weaker product may
+remain, which \code{method = "mcmc"} resolves). Both methods return named actors
 sorted by name. For normal, binary,
 and Poisson panels, \code{method = "als"} also supports a dynamic
 empirical-Bayes estimator (see the section \emph{Dynamic fast fits}) for
@@ -1477,7 +1407,7 @@ period-specific node values when selected by \code{dynamic_beta}, while
 static node coefficients use per-actor means. Named changing-composition
 panels are aligned to the union actor set; the fit treats an absent
 actor-period as a free AR state. Posterior draws and
-rank/censored families
+the ordinal family
 are not handled by the ALS routes. Dynamic ALS prediction evaluates
 the fitted periods, optionally with replacement dyadic covariates;
 \code{predict(fit, h = ...)} forecasting is not implemented and a
@@ -1494,15 +1424,21 @@ fitted-surface and coefficient-path differences across starts.}
 
 \item{als_max_iter}{positive integer (only used when \code{method = "als"}):
 maximum iterations for the selected ALS solver. Default \code{1000}.
-The dynamic empirical-Bayes estimator needs up to a few hundred passes on
-a weakly identified panel; the Gaussian-transition fit of a 40 x 10 panel
-takes about 150 passes at the scale its search settles on.
-A dynamic fit that has not met its
-convergence criterion in this many iterations is an error of class
-\code{"lame_als_convergence"}; its field \code{fit} holds the last
-iterate. A static fit that does not
-converge is refused in the same way, without a \code{fit} field (see
-\code{max_iter} in \code{\link{ame_als}}).}
+A dynamic fit runs several reweighting loops (a start fit, the inner
+fits of a position-scale search and a polish); each takes at most
+\code{als_max_iter} passes, and the whole fit at most
+\code{20 * als_max_iter}. A binary fit with \code{R = 0} of a
+117-actor, 27-period panel takes about 100 passes and one with moving
+rank-2 positions about 2,000, so the budget bounds the worst case only.
+On both routes a fit that has not met its convergence criterion is
+returned at its last iterate with a warning of class
+\code{"lame_als_unsettled"}: a dynamic fit when a loop or the budget runs
+out, with the stage, the passes used and the remedy (the record is
+\code{fit$eb$unsettled}; \code{fit$eb$passes} holds the passes and inner
+fits of every dynamic fit), and a static fit when its iteration limit runs
+out; a static fit is refused (class \code{"lame_als_convergence"}) only
+when its estimates and standard errors cannot be formed at its last
+iterate (see \code{max_iter} in \code{\link{ame_als}}).}
 
 \item{als_tol}{optional positive scalar (only used when
 \code{method = "als"}): convergence tolerance for the ALS objective and
@@ -1607,7 +1543,8 @@ explicit latent-coordinate prior and supported options.}
 \value{
 \item{auto_extend}{the record of the convergence policy: \code{max_extensions},
 \code{extensions} (made), \code{discarded_sweeps}, \code{triggers} (a list with
-the flagged quantities of each extension) and the thresholds used.}
+the flagged quantities of each extension), \code{settled} (\code{FALSE} when
+the chain was still moving after the last extension) and the thresholds used.}
 
 \item{BETA}{posterior samples of regression coefficients. A
 2-dimensional matrix \code{[n_stored, p]} when all coefficients are
@@ -1634,7 +1571,7 @@ them as not estimated, with the measured coverage. Under a supplied
 effects prior the variance draws are reported under it (see
 \code{prior_supplied})}
 \item{events_per_actor_period}{for the families with an event rate
-(binary, cbin, frn, poisson) on a panel of at least two periods, the mean
+(binary, poisson) on a panel of at least two periods, the mean
 over periods of the events per row actor; the rate the reporting methods
 read}
 \item{events_per_actor}{on the same panels, the events per row actor over
@@ -1642,19 +1579,8 @@ the whole panel (every period's events over the actors present in any
 period), quoted with the rate}
 \item{prior_supplied}{\code{TRUE} when \code{prior} carried
 \code{Sab0}, \code{eta0} or \code{etaab}: where the data alone leave
-the effect variances to the prior (the sparse rule, a saturated cap) the
-reporting methods then show them under the supplied prior; the
-intercept and row-covariate coefficients a saturated cap withholds stay
-withheld}
-\item{odmax_saturated_share}{for the cbin and frn families, the share of
-observed rows whose observed outdegree sits at their \code{odmax}; the
-reporting methods read it alongside \code{events_per_actor_period} and
-stop reporting \code{va}, \code{cab}, the intercept and any
-row-covariate coefficient at
-80 percent or above
-(60 percent for a panel of
-one period; \code{odmax_sat_threshold} records the one applied)
-(\code{vb} stays reported; see \code{odmax})}
+the effect variances to the prior (the sparse rule) the
+reporting methods then show them under the supplied prior}
 \item{APM}{posterior mean of additive row effects a} \item{BPM}{posterior
 mean of additive column effects b}
 \item{APM_sd, BPM_sd}{posterior standard deviation of each additive effect
@@ -1689,7 +1615,7 @@ each direction, so that \eqn{U_t L U_t'} is the best rank-R part of each
 period's \code{ULUPM} with those signs}
 \item{EZ}{posterior mean of the linear predictor Z, on the link scale
 for every family (the log rate for Poisson, the probit scale for the
-binary, ordinal, cbin and frn families); \code{YPM} is the response-scale
+binary and ordinal families); \code{YPM} is the response-scale
 counterpart. For \code{mode = "bipartite"}, \code{EZ} is a list of
 per-period matrices with the row and column actors as dimnames, in the
 lexicographic sort of the input actor names (so \code{"r10"} sorts
@@ -1698,7 +1624,7 @@ before \code{"r2"} unless you zero-pad).}
 average over the stored draws of the mean response given each draw, which is
 the tie probability for binary fits, the linear predictor for normal fits and
 the expected category value for ordinal fits with explicit cutpoints. For
-cbin, frn and data-induced ordinal fits it is the average of ten outcomes
+data-induced ordinal fits it is the average of ten outcomes
 replicated at each stored draw. For Poisson fits it is the mean count
 \eqn{e_t \exp(\eta + \sigma^2 / 2)} at the posterior means of the linear
 predictor and of the residual variance; see the Poisson model details.}
@@ -1758,18 +1684,7 @@ steps that failed to terminate (\code{stuck}) and the attempts and accepts of
 the reciprocity update (\code{rho_attempts}, \code{rho_accepts}; zero for
 bipartite fits, which add the slice steps of the deviation paths of actor
 pairs under \code{dynamic_ab}, \code{dev_calls} and \code{dev_evals});
-for \code{"cbin"} and \code{"frn"} fits, the work of the receiver-level
-translation: \code{visits}, the receivers moved (\code{col_calls}) and the
-receivers left to the sampler because the current state lay outside the
-interval the translation needs (\code{col_skips}), the sweeps in which the
-level update moved a set of rows (\code{level_calls}) and the rows it
-moved (\code{level_rows}), the sweeps in which the period update
-translated a set of periods (\code{period_calls}) and the sets it moved
-(\code{period_comps}), the proposals and accepts of the collapsed
-translation of the periods that have rows with room (\code{room_attempts},
-\code{room_accepts}) and the moves refused because a redraw did not
-terminate (\code{room_stuck}), and the proposals and accepts of the
-reciprocity update (\code{rho_attempts}, \code{rho_accepts}); with moving
+with moving
 positions, Poisson and binary fits add the path steps drawn
 (\code{dpm_calls}), the likelihood evaluations they used
 (\code{dpm_evals}) and those that failed to terminate (\code{dpm_stuck}),
@@ -2062,7 +1977,7 @@ more rapid changes
 \item C++ implementation is substantially faster than a pure R loop
 \item Convergence diagnostics: Monitor rho and sigma parameters carefully
 \item Effective sample sizes typically lower due to temporal correlation
-\item A chain that is still moving when the run ends is continued, and refused if it keeps moving (see the convergence policy below)
+\item A chain that is still moving when the run ends is continued, and returned with a warning and \code{fit$auto_extend$settled = FALSE} if it keeps moving (see the convergence policy below)
 }
 
 \emph{Chains and convergence policy:}
@@ -2076,7 +1991,9 @@ workers. The result is the pooled fit of \code{\link{combine_ame_chains}}, with
 monitored series with its effective draws per split chain, pooled \code{ess} and
 of the least-mixing chain \code{ess_chain}, its \code{threshold}, whether the
 chains hold enough effective draws to be compared on it, \code{informative}, and
-how many that takes, \code{ess_needed}), the state each chain stopped in, and the \code{chain_indicator}
+how many that takes, \code{ess_needed}; \code{ess} and \code{ess_chain} count effective
+draws per split chain, half of one chain, while the \code{ESS} column of \code{summary()} is
+the total over all chains), the state each chain stopped in, and the \code{chain_indicator}
 that \code{as_draws()} and \code{\link{trace_plot}} use. Two chains
 cost twice the CPU time and about the same wall time on a multicore machine.
 
@@ -2121,19 +2038,22 @@ draws grow with the block). Up to \code{prior$chain_extensions} extensions are
 made (default 3). The returned fit holds the draws of the last block, and
 \code{fit$auto_extend} records the extensions, the sweeps discarded, the length
 of the last block (\code{block_nscan}) and the quantities that triggered each. If
-a chain of the last block still drifts or an R-hat is still above its threshold,
-\code{lame()} stops with an error of class \code{lame_chain_unsettled}: its
-\code{fits} field holds the chains, \code{fit} the pooled fit of the last block,
-\code{rhat} the monitored table (R-hat, effective draws, threshold and verdict of
-every series) and \code{moving} the offending quantities with the reason, and
-\code{lame_resume(e$fit, nscan = nscan)} continues every chain
-(\code{lame_resume(e$fits[[k]], nscan = nscan)} one). If the chains of the last
+a chain of the last block still drifts or an R-hat is still above its threshold
+(or the time under \code{max_seconds} ran out during an extension, or
+\code{prior$chain_extensions} is 0), \code{lame()} returns the fit with its draws
+and a warning of class \code{lame_chain_unsettled} that names the quantities still
+moving; \code{fit$auto_extend$settled} is \code{FALSE}, \code{fit$auto_extend$moving}
+lists them, \code{fit$rhat} holds the monitored table (R-hat, effective draws,
+threshold and verdict of every series), \code{print()} and \code{summary()} say that
+the chain had not settled, and \code{lame_resume(fit, nscan = nscan)} continues every
+chain. Inspect the traces or run longer before relying on such a fit. If the chains of the last
 block only hold too few effective draws on some series, the fit is returned with
 a warning of class \code{lame_chain_not_compared} that names them and the
 \code{nscan} that would be enough, and \code{fit$rhat} marks them
 \code{informative = FALSE}. \code{prior = list(chain_extensions = 0)} decides on
 the first block; \code{chains = 1} runs one chain with the drift check only. No
-fit is returned with a drifting chain or an R-hat above its threshold.
+chain that still drifts, or an R-hat still above its threshold, after the last
+extension is returned with its draws.
 
 \emph{Gate thresholds.} Each quantity is tested on its own, so a fixed threshold
 flags settled chains more often the more quantities are monitored and the fewer
@@ -2178,16 +2098,9 @@ difference of the chain means with the variance known needs 27 effective draws
 per split chain to find a one standard deviation separation 95 percent of the
 time at the family-wise level 1 percent over 30 series.
 
-Measured on two-chain blocks cut from long stationary runs of six simulated
-configurations (static and dynamic, normal, binary \code{"t"} kind, Poisson,
-bipartite Poisson and frn; 12 to 48 monitored series), no block of 400 stored
-draws per chain had an R-hat above its threshold, and 4 of the 48 bipartite
-Poisson blocks (none of the other 163) had too few effective draws on
-\code{rho_uv}; at 100 stored draws per chain 79 percent of the static normal
-blocks and every block of the other five had too few on some series. On 30
-settled autoregressive series per fit, chance put an R-hat above its threshold
+On 30 settled autoregressive series per fit, chance put an R-hat above its threshold
 on at most 0.5 percent of series at every lag-one autocorrelation from 0 to 0.95
-and both lengths; a fit of 400 stored draws per chain was extended for too few
+and at 400 and 100 stored draws per chain; a fit of 400 stored draws per chain was extended for too few
 effective draws in 0 percent of fits up to 0.3, 2 percent at 0.5, 77 percent at
 0.6 and every fit from 0.7, and one of 100 stored draws in every fit. A one
 standard deviation separation on one series was flagged in at least 98 percent of
@@ -2212,13 +2125,7 @@ settled chains. A fit has about \eqn{10^4} of them, and on stationary chains of
 17 simulated configurations with a latent product (68 two-chain blocks) the
 largest product R-hat of a block reached 1.055; settled ordinal directed fits
 with \code{dynamic_uv} crossed 1.05 in 2 of their 4 blocks, so a product gate at
-1.05 would extend and refuse settled fits. In the three acceptance configurations
-whose products failed the book's gate at the defaults (a Poisson undirected static
-rank-2 fit, and frn and ordinal directed fits with \code{dynamic_uv}), the
-smallest product effective sample size of a failing run was 19 to 87 of 800
-draws. Run at four times the default \code{nscan}, all three passed, and the
-posterior-mean product \code{fit$UVPM} moved by at most 0.27 posterior standard
-deviations on any dyad. A study that reports individual dyadic products, rather
+1.05 would extend and refuse settled fits. A study that reports individual dyadic products, rather
 than \code{fit$UVPM} or the monitored summaries, keeps the position draws
 (\code{posterior_opts = list(save_UV = TRUE)}) and continues the chains with
 \code{lame_resume()} until the R-hat of every reported product is below 1.05.
@@ -2325,41 +2232,6 @@ The following describes the six standard data types/models available:
 
 "ordinal": An ordinal probit AME model. An intercept is not identifiable with
 data-induced cutpoints. Explicit cutpoints anchored at zero support an intercept.
-
-"cbin": An AME model for censored binary data.  The value of 'odmax'
-specifies the maximum number of links each row may have.
-
-"frn": An AME model for fixed rank nomination networks. A higher value of
-the rank indicates a stronger relationship. The value of 'odmax' specifies
-the maximum number of links each row may have.
-
-For both families a missing cell (\code{NA}) of an actor present in the
-period is an unobserved nomination or non-nomination: it counts against
-its row's cap while it holds a nomination, and the sampler draws it from
-its conditional given the row's observed cells. A row at its cap is bounded
-below only, so the sweep moves its level slowly; each sender's level is
-therefore also moved together with its latent row once per sweep, drawn
-from its conditional. On simulated designs (30 actors and one period, 24
-actors and two to six, cap 10, more than 3,000 fits) the 95 percent intervals of
-\code{vb} and \code{cab} covered 0.97 to 1.00 of the panels at every share
-of rows at the cap, with and without a fifth of the cells hidden, and those
-of \code{va} 0.90 to 1.00 outside the region \code{odmax} describes and
-0.91 inside it. Two designs withhold the level of the rows (see
-\code{odmax}): one period, where a row at its cap shows only that
-its level fills the cap, with every row at the cap, or with cells hidden
-and a share at the cap from 0.5 (the intercept interval covered 0.64 and
-0.84 of the panels; \code{ame()} and one-period \code{lame()} report the
-intercept and any row-covariate coefficient as not estimated then); and two
-periods or more with a share from 0.5 and a posterior-mean \code{va} from
-0.5 to 1.5. At a generating sender sd of 0.25 the posterior mean of
-\code{va} runs up to 2.3 times the generating variance while the interval
-still covers. \code{fit$hidden_cell_ess}
-records the effective sample size of the intercept and \code{va} of a fit
-with hidden cells. The posterior predictive
-(\code{YPM}, \code{fitted()}, the goodness-of-fit replicates and
-\code{simulate()}) lets a missing cell hold a nomination, as the sampler
-does, so \code{YPM} also predicts those cells; the diagonal and the cells
-of an actor absent from the period are left out.
 
 "poisson": An overdispersed Poisson-lognormal model for counts (negative
 or non-integer observed values are an error):
@@ -2541,8 +2413,8 @@ unit-variance coordinate paths. A directed binary fit with
 described below and is left to it; ordinal fits keep the sampler's own
 updates. Under the \code{"snap"} kind every family takes a compiled visit of
 the paths (every sweep; Poisson fits with their translations): binary and
-Poisson fits with the factors above, the normal, ordinal, \code{"cbin"} and
-\code{"frn"} families with the latent array held and the Gaussian density of
+Poisson fits with the factors above, the normal and ordinal
+families with the latent array held and the Gaussian density of
 each latent cell given its reciprocal partner (bipartite and symmetric cells
 have none; a symmetric actor's line holds each of its pairs once, and the
 visit moves both triangles and the diagonal). A bipartite fit visits its row
@@ -2736,109 +2608,6 @@ columns of a side (each a Gaussian draw), without changing their
 product (recorded in \code{fit$uv_g_scale_move};
 \code{prior$uv_g_scale_move = FALSE} omits it).
 
-Directed \code{"cbin"} and \code{"frn"} fits receive a receiver-level
-counterpart of the update their sender levels already have, which
-translates a sender's level together with its whole latent row. The
-data-augmentation sweep alone moves a receiver's level and its latent
-column by about \eqn{1/\sqrt{m}} per sweep, \eqn{m} the number of cells in
-the column, however wide the posterior is, and for a receiver nobody
-nominates (a column bounded above only) the effective sample size of the
-level falls roughly as \eqn{1/n}. One sweep of the update visits each
-receiver once and translates its level and its latent column by the same
-amount. Every residual is unchanged, so the amount enters the density only
-through the prior of the shifted level and the order constraints of the
-translated cells (a nominee stays above zero and above the non-nominees of
-its row, a non-nominee stays below the weakest nominee and, while the row
-has room, below zero, and the ranks of \code{"frn"} rows stay in order). It
-is drawn exactly from the prior of the level cut to the interval those
-constraints leave: there is no proposal and nothing to tune. With an
-intercept the levels are centred and the translation is compensated by the
-other levels and the intercept, with the prior of the intercept entering:
-the coefficient prior of a static intercept or, in a \code{dynamic_beta} fit
-of kind \code{"ar1"} or \code{"rw1"} on the unit period grid, the prior of
-the intercept's path, which the translation moves by one constant (a static
-intercept in a \code{dynamic_beta} fit enters through its own prior). Hidden
-cells are labelled by their latent values, as in the sampler, and keep their
-labels during the move. Panels with absent actors and bipartite fits are
-covered, and so are \code{dynamic_ab} fits, whose sender and receiver
-translations move the level together with its whole path (the deviations
-from the level are untouched), and \code{dynamic_beta_per_actor} fits, whose
-actor-specific slopes are a function of their own parameters and the design
-alone and so stay where they are while the levels, the intercept and the
-latent array move. The sender translation of a \code{dynamic_ab} fit, which
-a static fit has always made every sweep, runs under the same switch and
-schedule as the others. Symmetric \code{"cbin"} and \code{"frn"}
-fits are not available. The update runs every sweep (the compiled sweep adds
-roughly a tenth to the time of a sweep); \code{prior$actor_move_every}
-changes that, \code{prior$actor_move = FALSE} omits the update, and
-\code{fit$actor_move} records its work.
-
-Two more updates serve the same fits. A row at its cap is bounded below
-only, but a row with room (fewer nominations than its cap) is pinned from
-both sides, its non-nominations below zero and its nominations above, and a
-sparse panel has a few of them (3 to 15 percent of the rows): translating
-the whole latent array together with the intercept has room for a step of
-the order of 0.01, so the intercept moved by about \eqn{1/\sqrt{m}} per
-sweep however wide its posterior was (4 to 12 effective draws of 1,200 at 170
-actors, and a level of the predictor that failed the convergence gate). The
-level update translates the rows that are free above (the rows at their cap
-in every period) by one amount and leaves the pinned rows where they are: the
-intercept takes the compensation (with centred levels it and the pinned rows'
-levels take it between them), every residual is unchanged, and the amount is
-drawn exactly from the prior of the levels and the intercept cut at the weakest
-nomination of the moving rows. It needs an intercept (a static coefficient,
-or the path of a \code{dynamic_beta} fit of kind \code{"ar1"} or
-\code{"rw1"} on the unit period grid) and the row effects, since the row
-effects are what keeps the rows with room in place while the other rows rise
-(with \code{rvar = FALSE} the receiver and reciprocity updates still run);
-a bipartite fit of \code{ame()} (levels
-free of centring) also draws, exactly, along the ridge the intercept shares
-with the means of its levels. The dyadic correlation of a directed fit with
-\code{dcor = TRUE} has the same trouble on a larger scale: the non-nominations
-of rows at their cap only have to stay below their row's weakest nomination,
-so their pair correlation is whatever \eqn{\rho} and the latent draws make
-it, and given the latent array \eqn{\rho} moves by about
-\eqn{1/\sqrt{m}} per sweep, \eqn{m} the number of dyads, against a posterior
-a few tenths wide (4 to 8 effective draws of 1,200 at 170 actors). Every tenth
-visit the reciprocity update integrates the non-nominations and the cells no
-nomination can sit in out of the density of \eqn{\rho}, draws it by
-Metropolis steps given the nominations, and redraws the cells it integrated
-out from their conditionals given the nominations and the new value
-(\code{prior$actor_move_rho = FALSE} omits it; \code{fit$actor_move} records its
-proposals and accepts).
-
-In a \code{dynamic_beta} fit of kind \code{"ar1"} or \code{"rw1"} on the unit
-period grid with a dynamic intercept, two more updates move the path of the
-intercept period by period. A period in which almost every row is at its cap
-(0 and 1 rows with room of 170 in two of four periods of the simulated
-panels) has a level the data hardly inform, and the level update above, which
-moves one amount for every period, is stopped by the rows with room of the
-other periods: the intercepts of those periods had 4 to 7 effective draws of
-1,600 (two chains of 800), the least mobile rows with room 13 to 24, and the
-innovation scale of the path, which follows its shape, 6 to 16; the two-seed
-convergence gate failed on it (split R-hat 1.10 for \code{"cbin"}, 1.27 for
-\code{"frn"}). The period update translates the periods that no row with room
-ties to another one (the connected components of the graph of periods and
-rows with room) by one amount each, the rows with room compensated by their
-own levels and the intercepts of the other periods, and draws the amounts
-exactly. The room update moves the intercept of a period that has rows with
-room by itself. A row with room is a probit row (its nominations above zero,
-its non-nominations below), so the Gaussian conditional of the intercept
-given the latent cells of those rows is narrower than its posterior by the
-information a latent cell loses when it is integrated out (0.13 to 0.37 per
-non-nomination). Given a shift of the intercept of a period, the latent slice
-of the period translates with it, the non-nominations of its rows with room
-are integrated out of the density of the shift and redrawn from their
-conditional afterwards, the dyadic correlation entering through the partner
-cell; the shift is a Metropolis step on that density, so that the intercept
-moves by its posterior width, not by the width of the Gaussian conditional.
-A period with a row whose hidden cells leave its room open (fewer observed
-nominations than the cap and an observed non-nomination) is left to the
-exact translation. \code{prior$actor_move_period = FALSE} and
-\code{prior$actor_move_room = FALSE} omit the two updates
-(\code{prior$actor_move = FALSE} omits every nomination update);
-\code{fit$actor_move} records their work.
-
 Directed binary panels with rank-two Gaussian AR(1) position paths,
 dynamic additive effects, static coefficients, an intercept, both actor
 margins and the default unit period grid also receive joint Hamiltonian
@@ -2881,14 +2650,20 @@ estimator of the model \code{lame()} samples: the actor levels and
 zero-mean AR(1) deviation paths are random effects and the coefficients
 have a Gaussian prior; the variance of the cell-level noise (normal and
 Poisson) and the covariance of the actor levels are estimated by EM under
-the \code{lame()} hyperpriors; the persistence and innovation scale of the
-additive paths (\code{fit$rho_ab}, \code{fit$sigma_ab}), the
-persistences of the moving coefficients (\code{fit$rho_beta}) and the
-persistence and innovation scale of moving positions (\code{fit$rho_uv},
-\code{fit$sigma_uv}) are set by EM too, as smoothing settings chosen by
-the fit rather than estimates: prediction, simulation and warm starts
-read them, \code{summary()} does not report them, and the sampler
-estimates the persistence with an interval; the
+the \code{lame()} hyperpriors; the persistences of the moving
+coefficients (\code{fit$rho_beta}) are set by EM too, as smoothing
+settings chosen by the fit rather than estimates; the persistence,
+innovation sd and stationary variance of the additive paths
+(\code{fit$eb$ab_dynamics}) and of moving positions
+(\code{fit$eb$uv_dynamics}) are estimates under the \code{lame()}
+hyperprior, without standard errors, only when the data carry enough signal
+to determine them (\code{estimated = TRUE}; the signal statistic is the data
+share of the information about the persistence for the effects and the
+product signal per loading for the positions, with the threshold in the
+record); otherwise they are working values of the fast route's search,
+\code{print()} and \code{summary()} say so and do not show them as
+estimates, and \code{method = "mcmc"} estimates them;
+\code{als_start_vals()} starts the sampler at them either way; the
 innovation scales of moving coefficients (\code{fit$sigma_beta}) are
 estimated by EM with standard errors; the coefficients have Laplace standard errors (\code{vcov()},
 \code{confint()}, \code{fit$eb$se}, \code{fit$eb$se_path} for moving
@@ -2927,12 +2702,16 @@ mean, the linear predictor (\code{EZ}) and the intercept are on the
 latent scale, and \code{fitted()} and \code{predict()} return
 \code{exp(EZ + ve / 2)}.
 
-A dynamic fit that did not meet its convergence criterion, or whose
-moving positions have no identified scale, is not returned: the call
-stops with an error of class \code{"lame_als_convergence"},
-\code{"lame_dynamic_uv_scale_edge"} or
-\code{"lame_dynamic_uv_scale_unsettled"} whose field \code{fit} holds the
-last iterate.
+A dynamic fit whose position-scale search ends at the smallest scale
+searched (the positions carry nothing the panel resolves) retires to rank
+\code{R - 1}, as the static route retires a column (a message of class
+\code{"lame_als_retirement"}; \code{fit$R_requested} and
+\code{fit$eb$retirement}); one whose objective keeps falling to the
+largest scale searched (the positions reproduce the panel) is returned at
+that scale with a warning of class \code{"lame_als_unsettled"} that counts
+the cells fitted with probability 1. A dynamic fit that did not meet its
+convergence criterion is returned with the same warning (see
+\code{als_max_iter}).
 }
 
 \examples{
@@ -2945,11 +2724,11 @@ fit<-lame(lapply(YX_bin_list$Y, function(y) 1 * (y > 0)), YX_bin_list$X,
 
 \donttest{
 ## Time-varying regression coefficients (dynamic_beta).
-## Make every dyadic coefficient evolve as an AR(1):
+## Make every dyadic coefficient evolve as a random walk:
 fit_dyn <- lame(lapply(YX_bin_list$Y, function(y) 1 * (y > 0)), YX_bin_list$X,
                 family = "binary", R = 0,
                 nscan = 60, burn = 15, odens = 5,
-                dynamic_beta = "dyad", chains = 1)
+                dynamic_beta = "dyad", dynamic_beta_kind = "rw1", chains = 1)
 dim(fit_dyn$BETA)        # [n_stored, p, T] -- 3-D when dynamic
 coef(fit_dyn)            # [p, T] posterior-mean coefficient paths
 confint(fit_dyn)         # per-period 95\% credible intervals

@@ -111,8 +111,7 @@ tidy.ame <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
 		)
 		rownames(out) <- NULL
 	}
-	# a saturated nomination cap leaves row levels unfixed: withhold the
-	# intercept and row-covariate coefficients
+	# a sparse panel leaves the intercept unfixed: withhold it
 	coef_hide <- .lame_ab_coef_hidden_rows(.lame_ab_coef_reason(x), unique(out$term))
 	if (length(coef_hide)) {
 		num_cols <- intersect(

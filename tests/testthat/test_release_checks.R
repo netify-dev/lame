@@ -103,44 +103,6 @@ test_that("a fit without regression coefficients has empty confint and tidy tabl
 	expect_error(ggplot2::autoplot(fit, which = "beta"), "no regression coefficients")
 })
 
-test_that("odmax must be a single value or one value per row", {
-	set.seed(6886)
-	n = 12; nm = sprintf("a%02d", seq_len(n))
-	Y = matrix(0, n, n)
-	for (i in seq_len(n)) Y[i, sample(setdiff(seq_len(n), i), 3)] = 1:3
-	diag(Y) = NA; dimnames(Y) = list(nm, nm)
-	expect_error(
-		quiet(ame(
-			Y,
-			family = "frn",
-			odmax = rep(3, 5),
-			R = 0,
-			nscan = 10,
-			burn = 2,
-			odens = 1,
-			verbose = FALSE,
-			plot = FALSE,
-			gof = FALSE
-		)),
-		"one value per row"
-	)
-	expect_error(
-		quiet(lame(
-			list(1 * (Y > 0), 1 * (Y > 0)),
-			family = "cbin",
-			odmax = rep(3, 5),
-			R = 0,
-			nscan = 10,
-			burn = 2,
-			odens = 1,
-			verbose = FALSE,
-			plot = FALSE,
-			gof = FALSE
-		)),
-		"one value per row"
-	)
-})
-
 test_that("ame() drops a one-sided bipartite rank with a warning and uv_plot() says so", {
 	set.seed(6886)
 	Yb = matrix(rbinom(70, 1, 0.3), 10, 7, dimnames = list(sprintf("r%02d", 1:10), sprintf("c%02d", 1:7)))
@@ -227,25 +189,6 @@ test_that("the settling check leaves out the quantities a fit reports as not est
 	set.seed(2)
 	trend = seq(0, 1, length.out = 300) + rnorm(300, 0, 0.02)
 	flat = rnorm(300, 0.5, 0.1)
-	# a one-period saturated nomination cap withholds the intercept: its
-	# drift is not named, a drifting va or dyadic coefficient still is
-	sat = list(
-		family = "cbin",
-		mode = "unipartite",
-		odmax_saturated_share = 1,
-		n_time = 1,
-		BETA = cbind(intercept = trend, x_dyad = flat),
-		VC = cbind(va = flat, vb = flat, cab = flat)
-	)
-	expect_equal(nrow(lame:::.lame_chain_moving(sat)), 0L)
-	sat$BETA[, "x_dyad"] = trend
-	expect_equal(lame:::.lame_chain_moving(sat)$parameter, "x_dyad")
-	sat$VC[, "va"] = trend
-	expect_setequal(lame:::.lame_chain_moving(sat)$parameter, c("x_dyad", "va"))
-	# the same panel over four periods is checked in full
-	open = sat; open$n_time = 4; open$odmax_saturated_share = 0.3; open$BETA[, "x_dyad"] = flat
-	moving = lame:::.lame_chain_moving(open)$text
-	expect_setequal(sub(" .*", "", moving), c("intercept", "va"))
 	# a sparse dynamic_ab panel withholds va and vb and reports rho_ab and sigma_ab
 	sparse = list(
 		family = "binary",

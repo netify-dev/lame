@@ -76,7 +76,8 @@ test_that("moving positions come with cell errors of the product; their AR(1) la
 	expect_identical(dim(fit$UVPM_sd), dim(fit$UVPM))
 	expect_true(fin_pos(fit$UVPM_sd))
 	expect_false(any(c("rho_uv", "sigma_uv") %in% names(fit$eb$hyper_se)))
-	expect_true(is.finite(fit$rho_uv) && is.finite(fit$sigma_uv))
+	sm = fit$eb$uv_dynamics
+	expect_true(is.finite(sm$persistence) && is.finite(sm$innovation_sd) && is.finite(sm$stationary_variance))
 	expect_true(fin_pos(fit$U_sd[, 1, ]))
 })
 
@@ -181,18 +182,38 @@ test_that("a dynamic fast-route summary prints no smoothing setting and reports 
 	expect_false(any(grepl(paste0("^(", paste(smooth, collapse = "|"), ")"), names(fit$eb$hyper_se))))
 	for (tb in tabs) expect_true(fin_pos(tb[, "Std.Error"]))
 	expect_true(all(grepl("^sigma_beta\\.", rownames(s$hyper_table))) && "sigma_beta.dyad" %in% rownames(s$hyper_table))
-	# the values stay on the fit, where prediction, simulation and warm starts read them
-	for (k in c("rho_ab", "sigma_ab", "rho_uv", "sigma_uv")) expect_true(is.numeric(fit[[k]]) && all(is.finite(fit[[k]])), info = k)
+	# the AR(1) laws of the moving effects and positions are working values of the search, kept under their own
+	# record with what they are, and under no name of an estimate, top level or in fit$eb
+	for (k in c("rho_ab", "sigma_ab", "rho_uv", "sigma_uv")) {
+		expect_false(k %in% names(fit), info = k)
+		expect_false(k %in% names(fit$eb), info = k)
+	}
+	expect_false(any(c("sigma2_ab", "uv_scale", "uv_variance", "uv_search") %in% names(fit$eb)))
+	for (k in c("ab_dynamics", "uv_dynamics")) {
+		sm = fit$eb[[k]]
+		expect_true(all(is.finite(c(sm$persistence, sm$innovation_sd, sm$stationary_variance))), info = k)
+		expect_identical(sm$role, lame:::.lde_dynamics_role(sm$estimated), info = k)
+		expect_true(is.logical(sm$estimated) && is.finite(sm$threshold) && "signal" %in% names(sm), info = k)
+		if (!sm$estimated) expect_match(sm$role, "not estimates: the data carry too little signal to determine them; use method = \"mcmc\" to estimate them", fixed = TRUE)
+	}
+	expect_equal(fit$eb$ab_dynamics$stationary_variance, fit$eb$ab_dynamics$innovation_sd^2 / (1 - fit$eb$ab_dynamics$persistence^2))
+	expect_true(is.data.frame(fit$eb$uv_dynamics$search))
 	expect_true(is.finite(fit$rho_beta[["dyad"]]))
 	pr = unlist(predict(fit))
 	expect_true(all(is.finite(pr[!is.na(pr)])) && sum(is.finite(pr)) > 0)
 	sv = als_start_vals(fit)
-	expect_equal(unname(c(sv$rho_uv, sv$sigma_uv, sv$rho_ab, sv$sigma_ab)), unname(c(fit$rho_uv, fit$sigma_uv, fit$rho_ab, fit$sigma_ab)))
+	# the sampler starts at the working values
+	expect_equal(
+		unname(c(sv$rho_uv, sv$sigma_uv, sv$rho_ab, sv$sigma_ab)),
+		unname(c(fit$eb$uv_dynamics$persistence, fit$eb$uv_dynamics$innovation_sd, fit$eb$ab_dynamics$persistence, fit$eb$ab_dynamics$innovation_sd))
+	)
 	expect_s3_class(simulate(fit, nsim = 1, seed = 1), "ame_als.sim")
 	txt = paste(capture.output(print(s)), collapse = " ")
 	# neither print shows a smoothing setting, by name or by value
 	expect_null(s$smoothing)
-	vals = c(fit$rho_ab, fit$sigma_ab, fit$rho_beta[["dyad"]], fit$rho_uv, fit$sigma_uv)
+	# the values of a record the data do not determine are not shown; those of a determined one are shown as estimates
+	vals = fit$rho_beta[["dyad"]]
+	for (k in c("ab_dynamics", "uv_dynamics")) if (!isTRUE(fit$eb[[k]]$estimated)) vals = c(vals, fit$eb[[k]]$persistence, fit$eb[[k]]$innovation_sd)
 	for (tx in list(txt, paste(capture.output(print(fit)), collapse = " "))) {
 		expect_false(grepl("Smoothing chosen|rho_ab|sigma_ab|rho_beta|rho_uv|sigma_uv", tx))
 		for (v in vals) expect_false(grepl(format(signif(v, 3)), tx, fixed = TRUE), info = format(v))

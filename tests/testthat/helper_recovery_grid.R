@@ -31,7 +31,6 @@ grid_cell = function(
 	n = 30L,
 	nA = 24L,
 	nB = 18L,
-	odmax = 4L,
 	nscan = 2000L,
 	burn = 500L,
 	odens = 10L,
@@ -48,9 +47,6 @@ grid_cell = function(
 	# the ordinal latent location is not identified: the package default is
 	# no intercept and the level scores are not meaningful
 	if (identical(family, "ordinal")) intercept = FALSE
-	# a nomination cap that saturates every row leaves the sender effects
-	# weakly identified; a third of the possible targets keeps most rows below it
-	if (family %in% c("cbin", "frn") && identical(odmax, 4L)) odmax = 10L
 	list(
 		id = id,
 		family = family,
@@ -72,7 +68,6 @@ grid_cell = function(
 		n = as.integer(n),
 		nA = as.integer(nA),
 		nB = as.integer(nB),
-		odmax = as.integer(odmax),
 		nscan = as.integer(nscan),
 		burn = as.integer(burn),
 		odens = as.integer(odens),
@@ -154,14 +149,12 @@ grid_sim = function(cell, seed) {
 		normal = 0.2,
 		binary = if (cell$density == "sparse") -2.1 else -0.5,
 		poisson = 0.3,
-		ordinal = 0,
-		cbin = 0.2,
-		frn = 0.2
+		ordinal = 0
 	)
 	if (!isTRUE(cell$intercept)) b0 = 0
-	# a target event rate per actor-period (directed binary or cbin, no product): the intercept that puts the
-	# expected events per row at the rate given the latent variance; a cbin cap above the rate rarely binds
-	if (!is.null(cell$rate) && fam %in% c("binary", "cbin") && uni && !sym) {
+	# a target event rate per actor-period (directed binary, no product): the intercept that puts the
+	# expected events per row at the rate given the latent variance
+	if (!is.null(cell$rate) && fam %in% c("binary") && uni && !sym) {
 		b0 = stats::qnorm(cell$rate / (n_b - 1)) * sqrt(b1^2 + 2 * 0.5^2 + 1)
 	}
 	beta_path = rep(b1, Tsim)
@@ -273,22 +266,7 @@ grid_sim = function(cell, seed) {
 				if (uni && sym) yy[lower.tri(yy)] = t(yy)[lower.tri(yy)]
 				yy
 			},
-			ordinal = z, # cut below with pooled thresholds
-			cbin = ,
-			frn = {
-				yy = matrix(0, n_a, n_b)
-				for (i in seq_len(n_a)) {
-					zi = z[i, ]
-					if (uni) zi[i] = -Inf
-					zi[is.na(zi)] = -Inf
-					top = order(zi, decreasing = TRUE)[seq_len(min(cell$odmax, n_b))]
-					top = top[zi[top] > 0]
-					if (length(top)) {
-						if (fam == "cbin") yy[i, top] = 1 else yy[i, top] = rank(zi[top])
-					}
-				}
-				yy
-			}
+			ordinal = z # cut below with pooled thresholds
 		)
 		if (uni) { diag(y) = NA; diag(et) = NA; diag(e) = NA }
 		dimnames(y) = list(rn, cn); dimnames(et) = list(rn, cn)
@@ -374,7 +352,6 @@ grid_fit = function(cell, sim, seed) {
 	n_warn = 0L; n_msg = 0L; warn_txt = character(0); msg_txt = character(0)
 	fam = cell$family
 	uni = sim$uni
-	odmax = if (fam %in% c("cbin", "frn")) cell$odmax else NULL
 	dyn_beta = if (isFALSE(cell$dynamic_beta)) FALSE else "dyad"
 	t0 = Sys.time()
 	fit = withCallingHandlers(
@@ -389,8 +366,7 @@ grid_fit = function(cell, sim, seed) {
 						symmetric = cell$symmetric,
 						dcor = cell$dcor,
 						intercept = cell$intercept,
-						odmax = odmax,
-						nscan = cell$nscan,
+												nscan = cell$nscan,
 						burn = cell$burn,
 						odens = cell$odens,
 						verbose = FALSE,
@@ -407,8 +383,7 @@ grid_fit = function(cell, sim, seed) {
 						R_row = cell$R_row,
 						R_col = cell$R_col,
 						intercept = cell$intercept,
-						odmax = odmax,
-						nscan = cell$nscan,
+												nscan = cell$nscan,
 						burn = cell$burn,
 						odens = cell$odens,
 						verbose = FALSE,
@@ -465,8 +440,7 @@ grid_fit = function(cell, sim, seed) {
 					symmetric = cell$symmetric,
 					dcor = cell$dcor,
 					intercept = cell$intercept,
-					odmax = odmax,
-					dynamic_ab = cell$dynamic_ab,
+										dynamic_ab = cell$dynamic_ab,
 					dynamic_uv = cell$dynamic_uv,
 					dynamic_beta = dyn_beta,
 					dynamic_beta_kind = cell$dynamic_beta_kind,
@@ -962,7 +936,7 @@ grid_repro = function(cell, seed) {
 grid_cells = function(group) {
 	cells = list()
 	add = function(...) cells[[length(cells) + 1]] <<- grid_cell(..., group = group)
-	fams = c("normal", "binary", "ordinal", "poisson", "cbin", "frn")
+	fams = c("normal", "binary", "ordinal", "poisson")
 	if (group == "G1_static_uni") {
 		for (est in c("ame", "lame")) for (fam in fams) {
 			p = paste0(est, "_", fam)
@@ -970,10 +944,8 @@ grid_cells = function(group) {
 			add(paste0(p, "_asym_R2"), fam, est, R = 2)
 			add(paste0(p, "_asym_R0_dcor"), fam, est, dcor = TRUE)
 			add(paste0(p, "_asym_R0_miss20"), fam, est, missing = 0.2)
-			if (!fam %in% c("cbin", "frn")) {
-				add(paste0(p, "_sym_R0"), fam, est, symmetric = TRUE)
-				add(paste0(p, "_sym_R2"), fam, est, symmetric = TRUE, R = 2)
-			}
+			add(paste0(p, "_sym_R0"), fam, est, symmetric = TRUE)
+			add(paste0(p, "_sym_R2"), fam, est, symmetric = TRUE, R = 2)
 		}
 		for (est in c("ame", "lame")) {
 			add(paste0(est, "_normal_asym_R0_noint"), "normal", est, intercept = FALSE)
@@ -1068,10 +1040,6 @@ grid_cells = function(group) {
 				nscan = 2500
 			)
 		}
-		for (fam in c("cbin", "frn")) {
-			add(paste0("lame_", fam, "_asym_dynab_R0"), fam, "lame", dynamic_ab = TRUE, T = 6, nscan = 2500)
-			add(paste0("lame_", fam, "_asym_dynuv_R2"), fam, "lame", R = 2, dynamic_uv = TRUE, T = 6, nscan = 2500)
-		}
 		add(
 			"lame_binary_asym_dynab_R0_sparse", "binary", "lame", dynamic_ab = TRUE, T = 6, density = "sparse", nscan = 3000
 		)
@@ -1122,7 +1090,6 @@ grid_cells = function(group) {
 			add(paste0("ame_", fam, "_asym_R2_alsref"), fam, "ame", R = 2, notes = "mcmc reference for the als cells")
 		}
 		add("ame_als_ordinal_asym_R0", "ordinal", "ame_als", expect_error = "ordinal|not supported|ALS")
-		add("ame_als_cbin_asym_R0", "cbin", "ame_als", expect_error = "cbin|not supported|ALS")
 	}
 	if (group == "G5_kinds") {
 		# the two other transition kinds of dynamic_uv, generated as the kind

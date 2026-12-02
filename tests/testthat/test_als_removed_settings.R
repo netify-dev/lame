@@ -48,7 +48,8 @@ test_that("a bootstrap reports the analytic error where it gives none, with the 
 	b = ame_als_bootstrap(f, R = 20, seed = 2, verbose = FALSE)
 	expect_true(finite_pos(b$se))
 	expect_true(finite_pos(b$se_a))
-	expect_true(finite_pos(b$se_U[is.finite(as.vector(f$U))]))
+	# the factor errors of the columns the fit reports (columns without product leave the report, .ae_drop_empty_columns)
+	if (f$R > 0L) expect_true(finite_pos(b$se_U[is.finite(as.vector(f$U))])) else expect_length(b$se_U, 0L)
 	if (!is.null(b$se_source)) {
 		expect_true(all(b$se_source$source == "analytic"))
 		expect_true(all(nzchar(b$se_source$reason)))

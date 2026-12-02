@@ -546,16 +546,13 @@ test_that('every family the snap kind accepts runs the snap path visit', {
 	names(Y) = paste0('t', 1:N)
 	to_fam = function(fam) lapply(Y, function(y) switch(fam,
 		normal = y,
-		ordinal = { z = y; z[] = findInterval(y, c(-.5, .5)); z },
-		cbin = { z = y * 0; for (i in 1:n) z[i, order(y[i, ], decreasing = TRUE)[1:2]] = 1; diag(z) = NA; z },
-		frn = { z = y * 0; for (i in 1:n) { k = order(y[i, ], decreasing = TRUE)[1:2]; z[i, k] = 2:1 }; diag(z) = NA; z }
+		ordinal = { z = y; z[] = findInterval(y, c(-.5, .5)); z }
 	))
-	for (fam in c('normal', 'ordinal', 'cbin', 'frn')) {
+	for (fam in c('normal', 'ordinal')) {
 		f = suppressWarnings(suppressMessages(lame(
 			to_fam(fam),
 			family = fam,
 			R = 1,
-			odmax = if (fam %in% c('cbin', 'frn')) 3 else NULL,
 			dynamic_uv = TRUE,
 			dynamic_uv_kind = 'snap',
 			burn = 10,
@@ -574,7 +571,6 @@ test_that('every family the snap kind accepts runs the snap path visit', {
 			to_fam(fam),
 			family = fam,
 			R = 1,
-			odmax = if (fam %in% c('cbin', 'frn')) 3 else NULL,
 			dynamic_uv = TRUE,
 			dynamic_uv_kind = 'snap',
 			burn = 10,

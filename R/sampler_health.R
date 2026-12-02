@@ -282,6 +282,63 @@
 	invisible(share)
 }
 
+# the separation warning of ame() on a binary network: the directions of the coefficients that the data do
+# not bound (.ae_coef_separation, the criterion of the fast route) over the intercept, the Xdyad slices and
+# the sender and receiver covariates. a direction on one dyadic covariate states the sd of its prior
+.ame_separation_warn <- function(Y, Xdyad, Xrow, Xcol, intercept, mode, symmetric, g, prior) {
+	if (!is.matrix(Y)) return(invisible(NULL))
+	nr <- nrow(Y); nc <- ncol(Y)
+	Xrow0 <- Xrow; Xcol0 <- Xcol
+	if (!is.null(Xdyad) && length(dim(Xdyad)) == 2L) Xdyad <- array(Xdyad, c(dim(Xdyad), 1L))
+	if (!is.null(Xdyad) && !(is.numeric(Xdyad) && identical(dim(Xdyad)[1:2], c(nr, nc)))) Xdyad <- NULL
+	node <- function(W, n) {
+		if (is.null(W) || !is.numeric(W)) return(NULL)
+		W <- as.matrix(W)
+		if (nrow(W) != n || !ncol(W)) return(NULL)
+		W
+	}
+	Xrow <- node(Xrow, nr)
+	Xcol <- if (isTRUE(symmetric)) NULL else node(Xcol, nc)
+	pd <- if (is.null(Xdyad)) 0L else dim(Xdyad)[3L]
+	nm_d <- if (pd) dimnames(Xdyad)[[3L]] %||% as.character(seq_len(pd)) else character(0)
+	stem <- function(W, sfx) if (is.null(W)) character(0) else paste0(colnames(W) %||% seq_len(ncol(W)), sfx)
+	nms <- c("intercept", nm_d, stem(Xrow, if (isTRUE(symmetric)) "_node" else "_row"), stem(Xcol, "_col"))
+	des <- .ae_sep_design(1 * (Y > 0), if (pd) Xdyad, Xrow, Xcol, symmetric, nms)
+	D <- des$D
+	if (!isTRUE(intercept)) D <- D[, -1L, drop = FALSE]
+	rec <- .ae_coef_separation(D, des$y)
+	if (!isTRUE(rec$separated)) return(invisible(rec))
+	for (v in rec$directions) {
+		cov_nm <- setdiff(names(v), "intercept")
+		k <- match(cov_nm, nm_d)
+		if (length(cov_nm) == 1L && !is.na(k)) {
+			xk <- Xdyad[, , k]
+			ok <- !is.na(Y) & !is.na(xk)
+			x1 <- xk[ok & Y > 0]
+			x0 <- xk[ok & !(Y > 0)]
+			above <- v[[cov_nm]] > 0
+			strict <- length(x1) && length(x0) && (if (above) min(x1) > max(x0) else max(x1) < min(x0))
+			dir_word <- paste0(if (strict) "" else "at or ", if (above) "above" else "below")
+			sep_sd <- .ame_separation_prior_sd(Y, Xdyad, Xrow0, Xcol0, intercept, mode, g, prior, k)
+			sd_txt <- if (is.finite(sep_sd)) paste0(", a normal with sd ", signif(sep_sd, 2L), ",") else ""
+			cli::cli_warn(c(
+				"{.arg Xdyad} covariate {.val {cov_nm}} separates the ties from the non-ties: every tie lies {dir_word} every non-tie on it.",
+				"i" = "The likelihood increases with its coefficient without a bound, so the data do not determine it: its posterior is its prior{sd_txt} carried out to where the dyads nearest the boundary are classified. Read its sign and the fitted probabilities, not its size.",
+				"i" = "The sampler draws the scale of the coefficients and additive effects exactly ({.code prior$binary_scale_move}), so the posterior does not depend on the number of sweeps."
+			), class = "lame_separation")
+		} else {
+			many <- length(cov_nm) > 1L
+			with_int <- if ("intercept" %in% names(v)) " (with the intercept)" else ""
+			cli::cli_warn(c(
+				"{if (many) 'Covariates' else 'Covariate'} {.val {cov_nm}} {if (many) 'separate' else 'separates'} the ties from the non-ties: along {if (many) 'a combination of their coefficients' else 'its coefficient'}{with_int} no observed cell bounds the likelihood.",
+				"i" = "The likelihood increases along it without a bound, so the data do not determine it: its posterior there is its prior, carried out to where the dyads nearest the boundary are classified. Read the signs and the fitted probabilities, not the sizes.",
+				"i" = "The sampler draws the scale of the coefficients and additive effects exactly ({.code prior$binary_scale_move}), so the posterior does not depend on the number of sweeps."
+			), class = "lame_separation")
+		}
+	}
+	invisible(rec)
+}
+
 # prior sd of the Xdyad coefficients `k` in ame() (Zellner g-prior when unipartite, N(0, g s20) when
 # bipartite), for the separation message; NA when the design cannot be formed
 .ame_separation_prior_sd <- function(Y, Xdyad, Xrow, Xcol, intercept, mode, g, prior, k) {

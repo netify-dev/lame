@@ -140,14 +140,12 @@ vcov.lame <- function(object, ...) {
 #'   coefficient in every period, \code{"x1_dyad[t2]"} one period) and
 #'   variance-component names (\code{"va"}, \code{"vb"},
 #'   \code{"cab"}, \code{"rho"}, \code{"ve"}) are accepted; on a unipartite
-#'   binary, cbin or frn panel carrying fewer than one event per actor-period
+#'   binary panel carrying fewer than one event per actor-period
 #'   the
 #'   \code{"va"}, \code{"vb"} and \code{"cab"} intervals are \code{NA},
 #'   because the panel carries too few events per actor-period to estimate
 #'   those variances (the draws stay in \code{object$VC}), unless the effects
-#'   prior was supplied, when they are the intervals under that prior; under
-#'   a saturated nomination cap the \code{"intercept"} and row-covariate
-#'   intervals are \code{NA} with or without a supplied prior. \code{NULL}
+#'   prior was supplied, when they are the intervals under that prior. \code{NULL}
 #'   (default) returns intervals for the regression coefficients only, the
 #'   parameters \code{coef()} reports; name variance components in
 #'   \code{parm} to include them. In a \code{dynamic_beta} fit with AR(1)
@@ -203,8 +201,7 @@ confint.ame <- function(object, parm = NULL, level = 0.95, ...) {
 		beta_ci <- t(apply(object$BETA, 2, quantile, probs = probs, na.rm = TRUE))
 		colnames(beta_ci) <- pct
 	}
-	# a saturated nomination cap leaves row levels free: no interval for the
-	# intercept or a row-covariate coefficient
+	# a sparse panel leaves the intercept unfixed: no interval for it
 	coef_base <- sub("\\[.*$", "", rownames(beta_ci))
 	coef_hide <- .lame_ab_coef_hidden_rows(
 		.lame_ab_coef_reason(object),
@@ -216,7 +213,7 @@ confint.ame <- function(object, parm = NULL, level = 0.95, ...) {
 		vc_ci <- if (!is.null(object$VC) && ncol(object$VC) > 0) {
 			m <- t(apply(object$VC, 2, quantile, probs = probs, na.rm = TRUE))
 			colnames(m) <- pct
-			# too few events per actor, or a saturated nomination cap, leaves the effect
+			# too few events per actor leaves the effect
 			# variances to the prior: no interval unless that prior was supplied
 			ab_reason <- .lame_ab_var_unident_reason(object)
 			if (!is.na(ab_reason)) {

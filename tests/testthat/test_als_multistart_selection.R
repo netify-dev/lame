@@ -125,6 +125,47 @@ ms_network = function(data_seed, n = 30) {
 	list(Y = y, X = array(x, c(n, n, 1), dimnames = list(nm, nm, "x")))
 }
 
+test_that("starts at different modes that refine to the same reported fit do not warn", {
+	d = ms_network(6040, n = 20)
+	# every other start planted two deviance units from the kept one: the best of them is refined and
+	# its reported coefficients compared with the kept fit's
+	local_mocked_bindings(.ae_irls_distance = function(ir, ref) if (identical(ir$eta, ref$eta)) 0 else 2, .package = "lame")
+	w = character()
+	fit = withCallingHandlers(
+		suppressMessages(ame_als(d$Y, d$X, R = 1, family = "binary", multistart = "cheap", seed = 7886, verbose = FALSE)),
+		warning = function(x) { w <<- c(w, class(x)); invokeRestart("muffleWarning") }
+	)
+	alt = fit$multistart_alternative
+	expect_false(is.null(alt))
+	expect_false("lame_als_multistart" %in% w)
+	expect_false(alt$warned)
+	expect_lt(alt$max_se_difference, 0.1)
+	expect_identical(names(alt$coefficients), names(coef(fit)))
+	expect_equal(alt$distance, 2)
+	# the kept fit is the one the planted distances leave alone
+	plain = suppressWarnings(suppressMessages(ame_als(d$Y, d$X, R = 1, family = "binary", multistart = "cheap", seed = 7886, verbose = FALSE)))
+	expect_identical(coef(fit), coef(plain))
+	expect_identical(vcov(fit), vcov(plain))
+})
+
+test_that("the warning of different optima is raised from the reported coefficients and says how far apart they are", {
+	nm = c("intercept", "x")
+	out = list(coefficients = setNames(c(-1, 0.5), nm), eb = list(vcov = matrix(c(0.04, 0, 0, 0.01), 2, dimnames = list(nm, nm))))
+	alt = function(a) list(start = 3L, coefficients = a, distance = 7, excess = 2.5, n_far = 1L, n_cmp = 3L, criterion = "Laplace marginal likelihood", gap = 2.5)
+	cmp = lame:::.ae_multistart_compare
+	# 0.05 se apart: recorded, no warning
+	expect_no_warning(r <- cmp(out, alt(setNames(c(-0.99, 0.5), nm))))
+	expect_equal(r$max_se_difference, 0.05)
+	expect_false(r$warned)
+	# half a standard error apart on the slope: the warning names it
+	expect_warning(r <- cmp(out, alt(setNames(c(-1, 0.55), nm))), "up to 0.5 standard errors", class = "lame_als_multistart")
+	expect_true(r$warned)
+	expect_equal(unname(r$se_difference), c(0, 0.5))
+	# an alternative that could not be refined is not compared, and warns
+	expect_warning(r <- cmp(out, alt(NULL)), "could not be refined", class = "lame_als_multistart")
+	expect_true(is.na(r$max_se_difference))
+})
+
 test_that("a multistart fit keeps the coefficients of every start and the distance of their products", {
 	d = ms_network(6040, n = 20)
 	xr = matrix(seq_len(20) %% 3, ncol = 1, dimnames = list(rownames(d$Y), "xr"))
@@ -278,7 +319,7 @@ test_that("the starts of a variational fit end at one optimum", {
 			verbose = FALSE
 		)),
 		warning = function(w) {
-			warns <<- c(warns, conditionMessage(w))
+			warns <<- c(warns, class(w))
 			invokeRestart("muffleWarning")
 		}
 	)
@@ -289,7 +330,7 @@ test_that("the starts of a variational fit end at one optimum", {
 	ok = fit$multistart_converged
 	expect_true(all(ok))
 	expect_lt(max(fit$multistart_distance), 1e-2)
-	expect_false(any(grepl("materially different local optima", warns)))
+	expect_false("lame_als_multistart" %in% warns)
 	one = suppressMessages(ame_als(d$Y, d$X, R = 2, family = "binary", verbose = FALSE))
 	expect_equal(unname(coef(fit)), unname(coef(one)), tolerance = 1e-4)
 })
@@ -323,22 +364,24 @@ test_that("starts that end at the same fitted values do not warn, whatever their
 			verbose = FALSE
 		)),
 		warning = function(w) {
-			warns <<- c(warns, conditionMessage(w))
+			warns <<- c(warns, class(w))
 			invokeRestart("muffleWarning")
 		}
 	)
 	expect_true(all(fit$multistart_converged))
 	# one solution: the fitted values agree to the tolerance of the iteration
 	expect_lt(max(fit$multistart_distance), 1e-4)
-	expect_lt(diff(range(fit$multistart_deviance)), 1e-4)
-	expect_lt(max(fit$multistart_product_distance), 2e-3)
-	expect_lt(max(apply(fit$multistart_coefficients, 2, function(z) diff(range(z)))), 1e-3)
+	# every start begins at the rank-0 mode with its own factors: their modes agree to a few hundredths of a deviance unit
+	expect_lt(diff(range(fit$multistart_deviance)), 0.05)
+	# the other starts report their posterior modes (the kept start reports the refined fit), and the modes agree
+	others = setdiff(seq_len(nrow(fit$multistart_coefficients)), fit$multistart_selected)
+	expect_lt(max(apply(fit$multistart_coefficients[others, , drop = FALSE], 2, function(z) diff(range(z)))), 1e-3)
 	# the objectives do not: the factor scales still move when the convergence test
 	# accepts them, and the objective is not stationary in them
 	val = fit$multistart_sse
 	# with the objectives equal or apart, the starts are one optimum and do not warn
 	expect_lt(diff(range(val)), 0.5)
-	expect_false(any(grepl("different local optima", warns)))
+	expect_false("lame_als_multistart" %in% warns)
 })
 
 test_that("the covariance of the actor effects is a minimum of the objective its start is rated by", {

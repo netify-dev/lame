@@ -478,30 +478,6 @@ ess_pois_cells_cpp <- function(ez, x, ysx, mu, sd) {
     .Call(`_lame_ess_pois_cells_cpp`, ez, x, ysx, mu, sd)
 }
 
-nom_col_shift_cpp <- function(Z, cls, flag, map, kind, mr, ord, u, b, m, s2, center, beta, iV0row) {
-    .Call(`_lame_nom_col_shift_cpp`, Z, cls, flag, map, kind, mr, ord, u, b, m, s2, center, beta, iV0row)
-}
-
-nom_bad_rows_cpp <- function(Z, Y, YL, room, bip) {
-    .Call(`_lame_nom_bad_rows_cpp`, Z, Y, YL, room, bip)
-}
-
-cbin_implied_labels_cpp <- function(Z, Y, cap, hid) {
-    .Call(`_lame_cbin_implied_labels_cpp`, Z, Y, cap, hid)
-}
-
-cbin_hidden_moves_cpp <- function(Z, EZ, rho, sq, cap, Y, hid, hl) {
-    .Call(`_lame_cbin_hidden_moves_cpp`, Z, EZ, rho, sq, cap, Y, hid, hl)
-}
-
-spm_nom_phase_cpp <- function(Z, cls, kind, room, YL, maxrank, nr, nc, X, W, reg, root, order, rows) {
-    .Call(`_lame_spm_nom_phase_cpp`, Z, cls, kind, room, YL, maxrank, nr, nc, X, W, reg, root, order, rows)
-}
-
-npm_nom_phase_cpp <- function(Z, cls, kind, room, YL, maxrank, nr, nc, Ucube, Vcube, RA, RB, G, root, order, rows, max_abs) {
-    .Call(`_lame_npm_nom_phase_cpp`, Z, cls, kind, room, YL, maxrank, nr, nc, Ucube, Vcube, RA, RB, G, root, order, rows, max_abs)
-}
-
 osm_gram_cpp <- function(Z, E, M, dims, mode) {
     .Call(`_lame_osm_gram_cpp`, Z, E, M, dims, mode)
 }
@@ -631,7 +607,7 @@ robust_weighted_uv <- function(residual, weights, U_current, V_current, variance
 }
 
 #'
-#' @usage rrho_mh_rep_cpp(ET, rho, s2, p_wide = 0.1, prior_power = 1)
+#' @usage rrho_mh_rep_cpp(ET, rho, s2, p_wide = 0.1, prior_power = 0)
 #' @param ET Array of square residual relational matrix series. The third
 #' dimension of the array is for different replicates. Each slice of the array
 #' according to the third dimension is a square residual relational matrix.
@@ -645,7 +621,7 @@ robust_weighted_uv <- function(residual, weights, U_current, V_current, variance
 #' Uniform(-0.99, 0.99) ignores the current value and can cross the whole
 #' range in one step. \code{p_wide = 0} gives the random walk alone.
 #' @param prior_power exponent of \eqn{1 - \rho^2} in the prior density of
-#' rho: 1 is the prior of ame() and lame(), \eqn{2\,\mathrm{Beta}(2, 2) - 1}.
+#' rho: 0 is the prior of ame() and lame(), flat on (-1, 1).
 #' The callers read it from \code{.lame_rho_prior_power()}.
 #' @return a new value of rho
 #' @author Shahryar Minhas
@@ -653,7 +629,7 @@ robust_weighted_uv <- function(residual, weights, U_current, V_current, variance
 #' @noRd
 NULL
 
-rrho_mh_rep_cpp <- function(ET, rho, s2, p_wide = 0.1, prior_power = 1.0) {
+rrho_mh_rep_cpp <- function(ET, rho, s2, p_wide = 0.1, prior_power = 0.0) {
     .Call(`_lame_rrho_mh_rep_cpp`, ET, rho, s2, p_wide, prior_power)
 }
 

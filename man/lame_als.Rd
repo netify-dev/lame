@@ -52,7 +52,7 @@ increases. Comparing against an \code{R = 0} fit is a useful check on
 whether the covariate story is being driven by the latent rank.}
 
 \item{family}{one of \code{"normal"}, \code{"binary"}, or
-\code{"poisson"}. The rank and censoring families are MCMC-only.}
+\code{"poisson"}. The ordinal family is MCMC-only.}
 
 \item{mode}{\code{"unipartite"} (square) or \code{"bipartite"} (rectangular).}
 
@@ -66,7 +66,7 @@ panel, its first period), as in \code{\link{ame}} and \code{\link{lame}}.}
 fit that does not settle within it follows the rank rule of
 \strong{Choosing the rank} in \code{\link{ame_als}} (a retired column, or a warning of class
 \code{"lame_als_unsettled"}); with \code{max_iter} below 200 a stop at
-the limit is an error (class \code{"lame_als_convergence"}). A reweighting step runs at most five
+the limit is not retired but continued, then returned at its last iterate with that warning. A reweighting step runs at most five
 sweeps (it refreshes the weights, the Laplace correction and the variance
 updates after them). The variational stage runs at most
 \code{20 * max_iter} iterations (\code{2 * max_iter} with
@@ -112,14 +112,21 @@ determinant of their information and the hyperprior of their covariance
 always favours the least-shrunk optimum, the one with the largest scales.
 The criterion (\code{multistart_criterion}), its value for each start
 (\code{multistart_sse}; the objective includes the hyperprior, which
-\code{objective} leaves out), each start's observed-data deviance
-(\code{multistart_deviance}), its distance from the kept start
+\code{objective} leaves out), each start's observed-data deviance at its
+posterior mode (\code{multistart_deviance}; \code{deviance} is that of the
+reported fit), its distance from the kept start
 (\code{multistart_distance}) and its convergence are recorded. The
 distance is the squared difference of the two fitted linear predictors,
 weighted by the mean of the two IRLS weights and summed over the observed
 cells: an approximation of the change in the deviance between the two
-fits. The fit warns of materially different local optima when a converged
-start is more than one deviance unit away from the kept one. Starts that end at the same fitted
+fits. When a converged start is more than one deviance unit away from the
+kept one, the best such start is refined as the kept start was and its
+reported coefficients are compared with the kept fit's: the fit warns of
+materially different local optima (class \code{"lame_als_multistart"}),
+saying how many standard errors apart they are, only when some coefficient
+differs by more than 0.1 of its standard error (or the alternative could not
+be refined). Starts at different modes usually refine to the same reported
+fit, and then the fit does not warn. Starts that end at the same fitted
 values can still differ in the penalised objective, which depends on the
 scales of the factors, and those settle more slowly than the fitted values
 (the Laplace marginal likelihood differs far less); that difference does
@@ -186,13 +193,14 @@ closed form (see \strong{Dyadic correlation of normal data} in Details; it
 costs 1.3 to 1.6 times the independent-cell fit). A fit
 that has no pair likelihood (undirected and bipartite networks) keeps its own estimate of
 \code{rho}; an explicit \code{dcor = TRUE} with the logit link is an error,
-because the latent correlation is that of normal errors. The pair
+because the latent correlation is that of normal errors.
+The fast route holds the correlation off the boundary with a prior of density proportional to \eqn{1 - \rho^2}{1 - rho^2}; the samplers' prior is flat. The pair
 likelihood of a binary or count fit costs 1 to 2.5 times the independent-cell fit for one period and
 2 to 4.5 times for four, in proportion to the number of dyads and periods;
 \code{dcor = FALSE} is the fast path for very large networks. A directed
 normal network whose reciprocal pairs are
 all exactly equal (an undirected network given as a directed one) has an
-improper posterior for the correlation under the prior of the samplers, and
+improper posterior for the correlation under the fast route's prior, and
 is refused as \code{\link{ame}} refuses it (class
 \code{"lame_improper_normal_reciprocity"}): fit it with \code{symmetric = TRUE},
 or with \code{dcor = FALSE}.}
@@ -241,6 +249,19 @@ observed cells that are ties, the diagonal of a one-mode network left out, poole
 has \eqn{\min(d, 1 - d) < 0.20} is fitted by the fast route with a warning (class
 \code{"lame_fast_binary_density"}): there its slopes are pulled toward zero, its intercept is biased and its
 intervals cover less often than stated, and the sampler (\code{\link{lame}}) is the better choice.
+}
+
+\section{Fewer dimensions than requested}{
+
+A fit that keeps fewer multiplicative dimensions than were requested (\code{fit$R} below
+\code{fit$R_requested}) says so with a warning of class \code{"lame_als_retirement"}, which
+\code{print()} and \code{summary()} repeat: how many dimensions were requested and kept, and why. For a
+binary fit it adds that a multiplicative structure too weak for the fast route to resolve may
+remain, which the standard errors do not account for, and that \code{method = "mcmc"} resolves
+weaker structure: on binary panels of 50 actors and 4 periods the fast route kept a product of
+the strength of the package's example data in none of 30 panels, and both dimensions of one of
+twice that strength or more in 89 of 90 (the other kept one). Normal and count fits keep weak
+products.
 }
 
 \examples{

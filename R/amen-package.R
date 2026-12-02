@@ -7,10 +7,8 @@
 #' compositions across time periods, allowing for networks with different sets
 #' of actors at each time point; (2) significant performance improvements through
 #' C++ implementations via Rcpp and RcppArmadillo; (3) specialized functions for
-#' temporal network dynamics. The package supports six data types:
-#' normal (nrm), binary (bin), ordinal (ord), Poisson count (poisson),
-#' censored binary (cbin),
-#' and fixed-rank nomination (frn). Based on the AME framework originally developed
+#' temporal network dynamics. The package supports four data types:
+#' normal (nrm), binary (bin), ordinal (ord) and Poisson count (poisson). Based on the AME framework originally developed
 #' by Hoff (2009) and Hoff, Fosdick, Volfovsky and Stovel (2013).
 #'
 #' \strong{Estimators.} The package offers two estimation routes:
@@ -77,57 +75,6 @@ NULL
 #'
 #' data(YX_bin)
 #' gof_stats(YX_bin$Y)
-#'
-NULL
-
-
-
-
-
-#' Censored binary nomination data and covariates
-#'
-#' a synthetic dataset that includes relational data where the number of
-#' nominations per row is censored at 10, along with information on eight
-#' covariates
-#'
-#'
-#' @name YX_cbin
-#' @docType data
-#' @usage data(YX_cbin)
-#' @format The format is: List of 2 $ Y: num \[1:100, 1:100\] NA 0 0 0 1 0 0 0 0
-#' 3 ...  $ X: num \[1:100, 1:100, 1:8\] 1 1 1 1 1 1 1 1 1 1 ...  ..- attr(*,
-#' "dimnames")=List of 3 .. ..$ : NULL .. ..$ : NULL .. ..$ : chr \[1:8\]
-#' "intercept" "rgpa" "rsmoke" "cgpa" ...
-#' @keywords datasets
-#' @examples
-#'
-#' data(YX_cbin)
-#' gof_stats(YX_cbin$Y)
-#'
-NULL
-
-
-
-
-
-#' Fixed rank nomination data and covariates
-#'
-#' a synthetic dataset that includes fixed rank nomination data as well as
-#' information on eight covariates
-#'
-#'
-#' @name YX_frn
-#' @docType data
-#' @usage data(YX_frn)
-#' @format The format is: List of 2 $ Y: num \[1:100, 1:100\] NA 0 0 0 1 0 0 0 0
-#' 3 ...  $ X: num \[1:100, 1:100, 1:8\] 1 1 1 1 1 1 1 1 1 1 ...  ..- attr(*,
-#' "dimnames")=List of 3 .. ..$ : NULL .. ..$ : NULL .. ..$ : chr \[1:8\]
-#' "intercept" "rgpa" "rsmoke" "cgpa" ...
-#' @keywords datasets
-#' @examples
-#'
-#' data(YX_frn)
-#' gof_stats(YX_frn$Y)
 #'
 NULL
 
@@ -415,6 +362,57 @@ NULL
 #' (site no longer accessible).
 #'
 #' @name dutchcollege
+NULL
+
+
+#' @title Senate cosponsorship by policy area
+#'
+#' @description
+#' Which senators put their names on bills in which policy areas in the
+#' 105th to 108th United States Congresses (1997 to 2004). The data are a
+#' two-mode panel: the rows are senators, the columns are policy subtopics,
+#' and there is one matrix per Congress.
+#'
+#' @format A list with two elements:
+#' \itemize{
+#' \item \code{Y}: a named list of four binary matrices, \code{congress_105}
+#' to \code{congress_108}, with senators in the rows and 171 policy subtopics
+#' in the columns. A cell is 1 when the senator sponsored or cosponsored at
+#' least one Senate bill in that subtopic in that Congress. Senators enter
+#' and leave, so the matrices have 92, 102, 98 and 89 rows. Row names are the
+#' senators' names and column names are the four-digit Policy Agendas
+#' subtopic codes.
+#' \item \code{senators}: a data frame with one row for each of the 111
+#' senators: \code{name} (as in the row names of \code{Y}), \code{state},
+#' \code{party} and \code{icpsr} (the party and the ICPSR identifier in the
+#' senator's first Congress in the panel), \code{first_congress} and
+#' \code{last_congress}.
+#' }
+#'
+#' @details
+#' The panel holds the senators who appear in at least two of the four
+#' Congresses and the subtopics with at least one Senate bill in every
+#' Congress. It covers Senate bills; resolutions and amendments are not
+#' included. James Jeffords of Vermont left the Republican Party in 2001 and
+#' is one row throughout.
+#'
+#' @source
+#' Sponsors and cosponsors: Fowler, J. H. (2006), Connecting the Congress: a
+#' study of cosponsorship networks, \emph{Political Analysis} 14(4), 456-487,
+#' \doi{10.1093/pan/mpl002}, and Fowler, J. H. (2006), Legislative
+#' cosponsorship networks in the US House and Senate, \emph{Social Networks}
+#' 28(4), 454-465, \doi{10.1016/j.socnet.2005.11.003}; the records are
+#' archived at \doi{10.7910/DVN/O22JMY}.
+#' Policy subtopic of each bill: Adler, E. S. and Wilkerson, J.,
+#' Congressional Bills Project, distributed by the Comparative Agendas
+#' Project, \url{https://www.comparativeagendas.net}.
+#'
+#' @examples
+#' data(cosponsorship)
+#' sapply(cosponsorship$Y, dim)
+#' head(cosponsorship$senators)
+#'
+#' @name cosponsorship
 NULL
 
 

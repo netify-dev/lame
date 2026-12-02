@@ -149,6 +149,13 @@
 	pos <- 1L + p + seq_len(ab_prior$q)
 	gradient[pos] <- gradient[pos] + 2 * dup * .ae_prec_mult(Lam, al)
 	curvature[pos] <- curvature[pos] + 2 * dup * Lam$d
+	# the coefficient prior of a binary or count fit (.ae_eb_coef_prior)
+	cp <- ab_prior$coef
+	if (!is.null(cp) && nrow(cp$th) == p + 1L) {
+		th <- c(fit$mu, fit$beta)
+		gradient[seq_len(p + 1L)] <- gradient[seq_len(p + 1L)] + 2 * dup * as.vector(cp$th %*% th)
+		curvature[seq_len(p + 1L)] <- curvature[seq_len(p + 1L)] + 2 * dup * diag(cp$th)
+	}
 	# Laplace-marginal score of (mu, beta)
 	corr <- eb_img$corr_th
 	if (length(corr) == p + 1L) {
@@ -156,9 +163,11 @@
 	}
 	if (!is.null(M) && length(fit$gamma) == ncol(M)) {
 		corr_g <- if (length(eb_img$corr_g) == ncol(M)) eb_img$corr_g else numeric(ncol(M))
+		pg_prec <- if (!is.null(cp$g) && nrow(cp$g) == ncol(M)) cp$g else matrix(0, ncol(M), ncol(M))
 		eb_extra <- list(
-			gradient = dup * (-2 * as.vector(crossprod(M, .ae_prec_mult(Lam, al))) + 2 * corr_g),
-			curvature = dup * 2 * pmax(diag(crossprod(M, .ae_prec_mult(Lam, M))), 0)
+			gradient = dup * (-2 * as.vector(crossprod(M, .ae_prec_mult(Lam, al))) + 2 * corr_g +
+				2 * as.vector(pg_prec %*% fit$gamma)),
+			curvature = dup * 2 * pmax(diag(crossprod(M, .ae_prec_mult(Lam, M))) + diag(pg_prec), 0)
 		)
 	}
 	# the factors take the same Laplace cell correction as the coefficients

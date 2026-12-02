@@ -1,5 +1,6 @@
 # chain policy of ame() and lame(): continue a chain that is still moving at the end of the
-# post-burn run, and refuse with a classed error if it still moves after the extensions
+# post-burn run, and return it with a classed warning (fit$auto_extend$settled = FALSE) if it still
+# moves after the extensions
 
 # thresholds of the check (see .lame_chain_moving): the smallest standardised difference flagged
 # (raised to the Sidak bound of the series tested, see .lame_chain_z_bound) and the smallest shift
@@ -115,7 +116,7 @@
 	pmax(.lame_chain_z_max, stats::qt(1 - a / 2, df))
 }
 
-# prior$chain_extensions: continuations of a flagged chain before refusal (0 refuses at the first flag)
+# prior$chain_extensions: continuations of a flagged chain before it is returned unsettled (0 returns it at the first flag)
 .lame_chain_limit <- function(prior) {
 	k <- if (is.list(prior)) prior[["chain_extensions"]] else NULL
 	if (is.null(k)) return(.lame_chain_default_extensions)
@@ -137,9 +138,11 @@
 	nscan = 0L,
 	triggers = list(),
 	next_seed = NA_real_,
-	skipped = NULL
+	skipped = NULL,
+	settled = TRUE
 ) {
 	rec <- list(
+		settled = settled,
 		max_extensions = as.integer(K),
 		extensions = as.integer(extensions),
 		discarded_sweeps = as.integer(extensions) * as.integer(nscan),
@@ -220,7 +223,7 @@
 		t0 = Sys.time()
 	)
 	if (K == 0L || !isTRUE(ctx$ok)) {
-		.lame_chain_refuse(patch(fit), spec, list(moving$text), moving$text, 0L)
+		return(list(done = TRUE, fit = .lame_chain_unsettled(patch(fit), spec, list(moving$text), moving$text, 0L)))
 	}
 	prev <- fit["start_vals"]
 	first_moving <- moving$text
@@ -262,7 +265,7 @@
 		seed_k <- spec$seed + spec$burn + k * spec$nscan
 		fit_k <- patch(run_block(prev, k, seed_k, remaining))
 		if (isTRUE(fit_k$terminated_early)) {
-			return(.lame_chain_refuse(fit_k, spec, triggers, character(0), k, reason = "max_seconds"))
+			return(.lame_chain_unsettled(fit_k, spec, triggers, character(0), k, reason = "max_seconds"))
 		}
 		mv <- .lame_chain_moving(fit_k)
 		if (nrow(mv) == 0L) {
@@ -275,52 +278,60 @@
 			)
 			return(fit_k)
 		}
-		if (k == K) return(.lame_chain_refuse(fit_k, spec, triggers, mv$text, k))
+		if (k == K) return(.lame_chain_unsettled(fit_k, spec, triggers, mv$text, k))
 		triggers[[length(triggers) + 1L]] <- mv$text
 		prev <- fit_k[intersect(c("start_vals", "tempered_checkpoint"), names(fit_k))]
 		rm(fit_k, mv)
 	}
 }
 
-# classed error carrying the fit of the last block
-.lame_chain_refuse <- function(fit, spec, triggers, moving, extensions, reason = "moving") {
+# the fit of the last block, returned with a classed warning and auto_extend$settled = FALSE
+.lame_chain_unsettled <- function(fit, spec, triggers, moving, extensions, reason = "moving") {
 	nscan <- spec$nscan
-	rec <- .lame_chain_record(spec$K, extensions, nscan, triggers, spec$seed + spec$burn + (extensions + 1L) * nscan)
-	rec$refused <- TRUE
+	rec <- .lame_chain_record(
+		spec$K,
+		extensions,
+		nscan,
+		triggers,
+		spec$seed + spec$burn + (extensions + 1L) * nscan,
+		settled = FALSE
+	)
 	rec$moving <- moving
 	rec$call_args <- if (is.function(spec$resume_args)) spec$resume_args() else spec$resume_args
 	rec$sampler <- spec$sampler
 	fit$auto_extend <- rec
-	sweeps <- format(extensions * nscan, big.mark = ",")
-	nsc <- format(nscan, big.mark = ",")
-	made <- if (identical(reason, "max_seconds")) {
-		"The chain was still moving and the time under {.arg max_seconds} ran out during extension {extensions}"
-	} else if (extensions == 0L && spec$K == 0L) {
-		"The chain was still moving when it stopped and {.code prior$chain_extensions} is 0, so it was not extended"
-	} else if (extensions == 0L) {
-		"The chain was still moving when it stopped"
-	} else {
-		"The chain was still moving after {extensions} extension{?s} ({sweeps} sweeps discarded)"
-	}
-	moving_txt <- if (length(moving)) ": {moving}." else "."
-	fix <- paste0(
-		"Continue the same chain with {.code lame_resume(e$fit, nscan = ",
-		nscan,
-		")}, where {.code e} is the caught condition, or refit with a larger {.arg nscan} and {.arg burn}."
-	)
-	cli::cli_abort(
-		c(
-			paste0(made, moving_txt),
-			"i" = paste0(
-				"The fit with the draws of its last block of {nsc} sweeps is in the {.field fit} field of the condition. ",
-				fix
-			)
-		),
+	cli::cli_warn(
+		.lame_chain_unsettled_text(moving, extensions, nscan, spec$K, reason),
 		class = "lame_chain_unsettled",
-		fit = fit,
 		moving = moving,
 		extensions = as.integer(extensions),
 		call = spec$call_env
+	)
+	fit
+}
+
+# message of the unsettled-chain warning (values are written in; only cli markup is left)
+.lame_chain_unsettled_text <- function(moving, extensions, nscan, K, reason, what = "chain") {
+	made <- if (identical(reason, "max_seconds")) {
+		paste0("The ", what, " had not settled: the time under {.arg max_seconds} ran out during extension ", extensions)
+	} else if (extensions == 0L && K == 0L) {
+		paste0("The ", what, " had not settled when it stopped and {.code prior$chain_extensions} is 0, so it was not extended")
+	} else if (extensions == 0L) {
+		paste0("The ", what, " had not settled when it stopped")
+	} else {
+		paste0(
+			"The ", what, " had not settled after ", extensions, " extension", if (extensions == 1L) "" else "s",
+			" (", format(extensions * nscan, big.mark = ","), " sweeps discarded)"
+		)
+	}
+	still <- if (length(moving)) gsub("}", "}}", gsub("{", "{{", paste(moving, collapse = ", "), fixed = TRUE), fixed = TRUE) else ""
+	c(
+		paste0(made, if (nzchar(still)) paste0("; still moving: ", still, ".") else "."),
+		"i" = paste0(
+			"The draws of the last block of ", format(nscan, big.mark = ","), " sweeps are returned and ",
+			"{.code fit$auto_extend$settled} is {.code FALSE}. Inspect the traces, continue with ",
+			"{.code lame_resume(fit, nscan = ", nscan, ")}, or refit with a larger {.arg nscan} and {.arg burn}."
+		)
 	)
 }
 
@@ -358,7 +369,7 @@
 		sampler = "ame"
 	)
 	patch <- function(f) { f$call <- mc; f }
-	if (K == 0L) .lame_chain_refuse(patch(fit), spec, list(moving$text), moving$text, 0L)
+	if (K == 0L) return(.lame_chain_unsettled(patch(fit), spec, list(moving$text), moving$text, 0L))
 	prev <- fit["start_vals"]
 	first_moving <- moving$text
 	rm(list = "fit", envir = env)
@@ -371,6 +382,12 @@
 		do.call(fun, a)
 	}
 	.lame_chain_extend(prev, list(first_moving), spec, run_block, patch)
+}
+
+# one line for print() and summary() of a fit whose chain had not settled
+.lame_chain_unsettled_line <- function(rec) {
+	if (!is.list(rec) || !isFALSE(rec$settled)) return(NULL)
+	"Not settled: the chain was still moving when the run ended; inspect the traces (fit$auto_extend$moving lists the quantities) or run longer."
 }
 
 # print() line for a fit whose chain was extended or pooled
@@ -414,6 +431,7 @@
 			)
 		)
 	}
+	out <- c(out, .lame_chain_unsettled_line(rec))
 	if (length(out) == 0L) NULL else paste(out, collapse = " ")
 }
 
@@ -451,7 +469,7 @@
 		sampler = "tempered"
 	)
 	if (K == 0L || !isTRUE(ctx$ok) || is.null(fit$tempered_checkpoint)) {
-		.lame_chain_refuse(patch(fit), spec, list(moving$text), moving$text, 0L)
+		return(.lame_chain_unsettled(patch(fit), spec, list(moving$text), moving$text, 0L))
 	}
 	prev <- fit["tempered_checkpoint"]
 	first_moving <- moving$text

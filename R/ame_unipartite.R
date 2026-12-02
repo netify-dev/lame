@@ -21,7 +21,6 @@ ame_unipartite <- function(
 	family = "normal",
 	intercept = !(family == "ordinal"),
 	symmetric = FALSE,
-	odmax = rep(max(apply(Y > 0, 1, sum, na.rm = TRUE)), nrow(Y)),
 	prior = list(),
 	g = NA,
 	seed = 6886,
@@ -54,44 +53,7 @@ ame_unipartite <- function(
 	}, add = TRUE)
 	set.seed(seed)
 	diag(Y) <- NA
-	if (is.element(family, c("binary", "cbin"))) { Y <- 1 * (Y > 0) }
-
-	if (is.element(family, c("cbin", "frn"))) {
-		odobs <- apply(Y > 0, 1, sum, na.rm = TRUE)
-		# a hidden cell holds a nomination when its latent value is positive; rows hold their
-		# non-nominations below zero only while short of odmax (.lame_nom_hidden_cells, .lame_nom_room)
-		nom_hid_cells <- .lame_nom_hidden_cells(Y, FALSE)
-		.odobs_room <- function(Zc) .lame_nom_room(odobs, nom_hid_cells, Zc)
-		# reject an NA or non-positive odmax when nominations are observed
-		if (!is.null(odmax)) {
-			if (anyNA(odmax)) {
-				cli::cli_abort(c(
-					"{.arg odmax} contains {.val NA}.",
-					"i" = "Supply a positive integer (scalar or per-row vector), or pass {.code odmax = NULL} to infer from {.arg Y}."
-				))
-			}
-			if (any(odmax <= 0L) && any(Y > 0, na.rm = TRUE)) {
-				cli::cli_abort(c(
-					"{.arg odmax} <= 0 but {.arg Y} contains nominations.",
-					"i" = "{.code odmax = 0} prohibits any nominations; inconsistent with the observed data."
-				))
-			}
-		}
-		# a NULL odmax defaults to the largest observed outdegree, as in lame() and the bipartite path
-		if (is.null(odmax)) {
-			odmax <- max(odobs, na.rm = TRUE)
-			cli::cli_inform(c(
-				"i" = "{.arg odmax} not supplied for family {.val {family}}; using the maximum observed outdegree ({odmax})."
-			))
-		}
-		if (!is.null(odmax) && !(length(odmax) %in% c(1L, nrow(Y)))) {
-			cli::cli_abort(c(
-				"{.arg odmax} must be a single value or one value per row.",
-				"i" = "Got length {length(odmax)} for {nrow(Y)} rows."
-			))
-		}
-		if (length(odmax) == 1) { odmax <- rep(odmax, nrow(Y)) }
-	}
+	if (is.element(family, c("binary"))) { Y <- 1 * (Y > 0) }
 
 	n <- nrow(Y)
 	if (is.null(rownames(Y))) {
@@ -129,7 +91,7 @@ ame_unipartite <- function(
 	}
 	vscale <- 1
 	vdfmlt <- 1
-	if (!(family %in% c("binary", "ordinal", "cbin", "frn"))) {
+	if (!(family %in% c("binary", "ordinal"))) {
 		# scale the additive and multiplicative effects priors to the data, as the binary path does
 		if (is.null(prior$Sab0)) {
 			if (family == "poisson") {
@@ -168,7 +130,7 @@ ame_unipartite <- function(
 	}
 	# multiplicative-effects prior shared with lame() (R/uv_prior.R), read off the observed cells
 	if (R > 0) {
-		uv_default <- .lame_uv_prior(Y, family, R, odmax, directed = !symmetric)
+		uv_default <- .lame_uv_prior(Y, family, R, directed = !symmetric)
 		if (is.null(prior$Suv0)) prior$Suv0 <- uv_default$Suv0
 		if (is.null(prior$kappa0)) prior$kappa0 <- uv_default$kappa0
 	}
@@ -199,23 +161,6 @@ ame_unipartite <- function(
 	}
 
 	# Z initialization
-	if (family == "frn") {
-		# the sampler works on ranks renumbered to consecutive integers within each row
-		# the fit stores the ranks the user supplied
-		Y_user <- Y
-		ymx <- max(apply(1 * (Y > 0), 1, sum, na.rm = TRUE))
-		YL <- NULL
-		warn <- FALSE
-		for (i in 1:nrow(Y)) {
-			yi <- Y[i, ] ; rnkd <- which(!is.na(yi) & yi > 0)
-			if (length(yi[rnkd]) > length(unique(yi[rnkd]))) {warn <- TRUE}
-			yi[rnkd] <- rank(yi[rnkd], ties.method = "random")
-			Y[i, ] <- yi
-			YL <- rbind(YL, match(1:ymx, yi))
-		}
-		if (warn) {cli::cli_warn("Random reordering used to break ties in ranks")}
-	}
-
 	if (family == "normal") { Z <- Y }
 	if (family == "ordinal") { Z <- matrix(zscores(Y), nrow(Y), ncol(Y)) }
 	if (family == "binary") {
@@ -228,27 +173,6 @@ ame_unipartite <- function(
 	if (family == "poisson") {
 		# start the latent log-rates near the observed rates, with zero cells at the mean rate (see .ame_pois_init_z)
 		Z <- .ame_pois_init_z(Y)
-	}
-
-	if (is.element(family, c("cbin", "frn"))) {
-		Z <- Y
-		for (i in 1:nrow(Y)) {
-			yi <- Y[i, ]
-			zi <- zscores(yi)
-			rnkd <- which(!is.na(yi) & yi > 0)
-			if (length(rnkd) > 0 && min(zi[rnkd]) < 0) {
-				zi[rnkd] <- zi[rnkd] - min(zi[rnkd]) + 1e-3
-			}
-
-			if (length(rnkd) < odmax[i]) {
-				urnkd <- which(!is.na(yi) & yi == 0)
-				if (length(urnkd) > 0 && max(zi[urnkd]) > 0) {
-					zi[urnkd] <- zi[urnkd] - max(zi[urnkd]) - 1e-3
-				}
-			}
-
-			Z[i, ] <- zi
-		}
 	}
 
 	# MCMC initialization
@@ -297,14 +221,12 @@ ame_unipartite <- function(
 
 		s2 <- unit_var
 
-		# ordinal, cbin and frn have no intercept: a fit without covariates takes the same
+		# ordinal has no intercept: a fit without covariates takes the same
 		# data-scaled additive-effects prior as one with covariates (and as lame())
-		if (dim(X)[3] == 0 && family %in% c("ordinal", "cbin", "frn")) {
-			sc <- .lame_probit_ab_scale(Y, family, odmax)
+		if (dim(X)[3] == 0 && family %in% "ordinal") {
+			sc <- .lame_probit_ab_scale(Y, family)
 			if (is.null(prior$Sab0)) {
-				prior$Sab0 <- if (family %in% c("cbin", "frn")) {
-					diag(c(sc$vscale_row, sc$vscale_col))
-				} else diag(2) * sc$vscale
+				prior$Sab0 <- diag(2) * sc$vscale
 			}
 			if (is.null(prior$eta0)) prior$eta0 <- round(4 * sc$vdfmlt)
 		}
@@ -315,25 +237,22 @@ ame_unipartite <- function(
 			a[is.na(a)] <- 0
 			b[is.na(b)] <- 0
 
-			if (family %in% c("binary", "ordinal", "cbin", "frn")) {
+			if (family %in% c("binary", "ordinal")) {
 				if (family == "binary") {
 					# the probit moments the factor prior reads too (R/uv_prior.R)
 					sc <- .lame_binary_probit_scale(Y)
 					vscale <- sc$vscale
 					vdfmlt <- sc$vdfmlt
 				} else {
-					# ordinal, cbin and frn: the probit-moment scale, since the rank-normal start values attenuate
-					# the actor effects; cbin and frn read it off the rows below their cap
-					sc <- .lame_probit_ab_scale(Y, family, odmax)
+					# ordinal: the probit-moment scale, since the rank-normal start values attenuate
+					# the actor effects
+					sc <- .lame_probit_ab_scale(Y, family)
 					vscale <- sc$vscale
 					vdfmlt <- sc$vdfmlt
 				}
 
 				if (is.null(prior$Sab0)) {
-					# cbin and frn take one scale per side (see .lame_probit_ab_scale)
-					prior$Sab0 <- if (family %in% c("cbin", "frn")) {
-						diag(c(sc$vscale_row, sc$vscale_col))
-					} else diag(2) * vscale
+					prior$Sab0 <- diag(2) * vscale
 				}
 				if (is.null(prior$eta0)) {
 					prior$eta0 <- round(4 * vdfmlt)
@@ -635,16 +554,11 @@ ame_unipartite <- function(
 			z_new
 		},
 		ordinal = if (symmetric) function(Z, EZ, rho, Y) rZ_ord_sym_fc(Z, EZ, Y, rho) else rZ_ord_fc,
-		cbin = function(Z, EZ, rho, Y) rZ_cbin_fc(Z, EZ, rho, Y, odmax, .odobs_room(Z)),
-		frn = function(Z, EZ, rho, Y) rZ_frn_fc(Z, EZ, rho, Y, YL, odmax, .odobs_room(Z)),
 		# a symmetric fit carries one latent per unordered pair
 		poisson = if (symmetric) function(Z, EZ, rho, s2, Y) rZ_pois_sym_fc(Z, EZ, s2, Y, rho = rho) else rZ_pois_fc,
 		cli::cli_abort(paste("Unknown family:", family))
 	)
 
-	# cbin / frn: a hidden cell may hold a nomination in the replicate, as in the sampler
-	# only the diagonal and absent actors stay out (.lame_nom_predictive_yo)
-	YO_pred <- if (family %in% c("cbin", "frn")) .lame_nom_predictive_yo(Y, FALSE) else NULL
 	simulate_Y_fn <- switch(
 		family,
 		normal = function(EZ, rho, s2) simY_nrm(EZ, rho, s2),
@@ -653,8 +567,6 @@ ame_unipartite <- function(
 			if (use_explicit_cutpoints) .simY_ord_explicit(EZ, rho, alpha, ord_lvls, symmetric)
 			else simY_ord(EZ, rho, Y)
 		},
-		cbin = function(EZ, rho, s2) 1 * (simY_frn(EZ, rho, odmax, YO = YO_pred) > 0),
-		frn = function(EZ, rho, s2) simY_frn(EZ, rho, odmax, YO = YO_pred),
 		# posterior-predictive draws include the latent layer: y ~ Pois(exp(z)), z ~ N(EZ, s2 Sigma_rho)
 		poisson = function(EZ, rho, s2) simY_pois(simZ(EZ, rho, s2)),
 		cli::cli_abort(paste("Unknown family:", family))
@@ -764,9 +676,9 @@ ame_unipartite <- function(
 	ltm_on <- family %in% c("poisson", "ordinal") && n >= 3L && !identical(prior[["actor_move"]], FALSE) &&
 		(identical(family, "poisson") || any(am_lev))
 	uv_split_stats <- c(visits = 0, moved = 0)
-	# positions of directed cbin, frn and ordinal fits move with the latent rows and columns they bound
+	# positions of directed ordinal fits move with the latent rows and columns they bound
 	# (R/sparse_position_move.R); prior$sparse_position_move = FALSE omits it
-	spm_on <- family %in% c("cbin", "frn", "ordinal") && !symmetric && R > 0L && n >= 3L &&
+	spm_on <- family %in% "ordinal" && !symmetric && R > 0L && n >= 3L &&
 		!identical(prior[["sparse_position_move"]], FALSE)
 	spm_stats <- c(visits = 0, spm_calls = 0, spm_evals = 0, spm_stuck = 0)
 	spm_every <- max(1L, as.integer(prior[["sparse_position_every"]] %||% 1L))
@@ -782,8 +694,6 @@ ame_unipartite <- function(
 		spm_ctx <- .lame_spm_context(
 			array(Y, c(n, n, 1L)),
 			family,
-			if (identical(family, "frn")) list(YL) else NULL,
-			if (family %in% c("cbin", "frn")) odmax else NULL,
 			Y_int = if (use_explicit_cutpoints) array(Y_int, c(n, n, 1L)) else NULL
 		)
 		spm_on <- isTRUE(spm_ctx$ok)
@@ -836,30 +746,6 @@ ame_unipartite <- function(
 		)
 	}
 	if (ppm_scale_on && ltm_on) ltm_scale <- FALSE
-
-	# cbin / frn receiver-level move (R/nomination_actor_move.R), the column counterpart of
-	# raSab_cbin_fc / raSab_frn_fc; prior$actor_move = FALSE switches it off,
-	# prior$actor_move_every sets the sweeps between moves (default 1)
-	nom_col_move <- family %in% c("cbin", "frn") && !symmetric && n >= 3L && isTRUE(cvar)
-	if (!is.null(prior[["actor_move"]])) nom_col_move <- nom_col_move && isTRUE(prior[["actor_move"]])
-	nom_col_stats <- c(visits = 0, col_calls = 0, col_skips = 0)
-	if (nom_col_move) nom_col_every <- max(1L, as.integer(prior[["actor_move_every"]] %||% 1L))
-	# level move (.lame_nom_level_shift): rows free above move with the intercept against the rows with room
-	nom_lvl_move <- family %in% c("cbin", "frn") && !symmetric && n >= 3L && isTRUE(rvar) && intercept &&
-		dim(X)[3L] > 0L && all(mX[, 1L] == 1)
-	if (!is.null(prior[["actor_move"]])) nom_lvl_move <- nom_lvl_move && isTRUE(prior[["actor_move"]])
-	nom_lvl_stats <- c(visits = 0, calls = 0, free_rows = 0)
-	if (nom_lvl_move) {
-		nom_lvl_every <- max(1L, as.integer(prior[["actor_move_every"]] %||% 1L))
-		nom_lvl_iV0 <- .beta_prior_precision(XX, mX, g)
-		nom_lvl_masks <- .lame_nom_shift_masks(array(Y, c(n, n, 1L)), FALSE)
-	}
-	# collapsed reciprocity update (.lame_nom_rho_collapsed), with the non-nominations integrated out
-	nom_rho_move <- family %in% c("cbin", "frn") && !symmetric && n >= 3L && isTRUE(dcor)
-	if (!is.null(prior[["actor_move"]])) nom_rho_move <- nom_rho_move && isTRUE(prior[["actor_move"]])
-	if (identical(prior[["actor_move_rho"]], FALSE)) nom_rho_move <- FALSE
-	nom_rho_stats <- c(calls = 0, attempts = 0, accepts = 0)
-	if (nom_rho_move) nom_rho_every <- 10L * max(1L, as.integer(prior[["actor_move_every"]] %||% 1L))
 
 	.lame_explicit_ordinal_support(family, ordinal_cutpoints, FALSE, symmetric, dcor, rho)
 	# MCMC loop
@@ -951,22 +837,6 @@ ame_unipartite <- function(
 				ab_outer_cache <- outer(a, b, "+")
 				EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
 				EZ <- EZ_cache
-			}
-		}
-		if (nom_rho_move && s %% nom_rho_every == 0L && isTRUE(s2 == 1)) {
-			nom_r <- .lame_nom_rho_collapsed(
-				array(Z, c(n, n, 1L)),
-				array(EZ, c(n, n, 1L)),
-				rho,
-				array(Y, c(n, n, 1L)),
-				family,
-				if (family == "frn") list(YL) else NULL,
-				odmax
-			)
-			nom_rho_stats <- nom_rho_stats + c(1, 4, nom_r$accepts)
-			if (nom_r$accepts > 0L) {
-				Z[] <- nom_r$Z
-				rho <- nom_r$rho
 			}
 		}
 		if (dcor) {
@@ -1070,8 +940,8 @@ ame_unipartite <- function(
 			EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
 		}
 
-		# normal / ordinal / poisson draw Sab by rSab_fc every scan; binary / cbin / frn use the joint
-		# raSab_* updates when rvar, cvar and directed, and rSab_fc alone otherwise
+		# normal / ordinal / poisson draw Sab by rSab_fc every scan; binary uses the joint
+		# raSab_bin_fc update when rvar, cvar and directed, and rSab_fc alone otherwise
 		if (is.element(family, c("normal", "ordinal", "poisson"))) {
 			Sab <- rSab_fc(
 				a,
@@ -1104,110 +974,6 @@ ame_unipartite <- function(
 					symmetric = symmetric
 				)
 			}
-		}
-
-		if (family == "cbin") {
-			if (rvar & cvar & !symmetric) {
-				tmp <- raSab_cbin_fc(
-					Z,
-					Y,
-					a,
-					b,
-					Sab,
-					odmax,
-					.odobs_room(Z),
-					Sab0 = prior$Sab0,
-					eta0 = prior$eta0
-				)
-				Z <- tmp$Z;Sab <- tmp$Sab;a <- tmp$a
-				ab_outer_cache <- outer(a, b, "+")
-				EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-			} else {
-				Sab <- rSab_fc(
-					a,
-					b,
-					Sab0 = prior$Sab0,
-					eta0 = prior$eta0,
-					tiny = 1e-8 * unit_var,
-					rvar = rvar,
-					cvar = cvar,
-					symmetric = symmetric
-				)
-			}
-		}
-
-		if (family == "frn") {
-			if (rvar & cvar & !symmetric) {
-				tmp <- raSab_frn_fc(
-					Z,
-					Y,
-					YL,
-					a,
-					b,
-					Sab,
-					odmax,
-					.odobs_room(Z),
-					Sab0 = prior$Sab0,
-					eta0 = prior$eta0
-				)
-				Z <- tmp$Z;Sab <- tmp$Sab;a <- tmp$a
-				ab_outer_cache <- outer(a, b, "+")
-				EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-			} else {
-				Sab <- rSab_fc(
-					a,
-					b,
-					Sab0 = prior$Sab0,
-					eta0 = prior$eta0,
-					tiny = 1e-8 * unit_var,
-					rvar = rvar,
-					cvar = cvar,
-					symmetric = symmetric
-				)
-			}
-		}
-
-		# cbin / frn: each receiver's level moves with its latent column (.lame_nom_col_shift)
-		if (nom_col_move && (s %% nom_col_every == 0L)) {
-			nom_cs <- .lame_nom_col_shift(
-				array(Z, c(n, n, 1L)),
-				array(Y, c(n, n, 1L)),
-				family,
-				if (family == "frn") list(YL) else NULL,
-				odmax,
-				a,
-				b,
-				Sab,
-				FALSE,
-				rep(TRUE, n)
-			)
-			Z[] <- nom_cs$Z
-			b <- nom_cs$b
-			ab_outer_cache <- outer(a, b, "+")
-			EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-			nom_col_stats <- nom_col_stats + c(1, nom_cs$calls, nom_cs$skips)
-		}
-		if (nom_lvl_move && (s %% nom_lvl_every == 0L)) {
-			nom_lv <- .lame_nom_level_shift(
-				array(Z, c(n, n, 1L)),
-				a,
-				b,
-				Sab,
-				odmax,
-				nom_lvl_masks,
-				FALSE,
-				rep(TRUE, n),
-				as.numeric(beta),
-				nom_lvl_iV0,
-				center = FALSE
-			)
-			Z[] <- nom_lv$Z
-			a <- nom_lv$a
-			beta[] <- nom_lv$beta
-			Xbeta_cache <- Xbeta(X, beta)
-			ab_outer_cache <- outer(a, b, "+")
-			EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-			nom_lvl_stats <- nom_lvl_stats + c(1, nom_lv$calls, nom_lv$free)
 		}
 
 		# ridge of a row or column covariate with the additive effects of its margin (R/covariate_ridge_move.R)
@@ -1732,7 +1498,7 @@ ame_unipartite <- function(
 				VC = VC,
 				GOF = GOF,
 				X = X,
-				Y = if (exists("Y_user", inherits = FALSE)) Y_user else Y,
+				Y = Y,
 				start_vals = start_vals,
 				symmetric = symmetric,
 				model.name = model.name
@@ -1807,13 +1573,12 @@ ame_unipartite <- function(
 			YPM = YPM,
 			GOF = GOF,
 			X = X,
-			Y = if (exists("Y_user", inherits = FALSE)) Y_user else Y,
+			Y = Y,
 			start_vals = start_vals_final,
 			model.name = model.name,
 			mode = "unipartite",
 			family = family,
 			symmetric = symmetric,
-			odmax = odmax,
 			R = R,
 			n = n,
 			p = dim(X)[3],
@@ -1878,13 +1643,12 @@ ame_unipartite <- function(
 			YPM = YPM,
 			GOF = GOF,
 			X = X,
-			Y = if (exists("Y_user", inherits = FALSE)) Y_user else Y,
+			Y = Y,
 			start_vals = start_vals_final,
 			model.name = model.name,
 			mode = "unipartite",
 			family = family,
 			symmetric = symmetric,
-			odmax = odmax,
 			R = R,
 			call = match.call(),
 			n = n,
@@ -1979,21 +1743,6 @@ ame_unipartite <- function(
 	if (osm_on && osm_stats[["visits"]] > 0) fit$ordinal_scale_move <- osm_stats
 	if (bso_on && bso_stats[["visits"]] > 0) fit$binary_scale_move <- bso_stats
 	if (ppm_scale_on && ppm_stats[["visits"]] > 0) fit$poisson_period_move <- ppm_stats
-	# receiver move record of the nomination families: moves made, columns drawn and columns left to the sampler
-	if ((nom_col_move && nom_col_stats["visits"] > 0) || (nom_lvl_move && nom_lvl_stats["visits"] > 0) || (nom_rho_move && nom_rho_stats[["calls"]] > 0)) {
-		nom_rec <- if (nom_col_move) nom_col_stats else c(visits = nom_lvl_stats[["visits"]])
-		if (nom_lvl_move) nom_rec <- c(
-			nom_rec,
-			level_calls = nom_lvl_stats[["calls"]],
-			level_rows = nom_lvl_stats[["free_rows"]]
-		)
-		if (nom_rho_move && nom_rho_stats[["calls"]] > 0) nom_rec <- c(
-			nom_rec,
-			rho_attempts = nom_rho_stats[["attempts"]],
-			rho_accepts = nom_rho_stats[["accepts"]]
-		)
-		fit$actor_move <- nom_rec
-	}
 	fit$sampler_health <- .lame_sampler_health(tryErrorChecks)
 	fit$sampler_health_iterations <- s
 	fit$exact_fallbacks <- .lame_fallback_take()

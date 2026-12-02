@@ -57,10 +57,10 @@ test_that("a binary irls fit is empirical Bayes by default", {
 	expect_identical(
 		names(fit$eb),
 		c(
-			"sab", "Sab0", "eta0", "gamma", "sab_change",
+			"sab", "Sab0", "eta0", "coef_prior", "gamma", "sab_change",
 			"sig2_u", "sig2_v", "mu_int", "a_raw", "b_raw",
 			"log_marginal", "vcov", "vcov_cond", "se",
-			"se_method", "vcov_error", "vcov_singular", "estimator", "population", "variational", "laplace", "pair",
+			"se_method", "vcov_error", "vcov_singular", "estimator", "coef_separation", "population", "variational", "laplace", "pair",
 			"vc_information", "df_effective", "df_linear"
 		)
 	)
@@ -132,6 +132,8 @@ test_that("an actor without a tie has a finite effect", {
 
 test_that("the covariance of a variational fit is the inverse penalised information at its expected weights", {
 	d = eb_panel(n = 8, seed = 7)
+	# the information part alone: the uncertainty of the variance components is left out
+	withr::local_options(lame.eb_scale_uncertainty = FALSE)
 	fit = eb_fit(d, link = "logit")
 	n = d$n
 	y = d$Y[[1]]; x = d$X[[1]][, , 1]
@@ -147,6 +149,8 @@ test_that("the covariance of a variational fit is the inverse penalised informat
 	ia = 2 + seq_len(n); ib = 2 + n + seq_len(n)
 	pen[ia, ia] = P[1, 1] * diag(n); pen[ib, ib] = P[2, 2] * diag(n)
 	pen[ia, ib] = P[1, 2] * diag(n); pen[ib, ia] = P[2, 1] * diag(n)
+	# the coefficient prior of a binary fit (the sampler's Zellner prior on the slope, unit information)
+	pen[1:2, 1:2] = fit$eb$coef_prior$th
 	w = fit$obs_weights[, , 1][cells]
 	V = solve(crossprod(Z, w * Z) + pen)[1:2, 1:2]
 	expect_equal(unname(vcov(fit)), unname(V), tolerance = 1e-8)
@@ -684,8 +688,14 @@ test_that("a dynamic empirical-Bayes fit is refit from its own seed without iter
 	expect_equal(unname(coef(g)), unname(coef(fit)))
 })
 
-test_that("a directed binary fit gives the effect covariance one actor of prior weight; small and undirected fits keep the sampler's", {
-	expect_equal(eb_fit(eb_panel(n = 30, seed = 21))$eb$eta0, 1)
-	expect_gt(eb_fit(eb_panel(n = 8, seed = 7))$eb$eta0, 1)
+test_that("a directed binary fit's effect-covariance prior weight follows the network's size; undirected fits keep the sampler's", {
+	# networks of up to a few dozen actors keep about the sampler's weight, the main information
+	# on the covariance there; the weight falls smoothly towards one actor as the network grows
+	for (d in list(eb_panel(n = 30, seed = 21), eb_panel(n = 8, seed = 7))) {
+		hp = lame:::.ae_eb_hyperprior(simplify2array(d$Y), FALSE)
+		expect_equal(eb_fit(d)$eb$eta0, lame:::.ae_eb_prior_weight(hp$eta0, d$n / 2))
+		expect_gt(eb_fit(d)$eb$eta0, 0.9 * hp$eta0)
+	}
+	expect_lt(lame:::.ae_eb_prior_weight(60, 170 / 2), 0.1 * 60)
 	expect_gt(eb_fit(eb_panel(n = 30, seed = 21, sym = TRUE), symmetric = TRUE)$eb$eta0, 1)
 })

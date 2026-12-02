@@ -288,8 +288,8 @@ test_that("a dynamic normal fit is an empirical-Bayes fit of the Gaussian model 
 	expect_true(all(c("ve", "ve_prior") %in% names(f$eb)))
 	expect_equal(unname(f$VC[["ve"]]), f$eb$ve)
 	expect_equal(f$s2, f$eb$ve)
-	expect_gt(f$rho_ab, 0)
-	expect_lt(f$rho_ab, 0.99)
+	expect_gt(f$eb$ab_dynamics$persistence, 0)
+	expect_lt(f$eb$ab_dynamics$persistence, 0.99)
 	# a directed panel estimates the dyadic correlation; bipartite and undirected panels have none
 	expect_gt(unname(f$VC[["rho"]]), 0.1)
 	expect_equal(unname(f$VC[["rho"]]), f$eb$pair$rho)
@@ -349,8 +349,11 @@ test_that("a normal fit recovers the model of a simulated panel", {
 	expect_true(f$converged)
 	expect_lt(abs(f$VC[["ve"]] - 1), 0.1)
 	expect_lt(abs(f$VC[["rho"]] - 0.5), 0.1)
-	expect_lt(abs(f$sigma_ab - 0.3), 0.06)
-	expect_lt(abs(f$rho_ab - 0.7), 0.2)
+	# the persistence and innovation scale of the paths are checked where the data carry enough signal to determine them
+	if (isTRUE(f$eb$ab_dynamics$estimated)) {
+		expect_lt(abs(f$eb$ab_dynamics$innovation_sd - 0.3), 0.06)
+		expect_lt(abs(f$eb$ab_dynamics$persistence - 0.7), 0.2)
+	}
 	expect_lt(max(abs(f$coefficients[-1] - c(0.4, -0.3))), 0.05)
 	# standard errors reflect the slopes' sampling, so the truth is within three
 	expect_lt(max(abs(f$coefficients[-1] - c(0.4, -0.3)) / f$eb$se[-1]), 3)
@@ -369,8 +372,9 @@ test_that("the floors of the variances are relative to the response: tiny and hu
 		expect_equal(unname(g$coefficients[-1]), s * unname(f$coefficients[-1]), tolerance = 2e-3)
 		expect_equal(g$VC[["ve"]], s^2 * f$VC[["ve"]], tolerance = 2e-3)
 		expect_equal(g$VC[["va"]], s^2 * f$VC[["va"]], tolerance = 5e-3)
-		expect_equal(g$sigma_ab, s * f$sigma_ab, tolerance = 5e-3)
-		expect_equal(g$rho_ab, f$rho_ab, tolerance = 5e-3)
+		# the working values of the search follow the unit too
+		expect_equal(g$eb$ab_dynamics$innovation_sd, s * f$eb$ab_dynamics$innovation_sd, tolerance = 5e-3)
+		expect_equal(g$eb$ab_dynamics$persistence, f$eb$ab_dynamics$persistence, tolerance = 5e-3)
 		expect_equal(g$VC[["rho"]], f$VC[["rho"]], tolerance = 2e-3)
 	}
 })
@@ -453,4 +457,77 @@ test_that("the ridge of a failed cholesky factor is relative to the information 
 	d = nrm_sim(n = 8, Tt = 3, seed = 3)
 	f = nrm_fit(d)
 	expect_true(f$converged)
+})
+
+# the persistence and innovation sd of the AR(1) laws are reported as estimates only where the data carry the signal
+
+dyn_flag_panel = function(side, rho, weak = FALSE, fam = "normal", rep = 1, n = 30, Tt = 8) {
+	set.seed(1000 * rep + round(100 * rho) + if (side == "uv") 7 else 0)
+	nm = sprintf("a%02d", seq_len(n))
+	lev_a = rnorm(n, 0, 0.5); lev_b = rnorm(n, 0, 0.5)
+	ar = function(k, s, sd0) { x = matrix(0, k, Tt); x[, 1] = rnorm(k, 0, sd0); for (t in 2:Tt) x[, t] = rho * x[, t - 1] + rnorm(k, 0, s); x }
+	da = db = matrix(0, n, Tt)
+	if (side == "ab") { da = ar(n, 0.3, 0.3 / sqrt(1 - rho^2)); db = ar(n, 0.3, 0.3 / sqrt(1 - rho^2)) }
+	if (side == "uv") { e = sqrt(0.5 * (1 - rho^2)); U = array(0, c(n, 2, Tt)); V = U
+		for (r in 1:2) { U[, r, ] = ar(n, e, sqrt(0.5)); V[, r, ] = ar(n, e, sqrt(0.5)) } }
+	Y = X = vector("list", Tt)
+	for (t in seq_len(Tt)) {
+		x = matrix(rnorm(n * n), n)
+		eta = if (fam == "normal") 0.5 else 0.3
+		eta = eta + 0.5 * x + outer(lev_a + da[, t], lev_b + db[, t], "+")
+		if (side == "uv") eta = eta + U[, , t] %*% t(V[, , t])
+		y = if (fam == "normal") eta + matrix(rnorm(n * n, 0, if (weak) 3 else 1), n) else matrix(rpois(n * n, exp(eta + matrix(rnorm(n * n, 0, 0.3), n))), n)
+		diag(y) = NA; dimnames(y) = dimnames(x) = list(nm, nm)
+		Y[[t]] = y; X[[t]] = array(x, c(n, n, 1), dimnames = list(nm, nm, "x"))
+	}
+	names(Y) = names(X) = paste0("t", seq_len(Tt))
+	list(Y = Y, X = X)
+}
+
+test_that("moving effects report persistence and scale as estimates when the data determine them", {
+	skip_on_cran()
+	fit_ab = function(d, fam = "normal") suppressWarnings(suppressMessages(lame(d$Y, Xdyad = d$X, family = fam, R = 0, dynamic_ab = TRUE, method = "als", verbose = FALSE)))
+	f = fit_ab(dyn_flag_panel("ab", 0.95))
+	sm = f$eb$ab_dynamics
+	expect_true(sm$estimated)
+	expect_gte(sm$signal, sm$threshold)
+	expect_identical(sm$role, lame:::.lde_dynamics_role(TRUE))
+	expect_lt(abs(sm$persistence - 0.95), 0.15)
+	expect_lt(abs(sm$innovation_sd / 0.3 - 1), 0.25)
+	expect_false(any(c("ab_smoother", "uv_smoother", "rho_ab", "sigma_ab") %in% c(names(f), names(f$eb))))
+	txt = paste(capture.output(print(f)), collapse = " ")
+	expect_match(txt, "are estimates under the lame\\(\\) hyperprior", fixed = FALSE)
+	expect_true(grepl(format(round(sm$persistence, 4)), txt, fixed = TRUE))
+	# weak signal: the values are working values, not shown as estimates
+	w = fit_ab(dyn_flag_panel("ab", 0.3, weak = TRUE))
+	sw = w$eb$ab_dynamics
+	expect_false(sw$estimated)
+	expect_lt(sw$signal, sw$threshold)
+	expect_identical(sw$role, lame:::.lde_dynamics_role(FALSE))
+	tw = paste(capture.output(print(w)), collapse = " ")
+	expect_match(tw, "too little signal to determine the persistence and innovation scale")
+	expect_match(tw, "method = \"mcmc\" estimates them", fixed = TRUE)
+	expect_false(grepl(format(round(sw$persistence, 4)), tw, fixed = TRUE))
+	# the consumers read the record whatever the flag
+	sv = als_start_vals(w)
+	expect_equal(unname(c(sv$rho_ab, sv$sigma_ab)), unname(c(sw$persistence, sw$innovation_sd)))
+})
+
+test_that("moving positions report persistence and scale as estimates when the data determine them", {
+	skip_on_cran()
+	fit_uv = function(d, fam = "normal") suppressWarnings(suppressMessages(lame(d$Y, Xdyad = d$X, family = fam, R = 2, dynamic_uv = TRUE, method = "als", verbose = FALSE)))
+	f = fit_uv(dyn_flag_panel("uv", 0.6, fam = "poisson"), "poisson")
+	sm = f$eb$uv_dynamics
+	expect_true(sm$estimated)
+	expect_gte(sm$signal, sm$threshold)
+	expect_lt(abs(sm$persistence - 0.6), 0.15)
+	expect_lt(abs(sm$innovation_sd / sqrt(0.5 * (1 - 0.6^2)) - 1), 0.25)
+	expect_identical(sm$role, lame:::.lde_dynamics_role(TRUE))
+	expect_true(is.data.frame(sm$search))
+	w = fit_uv(dyn_flag_panel("uv", 0.6, weak = TRUE))
+	sw = w$eb$uv_dynamics
+	expect_false(sw$estimated)
+	expect_lt(sw$signal, sw$threshold)
+	expect_identical(sw$role, lame:::.lde_dynamics_role(FALSE))
+	expect_match(paste(capture.output(print(w)), collapse = " "), "too little signal to determine the persistence and innovation scale")
 })

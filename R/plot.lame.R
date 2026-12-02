@@ -96,7 +96,7 @@ plot.lame <- function(
 	# label mappings; a bipartite network has rows and columns, not senders and receivers,
 	# and no cab or rho (nor a ve where the family fixes it) to draw
 	bip <- identical(fit$mode, "bipartite")
-	vc_absent <- if (bip) c("cab", "rho", if (isTRUE(fit$family %in% c("binary", "ordinal", "cbin", "frn"))) "ve")
+	vc_absent <- if (bip) c("cab", "rho", if (isTRUE(fit$family %in% c("binary", "ordinal"))) "ve")
 	row_word <- if (bip) "Row" else "Sender"
 	col_word <- if (bip) "Column" else "Receiver"
 	vc_labels <- c(

@@ -51,7 +51,9 @@ A dynamic fit (\code{lame(method = "als")} with \code{dynamic_ab},
 \code{dynamic_beta} or \code{dynamic_uv}) follows the same rules. The
 empirical-Bayes binary fit returns the predictive probability, with \eqn{v}
 the variance of the cell's predictor: the additive effects given the
-coefficients (the prior variance for an actor with no observed cell), the
+coefficients (for an actor with no observed cell, the prior variance: its
+level variance plus the stationary variance of a moving path at the
+values in \code{fit$eb$ab_dynamics}), the
 product of the positions, and the coefficients' part at the design asked
 for; \code{plug_in = TRUE} returns \eqn{\Phi(m)}, which \code{fit$fitted}
 keeps. A fit stored without the variance record is an error of class

@@ -312,7 +312,7 @@ test_that("a binary fit starts at the level of its tie rate", {
 	n = 30; TT = 3
 	Y = array(rbinom(n * n * TT, 1, 0.02), c(n, n, TT))
 	for (t in seq_len(TT)) diag(Y[, , t]) = NA
-	sv = lame:::get_start_vals(NULL, Y, "binary", xP = 2, rvar = TRUE, cvar = TRUE, R = 0, odmax = NULL, bip = FALSE)
+	sv = lame:::get_start_vals(NULL, Y, "binary", xP = 2, rvar = TRUE, cvar = TRUE, R = 0, bip = FALSE)
 	p = mean(Y > 0, na.rm = TRUE)
 	implied = mean(pnorm(sv$beta[1] + outer(sv$a, sv$b, "+")), na.rm = TRUE)
 	expect_lt(abs(implied - p) / p, 0.05)

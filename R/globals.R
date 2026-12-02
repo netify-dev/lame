@@ -1,7 +1,6 @@
 # ggplot2 non-standard evaluation variables, declared for R CMD check
 utils::globalVariables(c(
 	"mu", "ymax", "ymin", "id", "mean_effect", # ab_plot
-	"odmax", # get_start_vals
 	"X1", "X2", "eff", "actor", "tPch", # uv_plot
 	"Var2", "value", "x", "..density..", "y", "q90", "q95", "actual", # gof_plot
 	"time", # gof_plot

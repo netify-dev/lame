@@ -30,7 +30,6 @@ test_that("the recovery grid's fast slice runs clean across estimators", {
 			)
 		),
 		quick(grid_cell("q_lame_normal_dynbeta", "normal", "lame", T = 3, dynamic_beta = TRUE, group = "quick")),
-		quick(grid_cell("q_lame_frn_miss", "frn", "lame", T = 3, missing = 0.2, group = "quick")),
 		quick(
 			grid_cell(
 				"q_lame_bip_binary_dynuv", "binary", "lame", T = 3, mode = "bipartite", R_row = 1, R_col = 1, dynamic_uv = TRUE, group = "quick"

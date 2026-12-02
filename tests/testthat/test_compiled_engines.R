@@ -1,4 +1,4 @@
-# compiled kernels of the Poisson translation moves, the symmetric actor-period move and the nomination feasibility check
+# compiled kernels of the Poisson translation moves and the symmetric actor-period move
 # match their R references (helper-reference-engines-moves.R) to rounding on the same inputs and seeds
 
 # evaluates `code` on the compiled kernels (eng = 'cpp') or on their R references (eng = 'r')
@@ -109,28 +109,5 @@ test_that('the compiled symmetric actor-period loop gives the draws of the R loo
 			list(Z = Z, E = E, e = e, ev = ev, u = runif(1))
 		}))
 		expect_equal(out[[1]], out[[2]], tolerance = 1e-10)
-	}
-})
-
-test_that('the compiled feasibility check finds the rows of the R check', {
-	skip_on_cran()
-	set.seed(3)
-	for (r in 1:400) {
-		bip = r %% 2 == 0; frn = r %% 3 == 0; n = sample(4:8, 1); nc = if (bip) sample(4:8, 1) else n; cap = sample(1:3, 1)
-		Z = matrix(rnorm(n * nc, -0.3, 1), n, nc); Y = matrix(0, n, nc)
-		for (i in 1:n) { k = sample(0:cap, 1); if (k) { cs = sample(
-			setdiff(seq_len(nc), if (!bip) i),
-			min(k, nc - 1)
-		); Y[i, cs] = if (frn) seq_along(cs) else 1 } }
-		if (!bip) diag(Y) = NA
-		if (r %% 5 == 0) Y[sample(length(Y), 5)] = NA
-		if (r %% 7 == 0) Y[sample(n, 1), ] = NA
-		YL = NULL
-		if (frn) { YL = matrix(NA_integer_, n, cap); for (i in 1:n) for (q in 1:cap) { j = which(Y[i, ] == q); if (length(j)) YL[i, q] = j[1] } }
-		odobs = rowSums(!is.na(Y) & Y > 0)
-		if (r %% 4 == 0) odobs = odobs + rowSums(lame:::.lame_nom_hidden_cells(Y, bip) & Z > 0)
-		a = ce_with('r', lame:::.lame_nom_feasible(Z, Y, YL, rep(cap, n), odobs, bip))
-		b = ce_with('cpp', lame:::.lame_nom_feasible(Z, Y, YL, rep(cap, n), odobs, bip))
-		expect_identical(a, b)
 	}
 })

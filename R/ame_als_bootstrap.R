@@ -1795,6 +1795,16 @@ ame_als_bootstrap <- function(
 	}
 
 	out <- .ae_boot_apply_withheld(out, .ae_boot_withheld(object, type))
+	# columns without product that the fit's report drops (.ae_drop_empty_columns) leave the bootstrap report too
+	empty <- object$eb$retirement$empty_columns
+	if (length(empty) && !is.null(out$se_U)) {
+		Rf <- object$eb$retirement$fitted_rank
+		keep <- setdiff(seq_len(Rf), empty)
+		cols <- function(x, n) if (is.null(x) || length(x) != n * Rf) x else as.vector(matrix(x, n, Rf)[, keep, drop = FALSE])
+		out$se_U <- cols(out$se_U, nr); out$se_U_raw <- cols(out$se_U_raw, nr)
+		out$se_V <- cols(out$se_V, nc); out$se_V_raw <- cols(out$se_V_raw, nc)
+		for (k in c("point_U", "point_V")) if (is.matrix(out[[k]])) out[[k]] <- out[[k]][, keep, drop = FALSE]
+	}
 	class(out) <- "boot_ame"
 
 	# a coefficient or variance component outside the 95% interval of its replicates (named in

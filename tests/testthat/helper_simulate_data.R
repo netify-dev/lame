@@ -21,7 +21,6 @@ simulate_test_network = function(
 	mode = "unipartite",
 	nA = NULL,
 	nB = NULL,
-	odmax = 3,
 	symmetric = FALSE,
 	seed = 42
 ) {
@@ -123,36 +122,6 @@ simulate_test_network = function(
 				Y[Z > breaks[1]] = 1L
 				Y[Z > breaks[2]] = 2L
 				Y[Z > breaks[3]] = 3L
-				if (!bip) diag(Y) = NA
-				Y
-			},
-			"cbin" = {
-				# censored binary: binary with outdegree constraint
-				Y = ifelse(Z > 0, 1, 0)
-				if (!bip) diag(Y) = NA
-				# enforce outdegree constraint
-				for (i in 1:nr) {
-					row_i = Y[i, ]
-					row_i[is.na(row_i)] = 0
-					if (sum(row_i) > odmax) {
-						ones = which(row_i == 1)
-						drop = sample(ones, sum(row_i) - odmax)
-						Y[i, drop] = 0
-					}
-				}
-				Y
-			},
-			"frn" = {
-				# fixed rank nomination
-				if (!bip) diag(Z) = -Inf
-				Y = matrix(0, nr, nc)
-				for (i in 1:nr) {
-					zi = Z[i, ]
-					zi[is.na(zi)] = -Inf
-					top = order(zi, decreasing = TRUE)[1:min(odmax, sum(is.finite(zi)))]
-					top = top[zi[top] > 0]
-					if (length(top) > 0) Y[i, top] = seq_along(top)
-				}
 				if (!bip) diag(Y) = NA
 				Y
 			}

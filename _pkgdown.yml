@@ -10,40 +10,23 @@ navbar:
   components:
     overview:
       text: "Overview"
-      href: articles/lame-overview.html
+      href: articles/lame.html
     articles:
       text: "Articles"
       menu:
-        - text: "Getting Started"
-        - text: "Quick Start"
+        - text: "Getting started"
           href: articles/lame.html
-        - text: "Your First AME Model"
-          href: articles/cross_sec_ame.html
-        - text: "---"
-        - text: "Topics"
-        - text: "Longitudinal Models (Overview)"
-          href: articles/lame-overview.html
-        - text: "Bipartite Networks"
-          href: articles/bipartite.html
-        - text: "Dynamic Effects"
-          href: articles/dynamic_effects.html
-        - text: "Fast (MCMC-free) Estimation"
+        - text: "Networks over time"
+          href: articles/dynamic.html
+        - text: "Fast estimation"
           href: articles/fast_estimation.html
-        - text: "Forecasting"
-          href: articles/forecasting.html
 
 articles:
-  - title: "Getting Started"
+  - title: "Articles"
     contents:
     - lame
-    - cross_sec_ame
-    - articles/lame-overview
-  - title: "Topics"
-    contents:
-    - articles/bipartite
-    - articles/dynamic_effects
+    - dynamic
     - fast_estimation
-    - forecasting
 
 reference:
   - title: "Model Fitting (MCMC)"
@@ -215,7 +198,6 @@ reference:
     - simY_bin
     - simY_ord
     - simY_pois
-    - simY_frn
     - simZ
 
   - title: "Data Manipulation"
@@ -243,7 +225,6 @@ reference:
     - rZ_nrm_fc
     - rZ_bin_fc
     - rZ_pois_fc
-    - rZ_frn_fc
     - rbeta_ab_fc
     - rbeta_ab_rep_fc
     - rSab_fc
@@ -260,8 +241,6 @@ reference:
     - rUV_dynamic_t_fc
     - rUV_dynamic_t_fc_cpp
     - raSab_bin_fc
-    - raSab_cbin_fc
-    - raSab_frn_fc
     - rrho_mh
     - rs2_fc
     - rs2_rep_fc
@@ -298,13 +277,12 @@ reference:
     - YX_bin_list
     - YX_bin_long
     - YX_ord
-    - YX_cbin
-    - YX_frn
     - IR90s
     - coldwar
     - comtrade
     - lazegalaw
     - dutchcollege
+    - cosponsorship
     - sampsonmonks
     - sheep
     - addhealthc3

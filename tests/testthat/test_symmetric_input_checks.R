@@ -250,8 +250,8 @@ test_that("lame() refuses a directed normal model with a dyadic correlation on e
 })
 
 test_that("a small normal panel that the pair-count bound leaves proper is fitted, with the note", {
-	# four actors: six pairs against an actor rank of three
-	Y4 = matrix(c(NA, .4, .8, 1.1, .4, NA, 1.2, .3, .8, 1.2, NA, .6, 1.1, .3, .6, NA), 4L, 4L)
+	# four actors in a cycle: four pairs against an actor rank of three, one over (the largest excess that is proper)
+	Y4 = matrix(c(NA, .4, NA, 1.1, .4, NA, 1.2, NA, NA, 1.2, NA, .6, 1.1, NA, .6, NA), 4L, 4L)
 	dimnames(Y4) = list(letters[1:4], letters[1:4])
 	expect_message({fit = suppressWarnings(lame(
 		list(t1 = Y4),
@@ -266,6 +266,16 @@ test_that("a small normal panel that the pair-count bound leaves proper is fitte
 		plot = FALSE
 	))}, class = "lame_symmetric_y_note")
 	expect_s3_class(fit, "lame")
+	# with one chord: five pairs, two over, the smallest excess that is refused, with its cause and remedy
+	Y5 = Y4; Y5[1, 3] = Y5[3, 1] = .8
+	e = expect_error(suppressWarnings(lame(list(t1 = Y5), family = "normal", R = 0, g = 4, nscan = 30, burn = 5, odens = 1, verbose = FALSE,
+		gof = FALSE, plot = FALSE)), class = "lame_symmetric_y")
+	expect_s3_class(e, "lame_improper_normal_reciprocity")
+	# the period's own check refuses it, and the refusal of that network carries the count and the remedy
+	expect_match(gsub("[[:space:]]+", " ", conditionMessage(e)), "reciprocal pairs of period 1 outnumber")
+	m = gsub("[[:space:]]+", " ", conditionMessage(e$parent))
+	expect_match(m, "All 5 observed reciprocal pairs"); expect_match(m, "rank at most 3"); expect_match(m, "exceed that rank by 2")
+	expect_match(m, "symmetric = TRUE"); expect_match(m, "dcor = FALSE")
 })
 
 # the propriety bound of a panel is pooled: the periods share rho, so the excess of every period adds to the
@@ -277,23 +287,35 @@ test_that("lame() applies the propriety bound to the pooled panel", {
 	args = list(
 		family = "normal", R = 0, g = 4, nscan = 20, burn = 4, odens = 1, verbose = FALSE, gof = FALSE, plot = FALSE
 	)
-	# each period alone is proper (six pairs, actor rank three), two periods are not: twelve pairs, the same three directions
-	e = expect_error(do.call(lame, c(list(list(t1 = Y4, t2 = Y4)), args)), class = "lame_symmetric_y")
+	# each period alone is proper (a four-cycle: four pairs, actor rank three), two periods are not: eight pairs, the same three directions
+	Yc = Y4; Yc[cbind(c(1, 3, 2, 4), c(3, 1, 4, 2))] = NA
+	e = expect_error(do.call(lame, c(list(list(t1 = Yc, t2 = Yc)), args)), class = "lame_symmetric_y")
 	expect_s3_class(e, "lame_improper_normal_reciprocity")
-	expect_match(flat(e), "all 12 reciprocal pairs")
+	expect_match(flat(e), "all 8 reciprocal pairs")
 	expect_match(flat(e), "at most 3 of their contrasts")
-	# actor effects of their own in every period absorb three per period; the periods' excess still adds (12 - 6 >= 4)
-	expect_error(do.call(lame, c(list(list(t1 = Y4, t2 = Y4), dynamic_ab = TRUE), args)), class = "lame_symmetric_y")
-	# a panel whose pairs stay under the pooled bound by four is fitted: two periods of three observed pairs each
-	Ya = Y4; Ya[1, 4] = Ya[4, 1] = Ya[2, 4] = Ya[4, 2] = Ya[1, 3] = Ya[3, 1] = NA
-	Yb = Y4; Yb[1, 2] = Yb[2, 1] = Yb[2, 3] = Yb[3, 2] = Yb[3, 4] = Yb[4, 3] = NA
+	expect_match(flat(e), "exceed that bound by 2")
+	expect_match(flat(e), "symmetric = TRUE")
+	# actor effects of their own in every period absorb three per period; the periods' excess still adds (8 - 6 = 2)
+	expect_error(do.call(lame, c(list(list(t1 = Yc, t2 = Yc), dynamic_ab = TRUE), args)), class = "lame_symmetric_y")
+	# the smallest pooled excess that is refused: two pairs and a triangle of three, each period one over or none, five pairs against rank three
+	Ya = Y4; Ya[1, 4] = Ya[4, 1] = Ya[2, 4] = Ya[4, 2] = Ya[1, 3] = Ya[3, 1] = Ya[3, 4] = Ya[4, 3] = NA
+	Yt = Y4; Yt[1, 2] = Yt[2, 1] = Yt[2, 3] = Yt[3, 2] = Yt[2, 4] = Yt[4, 2] = NA
+	e = expect_error(do.call(lame, c(list(list(t1 = Ya, t2 = Yt)), args)), class = "lame_symmetric_y")
+	expect_s3_class(e, "lame_improper_normal_reciprocity")
+	expect_match(flat(e), "all 5 reciprocal pairs")
+	expect_match(flat(e), "at most 3 of their contrasts")
+	# a panel one pair over the pooled bound is fitted: two periods of two observed pairs each, four in all against rank three
+	Yb = Y4; Yb[1, 2] = Yb[2, 1] = Yb[2, 3] = Yb[3, 2] = Yb[1, 3] = Yb[3, 1] = Yb[2, 4] = Yb[4, 2] = NA
 	expect_message(
 		{fit = suppressWarnings(do.call(lame, c(list(list(t1 = Ya, t2 = Yb)), args)))}, class = "lame_symmetric_y_note")
 	expect_s3_class(fit, "lame")
 	# the pooled count agrees with the single-network certificate on one period
-	b = lame:::.lame_panel_reciprocity_bound(array(Y4, c(4, 4, 1)), list(array(1, c(4, 4, 1))), TRUE, TRUE, 0L)
-	expect_equal(c(b$pairs, b$rank), c(6, 3))
+	b = lame:::.lame_panel_reciprocity_bound(array(Yc, c(4, 4, 1)), list(array(1, c(4, 4, 1))), TRUE, TRUE, 0L)
+	expect_equal(c(b$pairs, b$rank), c(4, 3))
 	expect_false(b$improper)
+	b1 = lame:::.lame_panel_reciprocity_bound(array(Y4, c(4, 4, 1)), list(array(1, c(4, 4, 1))), TRUE, TRUE, 0L)
+	expect_equal(c(b1$pairs, b1$rank), c(6, 3))
+	expect_true(b1$improper)
 	b2 = lame:::.lame_panel_reciprocity_bound(array(Y4, c(4, 4, 2)), rep(list(array(1, c(4, 4, 1))), 2), TRUE, TRUE, 0L)
 	expect_equal(c(b2$pairs, b2$rank), c(12, 3))
 	expect_true(b2$improper)

@@ -282,112 +282,6 @@ test_that("lame() rejects a constant response and an asymmetric symmetric fit", 
 	)
 })
 
-# a missing cell counts as a nomination when its imputed latent is positive, so rows with missing cells are neither
-# assumed to have free slots nor saturated; nominations simulated from the fitted predictor are compared per row on observed cells
-test_that("cbin and frn fits nominate at the observed rate under missing cells", {
-	skip_on_cran()
-	n = 22
-	Tn = 3
-	odmax = 4
-	nm = sprintf("a%02d", seq_len(n))
-	pred_rows = function(fit, Ymask, nsim = 100) {
-		out = 0
-		for (t in seq_along(fit$EZ)) {
-			EZt = fit$EZ[[t]]
-			obs = !is.na(Ymask[[t]])
-			for (s in seq_len(nsim)) {
-				ZS = EZt + matrix(rnorm(n * n), n, n)
-				diag(ZS) = -Inf
-				nom = matrix(0, n, n)
-				for (i in seq_len(n)) {
-					rs = rank(ZS[i, ]) - (n - odmax)
-					nom[i, ] = 1 * ((rs > 0) & (ZS[i, ] > 0))
-				}
-				out = out + mean(rowSums(nom * obs)) / nsim
-			}
-		}
-		out / length(fit$EZ)
-	}
-	for (fam in c("cbin", "frn")) for (shift in c(0, -1.6)) {
-		set.seed(85)
-		a = rnorm(n, 0, 0.5)
-		b = rnorm(n, 0, 0.5)
-		X = vector("list", Tn)
-		Y = vector("list", Tn)
-		for (t in seq_len(Tn)) {
-			Xt = matrix(rnorm(n * n), n, n)
-			diag(Xt) = NA
-			Z = 0.2 + shift + 0.7 * Xt + outer(a, b, "+") + matrix(rnorm(n * n), n, n)
-			Yt = matrix(0, n, n)
-			for (i in seq_len(n)) {
-				zi = Z[i, ]
-				zi[i] = -Inf
-				top = order(zi, decreasing = TRUE)[seq_len(odmax)]
-				top = top[zi[top] > 0]
-				if (fam == "cbin") Yt[i, top] = 1 else Yt[i, top] = rank(zi[top])
-			}
-			diag(Yt) = NA
-			k = which(!is.na(Yt))
-			Yt[sample(k, round(0.2 * length(k)))] = NA
-			dimnames(Yt) = list(nm, nm)
-			X[[t]] = array(Xt, c(n, n, 1), dimnames = list(nm, nm, "x1"))
-			Y[[t]] = Yt
-		}
-		fit = suppressWarnings(suppressMessages(lame(
-			Y,
-			Xdyad = X,
-			family = fam,
-			R = 0,
-			odmax = odmax,
-			nscan = 300,
-			burn = 150,
-			odens = 5,
-			verbose = FALSE,
-			plot = FALSE,
-			gof = FALSE
-		)))
-		obs_rows = mean(sapply(Y, function(m) mean(rowSums(m > 0, na.rm = TRUE))))
-		ratio = pred_rows(fit, Y) / obs_rows
-		expect_gt(ratio, 0.85)
-		expect_lt(ratio, 1.15)
-	}
-})
-
-test_that("frn fits store the ranks the user supplied, so residuals equal Y - YPM", {
-	set.seed(6886)
-	n = 16
-	nm = sprintf("a%02d", seq_len(n))
-	Y = lapply(1:2, function(t) {
-		m = matrix(0, n, n)
-		for (i in seq_len(n)) m[i, sample(setdiff(seq_len(n), i), 4)] = 1:4
-		diag(m) = NA
-		k = which(!is.na(m))
-		m[sample(k, round(0.2 * length(k)))] = NA
-		dimnames(m) = list(nm, nm)
-		m
-	})
-	fit = suppressWarnings(suppressMessages(lame(
-		Y,
-		family = "frn",
-		R = 0,
-		odmax = 4,
-		nscan = 40,
-		burn = 10,
-		odens = 5,
-		verbose = FALSE,
-		plot = FALSE,
-		gof = FALSE
-	)))
-	Yf = if (is.list(fit$Y)) fit$Y else lapply(1:2, function(t) fit$Y[, , t])
-	for (t in 1:2) {
-		o = !is.na(Y[[t]])
-		expect_equal(Yf[[t]][o], Y[[t]][o])
-	}
-	r = residuals(fit)
-	o = !is.na(Y[[1]])
-	expect_lt(max(abs(r[[1]][o] - (Y[[1]][o] - fit$YPM[[1]][o]))), 1e-8)
-})
-
 # a directed fit to symmetric data counts each dyad's two equal cells twice and, with dcor, rho concentrates near one:
 # a message points to symmetric = TRUE; with dynamic positions the dyadic-correlation fit is refused
 test_that("lame() and ame() say so when Y is symmetric but the fit is directed", {
@@ -418,9 +312,6 @@ test_that("lame() and ame() say so when Y is symmetric but the fit is directed",
 	e = expect_message(do.call(lame, c(list(Y), quick, list(dcor = FALSE))), class = note)
 	expect_match(flat(e), "two equal cells of each dyad count as two observations")
 	expect_false(grepl("concentrates", flat(e)))
-	# the nominations of a rank family only draw the correlation toward one
-	e = expect_message(lame:::.lame_inform_symmetric_y(TRUE, family = "frn"), class = note)
-	expect_match(flat(e), "drawn toward one")
 	# a panel with one asymmetric dyad has no note
 	Yd = Y
 	Yd[[1]][2, 1] = 1 - Yd[[1]][2, 1]

@@ -660,18 +660,20 @@
 	kl_s <- 0.5 * (.ae_acov_trace(Lam_s, S$Sc) + sum(d * .ae_prec_mult(Lam_s, d)) -
 			.ae_acov_logdet(S$Sc))
 	cx$nu * ev$ell - kl_s + (if (cx$R > 0L) .ae_mf_factor_term(S, cx$R) else 0) +
-		(if (cx$has_ve) .ae_pln_ve_logprior(S$ve, cx$ab$ve_prior) else 0)
+		(if (cx$has_ve) .ae_pln_ve_logprior(S$ve, cx$ab$ve_prior) else 0) - 0.5 * .ae_eb_coef_penalty(S, cx$ab)
 }
 
 # evidence lower bound at the plug-in scales (hyperpriors left out): expected log likelihood less the KL
-# of the effects and factors from their priors
+# of the effects and factors from their priors, plus the log density of the coefficient prior
 .ae_mf_elbo <- function(cx, S, ev) {
 	Lam_s <- .ae_eb_precision(S$sab, cx$ab)
 	mu0 <- if (!is.null(cx$M)) as.vector(cx$M %*% S$gamma) else 0
 	kl_a <- .ae_mf_kl_actors(S$Sc, c(S$a, if (!cx$sym) S$b), mu0, Lam_s)
 	kl_f <- if (cx$R > 0L) .ae_mf_kl_factors(S, cx$R) else 0
 	ell <- cx$nu * ev$ell
-	list(elbo = ell - kl_a - kl_f, ell = ell, kl_actors = kl_a, kl_factors = kl_f)
+	# the log density of the coefficient prior of a binary fit at the coefficients (up to its constant)
+	lp <- -0.5 * .ae_eb_coef_penalty(S, cx$ab)
+	list(elbo = ell - kl_a - kl_f + lp, ell = ell, kl_actors = kl_a, kl_factors = kl_f, coef_prior = lp)
 }
 
 
@@ -747,7 +749,7 @@
 # and the largest relative change of a scale
 .ae_mf_hyper <- function(cx, S, tg, rho) {
 	sab_old <- S$sab
-	S$sab <- S$sab + rho * (tg$sab - S$sab)
+	if (!isTRUE(cx$sab_fixed)) S$sab <- S$sab + rho * (tg$sab - S$sab)
 	change <- max(abs(log(diag(S$sab) / diag(sab_old))))
 	if (cx$R > 0L) {
 		old <- S$prior
@@ -1032,7 +1034,7 @@
 	kl_s <- 0.5 * (.ae_acov_trace(Lam_s, S$Sc) + sum(d * .ae_prec_mult(Lam_s, d)) -
 			.ae_acov_logdet(S$Sc))
 	cx$nu * ev$ell - kl_s + .ae_mf_factor_term_fixed(S, cx$R) +
-		(if (cx$has_ve) .ae_pln_ve_logprior(S$ve, cx$ab$ve_prior) else 0)
+		(if (cx$has_ve) .ae_pln_ve_logprior(S$ve, cx$ab$ve_prior) else 0) - 0.5 * .ae_eb_coef_penalty(S, cx$ab)
 }
 
 # one bounded step of a log scale x towards its plug-in value (residual res = log(target) - x): a Newton
@@ -1053,7 +1055,7 @@
 # the log for the scale and sender-receiver correlation towards their plug-in values (.ae_mf_scale_target)
 .ae_mf_hyper_cavity <- function(cx, S, tg, rho, C, update = TRUE, acc = new.env(), omega = 0.5, smax = 0.05) {
 	sab_old <- S$sab
-	S$sab <- S$sab + rho * (tg$sab - S$sab)
+	if (!isTRUE(cx$sab_fixed)) S$sab <- S$sab + rho * (tg$sab - S$sab)
 	change <- max(abs(log(diag(S$sab) / diag(sab_old))))
 	if (update && !cx$sym && identical(S$prior$kind, "diag")) {
 		tgt <- .ae_mf_scale_target(cx, S, C)
@@ -1069,6 +1071,8 @@
 			),
 			0
 		)
+		# a column held at zero (.ae_mf_fit) keeps its scale
+		if (length(cx$held)) ld[cx$held] <- 0
 		S$prior$su <- S$prior$su * exp(ld)
 		change <- max(change, abs(ld))
 	} else if (update && cx$sym) {
@@ -1130,14 +1134,17 @@
 }
 
 # prior curvature in the log of a common scale multiplier: p / (2 s) along the isotropic ray of the
-# directed inverse-Wishart, sum(s) / 2 for the bipartite Wishart eigenvalues, by differences for the undirected prior
+# directed inverse-Wishart, sum(s) / 2 for the bipartite Wishart eigenvalues, by differences for the undirected prior.
+# the scales of a normal fit are in the units of its response (sd ysd: s and tau in ysd, the bipartite
+# eigenvalues in ysd^2, as the plug-in scales read them, .ae_mf_scale_target), so each is measured in those units
 .ae_mf_scale_prior_curvature <- function(cx, S) {
 	pr <- S$prior
 	R <- cx$R
-	if (identical(pr$kind, "joint")) return(2L * R / (2 * mean(diag(pr$Suv))))
-	if (identical(pr$kind, "diag")) return(sum(pr$su) / 2)
+	unit <- if (isTRUE(cx$gauss)) cx$ysd else 1
+	if (identical(pr$kind, "joint")) return(2L * R * unit / (2 * mean(diag(pr$Suv))))
+	if (identical(pr$kind, "diag")) return(sum(pr$su) / (2 * unit^2))
 	h <- 0.05
-	lp <- function(x) sum(.ae_mf_sym_logprior(pr$tau * exp(x)) + log(pr$tau * exp(x)))
+	lp <- function(x) sum(.ae_mf_sym_logprior(pr$tau * exp(x) / unit) + log(pr$tau * exp(x)))
 	-(lp(h) - 2 * lp(0) + lp(-h)) / h^2
 }
 
@@ -1167,7 +1174,8 @@
 	scale = "plugin",
 	pair = NULL,
 	ve_fixed = FALSE,
-	scale_stat = NULL
+	scale_stat = NULL,
+	sab_fixed = FALSE
 ) {
 	cx <- .ae_mf_context(prep, ab, R, link, quad, hyper, pair)
 	# posterior statistic of the scale (.ae_mf_scale_stat) when the caller sets one
@@ -1175,6 +1183,8 @@
 	# hold a count network's noise variance at its start (the Laplace maximiser, .ae_pln_ve_search) rather
 	# than taking its EM step
 	cx$ve_fixed <- isTRUE(ve_fixed)
+	# hold the effect covariance at the start's (the refits of .ae_mf_vc_term)
+	cx$sab_fixed <- isTRUE(sab_fixed)
 	S <- if (is.null(start)) .ae_mf_init(cx, fit, W0) else start
 	# the inner rule of a count cell is fixed for the iteration, from the variance of the noise with a margin
 	if (cx$pln) cx$kin <- .ae_pln_kin(1.5 * S$ve)
@@ -1211,6 +1221,10 @@
 		S$prior <- .ae_mf_prior_update(S, R)
 	}
 	merit_of <- if (cavity) .ae_mf_merit_fixed else .ae_mf_merit
+	# size the accept and stop tests measure changes of the objective against: its magnitude, except for a
+	# normal fit, whose objective shifts by a multiple of log(unit) with the units of y; there the observed cells,
+	# about the magnitude per cell at unit scale
+	merit_size <- function(m) if (cx$gauss) cx$n_obs else abs(m)
 	acc <- new.env(parent = emptyenv())
 	ve_hist <- numeric(0)
 	# the pair quadrature dominates the cost, so the iteration converges with the three-node rule first and
@@ -1230,8 +1244,31 @@
 	refined <- integer(0)
 	res <- Inf
 	gain <- Inf
+	# a fit with a dyadic correlation that reaches the budget is extended once by the budget again, with the
+	# correlation's steps relaxed: its scoring step (.ae_pair_rho_next) is not a step on the objective, and near
+	# the bound its quarter steps and capped jumps can cycle with the state; each reversal of the step's sign
+	# then halves the share of the step taken, which leaves the fixed point as it is. a fit that converges
+	# within the budget never enters this phase
+	limit <- max_iter
+	rho_relax <- FALSE
+	rho_omega <- 1
+	rho_dir <- 0
 	it <- 0L
-	for (it in seq_len(max_iter)) {
+	# accepted iterations in a row that each factor column of a two-mode fit has carried no product
+	# (.ae_zero_columns); a column at .ae_mf_zero_patience is held at zero (cx$held)
+	zero_run <- integer(R)
+	cx$held <- integer(0)
+	repeat {
+		it <- it + 1L
+		if (it > limit) {
+			if (!rho_relax && !is.null(cx$pair) && isTRUE(cx$pair_update)) {
+				rho_relax <- TRUE
+				limit <- limit + max_iter
+			} else {
+				it <- limit
+				break
+			}
+		}
 		# a scale that moves between iterations changes the objective, so the state and its candidates
 		# are compared at the state's current prior
 		if (cavity || !is.null(cx$pair)) merit <- merit_of(cx, S, ev, S$sab)
@@ -1253,7 +1290,7 @@
 			cand <- .ae_mf_blend(cx, S, tg, rho_try)
 			evc <- .ae_mf_evaluate(cx, cand)
 			mc <- merit_of(cx, cand, evc, S$sab)
-			if (is.finite(mc) && mc >= merit - 1e-9 * (1 + abs(merit))) {
+			if (is.finite(mc) && mc >= merit - 1e-9 * (1 + merit_size(merit))) {
 				accepted <- TRUE
 				break
 			}
@@ -1301,6 +1338,19 @@
 			hy <- .ae_mf_hyper(cx, cand, tg, rho)
 		}
 		S <- hy$S; ev <- evc
+		# a two-mode column without product stays without it under the mean-field updates (its mean takes the
+		# other side's), while its scale falls by the capped step at every iteration and the refinement never
+		# settles: after .ae_mf_zero_patience such iterations the column is held at zero with its scale fixed
+		if (R > 0L && !cx$sym && identical(S$prior$kind, "diag")) {
+			z <- .ae_zero_columns(list(U = S$U, V = S[["V"]]), FALSE, cx$ysd)
+			zero_run <- ifelse(z, zero_run + 1L, 0L)
+			hold <- setdiff(which(zero_run >= .ae_mf_zero_patience), cx$held)
+			if (length(hold)) {
+				cx$held <- sort(c(cx$held, hold))
+				S$U[, hold] <- 0; S[["V"]][, hold] <- 0
+				ev <- .ae_mf_evaluate(cx, S)
+			}
+		}
 		hy$change <- max(hy$change, dve)
 		ev_rho <- S$rho
 		# the noise variance of a count network converges slowly under EM, so jump along the geometric tail of
@@ -1317,6 +1367,12 @@
 		# scoring step for the dyadic correlation at the accepted state; re-evaluate there unless the step is tiny
 		if (!is.null(cx$pair) && cx$pair_update) {
 			rho_new <- if (cx$gauss) max(min(evc$pair$rho_next, 0.98), -0.98) else .ae_pair_rho_next(evc$pair, S$rho)
+			if (rho_relax && rho_new != S$rho) {
+				dir_new <- sign(rho_new - S$rho)
+				if (rho_dir != 0 && dir_new != rho_dir) rho_omega <- max(rho_omega / 2, 2^-10)
+				rho_dir <- dir_new
+				rho_new <- S$rho + rho_omega * (rho_new - S$rho)
+			}
 			drho <- abs(rho_new - S$rho)
 			if (drho > 0) {
 				S$rho <- rho_new
@@ -1335,7 +1391,7 @@
 		}
 		# converged: a full step moves nothing by more than tol or, along a flat direction, by more than 100 tol
 		# while raising the objective by under 1e-8 of its size
-		flat <- res_main < 100 * tol && gain < 1e-8 * max(1, abs(merit))
+		flat <- res_main < 100 * tol && gain < 1e-8 * max(1, merit_size(merit))
 		# the cavity scale is held to a tenth of the other hyperparameters' change tolerance
 		conv_now <- (res_main < tol || flat) && hy$change < (if (cavity) 10 else 100) * tol
 		if (coarse && (conv_now || (res_main < 3e-3 && hy$change < 3e-3))) {
@@ -1418,3 +1474,6 @@
 	}
 	out
 }
+
+# accepted variational iterations a two-mode factor column carries no product before it is held at zero (.ae_mf_fit)
+.ae_mf_zero_patience <- 20L

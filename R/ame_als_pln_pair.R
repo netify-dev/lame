@@ -30,7 +30,7 @@
 
 # dyadic correlation and pair information at a fitted state `S` with cell means `ev$eta`, variances
 # `ev$V` and noise variance `ve`: rho is the posterior mean of the plug-in pair profile under the
-# samplers' prior, and the information integrates the pair probability over the dyad's predictors
+# fast route's prior (.ae_rho_prior_power), and the information integrates the pair probability over the dyad's predictors
 .ae_pln_pair_stage <- function(cx, S, ev, ve) {
 	pc <- .ae_pair_context(cx$y)
 	if (pc$n_pairs < 3L) return(NULL)
@@ -40,7 +40,7 @@
 	v1 <- V3[pc$one]; v2 <- V3[pc$two]
 	Kp <- .ae_pln2_kin(ve)
 	ll <- function(rho) sum(.ae_pln2_node(pc$y1, pc$y2, m1, m2, ve, ve, rho * ve, Kp)$L)
-	# coarse grid in theta = asin(rho), where the samplers' prior has density cos(theta) (1 - rho^2)^power
+	# coarse grid in theta = asin(rho), where the fast route's prior has density cos(theta) (1 - rho^2)^power
 	th <- seq(-1.4, 1.4, length.out = 13L)
 	lg <- vapply(sin(th), ll, 0)
 	rho_c <- sin(th[which.max(lg)])
@@ -72,7 +72,7 @@
 		fine <- seq(-1.4, 1.4, length.out = 2801L)
 		lpf <- stats::splinefun(th, lg, method = "fmm")(fine)
 		rf <- sin(fine)
-		lw <- lpf + .lame_rho_prior_log(rf, .lame_rho_prior_power()) + log(cos(fine))
+		lw <- lpf + .lame_rho_prior_log(rf, .ae_rho_prior_power()) + log(cos(fine))
 		wt <- exp(lw - max(lw)); mu <- sum(wt * rf) / sum(wt)
 		list(mean = mu, sd = sqrt(sum(wt * (rf - mu)^2) / sum(wt)))
 	}

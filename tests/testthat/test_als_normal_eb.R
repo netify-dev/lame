@@ -147,14 +147,14 @@ test_that("the terms of the mode are the log likelihood and its derivatives, the
 	expect_equal(lame:::.ae_dev_terms(tm), -2 * sum(tm$l))
 })
 
-test_that("the posterior of the dyadic correlation is the sampler's prior times the pair likelihood", {
+test_that("the posterior of the dyadic correlation is the fast route's prior times the pair likelihood", {
 	set.seed(3)
 	P = 40; ve = 0.8
 	e1 = rnorm(P); e2 = 0.5 * e1 + sqrt(1 - 0.25) * rnorm(P)
 	A = sum(e1^2 + e2^2); B = sum(e1 * e2)
 	ps = lame:::.ae_gauss_rho_post(A, B, P, ve)
 	f = function(r) exp(
-		-0.5 * P * log(1 - r^2) - (A - 2 * r * B) / (2 * ve * (1 - r^2)) + lame:::.lame_rho_prior_log(r)
+		-0.5 * P * log(1 - r^2) - (A - 2 * r * B) / (2 * ve * (1 - r^2)) + lame:::.lame_rho_prior_log(r, lame:::.ae_rho_prior_power())
 	)
 	lo = -0.999999; hi = 0.999999
 	z0 = integrate(f, lo, hi, rel.tol = 1e-10, subdivisions = 2000L)$value
@@ -447,18 +447,23 @@ test_that("an undirected product rescales with the response, in any units the es
 	}
 })
 
-test_that("a response without variation, or in units the estimator is not conditioned for, is refused with the remedy", {
+test_that("a response without variation is refused with the remedy; one in units beyond the conditioning is rescaled", {
 	n = 12
 	Y = matrix(2, n, n); diag(Y) = NA
 	expect_error(ame_als(Y, family = "normal", verbose = FALSE), class = "lame_als_data")
 	set.seed(5); Y2 = matrix(rnorm(n * n), n) * 1e-9; diag(Y2) = NA
-	expect_error(ame_als(Y2, family = "normal", verbose = FALSE), class = "lame_als_scale")
-	# a fit that does not settle within its iterations is refused, as in the other families
+	f2 = ame_als(Y2, family = "normal", verbose = FALSE)
+	expect_equal(f2$meta$response_scale, sd(Y2, na.rm = TRUE))
+	expect_true(all(is.finite(coef(f2))))
+	# a fit that does not settle within its iterations is returned at its last iterate, as in the other families
 	d = sim_norm_net(24, R = 1, seed = 71)
-	expect_error(fit_norm(d, 2, max_iter = 2), class = "lame_als_convergence")
+	f = fit_norm(d, 2, max_iter = 2)
+	expect_false(f$converged)
+	expect_identical(f$eb$unsettled$lower, "none")
+	expect_true(all(is.finite(coef(f))))
 })
 
-test_that("nearly collinear covariates get a huge standard error, and a design collinear to rounding is refused with the cause", {
+test_that("nearly collinear covariates get a huge standard error, also when the design is collinear to rounding", {
 	skip_on_cran()
 	set.seed(84); n = 30
 	Y = matrix(rnorm(n * n), n, n); diag(Y) = NA
@@ -476,12 +481,12 @@ test_that("nearly collinear covariates get a huge standard error, and a design c
 	expect_true(f$converged)
 	# the flat coefficient prior leaves the collinear direction to the data, so no pseudo-inverse picks a small coefficient
 	expect_gt(min(f$eb$se[c("a_dyad", "b_dyad")]), 10)
+	# collinear to rounding: the refinement's correlation steps cycle at the budget, the relaxed extension
+	# converges, and the standard errors carry the collinear direction
 	x3 = x1 + matrix(rnorm(n * n, 0, 1e-6), n, n)
-	expect_error(
-		suppressWarnings(ame_als(Y, Xdyad = array(c(x1, x3), c(n, n, 2)), R = 0, family = "normal", verbose = FALSE)),
-		"Nearly collinear covariates",
-		class = "lame_als_convergence"
-	)
+	f3 = suppressWarnings(ame_als(Y, Xdyad = array(c(x1, x3), c(n, n, 2)), R = 0, family = "normal", verbose = FALSE))
+	expect_true(f3$converged)
+	expect_gt(min(f3$eb$se[c("dyad1_dyad", "dyad2_dyad")]), 1e3)
 })
 
 test_that("fitted values, predictions, residuals, simulation and the summary work on a normal empirical-Bayes fit", {

@@ -25,7 +25,6 @@ make_net = function(family, n = 20, mu = 0.5, beta = 0.6, seed = 6886) {
 		# the NA diagonal of eta gets rate zero so rpois() does not warn
 		poisson = matrix(rpois(n * n, ifelse(is.na(eta), 0, pmin(exp(eta), 1e6))), n, n),
 		ordinal = matrix(pmin(pmax(round(eta + noise), 0), 3), n, n),
-		cbin = (eta + noise > 0) * 1,
 		stop("family not handled: ", family)
 	)
 	diag(Y) = NA
@@ -90,48 +89,6 @@ test_that("poisson AME recovers the dyadic coefficient", {
 
 test_that("ordinal AME recovers the dyadic coefficient", {
 	recovery_test("ordinal")
-})
-
-# frn: recovery_test() cannot generate ranked nominations, so a standalone fit checks that a dyadic covariate
-# driving the ranks gets a finite coefficient
-test_that("Fixed rank nomination (frn) with covariates works", {
-	set.seed(6886)
-	n = 20
-
-	# covariate
-	X = matrix(rnorm(n * n, 0, 0.5), n, n)
-	diag(X) = NA
-
-	# ranked nominations driven by x
-	odmax = 4
-	Y = matrix(NA, n, n)
-
-	for (i in 1:n) {
-		# higher x gets a better (lower) rank
-		scores = X[i, ]
-		scores[i] = NA
-		top_indices = order(scores, decreasing = TRUE, na.last = TRUE)[1:odmax]
-		Y[i, top_indices] = 1:odmax
-	}
-	diag(Y) = NA
-
-	fit = ame(
-		Y,
-		Xdyad = X,
-		R = 0,
-		family = "frn",
-		odmax = odmax,
-		burn = 300,
-		nscan = 800,
-		verbose = FALSE
-	)
-
-	expect_true(!is.null(fit$BETA))
-	# positive x gives better (lower) ranks
-	if (ncol(fit$BETA) >= 2) {
-		beta_est = median(fit$BETA[, 2])
-		expect_true(is.finite(beta_est))
-	}
 })
 
 # sparse counts: the row and column means of log1p(y) barely vary on a mostly-zero matrix, so the effect prior

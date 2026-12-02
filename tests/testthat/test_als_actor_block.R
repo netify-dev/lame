@@ -195,8 +195,10 @@ test_that("a blend of dense or summed actor covariances keeps the trace and the 
 test_that("a singular information takes the dense routine and its pseudo-inverse", {
 	cs = ab_case("bipartite", 15L, 6L, pgn = 2L, seed = 10L)
 	ctx = cs$ctx
-	# a row covariate collinear with the other makes gamma unidentified
+	# a row covariate collinear with the other makes gamma unidentified (without the coefficient
+	# prior of a binary fit, which would identify it)
 	ctx$M[, 2] = 2 * ctx$M[, 1]
+	ctx$Pg = NULL
 	for (schur in c(TRUE, FALSE)) {
 		inv = kn(".ae_eb_system_inverse")(ctx, cs$Lam, schur = schur)
 		Hd = kn(".ae_eb_dense_H")(ctx, cs$Lam)

@@ -7,7 +7,7 @@ test_that("the response-scale unit is one for the families whose latent scale is
 	set.seed(6886)
 	n = 12; TT = 3
 	Yb = array(rbinom(n * n * TT, 1, 0.3), c(n, n, TT))
-	for (fam in c("binary", "ordinal", "cbin", "frn")) {
+	for (fam in c("binary", "ordinal")) {
 		expect_equal(lame:::.lame_response_resid_var(Yb, fam), 1)
 	}
 	# the normal family reads the variance of the two-way centred outcome

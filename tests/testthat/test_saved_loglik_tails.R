@@ -11,19 +11,6 @@ test_that("observed binary scores retain both probit tails and infinity limits",
 		-7.619853024160473e-24, -0
 	)
 	expect_equal(lame:::.binary_pointwise_loglik(y, eta), expected, tolerance = 1e-12)
-	idx = matrix(1, length(y), 3)
-	expect_equal(
-		lame:::.pointwise_loglik_observed_ghk(
-			y,
-			eta,
-			eta,
-			idx,
-			"binary",
-			1
-		),
-		expected,
-		tolerance = 1e-12
-	)
 	expect_identical(
 		lame:::.binary_pointwise_loglik(
 			c(0, 1, 0, 1),
@@ -76,7 +63,7 @@ test_that("the saved LAME binary block routes to the same stable score", {
 		if (identical(x[[1]], as.name("if")) &&
 				identical(
 					paste(deparse(x[[2]]), collapse = " "),
-					'family == "binary" || family == "cbin"'
+					'family == "binary"'
 				) &&
 				grepl("ll_row", paste(deparse(x[[3]]), collapse = " "), fixed = TRUE)) return(x[[3]])
 		for (y in as.list(x)) {

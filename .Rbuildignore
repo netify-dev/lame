@@ -18,7 +18,6 @@
 ^\.agents$
 ^\.codex$
 ^data-raw$
-^vignettes/articles$
 ^backups$
 ^CRAN-SUBMISSION$
 ^AGENTS\.md$
