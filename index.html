@@ -30,20 +30,13 @@
 
     <div id="navbar" class="collapse navbar-collapse ms-3">
       <ul class="navbar-nav me-auto">
-<li class="nav-item"><a class="nav-link" href="articles/lame-overview.html">Overview</a></li>
+<li class="nav-item"><a class="nav-link" href="articles/lame.html">Overview</a></li>
 <li class="nav-item dropdown">
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
   <ul class="dropdown-menu" aria-labelledby="dropdown-articles">
-<li><h6 class="dropdown-header" data-toc-skip>Getting Started</h6></li>
-    <li><a class="dropdown-item" href="articles/lame.html">Quick Start</a></li>
-    <li><a class="dropdown-item" href="articles/cross_sec_ame.html">Your First AME Model</a></li>
-    <li><hr class="dropdown-divider"></li>
-    <li><h6 class="dropdown-header" data-toc-skip>Topics</h6></li>
-    <li><a class="dropdown-item" href="articles/lame-overview.html">Longitudinal Models (Overview)</a></li>
-    <li><a class="dropdown-item" href="articles/bipartite.html">Bipartite Networks</a></li>
-    <li><a class="dropdown-item" href="articles/dynamic_effects.html">Dynamic Effects</a></li>
-    <li><a class="dropdown-item" href="articles/fast_estimation.html">Fast (MCMC-free) Estimation</a></li>
-    <li><a class="dropdown-item" href="articles/forecasting.html">Forecasting</a></li>
+<li><a class="dropdown-item" href="articles/lame.html">Getting started</a></li>
+    <li><a class="dropdown-item" href="articles/dynamic.html">Networks over time</a></li>
+    <li><a class="dropdown-item" href="articles/fast_estimation.html">Fast estimation</a></li>
   </ul>
 </li>
 <li class="nav-item"><a class="nav-link" href="reference/index.html">Reference</a></li>
@@ -72,8 +65,8 @@
 <p>Network ties – trade flows, friendships, alliances, sanctions – are not independent observations. Some actors send a lot of ties, some receive a lot, ties tend to be reciprocated, and similar actors behave similarly. Run a plain regression on every (sender, receiver) pair and both your coefficients and your standard errors come out wrong.</p>
 <p><code>lame</code> fits models that account for that structure. Every actor gets a <em>sender</em> effect (how active they are), a <em>receiver</em> effect (how popular they are), and a position in a low-dimensional <em>latent space</em> that soaks up patterns covariates miss – homophily, clustering, transitivity. Covariates enter additively, just like in a regression, and the “longitudinal” part lets each piece drift across time.</p>
 <p>The package implements the additive and multiplicative effects (AME) framework developed by Peter Hoff (and popularised by his <a href="https://CRAN.R-project.org/package=amen" class="external-link"><code>amen</code></a> package), and extends it in a few directions: <code><a href="reference/lame.html">lame()</a></code> fits panel networks with time-varying effects; both <code><a href="reference/ame.html">ame()</a></code> and <code><a href="reference/lame.html">lame()</a></code> handle bipartite (rectangular) networks alongside the usual square case; the sampler is written in C++ (Rcpp / RcppArmadillo) to scale; and a fit exposes the usual <code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code>, <code><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov()</a></code>, <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code>, <code><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict()</a></code>, <code><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted()</a></code>, <code><a href="https://rdrr.io/r/stats/residuals.html" class="external-link">residuals()</a></code>, and <code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code> methods, so it slots into the R modelling ecosystem like <code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code> or <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code>.</p>
-<p>There is also a fast, <strong>MCMC-free empirical-Bayes estimator</strong> that reports a standard error for every estimate – <code><a href="reference/ame_als.html">ame_als()</a></code> / <code><a href="reference/lame_als.html">lame_als()</a></code>, adapted from the Social Influence Regression estimator of Minhas &amp; Hoff (2025). Reach for it when exploring, screening models, generating starting values, or fitting large networks; use the MCMC path for a full posterior and for the ordinal, censored-binary and fixed-rank families.</p>
-<p>New to <em>probit</em>, <em>latent space</em>, or <em>AR(1)</em>? <code><a href="articles/lame.html">vignette("lame")</a></code> introduces each in context before the first fit.</p>
+<p>There is also a fast, <strong>MCMC-free empirical-Bayes estimator</strong> that reports a standard error for every estimate – <code><a href="reference/ame_als.html">ame_als()</a></code> / <code><a href="reference/lame_als.html">lame_als()</a></code>, adapted from the Social Influence Regression estimator of Minhas &amp; Hoff (2025). Reach for it when exploring, screening models, generating starting values, or fitting large networks; use the MCMC path for a full posterior and for the ordinal family.</p>
+<p>New to these models? <code><a href="articles/lame.html">vignette("lame")</a></code> walks through a first fit and how to read it.</p>
 <div class="section level2">
 <h2 id="installation">Installation<a class="anchor" aria-label="anchor" href="#installation"></a>
 </h2>
@@ -96,7 +89,7 @@
 <span><span class="va">Xdyad</span> <span class="op">&lt;-</span> <span class="va">lazegalaw</span><span class="op">$</span><span class="va">Y</span><span class="op">[</span>, , <span class="st">"cowork"</span>, drop <span class="op">=</span> <span class="cn">FALSE</span><span class="op">]</span>   <span class="co"># dyadic covariate: do i and j work together</span></span>
 <span><span class="va">Xnode</span> <span class="op">&lt;-</span> <span class="va">lazegalaw</span><span class="op">$</span><span class="va">X</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"seniority"</span>, <span class="st">"female"</span>, <span class="st">"practice"</span><span class="op">)</span><span class="op">]</span></span>
 <span></span>
-<span><span class="co"># two chains at the default run length, about two minutes</span></span>
+<span><span class="co"># two chains at the default run length, a few minutes</span></span>
 <span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/ame.html">ame</a></span><span class="op">(</span></span>
 <span>  <span class="va">Y</span>, Xdyad <span class="op">=</span> <span class="va">Xdyad</span>,</span>
 <span>  Xrow    <span class="op">=</span> <span class="va">Xnode</span>,         <span class="co"># sender covariates</span></span>
@@ -147,7 +140,7 @@
 <span>  burn <span class="op">=</span> <span class="fl">500</span>, nscan <span class="op">=</span> <span class="fl">4000</span>, odens <span class="op">=</span> <span class="fl">10</span>,</span>
 <span>  verbose <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
-<p><code>predict(fit_dynamic, h = 3, type = "response")</code> forecasts three periods ahead; add <code>interval = "credible"</code> for per-period <code>$lower</code> / <code>$median</code> / <code>$upper</code>. See <code><a href="articles/forecasting.html">vignette("forecasting")</a></code> and, for the <code>dynamic_beta_kind</code> decision tree, the <a href="https://netify-dev.github.io/lame/articles/dynamic_effects.html">dynamic effects article</a>.</p>
+<p><code>predict(fit_dynamic, h = 3, type = "response")</code> forecasts three periods ahead; add <code>interval = "credible"</code> for per-period <code>$lower</code> / <code>$median</code> / <code>$upper</code>. <code><a href="articles/dynamic.html">vignette("dynamic")</a></code> works through a panel with moving latent positions.</p>
 </div>
 </div>
 <div class="section level2">
@@ -192,21 +185,9 @@
 <td>directed, symmetric, bipartite</td>
 <td>MCMC</td>
 </tr>
-<tr>
-<td>cbin</td>
-<td>censored binary</td>
-<td>directed, bipartite</td>
-<td>MCMC</td>
-</tr>
-<tr>
-<td>frn</td>
-<td>fixed rank nominations</td>
-<td>directed, bipartite</td>
-<td>MCMC</td>
-</tr>
 </tbody>
 </table>
-<p><code>cbin</code> and <code>frn</code> model each actor’s own nominations, so they are directed by construction. The fast estimator warns on a binary network whose density (the share of observed cells that are ties) lies outside 0.2 to 0.8, where the MCMC fit is the better choice.</p>
+<p>The fast estimator warns on a binary network whose density (the share of observed cells that are ties) lies outside 0.2 to 0.8, where the MCMC fit is the better choice.</p>
 </div>
 <div class="section level2">
 <h2 id="coming-from-another-package">Coming from another package<a class="anchor" aria-label="anchor" href="#coming-from-another-package"></a>
@@ -218,7 +199,7 @@
 <span>                      nodal_vars <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"gdp"</span>, <span class="st">"population"</span><span class="op">)</span>, symmetric <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/lame.html">lame</a></span><span class="op">(</span><span class="va">net</span>, family <span class="op">=</span> <span class="st">"binary"</span>, R <span class="op">=</span> <span class="fl">2</span>, burn <span class="op">=</span> <span class="fl">500</span>, nscan <span class="op">=</span> <span class="fl">4000</span>, odens <span class="op">=</span> <span class="fl">10</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div>
 <p>For a lone <code>igraph</code> / <code>network</code> / adjacency matrix, <code>as_lame_y(g)</code> returns a plain <code>Y</code>.</p>
-<p><strong>From ERGM:</strong> the two model classes answer different questions. ERGM specifies a joint distribution over the whole graph via change statistics (<code>gwesp</code>, <code>triangle</code>); AME treats dyads as <em>conditionally independent</em> given the actor effects, latent positions, and covariates, and captures higher-order structure through those random effects. Use ERGM when a change statistic such as <code>gwesp</code> is the estimand; use AME for actor heterogeneity, dynamics, and forecasts, with estimation that does not degenerate. <code><a href="articles/cross_sec_ame.html">vignette("cross_sec_ame")</a></code> scores a triangle-over-two-path clustering statistic on a fit through <code>gof(fit, custom_gof = ...)</code>. The ERGM-style helpers <code><a href="reference/nodematch.html">nodematch()</a></code>, <code><a href="reference/nodematch.html">absdiff()</a></code>, and <code><a href="reference/nodematch.html">nodefactor()</a></code> build dyadic covariates that drop straight into <code>Xdyad</code>.</p>
+<p><strong>From ERGM:</strong> the two model classes answer different questions. ERGM specifies a joint distribution over the whole graph via change statistics (<code>gwesp</code>, <code>triangle</code>); AME treats dyads as <em>conditionally independent</em> given the actor effects, latent positions, and covariates, and captures higher-order structure through those random effects. Use ERGM when a change statistic such as <code>gwesp</code> is the estimand; use AME for actor heterogeneity, dynamics, and forecasts, with estimation that does not degenerate. <code>gof(fit, custom_gof = ...)</code> scores a triangle-over-two-path clustering statistic on a fit (see <code><a href="reference/gof.html">?gof</a></code>). The ERGM-style helpers <code><a href="reference/nodematch.html">nodematch()</a></code>, <code><a href="reference/nodematch.html">absdiff()</a></code>, and <code><a href="reference/nodematch.html">nodefactor()</a></code> build dyadic covariates that drop straight into <code>Xdyad</code>.</p>
 </div>
 <div class="section level2">
 <h2 id="visualization">Visualization<a class="anchor" aria-label="anchor" href="#visualization"></a>
@@ -233,7 +214,7 @@
 </h2>
 <ul>
 <li>
-<strong>Modes:</strong> cross-sectional (<code><a href="reference/ame.html">ame()</a></code>), longitudinal (<code><a href="reference/lame.html">lame()</a></code>), unipartite and bipartite, six families.</li>
+<strong>Modes:</strong> cross-sectional (<code><a href="reference/ame.html">ame()</a></code>), longitudinal (<code><a href="reference/lame.html">lame()</a></code>), unipartite and bipartite, four families.</li>
 <li>
 <strong>Dynamics:</strong> time-varying latent positions (<code>dynamic_uv</code>), sender/receiver effects (<code>dynamic_ab</code>), and regression coefficients (<code>dynamic_beta</code>, per-block AR(1) / RW1 / RW2 / Matern 3/2), with forecasting via <code>predict(fit, h = K)</code> (AR(1) and RW1 coefficient paths).</li>
 <li>
@@ -254,7 +235,7 @@
 <li>
 <strong>Binary density:</strong> a binary network or panel whose density is below 0.2 or above 0.8 is fitted with a warning; there the sampler (<code><a href="reference/ame.html">ame()</a></code> or <code><a href="reference/lame.html">lame()</a></code>) is the better choice.</li>
 <li>
-<strong>Dynamic fits:</strong> <code>lame(..., method = "als")</code> fits dynamic additive effects, selected dynamic coefficients, AR(1) latent factors (directed, symmetric, bipartite) and Student-t ones (directed, symmetric). Normal, binary and Poisson panels are fitted by a dynamic empirical-Bayes estimator, with standard errors for the coefficients, the effects and their paths, the variance components and the product cells. Tune with <code>als_max_iter</code>, <code>als_tol</code>, <code>als_stability</code>. The snap-shift kind (<code>dynamic_uv_kind = "snap"</code>) is fitted by the MCMC on directed panels.</li>
+<strong>Dynamic fits:</strong> <code>lame(..., method = "als")</code> fits dynamic additive effects, selected dynamic coefficients, AR(1) latent factors (directed, symmetric, bipartite) and Student-t ones (directed, symmetric). Normal, binary and Poisson panels are fitted by a dynamic empirical-Bayes estimator, with standard errors for the coefficients, the effects and their paths, the variance components and the product cells. The persistence and innovation scale of moving effects and positions are reported as estimates (without standard errors) only when the data carry enough signal to determine them (<code>fit$eb$ab_dynamics</code>, <code>fit$eb$uv_dynamics</code>, flag <code>estimated</code>); otherwise they are working values of the fast route’s search and <code>method = "mcmc"</code> estimates them. Tune with <code>als_max_iter</code>, <code>als_tol</code>, <code>als_stability</code>. The snap-shift kind (<code>dynamic_uv_kind = "snap"</code>) is fitted by the MCMC on directed panels.</li>
 <li>
 <strong>Uncertainty:</strong> <code><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov()</a></code> / <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code> report Laplace standard errors for every coefficient, and every fit carries standard errors for its variance components, sender and receiver effects and latent positions. On static fits, <code><a href="reference/ame_als_bootstrap.html">ame_als_bootstrap()</a></code>, or <code>ame_als(..., bootstrap = N)</code>, adds block/parametric bootstrap intervals, and <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code> uses them when present.</li>
 </ul>
@@ -274,33 +255,15 @@
 <tbody>
 <tr>
 <td><code><a href="articles/lame.html">vignette("lame")</a></code></td>
-<td>5-minute getting-started on a small simulated panel</td>
+<td>getting started: a first fit, reading the output, checking the fit, latent positions</td>
 </tr>
 <tr>
-<td><a href="https://netify-dev.github.io/lame/articles/lame-overview.html">lame overview</a></td>
-<td>Full tour on the bundled Dutch college friendship data</td>
-</tr>
-<tr>
-<td><code><a href="articles/cross_sec_ame.html">vignette("cross_sec_ame")</a></code></td>
-<td>Cross-sectional AME on the Add Health friendship network</td>
-</tr>
-<tr>
-<td><a href="https://netify-dev.github.io/lame/articles/bipartite.html">Bipartite article</a></td>
-<td>Two-mode networks, cross-sectional and longitudinal</td>
-</tr>
-<tr>
-<td><a href="https://netify-dev.github.io/lame/articles/dynamic_effects.html">Dynamic effects article</a></td>
-<td>
-<code>dynamic_uv</code> / <code>dynamic_ab</code> / <code>dynamic_beta</code> and the transition-kind decision tree</td>
-</tr>
-<tr>
-<td><code><a href="articles/forecasting.html">vignette("forecasting")</a></code></td>
-<td>
-<code>predict(fit, h = K)</code> forecasts and counterfactuals</td>
+<td><code><a href="articles/dynamic.html">vignette("dynamic")</a></code></td>
+<td>networks over time: a panel as a list of matrices, latent positions that move (<code>dynamic_uv</code>), held-out comparison with shared positions</td>
 </tr>
 <tr>
 <td><code><a href="articles/fast_estimation.html">vignette("fast_estimation")</a></code></td>
-<td>the <code><a href="reference/ame_als.html">ame_als()</a></code> / <code><a href="reference/lame_als.html">lame_als()</a></code> empirical-Bayes estimator</td>
+<td>the fast route (<code><a href="reference/ame_als.html">ame_als()</a></code> / <code><a href="reference/lame_als.html">lame_als()</a></code>): standard errors, choosing the rank, bootstrap</td>
 </tr>
 </tbody>
 </table>
@@ -320,7 +283,7 @@
 <span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a>  <span class="dt">title</span>  = {lame: Longitudinal Additive and Multiplicative Effects Models for Networks},</span>
 <span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a>  <span class="dt">author</span> = {Cassy Dorff and Shahryar Minhas and Tosin Salau},</span>
 <span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a>  <span class="dt">year</span>   = {2026},</span>
-<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a>  <span class="dt">note</span>   = {R package version 1.4.2},</span>
+<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a>  <span class="dt">note</span>   = {R package version 1.4.3},</span>
 <span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a>  <span class="dt">url</span>    = {https://github.com/netify-dev/lame},</span>
 <span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a>}</span></code></pre></div>
 <p>The dynamic effects draw on Sewell &amp; Chen (2015, <a href="https://doi.org/10.1080/01621459.2014.988214" class="external-link">doi:10.1080/01621459.2014.988214</a>) and Durante &amp; Dunson (2014, <a href="https://doi.org/10.1093/biomet/asu040" class="external-link">doi:10.1093/biomet/asu040</a>); the fast estimator adapts Minhas &amp; Hoff (2025, <em>Political Analysis</em>).</p>

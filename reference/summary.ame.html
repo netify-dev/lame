@@ -19,19 +19,12 @@ model diagnostics."></head><body>
     </button>
 
     <div id="navbar" class="collapse navbar-collapse ms-3">
-      <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/lame-overview.html">Overview</a></li>
+      <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/lame.html">Overview</a></li>
 <li class="nav-item dropdown">
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
-  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><h6 class="dropdown-header" data-toc-skip>Getting Started</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame.html">Quick Start</a></li>
-    <li><a class="dropdown-item" href="../articles/cross_sec_ame.html">Your First AME Model</a></li>
-    <li><hr class="dropdown-divider"></li>
-    <li><h6 class="dropdown-header" data-toc-skip>Topics</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame-overview.html">Longitudinal Models (Overview)</a></li>
-    <li><a class="dropdown-item" href="../articles/bipartite.html">Bipartite Networks</a></li>
-    <li><a class="dropdown-item" href="../articles/dynamic_effects.html">Dynamic Effects</a></li>
-    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast (MCMC-free) Estimation</a></li>
-    <li><a class="dropdown-item" href="../articles/forecasting.html">Forecasting</a></li>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/lame.html">Getting started</a></li>
+    <li><a class="dropdown-item" href="../articles/dynamic.html">Networks over time</a></li>
+    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast estimation</a></li>
   </ul></li>
 <li class="active nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
       </ul><ul class="navbar-nav"><li class="nav-item"><form class="form-inline" role="search">
@@ -86,29 +79,19 @@ AME model using the <code>ame</code> function</p></dd>
 
 <dt>variance</dt>
 <dd><p>Matrix of variance component estimates; every row is
-reported (a single period carries no event-rate rule), with a note on
-the intercept where a saturated cap withholds it</p></dd>
+reported (a single period carries no event-rate rule)</p></dd>
 
 <dt>ab_var_unidentified</dt>
 <dd><p><code>TRUE</code> when variance rows are <code>NA</code></p></dd>
 
 <dt>ab_coef_reason</dt>
-<dd><p><code>"saturated"</code> when a cbin or frn fit whose
-rows are all at the cap, or half of them with cells hidden, withholds
-the intercept and row-covariate coefficients (<code>NA</code> otherwise); a
-row at its cap leaves the level of the rows unbounded above, and in
-simulated one-period designs the intercept interval covered 0.64 of the
-panels with every row at the cap and 0.84 of those with cells hidden
-and a share from 0.5, against 0.98 or more elsewhere</p></dd>
+<dd><p>the reason the intercept is withheld; <code>NA</code>
+for a single network, where no rule withholds it</p></dd>
 
 <dt>prior_supplied</dt>
 <dd><p><code>TRUE</code> when the fit's <code>prior</code> carried
 <code>Sab0</code>, <code>eta0</code> or <code>etaab</code>; the print method names the
 prior</p></dd>
-
-<dt>odmax_saturated_share</dt>
-<dd><p>share of observed rows at their nomination
-cap, which sets the sampler's prior pooling and the intercept rule (<code>NULL</code> off cbin / frn)</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -139,7 +122,10 @@ the draws, and the full posterior is in the BETA matrix.</p></dd>
 <dd><p>Residual variance</p></dd>
 
 
-</dl><p>For symmetric networks, only va and ve are estimated.</p></dd>
+</dl><p>For symmetric networks, only va and ve are estimated. The print leaves out
+a row the model does not have: <code>ve</code> of a binary or ordinal model
+(fixed at 1), <code>rho</code> of a fit with <code>dcor = FALSE</code>, <code>cab</code>
+and <code>rho</code> of a bipartite model.</p></dd>
 
 <dt>Rhat, Threshold and ESS</dt>
 <dd><p>A fit of two or more chains adds the
@@ -153,8 +139,10 @@ R-hat settled chains with its effective draws reach by chance when every
 monitored quantity is compared, whichever is larger. The print names any
 monitored quantity on which the chains disagree or hold too few effective
 draws to be compared, or that they agree on every one. <code>ESS</code> is
-the effective sample size of the pooled draws. A one-chain fit has none
-of these columns: R-hat compares chains.</p></dd>
+the effective sample size of the pooled draws, the total over all chains
+(<code>fit$rhat$ess</code> counts effective draws per split chain instead); for a
+coefficient monitored per period it is the fewest over the periods. A
+one-chain fit has none of these columns: R-hat compares chains.</p></dd>
 
 
 </dl></div>

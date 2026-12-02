@@ -27,19 +27,12 @@ truncated-proposal normaliser."></head><body>
     </button>
 
     <div id="navbar" class="collapse navbar-collapse ms-3">
-      <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/lame-overview.html">Overview</a></li>
+      <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/lame.html">Overview</a></li>
 <li class="nav-item dropdown">
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
-  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><h6 class="dropdown-header" data-toc-skip>Getting Started</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame.html">Quick Start</a></li>
-    <li><a class="dropdown-item" href="../articles/cross_sec_ame.html">Your First AME Model</a></li>
-    <li><hr class="dropdown-divider"></li>
-    <li><h6 class="dropdown-header" data-toc-skip>Topics</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame-overview.html">Longitudinal Models (Overview)</a></li>
-    <li><a class="dropdown-item" href="../articles/bipartite.html">Bipartite Networks</a></li>
-    <li><a class="dropdown-item" href="../articles/dynamic_effects.html">Dynamic Effects</a></li>
-    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast (MCMC-free) Estimation</a></li>
-    <li><a class="dropdown-item" href="../articles/forecasting.html">Forecasting</a></li>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/lame.html">Getting started</a></li>
+    <li><a class="dropdown-item" href="../articles/dynamic.html">Networks over time</a></li>
+    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast estimation</a></li>
   </ul></li>
 <li class="active nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
       </ul><ul class="navbar-nav"><li class="nav-item"><form class="form-inline" role="search">
@@ -97,8 +90,7 @@ dyadic noise (so it should absorb any additive/multiplicative effects).</p></dd>
 <dt id="arg-asp">asp<a class="anchor" aria-label="anchor" href="#arg-asp"></a></dt>
 <dd><p><code>NULL</code> (the default), <code>TRUE</code> or <code>FALSE</code>: the prior
 of rho. <code>NULL</code> is the prior of <code><a href="ame.html">ame</a></code> and <code><a href="lame.html">lame</a></code>,
-\(2\,\mathrm{Beta}(2, 2) - 1\), with density proportional to
-\(1 - \rho^2\); <code>TRUE</code> is the arc-sine prior, with density
+flat on \((-1, 1)\); <code>TRUE</code> is the arc-sine prior, with density
 proportional to \((1 - \rho^2)^{-1/2}\); <code>FALSE</code> is the uniform
 prior.</p></dd>
 
@@ -111,8 +103,8 @@ prior.</p></dd>
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>Exactly degenerate residual pairs (every pair exactly equal, or
 every pair exactly opposite) can make the correlation conditional improper
-on the full interval: with the default prior from four dyads, with the
-arc-sine prior from one and with the uniform prior from two. Such
+on the full interval: with the default (uniform) prior from two dyads and
+with the arc-sine prior from one. Such
 configurations raise an error before a proposal is drawn.</p>
     </div>
     <div class="section level2">

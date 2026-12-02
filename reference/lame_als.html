@@ -47,19 +47,12 @@ algorithm details."></head><body>
     </button>
 
     <div id="navbar" class="collapse navbar-collapse ms-3">
-      <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/lame-overview.html">Overview</a></li>
+      <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/lame.html">Overview</a></li>
 <li class="nav-item dropdown">
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
-  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><h6 class="dropdown-header" data-toc-skip>Getting Started</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame.html">Quick Start</a></li>
-    <li><a class="dropdown-item" href="../articles/cross_sec_ame.html">Your First AME Model</a></li>
-    <li><hr class="dropdown-divider"></li>
-    <li><h6 class="dropdown-header" data-toc-skip>Topics</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame-overview.html">Longitudinal Models (Overview)</a></li>
-    <li><a class="dropdown-item" href="../articles/bipartite.html">Bipartite Networks</a></li>
-    <li><a class="dropdown-item" href="../articles/dynamic_effects.html">Dynamic Effects</a></li>
-    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast (MCMC-free) Estimation</a></li>
-    <li><a class="dropdown-item" href="../articles/forecasting.html">Forecasting</a></li>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/lame.html">Getting started</a></li>
+    <li><a class="dropdown-item" href="../articles/dynamic.html">Networks over time</a></li>
+    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast estimation</a></li>
   </ul></li>
 <li class="active nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
       </ul><ul class="navbar-nav"><li class="nav-item"><form class="form-inline" role="search">
@@ -163,7 +156,7 @@ whether the covariate story is being driven by the latent rank.</p></dd>
 
 <dt id="arg-family">family<a class="anchor" aria-label="anchor" href="#arg-family"></a></dt>
 <dd><p>one of <code>"normal"</code>, <code>"binary"</code>, or
-<code>"poisson"</code>. The rank and censoring families are MCMC-only.</p></dd>
+<code>"poisson"</code>. The ordinal family is MCMC-only.</p></dd>
 
 
 <dt id="arg-mode">mode<a class="anchor" aria-label="anchor" href="#arg-mode"></a></dt>
@@ -183,7 +176,7 @@ panel, its first period), as in <code><a href="ame.html">ame</a></code> and <cod
 fit that does not settle within it follows the rank rule of
 <strong>Choosing the rank</strong> in <code><a href="ame_als.html">ame_als</a></code> (a retired column, or a warning of class
 <code>"lame_als_unsettled"</code>); with <code>max_iter</code> below 200 a stop at
-the limit is an error (class <code>"lame_als_convergence"</code>). A reweighting step runs at most five
+the limit is not retired but continued, then returned at its last iterate with that warning. A reweighting step runs at most five
 sweeps (it refreshes the weights, the Laplace correction and the variance
 updates after them). The variational stage runs at most
 <code>20 * max_iter</code> iterations (<code>2 * max_iter</code> with
@@ -237,14 +230,21 @@ determinant of their information and the hyperprior of their covariance
 always favours the least-shrunk optimum, the one with the largest scales.
 The criterion (<code>multistart_criterion</code>), its value for each start
 (<code>multistart_sse</code>; the objective includes the hyperprior, which
-<code>objective</code> leaves out), each start's observed-data deviance
-(<code>multistart_deviance</code>), its distance from the kept start
+<code>objective</code> leaves out), each start's observed-data deviance at its
+posterior mode (<code>multistart_deviance</code>; <code>deviance</code> is that of the
+reported fit), its distance from the kept start
 (<code>multistart_distance</code>) and its convergence are recorded. The
 distance is the squared difference of the two fitted linear predictors,
 weighted by the mean of the two IRLS weights and summed over the observed
 cells: an approximation of the change in the deviance between the two
-fits. The fit warns of materially different local optima when a converged
-start is more than one deviance unit away from the kept one. Starts that end at the same fitted
+fits. When a converged start is more than one deviance unit away from the
+kept one, the best such start is refined as the kept start was and its
+reported coefficients are compared with the kept fit's: the fit warns of
+materially different local optima (class <code>"lame_als_multistart"</code>),
+saying how many standard errors apart they are, only when some coefficient
+differs by more than 0.1 of its standard error (or the alternative could not
+be refined). Starts at different modes usually refine to the same reported
+fit, and then the fit does not warn. Starts that end at the same fitted
 values can still differ in the penalised objective, which depends on the
 scales of the factors, and those settle more slowly than the fitted values
 (the Laplace marginal likelihood differs far less); that difference does
@@ -325,13 +325,14 @@ closed form (see <strong>Dyadic correlation of normal data</strong> in Details; 
 costs 1.3 to 1.6 times the independent-cell fit). A fit
 that has no pair likelihood (undirected and bipartite networks) keeps its own estimate of
 <code>rho</code>; an explicit <code>dcor = TRUE</code> with the logit link is an error,
-because the latent correlation is that of normal errors. The pair
+because the latent correlation is that of normal errors.
+The fast route holds the correlation off the boundary with a prior of density proportional to \(1 - \rho^2\); the samplers' prior is flat. The pair
 likelihood of a binary or count fit costs 1 to 2.5 times the independent-cell fit for one period and
 2 to 4.5 times for four, in proportion to the number of dyads and periods;
 <code>dcor = FALSE</code> is the fast path for very large networks. A directed
 normal network whose reciprocal pairs are
 all exactly equal (an undirected network given as a directed one) has an
-improper posterior for the correlation under the prior of the samplers, and
+improper posterior for the correlation under the fast route's prior, and
 is refused as <code><a href="ame.html">ame</a></code> refuses it (class
 <code>"lame_improper_normal_reciprocity"</code>): fit it with <code>symmetric = TRUE</code>,
 or with <code>dcor = FALSE</code>.</p></dd>
@@ -366,6 +367,20 @@ observed cells that are ties, the diagonal of a one-mode network left out, poole
 has \(\min(d, 1 - d) &lt; 0.20\) is fitted by the fast route with a warning (class
 <code>"lame_fast_binary_density"</code>): there its slopes are pulled toward zero, its intercept is biased and its
 intervals cover less often than stated, and the sampler (<code><a href="lame.html">lame</a></code>) is the better choice.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="fewer-dimensions-than-requested">Fewer dimensions than requested<a class="anchor" aria-label="anchor" href="#fewer-dimensions-than-requested"></a></h2>
+
+
+<p>A fit that keeps fewer multiplicative dimensions than were requested (<code>fit$R</code> below
+<code>fit$R_requested</code>) says so with a warning of class <code>"lame_als_retirement"</code>, which
+<code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> and <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> repeat: how many dimensions were requested and kept, and why. For a
+binary fit it adds that a multiplicative structure too weak for the fast route to resolve may
+remain, which the standard errors do not account for, and that <code>method = "mcmc"</code> resolves
+weaker structure: on binary panels of 50 actors and 4 periods the fast route kept a product of
+the strength of the package's example data in none of 30 panels, and both dimensions of one of
+twice that strength or more in 89 of 90 (the other kept one). Normal and count fits keep weak
+products.</p>
     </div>
     <div class="section level2">
     <h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a></h2>

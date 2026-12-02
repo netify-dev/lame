@@ -21,19 +21,12 @@ forecast produces approximately Uniform(0, 1) PIT values."></head><body>
     </button>
 
     <div id="navbar" class="collapse navbar-collapse ms-3">
-      <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/lame-overview.html">Overview</a></li>
+      <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/lame.html">Overview</a></li>
 <li class="nav-item dropdown">
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
-  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><h6 class="dropdown-header" data-toc-skip>Getting Started</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame.html">Quick Start</a></li>
-    <li><a class="dropdown-item" href="../articles/cross_sec_ame.html">Your First AME Model</a></li>
-    <li><hr class="dropdown-divider"></li>
-    <li><h6 class="dropdown-header" data-toc-skip>Topics</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame-overview.html">Longitudinal Models (Overview)</a></li>
-    <li><a class="dropdown-item" href="../articles/bipartite.html">Bipartite Networks</a></li>
-    <li><a class="dropdown-item" href="../articles/dynamic_effects.html">Dynamic Effects</a></li>
-    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast (MCMC-free) Estimation</a></li>
-    <li><a class="dropdown-item" href="../articles/forecasting.html">Forecasting</a></li>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/lame.html">Getting started</a></li>
+    <li><a class="dropdown-item" href="../articles/dynamic.html">Networks over time</a></li>
+    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast estimation</a></li>
   </ul></li>
 <li class="active nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
       </ul><ul class="navbar-nav"><li class="nav-item"><form class="form-inline" role="search">
@@ -143,9 +136,7 @@ discrete families (<code>"binary"</code>, <code>"poisson"</code>, <code>"ordinal
 the randomised PIT of Czado, Gneiting &amp; Held (2009) is used. Poisson forecasts
 integrate the Gaussian observation effect and future exposure. Ordinal scoring
 requires saved explicit posterior cutpoints; data-induced joint rank simulation
-does not define a fixed future threshold law. For rank
-families (<code>"cbin"</code>, <code>"frn"</code>) PIT is not
-implemented; the function returns NULL with an informational note.
+does not define a fixed future threshold law.
 Robust fits from <code><a href="lame_robust.html">lame_robust()</a></code> use their genuine future latent states,
 matched persistent pair precisions and Gaussian or transient Student residual CDF.
 Fitted temporary observation precisions are never reused for future outcomes.</p>
@@ -173,7 +164,7 @@ model assessment for count data. <em>Biometrics</em>, 65(4), 1254-1261.</p>
 <span class="r-in"><span>            nscan <span class="op">=</span> <span class="fl">60</span>, burn <span class="op">=</span> <span class="fl">15</span>, odens <span class="op">=</span> <span class="fl">5</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, chains <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">pit</span> <span class="op">&lt;-</span> <span class="fu">forecast_pit</span><span class="op">(</span><span class="va">fit</span>, y_future <span class="op">=</span> <span class="va">Y_test</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">pit</span><span class="op">$</span><span class="va">ks_stat</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 0.1876274</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 0.1847729</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">pit</span><span class="op">)</span></span></span>
 <span class="r-plt img"><img src="forecast_pit-1.png" alt="" width="700" height="433"></span>
 <span class="r-in"><span><span class="co"># }</span></span></span>

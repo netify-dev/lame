@@ -23,19 +23,12 @@ use the ame function."></head><body>
     </button>
 
     <div id="navbar" class="collapse navbar-collapse ms-3">
-      <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/lame-overview.html">Overview</a></li>
+      <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/lame.html">Overview</a></li>
 <li class="nav-item dropdown">
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
-  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><h6 class="dropdown-header" data-toc-skip>Getting Started</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame.html">Quick Start</a></li>
-    <li><a class="dropdown-item" href="../articles/cross_sec_ame.html">Your First AME Model</a></li>
-    <li><hr class="dropdown-divider"></li>
-    <li><h6 class="dropdown-header" data-toc-skip>Topics</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame-overview.html">Longitudinal Models (Overview)</a></li>
-    <li><a class="dropdown-item" href="../articles/bipartite.html">Bipartite Networks</a></li>
-    <li><a class="dropdown-item" href="../articles/dynamic_effects.html">Dynamic Effects</a></li>
-    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast (MCMC-free) Estimation</a></li>
-    <li><a class="dropdown-item" href="../articles/forecasting.html">Forecasting</a></li>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/lame.html">Getting started</a></li>
+    <li><a class="dropdown-item" href="../articles/dynamic.html">Networks over time</a></li>
+    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast estimation</a></li>
   </ul></li>
 <li class="active nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
       </ul><ul class="navbar-nav"><li class="nav-item"><form class="form-inline" role="search">
@@ -86,7 +79,6 @@ use the <code>ame</code> function.</p>
 <span>  family <span class="op">=</span> <span class="st">"normal"</span>,</span>
 <span>  intercept <span class="op">=</span> <span class="op">!</span><span class="op">(</span><span class="va">family</span> <span class="op">==</span> <span class="st">"ordinal"</span><span class="op">)</span>,</span>
 <span>  symmetric <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  odmax <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  prior <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  g <span class="op">=</span> <span class="cn">NA</span>,</span>
 <span>  seed <span class="op">=</span> <span class="fl">6886</span>,</span>
@@ -117,7 +109,7 @@ use the <code>ame</code> function.</p>
 <span>  max_seconds <span class="op">=</span> <span class="cn">Inf</span>,</span>
 <span>  checkpoint_path <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  checkpoint_every <span class="op">=</span> <span class="fl">100L</span>,</span>
-<span>  log_lik_method <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"observed_exact"</span>, <span class="st">"observed_ghk"</span>, <span class="st">"augmented"</span><span class="op">)</span>,</span>
+<span>  log_lik_method <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"observed_exact"</span>, <span class="st">"observed_approx"</span>, <span class="st">"augmented"</span><span class="op">)</span>,</span>
 <span>  ordinal_cutpoints <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"data_induced"</span>, <span class="st">"explicit"</span><span class="op">)</span>,</span>
 <span>  method <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"mcmc"</span>, <span class="st">"als"</span><span class="op">)</span>,</span>
 <span>  als_stability <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"none"</span>, <span class="st">"quick"</span>, <span class="st">"validation"</span><span class="op">)</span>,</span>
@@ -153,7 +145,7 @@ data types.</p></dd>
 
 
 <dt id="arg-xdyad">Xdyad<a class="anchor" aria-label="anchor" href="#arg-xdyad"></a></dt>
-<dd><p>a T length list of n x n x pd arrays of covariates</p></dd>
+<dd><p>a T length list of n x n x pd arrays of covariates. A lagged-tie covariate absorbs latent structure the model does not capture (moving positions fitted as static or not at all, or a multiplicative term too weak to be recovered on a sparse network), which biases the same-direction lag coefficient upward on both routes, more on the fast route.</p></dd>
 
 
 <dt id="arg-xrow">Xrow<a class="anchor" aria-label="anchor" href="#arg-xrow"></a></dt>
@@ -180,9 +172,8 @@ name them in the warning about ignored arguments.</p></dd>
 
 <dt id="arg-dcor">dcor<a class="anchor" aria-label="anchor" href="#arg-dcor"></a></dt>
 <dd><p>logical: fit a dyadic correlation (asymmetric case)? The
-correlation \(\rho\) of the two residuals of a dyad carries the prior
-\(p(\rho) \propto 1 - \rho^2\) on \((-1, 1)\), which vanishes at the
-boundaries. Information about it depends on joint presence and absence
+correlation \(\rho\) of the two residuals of a dyad carries a flat prior
+on \((-1, 1)\). Information about it depends on joint presence and absence
 of ties and the fitted means. With fewer than one mutual dyad per
 period, or fewer than 30 in all, the data inform it mainly through the
 absence of mutual ties, and a message gives the count. Its posterior can
@@ -204,7 +195,7 @@ near one (with <code>dcor = FALSE</code> the two cells of a dyad count as two
 observations); a message says so and points at <code>symmetric = TRUE</code>,
 which fits the undirected model. A normal model with <code>dcor = TRUE</code>
 has no proper posterior once the reciprocal pairs of the panel outnumber
-what its mean parameters absorb by four (the bound <code><a href="ame.html">ame</a></code>
+what its mean parameters absorb by two (the bound <code><a href="ame.html">ame</a></code>
 applies, pooled over the periods: they share \(\rho\), so the excess of
 every period adds, and a parameter they share absorbs its contrasts
 once): \(\rho\) runs to one, with static or dynamic positions or none,
@@ -284,12 +275,15 @@ estimated by the dynamic empirical-Bayes estimator: <code>fit$U</code> and
 <code>fit$V</code> are the posterior means
 (n x R x T) with posterior standard deviations <code>fit$U_sd</code> and
 <code>fit$V_sd</code>, <code>fit$Oarr</code> (alias <code>fit$UVPM</code>) is the
-posterior-mean product, <code>fit$rho_uv</code> and <code>fit$sigma_uv</code> are the
-persistence and innovation scale of the positions, smoothing settings chosen
-by the fit rather than estimates (prediction, simulation and warm starts
-read them; the sampler estimates the persistence with an interval), and
-<code>fit$eb$uv_scale</code> and <code>fit$eb$uv_search</code> are the stationary
-variance and the search that chose it. Directed, bipartite (<code>R_row</code> and <code>R_col</code> may differ: the
+posterior-mean product, and <code>fit$eb$uv_dynamics</code> holds the persistence,
+innovation sd and stationary variance of the positions' AR(1) law with the
+search over the stationary variance, the signal statistic (the product signal per
+loading in units of its weak-product threshold), its threshold (2) and
+<code>estimated</code>: the values are estimates under the <code>lame()</code>
+hyperprior when <code>estimated</code> is <code>TRUE</code>, and working values of the fast
+route's search otherwise (<code><a href="als_start_vals.html">als_start_vals()</a></code> starts the sampler at them
+either way); use <code>method = "mcmc"</code> to estimate them when the data carry
+too little signal. Directed, bipartite (<code>R_row</code> and <code>R_col</code> may differ: the
 interaction has rank <code>min(R_row, R_col)</code>) and undirected networks are
 covered.</p></dd>
 
@@ -305,6 +299,9 @@ For example, an actor's tendency to form outgoing ties might gradually increase 
 decrease across observation periods. The AR(1) specification ensures temporal smoothness
 while allowing for actor-specific evolution patterns. Implementation uses conjugate
 updates where possible and C++ for computational efficiency. Default FALSE.
+With an intercept (every family but ordinal), <code>dynamic_ab = TRUE</code> also makes the
+intercept a dynamic coefficient, a random-walk path over the periods that <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code>
+reports with the coefficient paths.
 Each dynamic effect is a per-actor level plus a zero-mean AR(1)
 deviation: the level is pooled over every period (its variance is the
 reported <code>va</code> / <code>vb</code>) and the deviation carries the
@@ -560,7 +557,7 @@ first period).</p></dd>
 
 
 <dt id="arg-family">family<a class="anchor" aria-label="anchor" href="#arg-family"></a></dt>
-<dd><p>character: one of "normal","binary","ordinal","cbin","frn","poisson" - see
+<dd><p>character: one of "normal","binary","ordinal","poisson" - see
 the details below</p></dd>
 
 
@@ -569,9 +566,7 @@ the details below</p></dd>
 
 
 <dt id="arg-symmetric">symmetric<a class="anchor" aria-label="anchor" href="#arg-symmetric"></a></dt>
-<dd><p>logical: is the sociomatrix symmetric? Not available for
-the <code>"cbin"</code> and <code>"frn"</code> families, whose per-actor ranked
-nominations are directed by construction. A symmetric fit needs a
+<dd><p>logical: is the sociomatrix symmetric? A symmetric fit needs a
 symmetric <code>Y</code> in every period and symmetric <code>Xdyad</code> slices, as
 in <code><a href="ame.html">ame</a></code>: the regression term of a symmetric fit is
 symmetric, so an asymmetric slice is an error (class
@@ -579,58 +574,6 @@ symmetric, so an asymmetric slice is an error (class
 so is it with <code>method = "als"</code>.
 Replace it by <code>(X + t(X)) / 2</code>. A value missing in one triangle of a
 slice is not an asymmetry: it is filled from the other triangle.</p></dd>
-
-
-<dt id="arg-odmax">odmax<a class="anchor" aria-label="anchor" href="#arg-odmax"></a></dt>
-<dd><p>a scalar integer or vector of length n giving the maximum
-number of nominations that each node may make - used for "frn" and "cbin"
-families. A cap below a row's observed out-degree contradicts <code>Y</code> and
-is an error.
-A cap that most rows' observed outdegrees reach erases the cross-row
-spread in outdegree that the sender effects rest on: a row at its cap
-shows only that its level is high enough to fill the cap. The sampler
-pools the prior scale of the row side with the column side once
-80 percent of the observed rows
-(60 percent in a single
-period) nominate the full <code>odmax</code>, counting a row with hidden cells
-by what a full cap thins to at its observed share;
-<code>fit$odmax_saturated_share</code> records the share and
-<code>fit$odmax_sat_threshold</code> the threshold. <code>va</code>, <code>vb</code> and
-<code>cab</code> are reported at every share: on simulated panels of 24 to 30
-actors their 95 percent intervals covered the generating values in 0.88
-to 1.00 of the panels at every share, with and without a fifth of the
-cells hidden and at generating sender sds of 0.25, 0.5 and 1 (at 0.25
-the posterior mean of <code>va</code> runs up to 2.3 times the generating
-variance while the interval still covers). <code>va</code> and the level of the rows follow the design. A design of two periods
-or more with a cap share of 0.5 or more and a posterior-mean <code>va</code> from
-0.5 to 1.5 reports the intercept and the row-covariate coefficients as not
-estimated: the rows below the cap carry too little of the spread of the
-senders and the posterior of <code>va</code> sits near its prior. In simulated
-panels (24 actors, 4 and 6 periods, one chain at the package defaults,
-1440 fits at generating sender sds of 0.5, 1 and 1.5) the intercept was
-covered in 0.89 of the 312 panels in that region (0.76 at sd 0.5 and 1.5,
-0.97 at sd 1) and in 0.96 of the 1128 outside it. <code>va</code> is reported in
-the region: its interval covered 0.91 of the 312 panels (0.79 at sd 0.5,
-1.00 at sd 1, 0.72 at sd 1.5) and 0.99 outside it. The posterior mean
-of <code>va</code> ran 0.18 and 0.23 above the generating variance at sd 0.5
-(shares 0.3 and 0.7), 0.08 and 0.00 above it at sd 1 and 0.02 and 0.18
-below it at sd 1.5. In a single period (<code><a href="ame.html">ame()</a></code> and
-one-period <code>lame()</code> fits) a row at its cap leaves the level of the
-rows unbounded above: with every row at the cap the intercept interval
-covered 0.64 of the panels, and with cells hidden and a share from 0.5 it
-covered 0.84, against 0.98 or more elsewhere. The intercept and any
-row-covariate coefficient are reported as not estimated there, with the
-draws kept in <code>fit$BETA</code>. On 200 simulated 170 by 100 bipartite panels
-(cap 10, shares 0.3 and 0.7) the intercept was covered in 1.00 of the
-panels, <code>vb</code> in 0.98 to 1.00 and <code>va</code> in 0.90 to 1.00, its
-posterior mean 0.09 to 0.15 below the generating variance; nothing is withheld there.
-When the effects prior is supplied (<code>prior$Sab0</code>, <code>eta0</code> or
-<code>etaab</code>), the fit names the prior in the summary
-(<code>fit$prior_supplied</code> records it); a prior on the effects does not
-fix the level of a row, so the intercept stays withheld in those designs, and
-<code>va</code> is reported under that prior.
-A cap the design itself imposes cannot be relaxed: read <code>APM</code> /
-<code>BPM</code> as relative sender and receiver levels there.</p></dd>
 
 
 <dt id="arg-prior">prior<a class="anchor" aria-label="anchor" href="#arg-prior"></a></dt>
@@ -655,25 +598,18 @@ matrix where Sab0\[1,1\] is the prior variance for row effects,
 Sab0\[2,2\] is the prior variance for column effects, and off-diagonals
 control correlation between row and column effects. For the
 <code>"normal"</code> and <code>"poisson"</code> families, and for unipartite
-<code>"binary"</code>, <code>"ordinal"</code>, <code>"cbin"</code> and <code>"frn"</code>,
+<code>"binary"</code> and <code>"ordinal"</code>,
 this defaults to <code>diag(2)</code> scaled to the observed
-sender/receiver heterogeneity in <code>Y</code> (for the ordinal, cbin
-and frn families, of its probit-moment scores) rather than to a
-fixed <code>diag(2)</code>; see <code><a href="ame.html">ame</a></code> for the rationale. For
-<code>"cbin"</code> and <code>"frn"</code> panels of at least two periods the
-two sides get their own scale, the row side read with the rows at
-their nomination cap as censored observations. This keeps the
-receiver spread from setting the sender's prior scale when capped
-outdegrees contain little sender information. Where the rows
-at the cap reach the reporting threshold of <code>odmax</code> the pooled
-scale is kept. Bipartite
+sender/receiver heterogeneity in <code>Y</code> (for the ordinal
+family, of its probit-moment scores) rather than to a
+fixed <code>diag(2)</code>; see <code><a href="ame.html">ame</a></code> for the rationale. Bipartite
 fits of the probit-scale families use <code>diag(2)</code>. Pass
 <code>diag(2)</code> explicitly for a fixed unit-scale prior.</p></dd>
 
 <dt>eta0</dt>
 <dd><p>Prior degrees of freedom for the additive-effects covariance
 \(\Sigma_{ab}\) (default: round(4 \* vdfmlt) for unipartite
-<code>"binary"</code>, <code>"ordinal"</code>, <code>"cbin"</code> and <code>"frn"</code>
+<code>"binary"</code> and <code>"ordinal"</code>
 fits, where vdfmlt is a probit-moment variance multiplier estimated
 from <code>Y</code>, and round(4 + 3 \* n/100) otherwise, where n is the
 number of actors; 1 for a <code>"poisson"</code> fit, whose default
@@ -820,8 +756,8 @@ on \(\sigma_{uv}^2\).</p></dd>
 <dt>uv_max_abs</dt>
 <dd><p>For dynamic_uv=TRUE: absolute bound on each free
 latent coordinate. Each actor-vector conditional rejects proposals
-outside this joint prior support. Default 8 for binary, ordinal,
-cbin and frn families and 50 for normal and Poisson families (the
+outside this joint prior support. Default 8 for the binary and ordinal
+families and 50 for normal and Poisson families (the
 bound of a unipartite normal fit is multiplied by the square root of
 <code>sd(Y)</code>: its coordinates carry the square root of the unit of the
 response).
@@ -837,15 +773,15 @@ fell outside it in at most 1 of 10000 sweeps, and the coefficients,
 variance components, fitted values and posterior mean of the product
 \(U G V'\) with and without the box differed by about as much as
 two chains of the same fit do (at most 0.0014 root-mean-square for
-the product, and none for the cbin and Poisson panels, where no
+the product, and none for the Poisson panels, where no
 proposal came near the box). It matters when a fit separates the data:
 without it the product runs away.</p></dd>
 
 <dt>G_max</dt>
 <dd><p>For bipartite fits with a static interaction matrix: absolute
 bound on entries of \(G\). A joint Gaussian conditional proposal
-outside the bound is rejected. Default 20 for binary, ordinal,
-cbin and frn families with dynamic_uv=TRUE and 100 otherwise
+outside the bound is rejected. Default 20 for the binary and ordinal
+families with dynamic_uv=TRUE and 100 otherwise
 (multiplied by <code>sd(Y)</code> for the normal family: the interaction
 matrix carries the unit of the response).
 Set to <code>Inf</code> to remove this prior restriction. On the
@@ -866,11 +802,11 @@ of a latent coordinate path. This is joint prior support for
 A finite cap also constrains the residual-variance update for normal
 responses. The bound is a multiple of
 the observation variance for the normal family and absolute on the
-latent scale otherwise: the binary, ordinal, cbin and frn families fix
+latent scale otherwise: the binary and ordinal families fix
 that variance at one, and for the Poisson family the latent scale is
 the log rate, whose overdispersion variance does not enter.
 Default 4 for the binary,
-Poisson, ordinal, cbin and frn families and <code>Inf</code> for the normal
+Poisson and ordinal families and <code>Inf</code> for the normal
 family. In a bipartite fit the interaction matrix carries the scale of the
 paths and the data do not identify it, so the posterior of the stationary
 variance lies against this bound (within 10 percent of the default in 29
@@ -880,7 +816,7 @@ to 76). Between a cap of 4, a cap of 16 and none the coefficients and the
 variance components of the validation fit moved by at most 1.2 percent,
 while <code>rho_uv</code>, <code>sigma_uv</code> and the norms of <code>U</code> and
 <code>V</code> follow the cap: read a bipartite fit through the product
-\(U G V'\), not through its factors. For the binary, ordinal, cbin and frn families <code>uv_max_abs</code>
+\(U G V'\), not through its factors. For the binary and ordinal families <code>uv_max_abs</code>
 also defaults to 8 and <code>G_max</code> to 20 rather than 50 and 100, so that
 once a fit separates the data the product \(U G V'\) is bounded on the
 latent scale instead of running away.</p></dd>
@@ -914,21 +850,16 @@ this ridge slowly (the coefficient of a period-varying nodal covariate had
 38 to 99 effective draws of 800 on a 170-actor ordinal panel). <code>FALSE</code> omits it.</p></dd>
 
 <dt>sparse_position_move</dt>
-<dd><p>For directed <code>"cbin"</code>,
-<code>"frn"</code> and <code>"ordinal"</code> fits with latent factors (<code>R &gt; 0</code>, not <code>dynamic_uv</code>): each
+<dd><p>For directed <code>"ordinal"</code> fits with latent factors (<code>R &gt; 0</code>, not <code>dynamic_uv</code>): each
 sweep also draws the position of every sender and receiver together with the
 latent values of its row or column, exactly. Moving \(u_i\) changes the
 predictor of row \(i\) by a different amount in each column; carrying the
 latent values along changes no residual, so the conditional of the position is
 its prior times the indicator that the shifted row is still a latent row the
 data allow, drawn by an elliptical slice step. Actors the data bound on one
-side only (no nominations, no nominators, only the lowest category) move across
-their wide posterior in a few sweeps instead of by random walk. Not applied to
-<code>"cbin"</code> / <code>"frn"</code> panels with hidden cells. Recorded in
+side only (only the lowest category) move across
+their wide posterior in a few sweeps instead of by random walk. Recorded in
 <code>fit$sparse_position_move</code>.
-The coordinate paths of <code>"cbin"</code> and <code>"frn"</code> fits with <code>dynamic_uv</code> of the <code>"ar1"</code>
-kind (bipartite or directed) move in the same way, each path as a whole, every second sweep unless
-<code>sparse_position_every</code> says otherwise.
 An ordinal fit that runs it visits the level translations of
 <code>actor_move</code> every sweep unless <code>actor_move_every</code> says otherwise.</p></dd>
 
@@ -1210,14 +1141,7 @@ any additive margin and static coefficients or <code>dynamic_beta</code> of kind
 <code>"ar1"</code> or <code>"rw1"</code>, incomplete panels included; or bipartite with
 an additive margin or static positions, with static coefficients or
 <code>dynamic_beta</code> of kind <code>"ar1"</code> or <code>"rw1"</code>): run the
-collapsed per-actor update (default <code>TRUE</code>). For <code>"cbin"</code> and
-<code>"frn"</code> fits (unipartite or bipartite, static or <code>dynamic_ab</code>
-levels, static coefficients or <code>dynamic_beta</code> of kind <code>"ar1"</code> or
-<code>"rw1"</code> on the unit period grid, with or without
-<code>dynamic_beta_per_actor</code>): run the receiver-level translation, with an
-intercept the level update, and for directed fits with <code>dcor = TRUE</code>
-the reciprocity update; the sender translation of a <code>dynamic_ab</code> fit
-runs under the same switch (default <code>TRUE</code>). With
+collapsed per-actor update (default <code>TRUE</code>). With
 <code>dynamic_uv</code>, Poisson and binary fits also redraw the position paths
 (<code>actor_move_paths</code>). See Details.</p></dd>
 
@@ -1226,7 +1150,8 @@ runs under the same switch (default <code>TRUE</code>). With
 drift check or the between-chain check flags them (a drifting chain, an R-hat
 above its threshold, or a series with too few effective draws to compare the
 chains; default 3). Chains that still drift or disagree after the last
-extension are refused with an error of class <code>lame_chain_unsettled</code>;
+extension are returned with a warning of class <code>lame_chain_unsettled</code>
+and <code>fit$auto_extend$settled = FALSE</code>;
 chains still too short to compare are returned with a warning of class
 <code>lame_chain_not_compared</code>; 0 decides on the first block. An extension is
 a block of <code>nscan</code> sweeps, longer when series are short of effective
@@ -1235,31 +1160,14 @@ draws (see the convergence policy).</p></dd>
 <dt>actor_move_every</dt>
 <dd><p>Number of sweeps between visits of the collapsed
 per-actor update (default 10), of the translations of the Poisson (default
-2) and ordinal (default 10) families or of the receiver-level translation and the
-level, period and room updates of <code>"cbin"</code> and <code>"frn"</code> fits, and
-of the sender translation of their <code>dynamic_ab</code> fits (default 1; their
-reciprocity update runs on every tenth visit). The position paths of a
+2) and ordinal (default 10) families. The position paths of a
 <code>dynamic_uv_kind = "snap"</code> fit are visited every sweep (a binary fit by
 default; the other families always, Poisson with its translations).</p></dd>
 
 <dt>actor_move_rho</dt>
 <dd><p>For directed fits with <code>dcor = TRUE</code>, also
 update the dyadic correlation with the latent responses integrated out at
-each visit of the collapsed per-actor update (default <code>TRUE</code>); for
-<code>"cbin"</code> and <code>"frn"</code> fits it switches the reciprocity update.</p></dd>
-
-<dt>actor_move_period</dt>
-<dd><p>For <code>"cbin"</code> and <code>"frn"</code> fits with a
-<code>dynamic_beta</code> intercept: also translate the intercept of the periods
-that the rows with room do not tie together, period by period (default
-<code>TRUE</code>; <code>FALSE</code> keeps the common translation of the level update
-only). See Details.</p></dd>
-
-<dt>actor_move_room</dt>
-<dd><p>For <code>"cbin"</code> and <code>"frn"</code> fits with a
-<code>dynamic_beta</code> intercept: also move the intercept of each period that
-has rows with room, with the non-nominations of those rows integrated out
-(default <code>TRUE</code>). See Details.</p></dd>
+each visit of the collapsed per-actor update (default <code>TRUE</code>).</p></dd>
 
 <dt>beta_hyper_nc</dt>
 <dd><p>For <code>dynamic_beta</code> fits: run the interweaving
@@ -1426,7 +1334,15 @@ covariate, with or without paths. In both modes the unit of a covariate only
 rescales its coefficient. The g-prior
 controls the variance of regression coefficients: larger values allow for
 larger coefficient values. Can be a vector of length p for parameter-specific
-control.</p></dd>
+control. The default is a unit-information prior on the scale of a
+unit-variance Gaussian response. In a binary model a cell carries about a
+tenth of that information, so the default acts like about ten cells. On sparse
+or weak data it stabilises the coefficients and holds separated ones finite;
+when the signal is very strong it pulls slopes toward zero by about ten cells
+over the number of observed cells, 1 to 2 percent on networks of 500 to 1,000
+cells. A larger <code>g</code> weakens the prior. In a unipartite fit <code>lame()</code>
+gives the intercept the same unit information, while <code><a href="ame.html">ame()</a></code> leaves it
+nearly flat, so the two can differ on a covariate collinear with the intercept.</p></dd>
 
 
 <dt id="arg-seed">seed<a class="anchor" aria-label="anchor" href="#arg-seed"></a></dt>
@@ -1458,7 +1374,12 @@ lengthen a finished chain use <code><a href="lame_resume.html">lame_resume</a></
 
 
 <dt id="arg-verbose">verbose<a class="anchor" aria-label="anchor" href="#arg-verbose"></a></dt>
-<dd><p>logical: print progress while running? Default FALSE.</p></dd>
+<dd><p>logical: print progress while running? Default FALSE.
+A dynamic fit with <code>method = "als"</code> names each stage as it starts
+(the start fit, the position-scale search and its polish), prints a line
+every 25 passes (the pass count and budget, the stage, the inner fit, the
+largest scaled residual, the objective and the elapsed time), and closes
+with the passes and inner fits of the whole fit.</p></dd>
 
 
 <dt id="arg-gof">gof<a class="anchor" aria-label="anchor" href="#arg-gof"></a></dt>
@@ -1478,10 +1399,12 @@ state. Recognised slots are <code>Z</code>, <code>beta</code>, <code>a</code>, <
 fits, the scalars <code>rho_uv</code>, <code>sigma_uv</code>, <code>rho_ab</code> and
 <code>sigma_ab</code>; bipartite fits also take <code>G</code>, use a slot only
 when its shape matches the panel and warn about the ones they skip.
-The <code>rho_uv</code> and <code>rho_ab</code> values that
-<code><a href="als_start_vals.html">als_start_vals</a></code> emits are the penalty settings of the ALS
-fit rather than estimates (for an empirical-Bayes fit, the default for
-normal, binary and Poisson panels, they are estimates); they only seed the chain.</p></dd>
+The <code>rho_uv</code>, <code>sigma_uv</code>, <code>rho_ab</code> and <code>sigma_ab</code>
+values that <code><a href="als_start_vals.html">als_start_vals</a></code> emits only seed the chain: for the
+empirical-Bayes fit of normal, binary and Poisson panels they are the values of its
+search under the <code>lame()</code> hyperprior (<code>fit$eb$uv_dynamics</code>,
+<code>fit$eb$ab_dynamics</code>), estimates where their <code>estimated</code> flag is
+<code>TRUE</code> and working values otherwise.</p></dd>
 
 
 <dt id="arg-periodic-save">periodic_save<a class="anchor" aria-label="anchor" href="#arg-periodic-save"></a></dt>
@@ -1711,34 +1634,25 @@ checkpoint writes. Default <code>100L</code>.</p></dd>
 
 <dt id="arg-log-lik-method">log_lik_method<a class="anchor" aria-label="anchor" href="#arg-log-lik-method"></a></dt>
 <dd><p>one of <code>"observed_exact"</code> (default),
-<code>"observed_ghk"</code>, or <code>"augmented"</code>. Observed marginal scores
+<code>"observed_approx"</code>, or <code>"augmented"</code>. Observed marginal scores
 are supported for normal, binary, Poisson-lognormal and explicit-cutpoint
 ordinal fits. Poisson integration uses an adaptive log-integral with
-concavity bounds on omitted tails. Capped nominations, fixed ranks and data-induced ordinal
+concavity bounds on omitted tails. Data-induced ordinal
 models do not have the cellwise observed likelihood claimed by
-<code>"observed_exact"</code>; such requests fail explicitly. The existing
-<code>"observed_ghk"</code> rank estimators are approximate diagnostics,
-and <code>"augmented"</code> stores Gaussian-on-Z latent diagnostics;
-<code><a href="loo.html">loo()</a></code> and <code><a href="loo.html">waic()</a></code> refuse both with an error of class
+<code>"observed_exact"</code>; such requests fail explicitly.
+<code>"observed_approx"</code> stores the scores of <code>"observed_exact"</code> for
+those fits and, for a data-induced ordinal fit, the closed-form
+cumulative-probit score at cutpoints set from the observed category
+shares, an approximate diagnostic. <code>"augmented"</code> stores
+Gaussian-on-Z latent diagnostics. <code><a href="loo.html">loo()</a></code> and <code><a href="loo.html">waic()</a></code>
+refuse the approximate ordinal and the augmented scores with an error of class
 <code>"lame_loo_factorization_unsupported"</code>, and <code><a href="read_log_lik.html">read_log_lik()</a></code>
 returns the scores. Even correct cell
 marginal scores require independent residual cells, or unique unordered
 dyads in symmetric fits, before LOO or WAIC can use them. Directed
 correlated cell marginals require joint dyad factors, which are not
 supplied by this interface. Inspect <code>fit$log_lik_contract</code>. <code>"augmented"</code> uses the augmented-data Gaussian-on-\(Z\)
-contribution. Note the GHK cost grows exponentially with the
-per-row dimension \(D\) (the number of observed dyads in a
-sender row): the per-row Monte Carlo budget escalates to
-<code>min(2048, max(64, 8 * 2^D))</code> draws across a bank of 8
-randomized Halton sequences, once per stored draw, so
-<code>"observed_ghk"</code> on a unipartite <code>"frn"</code> fit with more
-than roughly 12 actors (where \(D = n - 1\)) is expensive; rows
-with \(D &gt; 15\) fall back to a fast pairwise-normal
-approximation. Power users can fix the per-row budget exactly via
-<code>prior$ghk_n_mc</code> (a single positive integer), which both
-raises the 2048 ceiling and lowers the <code>8 * 2^D</code> accuracy
-floor; lower budgets increase the downward Jensen bias of the
-log-lik estimate.</p></dd>
+contribution.</p></dd>
 
 
 <dt id="arg-ordinal-cutpoints">ordinal_cutpoints<a class="anchor" aria-label="anchor" href="#arg-ordinal-cutpoints"></a></dt>
@@ -1758,7 +1672,10 @@ Ignored for other families.</p></dd>
 <code>"als"</code> (the fast, MCMC-free empirical-Bayes fit, which reports a
 standard error for every estimate). With no dynamic
 arguments, <code>method = "als"</code> uses the pooled-static
-<code><a href="lame_als.html">lame_als</a></code> estimator. Both methods return named actors
+<code><a href="lame_als.html">lame_als</a></code> estimator; when that fit keeps fewer multiplicative
+dimensions than <code>R</code> it says so with a warning of class
+<code>"lame_als_retirement"</code> (for a binary panel, that a weaker product may
+remain, which <code>method = "mcmc"</code> resolves). Both methods return named actors
 sorted by name. For normal, binary,
 and Poisson panels, <code>method = "als"</code> also supports a dynamic
 empirical-Bayes estimator (see the section <em>Dynamic fast fits</em>) for
@@ -1784,7 +1701,7 @@ period-specific node values when selected by <code>dynamic_beta</code>, while
 static node coefficients use per-actor means. Named changing-composition
 panels are aligned to the union actor set; the fit treats an absent
 actor-period as a free AR state. Posterior draws and
-rank/censored families
+the ordinal family
 are not handled by the ALS routes. Dynamic ALS prediction evaluates
 the fitted periods, optionally with replacement dyadic covariates;
 <code>predict(fit, h = ...)</code> forecasting is not implemented and a
@@ -1805,15 +1722,21 @@ fitted-surface and coefficient-path differences across starts.</p></dd>
 <dt id="arg-als-max-iter">als_max_iter<a class="anchor" aria-label="anchor" href="#arg-als-max-iter"></a></dt>
 <dd><p>positive integer (only used when <code>method = "als"</code>):
 maximum iterations for the selected ALS solver. Default <code>1000</code>.
-The dynamic empirical-Bayes estimator needs up to a few hundred passes on
-a weakly identified panel; the Gaussian-transition fit of a 40 x 10 panel
-takes about 150 passes at the scale its search settles on.
-A dynamic fit that has not met its
-convergence criterion in this many iterations is an error of class
-<code>"lame_als_convergence"</code>; its field <code>fit</code> holds the last
-iterate. A static fit that does not
-converge is refused in the same way, without a <code>fit</code> field (see
-<code>max_iter</code> in <code><a href="ame_als.html">ame_als</a></code>).</p></dd>
+A dynamic fit runs several reweighting loops (a start fit, the inner
+fits of a position-scale search and a polish); each takes at most
+<code>als_max_iter</code> passes, and the whole fit at most
+<code>20 * als_max_iter</code>. A binary fit with <code>R = 0</code> of a
+117-actor, 27-period panel takes about 100 passes and one with moving
+rank-2 positions about 2,000, so the budget bounds the worst case only.
+On both routes a fit that has not met its convergence criterion is
+returned at its last iterate with a warning of class
+<code>"lame_als_unsettled"</code>: a dynamic fit when a loop or the budget runs
+out, with the stage, the passes used and the remedy (the record is
+<code>fit$eb$unsettled</code>; <code>fit$eb$passes</code> holds the passes and inner
+fits of every dynamic fit), and a static fit when its iteration limit runs
+out; a static fit is refused (class <code>"lame_als_convergence"</code>) only
+when its estimates and standard errors cannot be formed at its last
+iterate (see <code>max_iter</code> in <code><a href="ame_als.html">ame_als</a></code>).</p></dd>
 
 
 <dt id="arg-als-tol">als_tol<a class="anchor" aria-label="anchor" href="#arg-als-tol"></a></dt>
@@ -1949,7 +1872,8 @@ explicit latent-coordinate prior and supported options.</p></dd>
 <dl><dt>auto_extend</dt>
 <dd><p>the record of the convergence policy: <code>max_extensions</code>,
 <code>extensions</code> (made), <code>discarded_sweeps</code>, <code>triggers</code> (a list with
-the flagged quantities of each extension) and the thresholds used.</p></dd>
+the flagged quantities of each extension), <code>settled</code> (<code>FALSE</code> when
+the chain was still moving after the last extension) and the thresholds used.</p></dd>
 
 
 <dt>BETA</dt>
@@ -1981,7 +1905,7 @@ effects prior the variance draws are reported under it (see
 
 <dt>events_per_actor_period</dt>
 <dd><p>for the families with an event rate
-(binary, cbin, frn, poisson) on a panel of at least two periods, the mean
+(binary, poisson) on a panel of at least two periods, the mean
 over periods of the events per row actor; the rate the reporting methods
 read</p></dd>
 
@@ -1993,21 +1917,8 @@ period), quoted with the rate</p></dd>
 <dt>prior_supplied</dt>
 <dd><p><code>TRUE</code> when <code>prior</code> carried
 <code>Sab0</code>, <code>eta0</code> or <code>etaab</code>: where the data alone leave
-the effect variances to the prior (the sparse rule, a saturated cap) the
-reporting methods then show them under the supplied prior; the
-intercept and row-covariate coefficients a saturated cap withholds stay
-withheld</p></dd>
-
-<dt>odmax_saturated_share</dt>
-<dd><p>for the cbin and frn families, the share of
-observed rows whose observed outdegree sits at their <code>odmax</code>; the
-reporting methods read it alongside <code>events_per_actor_period</code> and
-stop reporting <code>va</code>, <code>cab</code>, the intercept and any
-row-covariate coefficient at
-80 percent or above
-(60 percent for a panel of
-one period; <code>odmax_sat_threshold</code> records the one applied)
-(<code>vb</code> stays reported; see <code>odmax</code>)</p></dd>
+the effect variances to the prior (the sparse rule) the
+reporting methods then show them under the supplied prior</p></dd>
 
 <dt>APM</dt>
 <dd><p>posterior mean of additive row effects a</p></dd>
@@ -2062,7 +1973,7 @@ period's <code>ULUPM</code> with those signs</p></dd>
 <dt>EZ</dt>
 <dd><p>posterior mean of the linear predictor Z, on the link scale
 for every family (the log rate for Poisson, the probit scale for the
-binary, ordinal, cbin and frn families); <code>YPM</code> is the response-scale
+binary and ordinal families); <code>YPM</code> is the response-scale
 counterpart. For <code>mode = "bipartite"</code>, <code>EZ</code> is a list of
 per-period matrices with the row and column actors as dimnames, in the
 lexicographic sort of the input actor names (so <code>"r10"</code> sorts
@@ -2073,7 +1984,7 @@ before <code>"r2"</code> unless you zero-pad).</p></dd>
 average over the stored draws of the mean response given each draw, which is
 the tie probability for binary fits, the linear predictor for normal fits and
 the expected category value for ordinal fits with explicit cutpoints. For
-cbin, frn and data-induced ordinal fits it is the average of ten outcomes
+data-induced ordinal fits it is the average of ten outcomes
 replicated at each stored draw. For Poisson fits it is the mean count
 \(e_t \exp(\eta + \sigma^2 / 2)\) at the posterior means of the linear
 predictor and of the residual variance; see the Poisson model details.</p></dd>
@@ -2147,18 +2058,7 @@ steps that failed to terminate (<code>stuck</code>) and the attempts and accepts
 the reciprocity update (<code>rho_attempts</code>, <code>rho_accepts</code>; zero for
 bipartite fits, which add the slice steps of the deviation paths of actor
 pairs under <code>dynamic_ab</code>, <code>dev_calls</code> and <code>dev_evals</code>);
-for <code>"cbin"</code> and <code>"frn"</code> fits, the work of the receiver-level
-translation: <code>visits</code>, the receivers moved (<code>col_calls</code>) and the
-receivers left to the sampler because the current state lay outside the
-interval the translation needs (<code>col_skips</code>), the sweeps in which the
-level update moved a set of rows (<code>level_calls</code>) and the rows it
-moved (<code>level_rows</code>), the sweeps in which the period update
-translated a set of periods (<code>period_calls</code>) and the sets it moved
-(<code>period_comps</code>), the proposals and accepts of the collapsed
-translation of the periods that have rows with room (<code>room_attempts</code>,
-<code>room_accepts</code>) and the moves refused because a redraw did not
-terminate (<code>room_stuck</code>), and the proposals and accepts of the
-reciprocity update (<code>rho_attempts</code>, <code>rho_accepts</code>); with moving
+with moving
 positions, Poisson and binary fits add the path steps drawn
 (<code>dpm_calls</code>), the likelihood evaluations they used
 (<code>dpm_evals</code>) and those that failed to terminate (<code>dpm_stuck</code>),
@@ -2482,7 +2382,7 @@ more rapid changes</p></li>
 <li><p>C++ implementation is substantially faster than a pure R loop</p></li>
 <li><p>Convergence diagnostics: Monitor rho and sigma parameters carefully</p></li>
 <li><p>Effective sample sizes typically lower due to temporal correlation</p></li>
-<li><p>A chain that is still moving when the run ends is continued, and refused if it keeps moving (see the convergence policy below)</p></li>
+<li><p>A chain that is still moving when the run ends is continued, and returned with a warning and <code>fit$auto_extend$settled = FALSE</code> if it keeps moving (see the convergence policy below)</p></li>
 </ul><p><em>Chains and convergence policy:</em>
 <code>lame()</code> runs <code>chains</code> chains (default 2; <code>options(lame.chains = k)</code>
 sets another default). Chain \(k\) is seeded with <code>seed + 1000 * (k - 1)</code>,
@@ -2494,7 +2394,9 @@ workers. The result is the pooled fit of <code><a href="combine_ame_chains.html"
 monitored series with its effective draws per split chain, pooled <code>ess</code> and
 of the least-mixing chain <code>ess_chain</code>, its <code>threshold</code>, whether the
 chains hold enough effective draws to be compared on it, <code>informative</code>, and
-how many that takes, <code>ess_needed</code>), the state each chain stopped in, and the <code>chain_indicator</code>
+how many that takes, <code>ess_needed</code>; <code>ess</code> and <code>ess_chain</code> count effective
+draws per split chain, half of one chain, while the <code>ESS</code> column of <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> is
+the total over all chains), the state each chain stopped in, and the <code>chain_indicator</code>
 that <code><a href="as_draws.html">as_draws()</a></code> and <code><a href="trace_plot.html">trace_plot</a></code> use. Two chains
 cost twice the CPU time and about the same wall time on a multicore machine.</p>
 <p>At the end of the post-burn run every chain is checked, and the chains are
@@ -2537,19 +2439,22 @@ draws grow with the block). Up to <code>prior$chain_extensions</code> extensions
 made (default 3). The returned fit holds the draws of the last block, and
 <code>fit$auto_extend</code> records the extensions, the sweeps discarded, the length
 of the last block (<code>block_nscan</code>) and the quantities that triggered each. If
-a chain of the last block still drifts or an R-hat is still above its threshold,
-<code>lame()</code> stops with an error of class <code>lame_chain_unsettled</code>: its
-<code>fits</code> field holds the chains, <code>fit</code> the pooled fit of the last block,
-<code>rhat</code> the monitored table (R-hat, effective draws, threshold and verdict of
-every series) and <code>moving</code> the offending quantities with the reason, and
-<code>lame_resume(e$fit, nscan = nscan)</code> continues every chain
-(<code>lame_resume(e$fits[[k]], nscan = nscan)</code> one). If the chains of the last
+a chain of the last block still drifts or an R-hat is still above its threshold
+(or the time under <code>max_seconds</code> ran out during an extension, or
+<code>prior$chain_extensions</code> is 0), <code>lame()</code> returns the fit with its draws
+and a warning of class <code>lame_chain_unsettled</code> that names the quantities still
+moving; <code>fit$auto_extend$settled</code> is <code>FALSE</code>, <code>fit$auto_extend$moving</code>
+lists them, <code>fit$rhat</code> holds the monitored table (R-hat, effective draws,
+threshold and verdict of every series), <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> and <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> say that
+the chain had not settled, and <code>lame_resume(fit, nscan = nscan)</code> continues every
+chain. Inspect the traces or run longer before relying on such a fit. If the chains of the last
 block only hold too few effective draws on some series, the fit is returned with
 a warning of class <code>lame_chain_not_compared</code> that names them and the
 <code>nscan</code> that would be enough, and <code>fit$rhat</code> marks them
 <code>informative = FALSE</code>. <code>prior = list(chain_extensions = 0)</code> decides on
 the first block; <code>chains = 1</code> runs one chain with the drift check only. No
-fit is returned with a drifting chain or an R-hat above its threshold.</p>
+chain that still drifts, or an R-hat still above its threshold, after the last
+extension is returned with its draws.</p>
 <p><em>Gate thresholds.</em> Each quantity is tested on its own, so a fixed threshold
 flags settled chains more often the more quantities are monitored and the fewer
 effective draws they hold. Both checks therefore use thresholds for the whole fit
@@ -2591,16 +2496,9 @@ and 17 stored draws (lag-one about 0.6 and 0.89). No comparison of two chains do
 difference of the chain means with the variance known needs 27 effective draws
 per split chain to find a one standard deviation separation 95 percent of the
 time at the family-wise level 1 percent over 30 series.</p>
-<p>Measured on two-chain blocks cut from long stationary runs of six simulated
-configurations (static and dynamic, normal, binary <code>"t"</code> kind, Poisson,
-bipartite Poisson and frn; 12 to 48 monitored series), no block of 400 stored
-draws per chain had an R-hat above its threshold, and 4 of the 48 bipartite
-Poisson blocks (none of the other 163) had too few effective draws on
-<code>rho_uv</code>; at 100 stored draws per chain 79 percent of the static normal
-blocks and every block of the other five had too few on some series. On 30
-settled autoregressive series per fit, chance put an R-hat above its threshold
+<p>On 30 settled autoregressive series per fit, chance put an R-hat above its threshold
 on at most 0.5 percent of series at every lag-one autocorrelation from 0 to 0.95
-and both lengths; a fit of 400 stored draws per chain was extended for too few
+and at 400 and 100 stored draws per chain; a fit of 400 stored draws per chain was extended for too few
 effective draws in 0 percent of fits up to 0.3, 2 percent at 0.5, 77 percent at
 0.6 and every fit from 0.7, and one of 100 stored draws in every fit. A one
 standard deviation separation on one series was flagged in at least 98 percent of
@@ -2623,13 +2521,7 @@ settled chains. A fit has about \(10^4\) of them, and on stationary chains of
 17 simulated configurations with a latent product (68 two-chain blocks) the
 largest product R-hat of a block reached 1.055; settled ordinal directed fits
 with <code>dynamic_uv</code> crossed 1.05 in 2 of their 4 blocks, so a product gate at
-1.05 would extend and refuse settled fits. In the three acceptance configurations
-whose products failed the book's gate at the defaults (a Poisson undirected static
-rank-2 fit, and frn and ordinal directed fits with <code>dynamic_uv</code>), the
-smallest product effective sample size of a failing run was 19 to 87 of 800
-draws. Run at four times the default <code>nscan</code>, all three passed, and the
-posterior-mean product <code>fit$UVPM</code> moved by at most 0.27 posterior standard
-deviations on any dyad. A study that reports individual dyadic products, rather
+1.05 would extend and refuse settled fits. A study that reports individual dyadic products, rather
 than <code>fit$UVPM</code> or the monitored summaries, keeps the position draws
 (<code>posterior_opts = list(save_UV = TRUE)</code>) and continues the chains with
 <code><a href="lame_resume.html">lame_resume()</a></code> until the R-hat of every reported product is below 1.05.</p>
@@ -2703,38 +2595,6 @@ with the same condition (fields <code>aliased</code>, <code>rank</code> and
 <p>"binary": A binary probit AME model.</p>
 <p>"ordinal": An ordinal probit AME model. An intercept is not identifiable with
 data-induced cutpoints. Explicit cutpoints anchored at zero support an intercept.</p>
-<p>"cbin": An AME model for censored binary data.  The value of 'odmax'
-specifies the maximum number of links each row may have.</p>
-<p>"frn": An AME model for fixed rank nomination networks. A higher value of
-the rank indicates a stronger relationship. The value of 'odmax' specifies
-the maximum number of links each row may have.</p>
-<p>For both families a missing cell (<code>NA</code>) of an actor present in the
-period is an unobserved nomination or non-nomination: it counts against
-its row's cap while it holds a nomination, and the sampler draws it from
-its conditional given the row's observed cells. A row at its cap is bounded
-below only, so the sweep moves its level slowly; each sender's level is
-therefore also moved together with its latent row once per sweep, drawn
-from its conditional. On simulated designs (30 actors and one period, 24
-actors and two to six, cap 10, more than 3,000 fits) the 95 percent intervals of
-<code>vb</code> and <code>cab</code> covered 0.97 to 1.00 of the panels at every share
-of rows at the cap, with and without a fifth of the cells hidden, and those
-of <code>va</code> 0.90 to 1.00 outside the region <code>odmax</code> describes and
-0.91 inside it. Two designs withhold the level of the rows (see
-<code>odmax</code>): one period, where a row at its cap shows only that
-its level fills the cap, with every row at the cap, or with cells hidden
-and a share at the cap from 0.5 (the intercept interval covered 0.64 and
-0.84 of the panels; <code><a href="ame.html">ame()</a></code> and one-period <code>lame()</code> report the
-intercept and any row-covariate coefficient as not estimated then); and two
-periods or more with a share from 0.5 and a posterior-mean <code>va</code> from
-0.5 to 1.5. At a generating sender sd of 0.25 the posterior mean of
-<code>va</code> runs up to 2.3 times the generating variance while the interval
-still covers. <code>fit$hidden_cell_ess</code>
-records the effective sample size of the intercept and <code>va</code> of a fit
-with hidden cells. The posterior predictive
-(<code>YPM</code>, <code><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted()</a></code>, the goodness-of-fit replicates and
-<code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code>) lets a missing cell hold a nomination, as the sampler
-does, so <code>YPM</code> also predicts those cells; the diagonal and the cells
-of an actor absent from the period are left out.</p>
 <p>"poisson": An overdispersed Poisson-lognormal model for counts (negative
 or non-integer observed values are an error):
 \(Y \sim \mathrm{Poisson}(e \exp(z))\) with
@@ -2907,8 +2767,8 @@ unit-variance coordinate paths. A directed binary fit with
 described below and is left to it; ordinal fits keep the sampler's own
 updates. Under the <code>"snap"</code> kind every family takes a compiled visit of
 the paths (every sweep; Poisson fits with their translations): binary and
-Poisson fits with the factors above, the normal, ordinal, <code>"cbin"</code> and
-<code>"frn"</code> families with the latent array held and the Gaussian density of
+Poisson fits with the factors above, the normal and ordinal
+families with the latent array held and the Gaussian density of
 each latent cell given its reciprocal partner (bipartite and symmetric cells
 have none; a symmetric actor's line holds each of its pairs once, and the
 visit moves both triangles and the diagonal). A bipartite fit visits its row
@@ -3094,106 +2954,6 @@ and columns of the interaction matrix are rescaled, and the shears between
 columns of a side (each a Gaussian draw), without changing their
 product (recorded in <code>fit$uv_g_scale_move</code>;
 <code>prior$uv_g_scale_move = FALSE</code> omits it).</p>
-<p>Directed <code>"cbin"</code> and <code>"frn"</code> fits receive a receiver-level
-counterpart of the update their sender levels already have, which
-translates a sender's level together with its whole latent row. The
-data-augmentation sweep alone moves a receiver's level and its latent
-column by about \(1/\sqrt{m}\) per sweep, \(m\) the number of cells in
-the column, however wide the posterior is, and for a receiver nobody
-nominates (a column bounded above only) the effective sample size of the
-level falls roughly as \(1/n\). One sweep of the update visits each
-receiver once and translates its level and its latent column by the same
-amount. Every residual is unchanged, so the amount enters the density only
-through the prior of the shifted level and the order constraints of the
-translated cells (a nominee stays above zero and above the non-nominees of
-its row, a non-nominee stays below the weakest nominee and, while the row
-has room, below zero, and the ranks of <code>"frn"</code> rows stay in order). It
-is drawn exactly from the prior of the level cut to the interval those
-constraints leave: there is no proposal and nothing to tune. With an
-intercept the levels are centred and the translation is compensated by the
-other levels and the intercept, with the prior of the intercept entering:
-the coefficient prior of a static intercept or, in a <code>dynamic_beta</code> fit
-of kind <code>"ar1"</code> or <code>"rw1"</code> on the unit period grid, the prior of
-the intercept's path, which the translation moves by one constant (a static
-intercept in a <code>dynamic_beta</code> fit enters through its own prior). Hidden
-cells are labelled by their latent values, as in the sampler, and keep their
-labels during the move. Panels with absent actors and bipartite fits are
-covered, and so are <code>dynamic_ab</code> fits, whose sender and receiver
-translations move the level together with its whole path (the deviations
-from the level are untouched), and <code>dynamic_beta_per_actor</code> fits, whose
-actor-specific slopes are a function of their own parameters and the design
-alone and so stay where they are while the levels, the intercept and the
-latent array move. The sender translation of a <code>dynamic_ab</code> fit, which
-a static fit has always made every sweep, runs under the same switch and
-schedule as the others. Symmetric <code>"cbin"</code> and <code>"frn"</code>
-fits are not available. The update runs every sweep (the compiled sweep adds
-roughly a tenth to the time of a sweep); <code>prior$actor_move_every</code>
-changes that, <code>prior$actor_move = FALSE</code> omits the update, and
-<code>fit$actor_move</code> records its work.</p>
-<p>Two more updates serve the same fits. A row at its cap is bounded below
-only, but a row with room (fewer nominations than its cap) is pinned from
-both sides, its non-nominations below zero and its nominations above, and a
-sparse panel has a few of them (3 to 15 percent of the rows): translating
-the whole latent array together with the intercept has room for a step of
-the order of 0.01, so the intercept moved by about \(1/\sqrt{m}\) per
-sweep however wide its posterior was (4 to 12 effective draws of 1,200 at 170
-actors, and a level of the predictor that failed the convergence gate). The
-level update translates the rows that are free above (the rows at their cap
-in every period) by one amount and leaves the pinned rows where they are: the
-intercept takes the compensation (with centred levels it and the pinned rows'
-levels take it between them), every residual is unchanged, and the amount is
-drawn exactly from the prior of the levels and the intercept cut at the weakest
-nomination of the moving rows. It needs an intercept (a static coefficient,
-or the path of a <code>dynamic_beta</code> fit of kind <code>"ar1"</code> or
-<code>"rw1"</code> on the unit period grid) and the row effects, since the row
-effects are what keeps the rows with room in place while the other rows rise
-(with <code>rvar = FALSE</code> the receiver and reciprocity updates still run);
-a bipartite fit of <code><a href="ame.html">ame()</a></code> (levels
-free of centring) also draws, exactly, along the ridge the intercept shares
-with the means of its levels. The dyadic correlation of a directed fit with
-<code>dcor = TRUE</code> has the same trouble on a larger scale: the non-nominations
-of rows at their cap only have to stay below their row's weakest nomination,
-so their pair correlation is whatever \(\rho\) and the latent draws make
-it, and given the latent array \(\rho\) moves by about
-\(1/\sqrt{m}\) per sweep, \(m\) the number of dyads, against a posterior
-a few tenths wide (4 to 8 effective draws of 1,200 at 170 actors). Every tenth
-visit the reciprocity update integrates the non-nominations and the cells no
-nomination can sit in out of the density of \(\rho\), draws it by
-Metropolis steps given the nominations, and redraws the cells it integrated
-out from their conditionals given the nominations and the new value
-(<code>prior$actor_move_rho = FALSE</code> omits it; <code>fit$actor_move</code> records its
-proposals and accepts).</p>
-<p>In a <code>dynamic_beta</code> fit of kind <code>"ar1"</code> or <code>"rw1"</code> on the unit
-period grid with a dynamic intercept, two more updates move the path of the
-intercept period by period. A period in which almost every row is at its cap
-(0 and 1 rows with room of 170 in two of four periods of the simulated
-panels) has a level the data hardly inform, and the level update above, which
-moves one amount for every period, is stopped by the rows with room of the
-other periods: the intercepts of those periods had 4 to 7 effective draws of
-1,600 (two chains of 800), the least mobile rows with room 13 to 24, and the
-innovation scale of the path, which follows its shape, 6 to 16; the two-seed
-convergence gate failed on it (split R-hat 1.10 for <code>"cbin"</code>, 1.27 for
-<code>"frn"</code>). The period update translates the periods that no row with room
-ties to another one (the connected components of the graph of periods and
-rows with room) by one amount each, the rows with room compensated by their
-own levels and the intercepts of the other periods, and draws the amounts
-exactly. The room update moves the intercept of a period that has rows with
-room by itself. A row with room is a probit row (its nominations above zero,
-its non-nominations below), so the Gaussian conditional of the intercept
-given the latent cells of those rows is narrower than its posterior by the
-information a latent cell loses when it is integrated out (0.13 to 0.37 per
-non-nomination). Given a shift of the intercept of a period, the latent slice
-of the period translates with it, the non-nominations of its rows with room
-are integrated out of the density of the shift and redrawn from their
-conditional afterwards, the dyadic correlation entering through the partner
-cell; the shift is a Metropolis step on that density, so that the intercept
-moves by its posterior width, not by the width of the Gaussian conditional.
-A period with a row whose hidden cells leave its room open (fewer observed
-nominations than the cap and an observed non-nomination) is left to the
-exact translation. <code>prior$actor_move_period = FALSE</code> and
-<code>prior$actor_move_room = FALSE</code> omit the two updates
-(<code>prior$actor_move = FALSE</code> omits every nomination update);
-<code>fit$actor_move</code> records their work.</p>
 <p>Directed binary panels with rank-two Gaussian AR(1) position paths,
 dynamic additive effects, static coefficients, an intercept, both actor
 margins and the default unit period grid also receive joint Hamiltonian
@@ -3237,14 +2997,20 @@ estimator of the model <code>lame()</code> samples: the actor levels and
 zero-mean AR(1) deviation paths are random effects and the coefficients
 have a Gaussian prior; the variance of the cell-level noise (normal and
 Poisson) and the covariance of the actor levels are estimated by EM under
-the <code>lame()</code> hyperpriors; the persistence and innovation scale of the
-additive paths (<code>fit$rho_ab</code>, <code>fit$sigma_ab</code>), the
-persistences of the moving coefficients (<code>fit$rho_beta</code>) and the
-persistence and innovation scale of moving positions (<code>fit$rho_uv</code>,
-<code>fit$sigma_uv</code>) are set by EM too, as smoothing settings chosen by
-the fit rather than estimates: prediction, simulation and warm starts
-read them, <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> does not report them, and the sampler
-estimates the persistence with an interval; the
+the <code>lame()</code> hyperpriors; the persistences of the moving
+coefficients (<code>fit$rho_beta</code>) are set by EM too, as smoothing
+settings chosen by the fit rather than estimates; the persistence,
+innovation sd and stationary variance of the additive paths
+(<code>fit$eb$ab_dynamics</code>) and of moving positions
+(<code>fit$eb$uv_dynamics</code>) are estimates under the <code>lame()</code>
+hyperprior, without standard errors, only when the data carry enough signal
+to determine them (<code>estimated = TRUE</code>; the signal statistic is the data
+share of the information about the persistence for the effects and the
+product signal per loading for the positions, with the threshold in the
+record); otherwise they are working values of the fast route's search,
+<code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> and <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> say so and do not show them as
+estimates, and <code>method = "mcmc"</code> estimates them;
+<code><a href="als_start_vals.html">als_start_vals()</a></code> starts the sampler at them either way; the
 innovation scales of moving coefficients (<code>fit$sigma_beta</code>) are
 estimated by EM with standard errors; the coefficients have Laplace standard errors (<code><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov()</a></code>,
 <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code>, <code>fit$eb$se</code>, <code>fit$eb$se_path</code> for moving
@@ -3281,12 +3047,16 @@ errors; the paths and levels are reported at their first-order posterior
 mean, the linear predictor (<code>EZ</code>) and the intercept are on the
 latent scale, and <code><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted()</a></code> and <code><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict()</a></code> return
 <code>exp(EZ + ve / 2)</code>.</p>
-<p>A dynamic fit that did not meet its convergence criterion, or whose
-moving positions have no identified scale, is not returned: the call
-stops with an error of class <code>"lame_als_convergence"</code>,
-<code>"lame_dynamic_uv_scale_edge"</code> or
-<code>"lame_dynamic_uv_scale_unsettled"</code> whose field <code>fit</code> holds the
-last iterate.</p>
+<p>A dynamic fit whose position-scale search ends at the smallest scale
+searched (the positions carry nothing the panel resolves) retires to rank
+<code>R - 1</code>, as the static route retires a column (a message of class
+<code>"lame_als_retirement"</code>; <code>fit$R_requested</code> and
+<code>fit$eb$retirement</code>); one whose objective keeps falling to the
+largest scale searched (the positions reproduce the panel) is returned at
+that scale with a warning of class <code>"lame_als_unsettled"</code> that counts
+the cells fitted with probability 1. A dynamic fit that did not meet its
+convergence criterion is returned with the same warning (see
+<code>als_max_iter</code>).</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
@@ -3321,37 +3091,37 @@ explicitly with <code>netify::to_lame(lame = TRUE)</code>.</p></div>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># \donttest{</span></span></span>
 <span class="r-in"><span><span class="co">## Time-varying regression coefficients (dynamic_beta).</span></span></span>
-<span class="r-in"><span><span class="co">## Make every dyadic coefficient evolve as an AR(1):</span></span></span>
+<span class="r-in"><span><span class="co">## Make every dyadic coefficient evolve as a random walk:</span></span></span>
 <span class="r-in"><span><span class="va">fit_dyn</span> <span class="op">&lt;-</span> <span class="fu">lame</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="va">YX_bin_list</span><span class="op">$</span><span class="va">Y</span>, <span class="kw">function</span><span class="op">(</span><span class="va">y</span><span class="op">)</span> <span class="fl">1</span> <span class="op">*</span> <span class="op">(</span><span class="va">y</span> <span class="op">&gt;</span> <span class="fl">0</span><span class="op">)</span><span class="op">)</span>, <span class="va">YX_bin_list</span><span class="op">$</span><span class="va">X</span>,</span></span>
 <span class="r-in"><span>                family <span class="op">=</span> <span class="st">"binary"</span>, R <span class="op">=</span> <span class="fl">0</span>,</span></span>
 <span class="r-in"><span>                nscan <span class="op">=</span> <span class="fl">60</span>, burn <span class="op">=</span> <span class="fl">15</span>, odens <span class="op">=</span> <span class="fl">5</span>,</span></span>
-<span class="r-in"><span>                dynamic_beta <span class="op">=</span> <span class="st">"dyad"</span>, chains <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span></span>
+<span class="r-in"><span>                dynamic_beta <span class="op">=</span> <span class="st">"dyad"</span>, dynamic_beta_kind <span class="op">=</span> <span class="st">"rw1"</span>, chains <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/dim.html" class="external-link">dim</a></span><span class="op">(</span><span class="va">fit_dyn</span><span class="op">$</span><span class="va">BETA</span><span class="op">)</span>        <span class="co"># [n_stored, p, T] -- 3-D when dynamic</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 12  4  4</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">fit_dyn</span><span class="op">)</span>            <span class="co"># [p, T] posterior-mean coefficient paths</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>                  t1        t2        t3        t4</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> intercept 0.1239025 0.1239025 0.1239025 0.1239025</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad   0.7232877 0.7160167 0.7483158 0.7566760</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad   0.8777629 0.8917341 0.9069575 0.9131322</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad   1.0828255 1.1037956 1.1561044 1.1344702</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> intercept 0.1135486 0.1135486 0.1135486 0.1135486</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad   0.7548854 0.7416379 0.7384587 0.7338013</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad   0.9207122 0.9106129 0.8937116 0.8836146</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad   1.1248090 1.1324497 1.1361538 1.1008430</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint</a></span><span class="op">(</span><span class="va">fit_dyn</span><span class="op">)</span>         <span class="co"># per-period 95% credible intervals</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>                     2.5%     97.5%</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> intercept[t1] 0.09131403 0.1517084</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad[t1]   0.67048098 0.7755886</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad[t1]   0.81523881 0.9386743</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad[t1]   1.01550556 1.1746026</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> intercept[t2] 0.09131403 0.1517084</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad[t2]   0.66138969 0.7547537</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad[t2]   0.82883279 0.9563119</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad[t2]   1.01729840 1.1905851</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> intercept[t3] 0.09131403 0.1517084</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad[t3]   0.70488327 0.7896453</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad[t3]   0.86433005 0.9464181</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad[t3]   1.08995716 1.2399046</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> intercept[t4] 0.09131403 0.1517084</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad[t4]   0.70969785 0.8009954</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad[t4]   0.87742851 0.9604119</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad[t4]   1.05850390 1.2224702</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> intercept[t1] 0.07070182 0.1675668</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad[t1]   0.70381561 0.7864331</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad[t1]   0.87701376 0.9469334</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad[t1]   1.05508119 1.1771893</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> intercept[t2] 0.07070182 0.1675668</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad[t2]   0.71668275 0.7662140</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad[t2]   0.87445189 0.9436476</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad[t2]   1.08438235 1.1910175</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> intercept[t3] 0.07070182 0.1675668</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad[t3]   0.69591361 0.7732797</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad[t3]   0.86627807 0.9124105</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad[t3]   1.09664831 1.1690478</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> intercept[t4] 0.07070182 0.1675668</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad[t4]   0.70416530 0.7688514</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad[t4]   0.84033441 0.9183388</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad[t4]   1.05980395 1.1313402</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">fit_dyn</span><span class="op">)</span>         <span class="co"># prints a "Dynamic coefficients per period" block</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Longitudinal AME model summary</span> <span style="color: #00BBBB;">──────────────────────────────────────────────</span></span>
@@ -3363,57 +3133,59 @@ explicitly with <code>netify::to_lame(lame = TRUE)</code>.</p></div>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">•</span> Time periods: <span style="color: #0000BB;">4</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">•</span> Family: <span style="color: #00BB00;">binary</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">•</span> Mode: <span style="color: #00BB00;">unipartite</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">•</span> Dynamic regression coefficients: enabled (kind = ar1; rho_beta = dyad : 0.87;</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   mu_beta = X1_dyad : 0.7, X2_dyad : 0.85, X3_dyad : 1.07)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">•</span> Dynamic regression coefficients: enabled (kind = rw1)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ── Regression coefficients </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>           Estimate StdError z_value p_value CI_lower CI_upper    </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> intercept    0.124    0.021   5.875       0    0.091    0.152 ***</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad      0.736    0.026    &lt;NA&gt;    &lt;NA&gt;    0.692    0.778    </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad      0.897    0.031    &lt;NA&gt;    &lt;NA&gt;    0.852    0.948    </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad      1.119     0.05    &lt;NA&gt;    &lt;NA&gt;    1.045    1.205    </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> intercept    0.114    0.032   3.505       0    0.071    0.168 ***</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ---</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">ℹ</span> Stars are a visual hint from the posterior mean / SD only; for inference use</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   the credible intervals.</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> ── Coefficient paths </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>         Estimate StdError CI_lower CI_upper</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad    0.742    0.021    0.712    0.771</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad    0.902    0.019    0.872    0.925</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad    1.124    0.029    1.076    1.163</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">ℹ</span> <span style="color: #00BB00;">X1_dyad</span>, <span style="color: #00BB00;">X2_dyad</span>, and <span style="color: #00BB00;">X3_dyad</span> are coefficient paths: the row gives the mean</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   level over the periods and its interval, with no z or p-value. The periods</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   are below.</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   level over the periods and its interval; R-hat is the largest and ESS the</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   smallest over the periods. The periods are below.</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ── Dynamic coefficients per period </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>            Mean   Min   Max Drift Drift_pct Dynamic</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> intercept 0.124 0.124 0.124 0.000     0.000       N</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad   0.736 0.716 0.757 0.041     5.524       Y</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad   0.897 0.878 0.913 0.035     3.941       Y</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad   1.119 1.083 1.156 0.073     6.547       Y</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> intercept 0.114 0.114 0.114 0.000     0.000       N</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X1_dyad   0.742 0.734 0.755 0.021     2.841       Y</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X2_dyad   0.902 0.884 0.921 0.037     4.112       Y</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> X3_dyad   1.124 1.101 1.136 0.035     3.143       Y</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ── X1_dyad by period </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>    Estimate StdError CI_lower CI_upper</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> t1    0.723    0.032    0.670    0.776</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> t2    0.716    0.030    0.661    0.755</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> t3    0.748    0.032    0.705    0.790</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> t4    0.757    0.032    0.710    0.801</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> t1    0.755    0.029    0.704    0.786</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> t2    0.742    0.018    0.717    0.766</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> t3    0.738    0.026    0.696    0.773</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> t4    0.734    0.022    0.704    0.769</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ── X2_dyad by period </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>    Estimate StdError CI_lower CI_upper</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> t1    0.878    0.036    0.815    0.939</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> t2    0.892    0.042    0.829    0.956</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> t3    0.907    0.031    0.864    0.946</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> t4    0.913    0.029    0.877    0.960</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> t1    0.921    0.025    0.877    0.947</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> t2    0.911    0.025    0.874    0.944</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> t3    0.894    0.014    0.866    0.912</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> t4    0.884    0.026    0.840    0.918</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ── X3_dyad by period </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>    Estimate StdError CI_lower CI_upper</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> t1    1.083    0.053    1.016    1.175</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> t2    1.104    0.054    1.017    1.191</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> t3    1.156    0.049    1.090    1.240</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> t4    1.134    0.051    1.059    1.222</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> t1    1.125    0.042    1.055    1.177</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> t2    1.132    0.035    1.084    1.191</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> t3    1.136    0.024    1.097    1.169</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> t4    1.101    0.023    1.060    1.131</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ── Variance components </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     Estimate StdError</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> va     0.575    0.098</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> cab    0.234    0.077</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> vb     0.420    0.121</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rho    0.402    0.087</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> va     0.538    0.095</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> cab    0.249    0.067</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> vb     0.437    0.077</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rho    0.247    0.088</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   va = sender variance, cab = sender-receiver covariance, vb = receiver</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   variance, rho = dyadic correlation</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>

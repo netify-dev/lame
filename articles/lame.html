@@ -4,12 +4,12 @@
 <meta charset="UTF-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-<title>Getting Started with lame • lame</title>
+<title>Getting started with lame • lame</title>
 <script src="../deps/jquery-3.6.0/jquery-3.6.0.min.js"></script><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
 <link href="../deps/bootstrap-5.3.8/bootstrap.min.css" rel="stylesheet">
 <script src="../deps/bootstrap-5.3.8/bootstrap.bundle.min.js"></script><link href="../deps/font-awesome-6.5.2/css/all.min.css" rel="stylesheet">
 <link href="../deps/font-awesome-6.5.2/css/v4-shims.min.css" rel="stylesheet">
-<script src="../deps/headroom-0.11.0/headroom.min.js"></script><script src="../deps/headroom-0.11.0/jQuery.headroom.min.js"></script><script src="../deps/bootstrap-toc-1.0.1/bootstrap-toc.min.js"></script><script src="../deps/clipboard.js-2.0.11/clipboard.min.js"></script><script src="../deps/search-1.0.0/autocomplete.jquery.min.js"></script><script src="../deps/search-1.0.0/fuse.min.js"></script><script src="../deps/search-1.0.0/mark.min.js"></script><!-- pkgdown --><script src="../pkgdown.js"></script><meta property="og:title" content="Getting Started with lame">
+<script src="../deps/headroom-0.11.0/headroom.min.js"></script><script src="../deps/headroom-0.11.0/jQuery.headroom.min.js"></script><script src="../deps/bootstrap-toc-1.0.1/bootstrap-toc.min.js"></script><script src="../deps/clipboard.js-2.0.11/clipboard.min.js"></script><script src="../deps/search-1.0.0/autocomplete.jquery.min.js"></script><script src="../deps/search-1.0.0/fuse.min.js"></script><script src="../deps/search-1.0.0/mark.min.js"></script><!-- pkgdown --><script src="../pkgdown.js"></script><meta property="og:title" content="Getting started with lame">
 </head>
 <body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
@@ -28,20 +28,13 @@
 
     <div id="navbar" class="collapse navbar-collapse ms-3">
       <ul class="navbar-nav me-auto">
-<li class="nav-item"><a class="nav-link" href="../articles/lame-overview.html">Overview</a></li>
-<li class="active nav-item dropdown">
+<li class="active nav-item"><a class="nav-link" href="../articles/lame.html">Overview</a></li>
+<li class="nav-item dropdown">
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
   <ul class="dropdown-menu" aria-labelledby="dropdown-articles">
-<li><h6 class="dropdown-header" data-toc-skip>Getting Started</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame.html">Quick Start</a></li>
-    <li><a class="dropdown-item" href="../articles/cross_sec_ame.html">Your First AME Model</a></li>
-    <li><hr class="dropdown-divider"></li>
-    <li><h6 class="dropdown-header" data-toc-skip>Topics</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame-overview.html">Longitudinal Models (Overview)</a></li>
-    <li><a class="dropdown-item" href="../articles/bipartite.html">Bipartite Networks</a></li>
-    <li><a class="dropdown-item" href="../articles/dynamic_effects.html">Dynamic Effects</a></li>
-    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast (MCMC-free) Estimation</a></li>
-    <li><a class="dropdown-item" href="../articles/forecasting.html">Forecasting</a></li>
+<li><a class="dropdown-item" href="../articles/lame.html">Getting started</a></li>
+    <li><a class="dropdown-item" href="../articles/dynamic.html">Networks over time</a></li>
+    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast estimation</a></li>
   </ul>
 </li>
 <li class="nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
@@ -64,11 +57,11 @@
 <div class="row">
   <main id="main" class="col-md-9"><div class="page-header">
 
-      <h1>Getting Started with lame</h1>
+      <h1>Getting started with lame</h1>
                         <h4 data-toc-skip class="author">Cassy Dorff,
 Shahryar Minhas, and Tosin Salau</h4>
             
-            <h4 data-toc-skip class="date">2026-11-22</h4>
+            <h4 data-toc-skip class="date">2026-12-02</h4>
       
       <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/vignettes/lame.Rmd" class="external-link"><code>vignettes/lame.Rmd</code></a></small>
       <div class="d-none name"><code>lame.Rmd</code></div>
@@ -77,719 +70,156 @@ Shahryar Minhas, and Tosin Salau</h4>
     
     
 <div class="section level2">
-<h2 id="what-is-lame">What Is lame?<a class="anchor" aria-label="anchor" href="#what-is-lame"></a>
+<h2 id="what-the-model-is">What the model is<a class="anchor" aria-label="anchor" href="#what-the-model-is"></a>
 </h2>
-<p>Networks of trade, conflict, alliance, friendship, and sanction share
-a common inferential difficulty: the tie between two actors is rarely
-independent of the ties around it. A more central actor sends more,
-attracts more, and shifts the incentives of every actor sharing a
-neighbour. The <code>lame</code> package fits
-<strong>L</strong>ongitudinal <strong>A</strong>dditive and
-<strong>M</strong>ultiplicative <strong>E</strong>ffects models to this
-kind of data. It estimates covariate effects on the directed tie scale
-while accounting for sender heterogeneity, receiver heterogeneity,
-reciprocity, and the residual relational structure that covariates alone
-cannot capture.</p>
-<p>The model decomposes each tie into three pieces. Every actor has a
-tendency to send ties
-(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>a</mi><mi>i</mi></msub><annotation encoding="application/x-tex">a_i</annotation></semantics></math>)
-and to receive ties
-(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>b</mi><mi>j</mi></msub><annotation encoding="application/x-tex">b_j</annotation></semantics></math>),
-reflecting how active and how popular they are. Each actor also occupies
-a latent position
-(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>u</mi><mi>i</mi></msub><annotation encoding="application/x-tex">u_i</annotation></semantics></math>
-as a sender,
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>v</mi><mi>j</mi></msub><annotation encoding="application/x-tex">v_j</annotation></semantics></math>
-as a receiver) so that actors with similar positions tend to form
-similar tie patterns. Covariates shift the baseline probability of ties
-on top of those actor-level pieces. When observations span multiple
-periods, any of these components can evolve over time via an AR(1)
-process – short for “autoregressive of order 1”, meaning each period’s
-value is a slightly noisy copy of the previous period’s value (so
-positions drift smoothly rather than jumping around).</p>
+<p><code>lame</code> fits additive and multiplicative effects models for
+network data. Each actor has a tendency to send ties and a tendency to
+receive them. A dyadic correlation captures reciprocity when ties within
+a pair move together. A product of latent positions,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msubsup><mi>u</mi><mi>i</mi><mo>′</mo></msubsup><msub><mi>v</mi><mi>j</mi></msub></mrow><annotation encoding="application/x-tex">u_i' v_j</annotation></semantics></math>,
+captures who goes with whom beyond what covariates and actor tendencies
+explain. The same function, <code><a href="../reference/ame.html">ame()</a></code>, fits binary, count,
+ordinal, and continuous ties.</p>
 </div>
 <div class="section level2">
-<h2 id="coming-from-a-tidy-edgelist-use-netify">Coming from a tidy edgelist? Use netify<a class="anchor" aria-label="anchor" href="#coming-from-a-tidy-edgelist-use-netify"></a>
+<h2 id="the-data">The data<a class="anchor" aria-label="anchor" href="#the-data"></a>
 </h2>
-<p>If your data lives in a long-format edgelist, build a
-<code>netify</code> object and pass it directly to <code><a href="../reference/lame.html">lame()</a></code>
-or <code><a href="../reference/ame.html">ame()</a></code>. <code>netify</code> handles the matrix
-construction, actor ordering, bipartite row/column sets, changing actor
-composition, and dyadic or nodal covariates:</p>
+<p><code>lazegalaw</code> holds three networks among the 71 lawyers of a
+law firm, with each lawyer’s office, practice, and status. The example
+uses the advice network, in which a tie from one lawyer to another means
+that the first goes to the second for advice. Two dyadic covariates
+record whether a pair works in the same office and in the same
+practice.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://netify-dev.github.io/netify/" class="external-link">netify</a></span><span class="op">)</span></span>
-<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://netify-dev.github.io/lame/">lame</a></span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">netlet</span> <span class="op">&lt;-</span> <span class="fu">netify</span><span class="fu">::</span><span class="fu"><a href="https://netify-dev.github.io/netify/reference/netify.html" class="external-link">netify</a></span><span class="op">(</span></span>
-<span>    <span class="va">edges_long</span>,</span>
-<span>    actor1 <span class="op">=</span> <span class="st">"from"</span>,</span>
-<span>    actor2 <span class="op">=</span> <span class="st">"to"</span>,</span>
-<span>    time <span class="op">=</span> <span class="st">"year"</span>,</span>
-<span>    weight <span class="op">=</span> <span class="st">"tie"</span>,</span>
-<span>    dyad_vars <span class="op">=</span> <span class="st">"distance"</span>,</span>
-<span>    output_format <span class="op">=</span> <span class="st">"longit_list"</span>,</span>
-<span>    missing_to_zero <span class="op">=</span> <span class="cn">FALSE</span></span>
-<span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lame.html">lame</a></span><span class="op">(</span><span class="va">netlet</span>, family <span class="op">=</span> <span class="st">"binary"</span>, R <span class="op">=</span> <span class="fl">2</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div>
-<p><code>missing_to_zero</code> says what an unlisted dyad means:
-<code>TRUE</code> records it as a zero, and <code>FALSE</code> leaves it
-missing, so <code><a href="../reference/lame.html">lame()</a></code> treats it as unobserved.
-<code><a href="../reference/lame.html">lame()</a></code> itself takes a named list of matrices plus optional
-per-period covariate arrays, and the <a href="https://netify-dev.github.io/lame/articles/lame-overview.html">overview
-article</a> walks through an executed netify round-trip on real
-data.</p>
-</div>
-<div class="section level2">
-<h2 id="coming-from-amen">Coming from <code>amen</code>?<a class="anchor" aria-label="anchor" href="#coming-from-amen"></a>
-</h2>
-<p>Both <code>amen</code> and <code>lame</code> export an
-<code><a href="../reference/ame.html">ame()</a></code> function; if both packages are attached, a startup
-message reminds you that unqualified <code>ame(...)</code> calls
-dispatch to whichever was attached last, so write
-<code>lame::ame(...)</code> to be explicit. Old <code>amen</code>
-scripts largely run unchanged – the most common porting fix is
-<code>family = "nrm"</code> becoming <code>family = "normal"</code> (the
-short forms are accepted as aliases, with a message), and
-<code>verbose =</code> takes the place of <code>print =</code>. The full
-mapping of argument and output differences lives in the <em>Migration
-from amen</em> sections of <code><a href="../reference/ame.html">?ame</a></code> and <code><a href="../reference/lame.html">?lame</a></code>.</p>
-</div>
-<div class="section level2">
-<h2 id="a-5-minute-example">A 5-Minute Example<a class="anchor" aria-label="anchor" href="#a-5-minute-example"></a>
-</h2>
-<p>Let’s fit a model to a small longitudinal binary network with one
-dyadic covariate (a bilateral similarity score that drives tie
-formation). The truth is <code>intercept = -1.0</code> and the covariate
-effect is <code>beta = 0.7</code>.</p>
-<div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://netify-dev.github.io/lame/">lame</a></span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">6886</span><span class="op">)</span></span>
+<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://ggplot2.tidyverse.org" class="external-link">ggplot2</a></span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/utils/data.html" class="external-link">data</a></span><span class="op">(</span><span class="va">lazegalaw</span><span class="op">)</span></span>
+<span><span class="va">lawyers</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sprintf.html" class="external-link">sprintf</a></span><span class="op">(</span><span class="st">"L%02d"</span>, <span class="fl">1</span><span class="op">:</span><span class="fl">71</span><span class="op">)</span></span>
+<span><span class="va">Y</span> <span class="op">&lt;-</span> <span class="va">lazegalaw</span><span class="op">$</span><span class="va">Y</span><span class="op">[</span>, , <span class="st">"advice"</span><span class="op">]</span></span>
+<span><span class="va">X</span> <span class="op">&lt;-</span> <span class="va">lazegalaw</span><span class="op">$</span><span class="va">X</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/dimnames.html" class="external-link">dimnames</a></span><span class="op">(</span><span class="va">Y</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="va">lawyers</span>, <span class="va">lawyers</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">rownames</a></span><span class="op">(</span><span class="va">X</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="va">lawyers</span></span>
 <span></span>
-<span><span class="co"># three periods of a 25-actor directed network driven by a dyadic covariate</span></span>
-<span><span class="va">n</span> <span class="op">&lt;-</span> <span class="fl">25</span>; <span class="va">T_periods</span> <span class="op">&lt;-</span> <span class="fl">3</span></span>
-<span><span class="va">true_intercept</span> <span class="op">&lt;-</span> <span class="op">-</span><span class="fl">1.0</span></span>
-<span><span class="va">true_beta</span> <span class="op">&lt;-</span> <span class="fl">0.7</span></span>
-<span></span>
-<span><span class="co"># zero-padded names keep the input order under the alphabetical actor sort;</span></span>
-<span><span class="co"># matching dimnames on Y and every covariate array keep them aligned</span></span>
-<span><span class="va">actor_names</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sprintf.html" class="external-link">sprintf</a></span><span class="op">(</span><span class="st">"N%02d"</span>, <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_len</a></span><span class="op">(</span><span class="va">n</span><span class="op">)</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">X_list</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_len</a></span><span class="op">(</span><span class="va">T_periods</span><span class="op">)</span>, <span class="kw">function</span><span class="op">(</span><span class="va">t</span><span class="op">)</span> <span class="op">{</span></span>
-<span>    <span class="co"># [actor x actor x covariate] array; the slice name labels the coefficient</span></span>
-<span>    <span class="va">x</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/matrix.html" class="external-link">matrix</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="va">n</span> <span class="op">*</span> <span class="va">n</span><span class="op">)</span>, <span class="va">n</span>, <span class="va">n</span><span class="op">)</span></span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/array.html" class="external-link">array</a></span><span class="op">(</span></span>
-<span>        <span class="va">x</span>,</span>
-<span>        dim <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="va">n</span>, <span class="va">n</span>, <span class="fl">1</span><span class="op">)</span>,</span>
-<span>        dimnames <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="va">actor_names</span>, <span class="va">actor_names</span>, <span class="st">"similarity"</span><span class="op">)</span></span>
-<span>    <span class="op">)</span></span>
-<span><span class="op">}</span><span class="op">)</span></span>
-<span><span class="va">Y_list</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_len</a></span><span class="op">(</span><span class="va">T_periods</span><span class="op">)</span>, <span class="kw">function</span><span class="op">(</span><span class="va">t</span><span class="op">)</span> <span class="op">{</span></span>
-<span>    <span class="co"># probit ties: tie probability pnorm(intercept + beta * x)</span></span>
-<span>    <span class="va">eta</span> <span class="op">&lt;-</span> <span class="va">true_intercept</span> <span class="op">+</span> <span class="va">true_beta</span> <span class="op">*</span> <span class="va">X_list</span><span class="op">[[</span><span class="va">t</span><span class="op">]</span><span class="op">]</span><span class="op">[</span>, , <span class="fl">1</span><span class="op">]</span></span>
-<span>    <span class="va">Y</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/matrix.html" class="external-link">matrix</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Binomial.html" class="external-link">rbinom</a></span><span class="op">(</span><span class="va">n</span> <span class="op">*</span> <span class="va">n</span>, <span class="fl">1</span>, <span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">pnorm</a></span><span class="op">(</span><span class="va">eta</span><span class="op">)</span><span class="op">)</span>, <span class="va">n</span>, <span class="va">n</span><span class="op">)</span></span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="va">Y</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="cn">NA</span> <span class="co"># self-ties are undefined in a unipartite network</span></span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">rownames</a></span><span class="op">(</span><span class="va">Y</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">Y</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="va">actor_names</span></span>
-<span>    <span class="va">Y</span></span>
-<span><span class="op">}</span><span class="op">)</span></span>
-<span></span>
-<span><span class="co"># longitudinal AME model with the similarity covariate</span></span>
-<span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lame.html">lame</a></span><span class="op">(</span></span>
-<span>    Y <span class="op">=</span> <span class="va">Y_list</span>,</span>
-<span>    Xdyad <span class="op">=</span> <span class="va">X_list</span>, <span class="co"># one similarity matrix per period</span></span>
-<span>    R <span class="op">=</span> <span class="fl">2</span>, <span class="co"># 2D latent space</span></span>
-<span>    family <span class="op">=</span> <span class="st">"binary"</span>, <span class="co"># probit for 0/1 networks</span></span>
-<span>    burn <span class="op">=</span> <span class="fl">20</span>, <span class="co"># short burn-in for this example</span></span>
-<span>    nscan <span class="op">=</span> <span class="fl">100</span>, <span class="co"># short run for this example</span></span>
-<span>    odens <span class="op">=</span> <span class="fl">5</span>, <span class="co"># thinning</span></span>
-<span>    verbose <span class="op">=</span> <span class="cn">FALSE</span>, <span class="co"># no progress output</span></span>
-<span>    plot <span class="op">=</span> <span class="cn">FALSE</span> <span class="co"># no live diagnostic plots during sampling</span></span>
-<span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Longitudinal AME model summary</span> <span style="color: #00BBBB;">──────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── Call </span></span>
-<span><span class="co">#&gt; Y ~ dyad(similarity) + a[i] + b[j] + rho*e[ji] + U[i,1:2] %*% V[j,1:2], family = 'binary'</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── Model </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Time periods: <span style="color: #0000BB;">3</span></span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Family: <span style="color: #00BB00;">binary</span></span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Mode: <span style="color: #00BB00;">unipartite</span></span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Latent dimensions: 66%, 34% of the latent product</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Dimensions 1 and 2 have nearly equal strength, so their two axes are not well</span></span>
-<span><span class="co">#&gt; separated; read them together as a plane.</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Static fit: U, V, a and b are shared across the 3 periods, and per-period</span></span>
-<span><span class="co">#&gt; predictions vary through the per-period covariates. `dynamic_uv = TRUE` and</span></span>
-<span><span class="co">#&gt; `dynamic_ab = TRUE` let them vary over time.</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── Regression coefficients </span></span>
-<span><span class="co">#&gt;                 Estimate StdError z_value p_value CI_lower CI_upper  Rhat</span></span>
-<span><span class="co">#&gt; intercept         -1.083    0.052 -20.728       0   -1.179   -0.975 1.021</span></span>
-<span><span class="co">#&gt; similarity_dyad    0.735    0.041  17.748       0     0.65    0.802 0.968</span></span>
-<span><span class="co">#&gt;                 Threshold ESS    </span></span>
-<span><span class="co">#&gt; intercept            &lt;NA&gt;  40 ***</span></span>
-<span><span class="co">#&gt; similarity_dyad      &lt;NA&gt;  40 ***</span></span>
-<span><span class="co">#&gt; ---</span></span>
-<span><span class="co">#&gt; Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Stars are a visual hint from the posterior mean / SD only; for inference use</span></span>
-<span><span class="co">#&gt;   the credible intervals.</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── Variance components </span></span>
-<span><span class="co">#&gt;     Estimate StdError  Rhat Threshold    ESS</span></span>
-<span><span class="co">#&gt; va     0.067    0.020 1.056        NA 40.000</span></span>
-<span><span class="co">#&gt; cab   -0.007    0.015 1.023        NA 16.943</span></span>
-<span><span class="co">#&gt; vb     0.055    0.018 0.985        NA 40.000</span></span>
-<span><span class="co">#&gt; rho   -0.121    0.098 1.021        NA 12.410</span></span>
-<span><span class="co">#&gt;   va = sender variance, cab = sender-receiver covariance, vb = receiver</span></span>
-<span><span class="co">#&gt;   variance, rho = dyadic correlation</span></span></code></pre></div>
-<p>The intercept is estimated at -1.08 (truth <code>-1.0</code>) and
-<code>similarity_dyad</code> at 0.73 (truth <code>0.7</code>). The
-<code>_dyad</code> suffix on the coefficient name flags that the
-covariate is a pair-level quantity; sender-only and receiver-only
-covariates carry <code>_row</code> and <code>_col</code> suffixes
-respectively. The remaining variance components describe residual
-actor-level and dyad-level structure that the covariate alone does not
-explain:</p>
-<ul>
-<li>
-<code>va</code>: variance of the sender random effects, capturing
-how much actors differ in their overall tendency to send ties.</li>
-<li>
-<code>vb</code>: variance of the receiver random effects, capturing
-how much they differ in their tendency to receive.</li>
-<li>
-<code>cab</code>: covariance between sender and receiver effects
-within an actor, indicating whether prolific senders are also frequent
-receivers.</li>
-<li>
-<code>rho</code>: within-dyad residual correlation, capturing
-reciprocity beyond what the additive effects and covariates
-explain.</li>
-</ul>
-<p><strong>A note on MCMC settings.</strong> The three key parameters
-are <code>burn</code> (iterations discarded as burn-in),
-<code>nscan</code> (post-burn-in iterations kept for inference), and
-<code>odens</code> (thinning: keep every <code>odens</code>-th sample to
-reduce autocorrelation). <code><a href="../reference/lame.html">lame()</a></code> runs two chains by default,
-so the settings above store <code>nscan / odens</code> = 100 / 5 = 20
-draws per chain, 40 in all, which keeps this vignette quick to build.
-The defaults (<code>burn = 500, nscan = 10000, odens = 25</code>) are
-the length of a final run: 400 draws per chain, which
-<code><a href="../reference/lame.html">lame()</a></code> compares across the chains before it returns the
-fit. Run at the defaults, this example returns 800 draws with no
-continuation, every monitored
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>R</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\hat R</annotation></semantics></math>
-at or below 1.005, and estimates of
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>−</mi><mn>1.08</mn></mrow><annotation encoding="application/x-tex">-1.08</annotation></semantics></math>
-and
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>0.73</mn><annotation encoding="application/x-tex">0.73</annotation></semantics></math>.</p>
+<span><span class="va">xdyad</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/array.html" class="external-link">array</a></span><span class="op">(</span><span class="cn">NA</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">71</span>, <span class="fl">71</span>, <span class="fl">2</span><span class="op">)</span>, dimnames <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="va">lawyers</span>, <span class="va">lawyers</span>,</span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"same_office"</span>, <span class="st">"same_practice"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">xdyad</span><span class="op">[</span>, , <span class="fl">1</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/outer.html" class="external-link">outer</a></span><span class="op">(</span><span class="va">X</span><span class="op">[</span>, <span class="st">"office"</span><span class="op">]</span>, <span class="va">X</span><span class="op">[</span>, <span class="st">"office"</span><span class="op">]</span>, <span class="st">"=="</span><span class="op">)</span></span>
+<span><span class="va">xdyad</span><span class="op">[</span>, , <span class="fl">2</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/outer.html" class="external-link">outer</a></span><span class="op">(</span><span class="va">X</span><span class="op">[</span>, <span class="st">"practice"</span><span class="op">]</span>, <span class="va">X</span><span class="op">[</span>, <span class="st">"practice"</span><span class="op">]</span>, <span class="st">"=="</span><span class="op">)</span></span></code></pre></div>
 </div>
 <div class="section level2">
-<h2 id="what-can-you-do-with-a-fitted-model">What Can You Do with a Fitted Model?<a class="anchor" aria-label="anchor" href="#what-can-you-do-with-a-fitted-model"></a>
+<h2 id="the-fit">The fit<a class="anchor" aria-label="anchor" href="#the-fit"></a>
 </h2>
-<p><code>lame</code> objects work with all the standard R methods you’d
-expect:</p>
+<p>The call below fits a binary model with sender and receiver effects,
+reciprocity, two dyadic covariates, and two latent dimensions. It runs
+two chains of 40,000 iterations each, which takes about four and a half
+minutes.</p>
+<div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/ame.html">ame</a></span><span class="op">(</span><span class="va">Y</span>, Xdyad <span class="op">=</span> <span class="va">xdyad</span>, family <span class="op">=</span> <span class="st">"binary"</span>, R <span class="op">=</span> <span class="fl">2</span>,</span>
+<span>    gof <span class="op">=</span> <span class="cn">TRUE</span>, burn <span class="op">=</span> <span class="fl">1000</span>, nscan <span class="op">=</span> <span class="fl">40000</span>, odens <span class="op">=</span> <span class="fl">40</span>, seed <span class="op">=</span> <span class="fl">6886</span>,</span>
+<span>    chains <span class="op">=</span> <span class="fl">2</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div>
+</div>
+<div class="section level2">
+<h2 id="the-coefficients">The coefficients<a class="anchor" aria-label="anchor" href="#the-coefficients"></a>
+</h2>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="co"># regression coefficients (posterior means)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
-<span><span class="co">#&gt;       intercept similarity_dyad </span></span>
-<span><span class="co">#&gt;      -1.0827741       0.7346073</span></span>
-<span></span>
-<span><span class="co"># 95% credible intervals</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
-<span><span class="co">#&gt;                       2.5%      97.5%</span></span>
-<span><span class="co">#&gt; intercept       -1.1790887 -0.9753272</span></span>
-<span><span class="co">#&gt; similarity_dyad  0.6501284  0.8023613</span></span>
-<span></span>
-<span><span class="co"># one row per coefficient; works with or without broom loaded</span></span>
-<span><span class="fu"><a href="../reference/tidy.html">tidy</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 7</span></span></span>
-<span><span class="co">#&gt;   term            estimate std.error statistic p.value conf.low conf.high</span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> intercept         -<span style="color: #BB0000;">1.08</span>     0.052<span style="text-decoration: underline;">2</span>     -<span style="color: #BB0000;">20.7</span>       0   -<span style="color: #BB0000;">1.18</span>     -<span style="color: #BB0000;">0.975</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> similarity_dyad    0.735    0.041<span style="text-decoration: underline;">4</span>      17.7       0    0.650     0.802</span></span>
-<span></span>
-<span><span class="co"># one-row model summary; elpd_loo is NA unless a loo result is cached on the fit</span></span>
-<span><span class="fu"><a href="../reference/glance.html">glance</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 1 × 13</span></span></span>
-<span><span class="co">#&gt;    nobs n_actors n_row_actors n_col_actors n_periods n_stored family mode      R</span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;int&gt;</span>        <span style="color: #949494; font-style: italic;">&lt;int&gt;</span>        <span style="color: #949494; font-style: italic;">&lt;int&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;int&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;int&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>  <span style="text-decoration: underline;">1</span>800       25           <span style="color: #BB0000;">NA</span>           <span style="color: #BB0000;">NA</span>         3       40 binary unip…     2</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># ℹ 4 more variables: dynamic_uv &lt;lgl&gt;, dynamic_ab &lt;lgl&gt;, dynamic_beta &lt;lgl&gt;,</span></span></span>
-<span><span class="co">#&gt; <span style="color: #949494;">#   elpd_loo &lt;dbl&gt;</span></span></span>
-<span></span>
-<span><span class="co"># predicted tie probabilities: a list with one n x n matrix per period</span></span>
-<span><span class="va">Y_hat</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">fit</span>, type <span class="op">=</span> <span class="st">"response"</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">Y_hat</span><span class="op">)</span> <span class="co"># 3, one matrix per period</span></span>
-<span><span class="co">#&gt; [1] 3</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/dim.html" class="external-link">dim</a></span><span class="op">(</span><span class="va">Y_hat</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span><span class="op">)</span> <span class="co"># 25 x 25</span></span>
-<span><span class="co">#&gt; [1] 25 25</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/cat.html" class="external-link">cat</a></span><span class="op">(</span></span>
-<span>    <span class="st">"Predicted probability range:"</span>,</span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/range.html" class="external-link">range</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/unlist.html" class="external-link">unlist</a></span><span class="op">(</span><span class="va">Y_hat</span><span class="op">)</span>, na.rm <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span>, <span class="fl">3</span><span class="op">)</span>,</span>
-<span>    <span class="st">"\n"</span></span>
-<span><span class="op">)</span></span>
-<span><span class="co">#&gt; Predicted probability range: 0.001 0.954</span></span>
-<span></span>
-<span><span class="co"># residuals, observed minus predicted, in the same shape</span></span>
-<span><span class="va">resid_list</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/residuals.html" class="external-link">residuals</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/cat.html" class="external-link">cat</a></span><span class="op">(</span><span class="st">"Residual SD:"</span>, <span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu">sd</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/unlist.html" class="external-link">unlist</a></span><span class="op">(</span><span class="va">resid_list</span><span class="op">)</span>, na.rm <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span>, <span class="fl">3</span><span class="op">)</span>, <span class="st">"\n"</span><span class="op">)</span></span>
-<span><span class="co">#&gt; Residual SD: 0.354</span></span></code></pre></div>
-<p><code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code>, <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code> and <code><a href="../reference/tidy.html">tidy()</a></code>
-return the same two coefficients as the summary. Predicted probabilities
-span a wide range because the linear predictor of a high-similarity dyad
-is much larger than that of a low-similarity dyad.</p>
-<p><code>type = "response"</code> gives predictions back on the natural
-scale of the outcome (probabilities for <code>family = "binary"</code>
-and predicted values for <code>"normal"</code>). For MCMC
-<code>"poisson"</code> fits it is the mean count of a cell,
-<code>exp(EZ + ve / 2)</code> times the exposure of the period, at the
-posterior means of the linear predictor and of the residual variance.
-Predictive count quantiles and event probabilities come from
-<code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code>. <code>type = "link"</code> gives the underlying
-<em>linear predictor</em> (the probit-scale value before the
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi mathvariant="normal">Φ</mi><mo stretchy="false" form="prefix">(</mo><mi>⋅</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\Phi(\cdot)</annotation></semantics></math>
-transform for binary), which is what you want if you plan to compute
-marginal effects by hand. For h-step-ahead forecasts on a longitudinal
-fit, use <code>predict(fit, h = K)</code> (see the <a href="forecasting.html">forecasting vignette</a>).</p>
-</div>
-<div class="section level2">
-<h2 id="checking-your-model">Checking Your Model<a class="anchor" aria-label="anchor" href="#checking-your-model"></a>
-</h2>
-<p>Two diagnostics matter for any AME fit. The first is whether the MCMC
-sampler explored the posterior adequately. The trace plots should mix
-freely around a stable mean, without trends or stuck regions, and the
-marginal densities should be unimodal.</p>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/trace_plot.html">trace_plot</a></span><span class="op">(</span><span class="va">fit</span>, params <span class="op">=</span> <span class="st">"beta"</span><span class="op">)</span></span></code></pre></div>
-<p><img src="lame_files/figure-html/trace-plot-1.png" class="r-plt" alt="MCMC trace and density plots for the regression coefficients (intercept and similarity_dyad); well-mixed traces and unimodal densities indicate adequate convergence." width="100%" style="display: block; margin: auto;"></p>
-<p>For this fit the two regression parameters, the intercept and
-<code>similarity_dyad</code>, mix around the simulation truths of
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>−</mi><mn>1.0</mn></mrow><annotation encoding="application/x-tex">-1.0</annotation></semantics></math>
-and
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>0.7</mn><annotation encoding="application/x-tex">0.7</annotation></semantics></math>.</p>
-<p>The second diagnostic is whether the model reproduces the structural
-features of the observed network. Posterior-predictive goodness-of-fit
-plots simulate networks from the fitted model and compare their
-structural statistics to those of the observed data. The observed series
-is a solid black line with points; the posterior-predictive median is a
-dashed grey line and the 95% credible interval is the grey band.</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/gof_plot.html">gof_plot</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></code></pre></div>
-<p><img src="lame_files/figure-html/gof-plot-1.png" class="r-plt" alt="Longitudinal goodness-of-fit panels: each facet plots one network statistic (sender/receiver degree heterogeneity, dyadic dependence, triadic dependence, transitivity) across time. The observed series is a solid black line with points; the posterior-predictive median is a dashed grey line; the 95 percent credible interval is a grey band." width="100%" style="display: block; margin: auto;"></p>
-<p>Panel titles use human-readable names (Sender degree heterogeneity,
-Transitivity, and so on) rather than the underlying column codes such as
-<code>sd.rowmean</code> or <code>trans.dep</code>; the internal codes
-are what <code>fit$GOF</code> returns directly. We generated this data
-from <code>eta = -1 + 0.7 * X</code> alone, and the model reproduces its
-structure: across the five statistics and three periods, 13 of the 15
-observed values lie inside their 95% posterior-predictive bands, and 14
-of 15 at the default run length, where each band rests on 800 simulated
-networks instead of 40. On real friendship or trade data, a panel whose
-observed line leaves the band shows which higher-order feature the
-covariates, actor effects and latent positions leave unexplained, which
-is a substantive finding about the data.</p>
-</div>
-<div class="section level2">
-<h2 id="visualizing-network-structure">Visualizing Network Structure<a class="anchor" aria-label="anchor" href="#visualizing-network-structure"></a>
-</h2>
-<p>The latent space is where you look for actors playing similar roles
-in the network:</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/uv_plot.html">uv_plot</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></code></pre></div>
-<p><img src="lame_files/figure-html/uv-plot-1.png" class="r-plt" alt="Circular-layout latent-space plot: each actor's sender position is a triangle and receiver position a circle on concentric rings; actors placed near each other share similar tie patterns." width="100%" style="display: block; margin: auto;"></p>
-<p>And the additive-effects plot is where you look for unusually active
-or popular actors:</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/ab_plot.html">ab_plot</a></span><span class="op">(</span><span class="va">fit</span>, effect <span class="op">=</span> <span class="st">"sender"</span><span class="op">)</span></span></code></pre></div>
-<p><img src="lame_files/figure-html/ab-plot-1.png" class="r-plt" alt="Lollipop plot of sender effects, sorted by posterior mean; each actor is a stem from zero to its point estimate, with positive values marking unusually active senders. In this null example all stems are short and reflect sampling noise, not planted heterogeneity." width="100%" style="display: block; margin: auto;"></p>
-<p>The simulation planted no latent structure and no sender or receiver
-heterogeneity (ties depend only on the similarity covariate), and the
-fit agrees: <code>va</code> and <code>vb</code> are small, at 0.07 and
-0.05, so the stems and the spread of positions in these two figures are
-sampling variation. On real data these two plots are where the
-substantive story lives; see the <a href="https://netify-dev.github.io/lame/articles/lame-overview.html">overview
-article</a> for a friendship network in which the latent space captures
-genuine structure.</p>
-</div>
-<div class="section level2">
-<h2 id="cross-sectional-models">Cross-Sectional Models<a class="anchor" aria-label="anchor" href="#cross-sectional-models"></a>
-</h2>
-<p>If you have a single network (not a time series), use
-<code><a href="../reference/ame.html">ame()</a></code> instead of <code><a href="../reference/lame.html">lame()</a></code>:</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">fit_cs</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/ame.html">ame</a></span><span class="op">(</span></span>
-<span>    Y <span class="op">=</span> <span class="va">Y_list</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span>, <span class="co"># just one time period</span></span>
-<span>    Xdyad <span class="op">=</span> <span class="va">X_list</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span>, <span class="co"># n x n x 1 similarity array</span></span>
-<span>    R <span class="op">=</span> <span class="fl">2</span>,</span>
-<span>    family <span class="op">=</span> <span class="st">"binary"</span>,</span>
-<span>    burn <span class="op">=</span> <span class="fl">20</span>,</span>
-<span>    nscan <span class="op">=</span> <span class="fl">100</span>,</span>
-<span>    odens <span class="op">=</span> <span class="fl">5</span>,</span>
-<span>    verbose <span class="op">=</span> <span class="cn">FALSE</span></span>
-<span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">fit_cs</span><span class="op">)</span></span>
-<span><span class="co">#&gt;       intercept similarity_dyad </span></span>
-<span><span class="co">#&gt;      -1.2532364       0.7869893</span></span></code></pre></div>
-<p>The output and methods are the same. The difference is that
-<code><a href="../reference/lame.html">lame()</a></code> pools information across time periods, giving you
-more precise estimates when the structure is stable.</p>
-</div>
-<div class="section level2">
-<h2 id="dynamic-effects">Dynamic Effects<a class="anchor" aria-label="anchor" href="#dynamic-effects"></a>
-</h2>
-<p>When you believe the network structure is changing over time
-(alliances shifting, friendships evolving), you can let the latent
-positions and additive effects drift through time. The drift is modelled
-as an <strong>AR(1) process</strong>: each period’s value is a noisy
-copy of the previous period’s value, with a persistence parameter
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ρ</mi><mo>∈</mo><mo stretchy="false" form="prefix">(</mo><mi>−</mi><mn>1</mn><mo>,</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\rho \in (-1, 1)</annotation></semantics></math>
-controlling how strongly past predicts present
-(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ρ</mi><annotation encoding="application/x-tex">\rho</annotation></semantics></math>
-near 1 = slow drift,
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ρ</mi><annotation encoding="application/x-tex">\rho</annotation></semantics></math>
-near 0 = each period almost independent).</p>
-<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">fit_dyn</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lame.html">lame</a></span><span class="op">(</span></span>
-<span>    Y <span class="op">=</span> <span class="va">Y_list</span>,</span>
-<span>    Xdyad <span class="op">=</span> <span class="va">X_list</span>,</span>
-<span>    R <span class="op">=</span> <span class="fl">2</span>,</span>
-<span>    dynamic_ab <span class="op">=</span> <span class="cn">TRUE</span>, <span class="co"># time-varying sociality/popularity</span></span>
-<span>    dynamic_uv <span class="op">=</span> <span class="cn">TRUE</span>, <span class="co"># time-varying latent positions</span></span>
-<span>    family <span class="op">=</span> <span class="st">"binary"</span>,</span>
-<span>    burn <span class="op">=</span> <span class="fl">20</span>,</span>
-<span>    nscan <span class="op">=</span> <span class="fl">100</span>,</span>
-<span>    odens <span class="op">=</span> <span class="fl">5</span>,</span>
-<span>    verbose <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>    plot <span class="op">=</span> <span class="cn">FALSE</span></span>
-<span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">fit_dyn</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Longitudinal AME model summary</span> <span style="color: #00BBBB;">──────────────────────────────────────────────</span></span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">AME model summary</span> <span style="color: #00BBBB;">───────────────────────────────────────────────────────────</span></span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; ── Call </span></span>
-<span><span class="co">#&gt; Y ~ dyad(similarity) + a[i] + b[j] + rho*e[ji] + U[i,1:2] %*% V[j,1:2], family = 'binary'</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── Model </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Time periods: <span style="color: #0000BB;">3</span></span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Family: <span style="color: #00BB00;">binary</span></span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Mode: <span style="color: #00BB00;">unipartite</span></span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Dynamic latent positions: enabled (kind = ar1, rho_uv = 0.52)</span></span>
-<span><span class="co">#&gt;   rho_uv: posterior sd 0.220 is 0.96 of the prior sd 0.230: the data barely</span></span>
-<span><span class="co">#&gt;   inform it.</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Dynamic additive effects: enabled (rho_ab = 0.635)</span></span>
-<span><span class="co">#&gt;   rho_ab: posterior sd 0.094 is 0.74 of the prior sd 0.126: the data inform it</span></span>
-<span><span class="co">#&gt;   only weakly.</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Dynamic regression coefficients: enabled (kind = rw1)</span></span>
+<span><span class="co">#&gt; Y ~ intercept + dyad(same_office, same_practice) + a[i] + b[j] + rho*e[ji] + U[i,1:2] %*% V[j,1:2], family = 'binary'</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; ── Regression coefficients </span></span>
-<span><span class="co">#&gt;                 Estimate StdError z_value p_value CI_lower CI_upper Rhat</span></span>
-<span><span class="co">#&gt; intercept         -1.139    0.057    &lt;NA&gt;    &lt;NA&gt;    -1.23   -1.025 &lt;NA&gt;</span></span>
-<span><span class="co">#&gt; similarity_dyad    0.765    0.046  16.493       0    0.684    0.846 &lt;NA&gt;</span></span>
-<span><span class="co">#&gt;                 Threshold  ESS    </span></span>
-<span><span class="co">#&gt; intercept            &lt;NA&gt; &lt;NA&gt;    </span></span>
-<span><span class="co">#&gt; similarity_dyad      &lt;NA&gt; &lt;NA&gt; ***</span></span>
+<span><span class="co">#&gt;                    Estimate StdError z_value p_value CI_lower CI_upper  Rhat</span></span>
+<span><span class="co">#&gt; intercept            -2.199    0.152 -14.494       0   -2.498   -1.916 1.001</span></span>
+<span><span class="co">#&gt; same_office_dyad      0.303    0.113   2.674   0.007    0.085    0.524 1.001</span></span>
+<span><span class="co">#&gt; same_practice_dyad    0.223    0.072   3.099   0.002    0.081     0.36 1.001</span></span>
+<span><span class="co">#&gt;                    Threshold      ESS    </span></span>
+<span><span class="co">#&gt; intercept               1.05 1870.268 ***</span></span>
+<span><span class="co">#&gt; same_office_dyad        1.05 1707.036  **</span></span>
+<span><span class="co">#&gt; same_practice_dyad      1.05 1796.087  **</span></span>
 <span><span class="co">#&gt; ---</span></span>
 <span><span class="co">#&gt; Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1</span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Stars are a visual hint from the posterior mean / SD only; for inference use</span></span>
 <span><span class="co">#&gt;   the credible intervals.</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> <span style="color: #00BB00;">intercept</span> is a coefficient path: the row gives the mean level over the</span></span>
-<span><span class="co">#&gt;   periods and its interval, with no z or p-value. The periods are below.</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── Dynamic coefficients per period </span></span>
-<span><span class="co">#&gt;                   Mean    Min    Max Drift Drift_pct Dynamic</span></span>
-<span><span class="co">#&gt; intercept       -1.139 -1.179 -1.109  0.07     6.139       Y</span></span>
-<span><span class="co">#&gt; similarity_dyad  0.765  0.765  0.765  0.00     0.000       N</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── intercept by period </span></span>
-<span><span class="co">#&gt;    Estimate StdError CI_lower CI_upper</span></span>
-<span><span class="co">#&gt; t1   -1.179    0.066   -1.280   -1.044</span></span>
-<span><span class="co">#&gt; t2   -1.109    0.075   -1.260   -0.963</span></span>
-<span><span class="co">#&gt; t3   -1.128    0.065   -1.219   -1.000</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; ── Variance components </span></span>
-<span><span class="co">#&gt;     Estimate StdError  Rhat Threshold    ESS</span></span>
-<span><span class="co">#&gt; va     0.065    0.025 1.027        NA 40.000</span></span>
-<span><span class="co">#&gt; cab   -0.003    0.014 1.035        NA 40.000</span></span>
-<span><span class="co">#&gt; vb     0.061    0.017 1.040        NA 40.000</span></span>
-<span><span class="co">#&gt; rho   -0.144    0.082 1.024        NA 17.702</span></span>
+<span><span class="co">#&gt;     Estimate StdError Rhat Threshold      ESS</span></span>
+<span><span class="co">#&gt; va     0.373    0.094    1      1.05 1772.819</span></span>
+<span><span class="co">#&gt; cab    0.019    0.062    1      1.05 1801.702</span></span>
+<span><span class="co">#&gt; vb     0.382    0.106    1      1.05 1257.350</span></span>
+<span><span class="co">#&gt; rho    0.116    0.091    1      1.05 1681.355</span></span>
 <span><span class="co">#&gt;   va = sender variance, cab = sender-receiver covariance, vb = receiver</span></span>
 <span><span class="co">#&gt;   variance, rho = dyadic correlation</span></span>
-<span><span class="co">#&gt;   Under `dynamic_ab`, va and vb are the variances of the actor levels; rho_ab</span></span>
-<span><span class="co">#&gt;   and sigma_ab describe the per-period deviations around them.</span></span></code></pre></div>
-<p>The model estimates how persistent the latent positions are
-(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ρ</mi><mrow><mi>u</mi><mi>v</mi></mrow></msub><annotation encoding="application/x-tex">\rho_{uv}</annotation></semantics></math>)
-and how persistent the additive effects are
-(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ρ</mi><mrow><mi>a</mi><mi>b</mi></mrow></msub><annotation encoding="application/x-tex">\rho_{ab}</annotation></semantics></math>).
-Values near 1 indicate slow evolution; values near 0 indicate
-near-independent positions across periods. Next to each estimate the
-summary compares its posterior standard deviation with the prior’s,
-which shows how much the data say about persistence. These data were
-simulated with no drift over three periods, and the summary reports
-that: the posterior of
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ρ</mi><mrow><mi>u</mi><mi>v</mi></mrow></msub><annotation encoding="application/x-tex">\rho_{uv}</annotation></semantics></math>
-is about as wide as its prior. With <code>dynamic_ab = TRUE</code> the
-intercept is estimated for each period as well, which is the
-<code>intercept by period</code> table. The <a href="https://netify-dev.github.io/lame/articles/dynamic_effects.html">dynamic
-effects vignette</a> fits a longer panel in which temporal evolution is
-present in the simulation and the persistence parameters are
-informative.</p>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Latent dimensions: 64%, 36% of the latent product</span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Threshold is the R-hat the between-chain gate held each monitored quantity</span></span>
+<span><span class="co">#&gt;   to: 1.05, or the R-hat that settled chains with the same effective draws</span></span>
+<span><span class="co">#&gt;   reach by chance, if larger.</span></span>
+<span><span class="co">#&gt; <span style="color: #00BB00;">✔</span> The chains agree on every monitored quantity (R-hat at most its threshold, with enough effective draws to compare).</span></span></code></pre></div>
+<p>The table gives the posterior mean, standard error, and 95% credible
+interval on the probit scale. Lawyers in the same office and in the same
+practice are more likely to go to each other for advice. The variances
+<code>va</code> and <code>vb</code> show that lawyers differ both in how
+much advice they seek and in how often they are asked. The Rhat and ESS
+columns are the convergence check: the two chains agree on every
+row.</p>
 </div>
 <div class="section level2">
-<h2 id="bipartite-networks">Bipartite Networks<a class="anchor" aria-label="anchor" href="#bipartite-networks"></a>
+<h2 id="does-the-model-reproduce-the-network">Does the model reproduce the network<a class="anchor" aria-label="anchor" href="#does-the-model-reproduce-the-network"></a>
 </h2>
-<p>For two-mode networks (students and courses, countries and treaties),
-pass a rectangular matrix and set <code>mode = "bipartite"</code>. Below
-we simulate a 15 row × 10 column network where a dyadic similarity score
-again drives the ties.</p>
-<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span> <span class="co"># reproducible simulation</span></span>
-<span><span class="va">nA</span> <span class="op">&lt;-</span> <span class="fl">15</span>; <span class="va">nB</span> <span class="op">&lt;-</span> <span class="fl">10</span></span>
-<span><span class="va">row_names</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sprintf.html" class="external-link">sprintf</a></span><span class="op">(</span><span class="st">"R%02d"</span>, <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_len</a></span><span class="op">(</span><span class="va">nA</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="va">col_names</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sprintf.html" class="external-link">sprintf</a></span><span class="op">(</span><span class="st">"C%02d"</span>, <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_len</a></span><span class="op">(</span><span class="va">nB</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="va">X_bip</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">3</span>, <span class="kw">function</span><span class="op">(</span><span class="va">t</span><span class="op">)</span> <span class="op">{</span></span>
-<span>    <span class="va">x</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/matrix.html" class="external-link">matrix</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="va">nA</span> <span class="op">*</span> <span class="va">nB</span><span class="op">)</span>, <span class="va">nA</span>, <span class="va">nB</span><span class="op">)</span></span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/array.html" class="external-link">array</a></span><span class="op">(</span></span>
-<span>        <span class="va">x</span>,</span>
-<span>        dim <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="va">nA</span>, <span class="va">nB</span>, <span class="fl">1</span><span class="op">)</span>,</span>
-<span>        dimnames <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="va">row_names</span>, <span class="va">col_names</span>, <span class="st">"similarity"</span><span class="op">)</span></span>
-<span>    <span class="op">)</span></span>
-<span><span class="op">}</span><span class="op">)</span></span>
-<span><span class="va">Y_bip</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">3</span>, <span class="kw">function</span><span class="op">(</span><span class="va">t</span><span class="op">)</span> <span class="op">{</span></span>
-<span>    <span class="va">eta</span> <span class="op">&lt;-</span> <span class="op">-</span><span class="fl">0.8</span> <span class="op">+</span> <span class="fl">0.6</span> <span class="op">*</span> <span class="va">X_bip</span><span class="op">[[</span><span class="va">t</span><span class="op">]</span><span class="op">]</span><span class="op">[</span>, , <span class="fl">1</span><span class="op">]</span></span>
-<span>    <span class="va">Y</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/matrix.html" class="external-link">matrix</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Binomial.html" class="external-link">rbinom</a></span><span class="op">(</span><span class="va">nA</span> <span class="op">*</span> <span class="va">nB</span>, <span class="fl">1</span>, <span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">pnorm</a></span><span class="op">(</span><span class="va">eta</span><span class="op">)</span><span class="op">)</span>, <span class="va">nA</span>, <span class="va">nB</span><span class="op">)</span></span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">rownames</a></span><span class="op">(</span><span class="va">Y</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="va">row_names</span>; <span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">Y</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="va">col_names</span></span>
-<span>    <span class="va">Y</span></span>
-<span><span class="op">}</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">fit_bip</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lame.html">lame</a></span><span class="op">(</span></span>
-<span>    Y <span class="op">=</span> <span class="va">Y_bip</span>,</span>
-<span>    Xdyad <span class="op">=</span> <span class="va">X_bip</span>,</span>
-<span>    mode <span class="op">=</span> <span class="st">"bipartite"</span>,</span>
-<span>    R <span class="op">=</span> <span class="fl">2</span>,</span>
-<span>    family <span class="op">=</span> <span class="st">"binary"</span>,</span>
-<span>    burn <span class="op">=</span> <span class="fl">20</span>,</span>
-<span>    nscan <span class="op">=</span> <span class="fl">100</span>,</span>
-<span>    odens <span class="op">=</span> <span class="fl">5</span>,</span>
-<span>    verbose <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>    plot <span class="op">=</span> <span class="cn">FALSE</span></span>
+<p><code><a href="../reference/gof_plot.html">gof_plot()</a></code> compares five statistics of the observed
+network with the same statistics in networks simulated from the fit. The
+second plot is the same model with no latent term
+(<code>R = 0</code>).</p>
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/gof_plot.html">gof_plot</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></code></pre></div>
+<p><img src="lame_files/figure-html/gof-1.png" class="r-plt" alt="Observed network statistics against simulated ranges for the rank 2 fit." width="100%" style="display: block; margin: auto;"></p>
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">fit0</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/update.html" class="external-link">update</a></span><span class="op">(</span><span class="va">fit</span>, R <span class="op">=</span> <span class="fl">0</span>, chains <span class="op">=</span> <span class="fl">1</span>, nscan <span class="op">=</span> <span class="fl">10000</span>, odens <span class="op">=</span> <span class="fl">10</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/gof_plot.html">gof_plot</a></span><span class="op">(</span><span class="va">fit0</span><span class="op">)</span></span></code></pre></div>
+<p><img src="lame_files/figure-html/gof0-1.png" class="r-plt" alt="Observed network statistics against simulated ranges for the rank 0 fit." width="100%" style="display: block; margin: auto;"></p>
+<p>With two dimensions, all five observed statistics fall inside the
+simulated ranges. Without the latent term, the observed transitivity
+lies far above every simulated value. The latent positions are what lets
+the model reproduce the clustering of advice ties.</p>
+</div>
+<div class="section level2">
+<h2 id="the-latent-positions">The latent positions<a class="anchor" aria-label="anchor" href="#the-latent-positions"></a>
+</h2>
+<p><code>fit$U</code> holds the position of each lawyer as a sender of
+ties, and <code>fit$V</code> the position as a receiver. The plot shows
+the sender positions, with partners and associates marked.</p>
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">pos</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
+<span>    d1 <span class="op">=</span> <span class="va">fit</span><span class="op">$</span><span class="va">U</span><span class="op">[</span>, <span class="fl">1</span><span class="op">]</span>,</span>
+<span>    d2 <span class="op">=</span> <span class="va">fit</span><span class="op">$</span><span class="va">U</span><span class="op">[</span>, <span class="fl">2</span><span class="op">]</span>,</span>
+<span>    status <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/ifelse.html" class="external-link">ifelse</a></span><span class="op">(</span><span class="va">X</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">rownames</a></span><span class="op">(</span><span class="va">fit</span><span class="op">$</span><span class="va">U</span><span class="op">)</span>, <span class="st">"status"</span><span class="op">]</span> <span class="op">==</span> <span class="fl">1</span>, <span class="st">"Partner"</span>, <span class="st">"Associate"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">fit_bip</span><span class="op">)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Longitudinal AME model summary</span> <span style="color: #00BBBB;">──────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── Call </span></span>
-<span><span class="co">#&gt; Y ~ dyad(similarity) + a[i] + b[j] + U[i,1:2] %*% G %*% V[j,1:2]', family = 'binary'</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── Model </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Time periods: <span style="color: #0000BB;">3</span></span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Family: <span style="color: #00BB00;">binary</span></span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Mode: <span style="color: #00BB00;">bipartite</span></span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Latent dimensions: 97%, 3% of the latent product</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Dimensions 1 and 2 have nearly equal strength, so their two axes are not well</span></span>
-<span><span class="co">#&gt; separated; read them together as a plane.</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Static fit: U, V, a and b are shared across the 3 periods, and per-period</span></span>
-<span><span class="co">#&gt; predictions vary through the per-period covariates. `dynamic_uv = TRUE` and</span></span>
-<span><span class="co">#&gt; `dynamic_ab = TRUE` let them vary over time.</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── Regression coefficients </span></span>
-<span><span class="co">#&gt;                 Estimate StdError z_value p_value CI_lower CI_upper  Rhat</span></span>
-<span><span class="co">#&gt; intercept         -0.954    0.086 -11.094       0   -1.096   -0.801 0.999</span></span>
-<span><span class="co">#&gt; similarity_dyad    0.643     0.08   8.071       0    0.512    0.796  1.03</span></span>
-<span><span class="co">#&gt;                 Threshold   ESS    </span></span>
-<span><span class="co">#&gt; intercept            &lt;NA&gt;    40 ***</span></span>
-<span><span class="co">#&gt; similarity_dyad      &lt;NA&gt; 20.42 ***</span></span>
-<span><span class="co">#&gt; ---</span></span>
-<span><span class="co">#&gt; Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Stars are a visual hint from the posterior mean / SD only; for inference use</span></span>
-<span><span class="co">#&gt;   the credible intervals.</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── Variance components </span></span>
-<span><span class="co">#&gt;    Estimate StdError  Rhat Threshold    ESS</span></span>
-<span><span class="co">#&gt; va    0.065    0.035 0.978        NA 40.000</span></span>
-<span><span class="co">#&gt; vb    0.072    0.031 1.161        NA 24.306</span></span>
-<span><span class="co">#&gt;   va = row variance, vb = column variance</span></span></code></pre></div>
-<p>The bipartite summary reports <code>cab = 0.000</code> and
-<code>rho = 0.000</code>. These two parameters describe relationships
-<em>between</em> the sender and receiver of a tie, which only makes
-sense when the same set of actors can play both roles. In a bipartite
-network the rows and columns are different kinds of entities (rows =
-students, columns = courses; rows = donors, columns = candidates), so a
-row actor is never also a column actor. There is no within-actor sender
-/ receiver covariance and no reciprocity from
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>i</mi><mo>→</mo><mi>j</mi></mrow><annotation encoding="application/x-tex">i \to j</annotation></semantics></math>
-to
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>j</mi><mo>→</mo><mi>i</mi></mrow><annotation encoding="application/x-tex">j \to i</annotation></semantics></math>
-to estimate, and the package fixes both at zero. The
-<code>similarity_dyad</code> coefficient has a posterior mean of 0.64
-and a 95% interval of [0.512, 0.796], compared with a simulation truth
-of 0.6. The <a href="https://netify-dev.github.io/lame/articles/bipartite.html">bipartite
-vignette</a> walks through the full workflow.</p>
+<span><span class="fu"><a href="https://ggplot2.tidyverse.org/reference/ggplot.html" class="external-link">ggplot</a></span><span class="op">(</span><span class="va">pos</span>, <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/aes.html" class="external-link">aes</a></span><span class="op">(</span><span class="va">d1</span>, <span class="va">d2</span>, shape <span class="op">=</span> <span class="va">status</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
+<span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/geom_point.html" class="external-link">geom_point</a></span><span class="op">(</span>colour <span class="op">=</span> <span class="st">"grey30"</span>, size <span class="op">=</span> <span class="fl">2.5</span><span class="op">)</span> <span class="op">+</span></span>
+<span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/scale_manual.html" class="external-link">scale_shape_manual</a></span><span class="op">(</span>values <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>Associate <span class="op">=</span> <span class="fl">1</span>, Partner <span class="op">=</span> <span class="fl">16</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
+<span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/labs.html" class="external-link">labs</a></span><span class="op">(</span>x <span class="op">=</span> <span class="st">"Dimension 1"</span>, y <span class="op">=</span> <span class="st">"Dimension 2"</span>, shape <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span> <span class="op">+</span></span>
+<span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/ggtheme.html" class="external-link">theme_bw</a></span><span class="op">(</span><span class="op">)</span> <span class="op">+</span></span>
+<span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/theme.html" class="external-link">theme</a></span><span class="op">(</span>panel.border <span class="op">=</span> <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/element.html" class="external-link">element_blank</a></span><span class="op">(</span><span class="op">)</span>, legend.position <span class="op">=</span> <span class="st">"top"</span><span class="op">)</span></span></code></pre></div>
+<p><img src="lame_files/figure-html/positions-1.png" class="r-plt" alt="Sender positions of the 71 lawyers in the two latent dimensions, with partners as filled circles and associates as open circles." width="100%" style="display: block; margin: auto;"></p>
+<p>The model was not told who is a partner, and the second dimension
+separates most partners from most associates.
+<code>latent_positions(fit)</code> returns the positions of senders and
+receivers as a data frame, and <code>uv_plot(fit)</code> draws both
+together.</p>
 </div>
 <div class="section level2">
-<h2 id="supported-data-types">Supported Data Types<a class="anchor" aria-label="anchor" href="#supported-data-types"></a>
+<h2 id="where-next">Where next<a class="anchor" aria-label="anchor" href="#where-next"></a>
 </h2>
-<table class="table">
-<colgroup>
-<col width="34%">
-<col width="26%">
-<col width="39%">
-</colgroup>
-<thead><tr class="header">
-<th>Family</th>
-<th>Data</th>
-<th>Example</th>
-</tr></thead>
-<tbody>
-<tr class="odd">
-<td><code>"normal"</code></td>
-<td>Continuous</td>
-<td>Trade volumes, survey ratings</td>
-</tr>
-<tr class="even">
-<td><code>"binary"</code></td>
-<td>0/1</td>
-<td>Friendships, alliances, sanctions</td>
-</tr>
-<tr class="odd">
-<td><code>"ordinal"</code></td>
-<td>Ordered categories</td>
-<td>Conflict intensity (none/threat/action)</td>
-</tr>
-<tr class="even">
-<td><code>"poisson"</code></td>
-<td>Counts</td>
-<td>Number of co-sponsored bills</td>
-</tr>
-<tr class="odd">
-<td><code>"cbin"</code></td>
-<td>Censored binary</td>
-<td>Friendships with nomination limits</td>
-</tr>
-<tr class="even">
-<td><code>"frn"</code></td>
-<td>Fixed rank nomination</td>
-<td>“Name your top 5 friends”</td>
-</tr>
-</tbody>
-</table>
-</div>
-<div class="section level2">
-<h2 id="power-user-features">Power-User Features<a class="anchor" aria-label="anchor" href="#power-user-features"></a>
-</h2>
-<p>A few features that show up in advanced workflows but rarely in a
-first model. Each gets a one-line pointer here rather than a full
-demo:</p>
 <ul>
+<li>For a two-mode network, such as people and the events they attend,
+set <code>mode = "bipartite"</code> and give a rank for each side with
+<code>R_row</code> and <code>R_col</code>.
+<code><a href="../articles/dynamic.html">vignette("dynamic")</a></code> fits a two-mode network observed over
+time.</li>
 <li>
-<strong>Choosing the rank.</strong> Compare
-<code>R = 0, 1, 2, 3</code> by their fit; <code>R = 2</code> or
-<code>R = 3</code> is the usual choice. Any rank below the network size
-is fitted.</li>
-<li>
-<strong>Checkpoint / resume for long runs.</strong> Pass
-<code>max_seconds</code> and <code>checkpoint_path</code> when a run may
-hit a wall-clock limit, then continue with <code>resume_from</code>; see
-<code><a href="../reference/lame_resume.html">?lame_resume</a></code> for the resume-cycle semantics.</li>
-<li>
-<strong>K-panel joint posterior.</strong> <code><a href="../reference/lame_multi.html">lame_multi()</a></code>
-fits K parallel networks and pools the per-panel beta posteriors into
-one precision-weighted shared posterior; see
-<code><a href="../reference/lame_multi.html">?lame_multi</a></code>.</li>
-<li>
-<strong>Memory-conscious <code><a href="../reference/loo.html">loo()</a></code>.</strong>
-<code>save_log_lik = "chunked"</code> streams the log-score matrix to
-disk instead of RAM; <code><a href="../reference/read_log_lik.html">read_log_lik()</a></code> reads it back, and
-<code>loo(fit)</code> scores it for fits with <code>dcor = FALSE</code>.
-See the <a href="forecasting.html">forecasting vignette</a>.</li>
-<li>
-<strong>Multi-chain diagnostics.</strong> <code><a href="../reference/lame.html">lame()</a></code> runs
-two chains by default (<code>chains = 2</code>) and stores their
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>R</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\hat R</annotation></semantics></math>
-in <code>fit$rhat</code>; <code><a href="../reference/rhat_dynamic_beta.html">rhat_dynamic_beta()</a></code> gives a
-multivariate between-chain
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>R</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\hat R</annotation></semantics></math>
-for coefficient paths from a list of fits run under different seeds; see
-the <a href="https://netify-dev.github.io/lame/articles/dynamic_effects.html">dynamic
-effects vignette</a>.</li>
-<li>
-<strong>Held-out predictive scoring.</strong> Mask dyads to
-<code>NA</code>, refit (the sampler imputes them), and score the masked
-cells with <code><a href="../reference/evaluate_heldout.html">evaluate_heldout()</a></code>. For binary outcomes it
-returns the Brier score and log loss, plus AUROC and PR-AUC when
-<code>precrec</code> is installed (AUROC alone with <code>pROC</code>).
-See the <a href="cross_sec_ame.html">cross-sectional vignette</a> for a
-worked example.</li>
+<code><a href="../articles/fast_estimation.html">vignette("fast_estimation")</a></code> gives a fast estimate
+without sampling.</li>
 </ul>
-<p>The one code pattern worth spelling out is checkpoint / resume:</p>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">ck</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">".rds"</span><span class="op">)</span></span>
-<span><span class="va">fit1</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lame.html">lame</a></span><span class="op">(</span></span>
-<span>    Y <span class="op">=</span> <span class="va">Y_list</span>,</span>
-<span>    Xdyad <span class="op">=</span> <span class="va">X_list</span>,</span>
-<span>    R <span class="op">=</span> <span class="fl">2</span>,</span>
-<span>    family <span class="op">=</span> <span class="st">"binary"</span>,</span>
-<span>    nscan <span class="op">=</span> <span class="fl">5000</span>,</span>
-<span>    burn <span class="op">=</span> <span class="fl">200</span>,</span>
-<span>    odens <span class="op">=</span> <span class="fl">25</span>,</span>
-<span>    chains <span class="op">=</span> <span class="fl">1</span>, <span class="co"># a checkpoint is one chain</span></span>
-<span>    max_seconds <span class="op">=</span> <span class="fl">30</span>, <span class="co"># stop after 30 s wall clock</span></span>
-<span>    checkpoint_path <span class="op">=</span> <span class="va">ck</span>, <span class="co"># write state here</span></span>
-<span>    verbose <span class="op">=</span> <span class="cn">FALSE</span></span>
-<span><span class="op">)</span></span>
-<span><span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/Logic.html" class="external-link">isTRUE</a></span><span class="op">(</span><span class="va">fit1</span><span class="op">$</span><span class="va">terminated_early</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span>
-<span>    <span class="co"># 2,000 more sweeps, keeping every 25th</span></span>
-<span>    <span class="va">fit2</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lame.html">lame</a></span><span class="op">(</span>resume_from <span class="op">=</span> <span class="va">ck</span>, nscan <span class="op">=</span> <span class="fl">2000</span><span class="op">)</span></span>
-<span><span class="op">}</span></span></code></pre></div>
-</div>
-<div class="section level2">
-<h2 id="where-to-go-next">Where to Go Next<a class="anchor" aria-label="anchor" href="#where-to-go-next"></a>
-</h2>
-<table class="table">
-<colgroup>
-<col width="56%">
-<col width="44%">
-</colgroup>
-<thead><tr class="header">
-<th>I want to…</th>
-<th>Read this</th>
-</tr></thead>
-<tbody>
-<tr class="odd">
-<td>Understand the full workflow with real data</td>
-<td><a href="https://netify-dev.github.io/lame/articles/lame-overview.html">lame
-overview</a></td>
-</tr>
-<tr class="even">
-<td>Learn about cross-sectional models in depth</td>
-<td><a href="cross_sec_ame.html">Your first AME model</a></td>
-</tr>
-<tr class="odd">
-<td>Model two-mode networks</td>
-<td><a href="https://netify-dev.github.io/lame/articles/bipartite.html">Bipartite
-networks</a></td>
-</tr>
-<tr class="even">
-<td>Let the network structure evolve over time</td>
-<td><a href="https://netify-dev.github.io/lame/articles/dynamic_effects.html">Dynamic
-effects</a></td>
-</tr>
-</tbody>
-</table>
-</div>
-<div class="section level2">
-<h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a>
-</h2>
-<p>Hoff, PD (2021). Additive and Multiplicative Effects Network Models.
-<em>Statistical Science</em>, 36, 34–50.</p>
-<p>Minhas, S., Dorff, C., Gallop, M. B., Foster, M., Liu, H., Tellez,
-J., &amp; Ward, M. D. (2022). Taking dyads seriously. <em>Political
-Science Research and Methods</em>, 10(4), 703–721.</p>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside>

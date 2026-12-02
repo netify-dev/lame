@@ -15,19 +15,12 @@
     </button>
 
     <div id="navbar" class="collapse navbar-collapse ms-3">
-      <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/lame-overview.html">Overview</a></li>
+      <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/lame.html">Overview</a></li>
 <li class="nav-item dropdown">
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
-  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><h6 class="dropdown-header" data-toc-skip>Getting Started</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame.html">Quick Start</a></li>
-    <li><a class="dropdown-item" href="../articles/cross_sec_ame.html">Your First AME Model</a></li>
-    <li><hr class="dropdown-divider"></li>
-    <li><h6 class="dropdown-header" data-toc-skip>Topics</h6></li>
-    <li><a class="dropdown-item" href="../articles/lame-overview.html">Longitudinal Models (Overview)</a></li>
-    <li><a class="dropdown-item" href="../articles/bipartite.html">Bipartite Networks</a></li>
-    <li><a class="dropdown-item" href="../articles/dynamic_effects.html">Dynamic Effects</a></li>
-    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast (MCMC-free) Estimation</a></li>
-    <li><a class="dropdown-item" href="../articles/forecasting.html">Forecasting</a></li>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/lame.html">Getting started</a></li>
+    <li><a class="dropdown-item" href="../articles/dynamic.html">Networks over time</a></li>
+    <li><a class="dropdown-item" href="../articles/fast_estimation.html">Fast estimation</a></li>
   </ul></li>
 <li class="nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
       </ul><ul class="navbar-nav"><li class="nav-item"><form class="form-inline" role="search">
@@ -47,9 +40,12 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="1.4.3" id="lame-143">lame 1.4.3<a class="anchor" aria-label="anchor" href="#lame-143"></a></h2>
-<ul><li>Latent positions of bipartite fits now use the whole posterior instead of a single draw, and their SDs are fixed (they were far too large for static fits).</li>
-<li>Fast fits (<code><a href="../reference/ame_als.html">ame_als()</a></code>, <code><a href="../reference/lame_als.html">lame_als()</a></code>) are much faster on bipartite data and keep all the dimensions you ask for.</li>
-<li>A fast fit that does not fully converge now returns with a warning instead of an error.</li>
+<ul><li>Families <code>cbin</code> and <code>frn</code> are no longer supported.</li>
+<li>Latent positions of bipartite fits now use the whole posterior instead of a single draw, and their SDs are fixed (they were far too large for static fits).</li>
+<li>Fast binary fits (<code><a href="../reference/ame_als.html">ame_als()</a></code>, <code><a href="../reference/lame_als.html">lame_als()</a></code>) at rank above 0 keep a multiplicative term they used to lose without notice. A fit that keeps fewer dimensions than requested now says so with a warning.</li>
+<li>Fast fits that used to stop (not converged, separated covariate, extreme response scale) now return a fit with a warning, and are much faster on bipartite data.</li>
+<li>Fast fits with moving effects or positions report persistence and scale as estimates only when the data carry enough signal to determine them.</li>
+<li>The sampler’s prior on the dyadic correlation is flat. A chain that has not settled after its extensions is returned with a warning instead of an error.</li>
 <li>Symmetric models use a node covariate once, whether it is passed as <code>Xrow</code> or <code>Xcol</code>.</li>
 <li>
 <code><a href="../reference/uv_plot.html">uv_plot()</a></code> can show more than two dimensions and handles large bipartite networks.</li>
