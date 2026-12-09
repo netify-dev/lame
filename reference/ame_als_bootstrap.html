@@ -444,7 +444,10 @@ or <code><a href="lame_als.html">lame_als</a></code>.</p></dd>
 <dt id="arg-r">R<a class="anchor" aria-label="anchor" href="#arg-r"></a></dt>
 <dd><p>integer number of bootstrap replicates (default 200); at least 10.
 A block bootstrap reads the ends of its interval from the tails of the
-replicates, so use 200 or more.</p></dd>
+replicates, so use 200 or more. The replicates run on forked workers on
+Unix, as many as the cores left free up to 8 (up to <code>k</code> with
+<code>options(lame.cores = k)</code>); the results do not depend on their number, and each
+worker holds the working memory of one fit.</p></dd>
 
 
 <dt id="arg-type">type<a class="anchor" aria-label="anchor" href="#arg-type"></a></dt>

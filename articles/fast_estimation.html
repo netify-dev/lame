@@ -61,7 +61,7 @@
                         <h4 data-toc-skip class="author">Cassy Dorff,
 Shahryar Minhas, and Tosin Salau</h4>
             
-            <h4 data-toc-skip class="date">2026-12-02</h4>
+            <h4 data-toc-skip class="date">2026-12-09</h4>
       
       <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/vignettes/fast_estimation.Rmd" class="external-link"><code>vignettes/fast_estimation.Rmd</code></a></small>
       <div class="d-none name"><code>fast_estimation.Rmd</code></div>
@@ -76,7 +76,7 @@ Shahryar Minhas, and Tosin Salau</h4>
 multiplicative effects models with a sampler. <code><a href="../reference/ame_als.html">ame_als()</a></code> and
 <code><a href="../reference/lame_als.html">lame_als()</a></code> fit the same model without sampling: they
 estimate it by alternating fits and give standard errors from the fitted
-model. A fit takes seconds where a chain takes minutes.</p>
+model, in seconds and without draws.</p>
 <p>The examples use <code>IR90s</code>, log exports among the 30
 countries with the largest GDP in 1990, with country and country-pair
 covariates.</p>
@@ -86,11 +86,21 @@ covariates.</p>
 <span><span class="va">Y</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="va">IR90s</span><span class="op">$</span><span class="va">dyadvars</span><span class="op">[</span><span class="va">top</span>, <span class="va">top</span>, <span class="st">"exports"</span><span class="op">]</span> <span class="op">+</span> <span class="fl">1</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="va">Y</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="cn">NA</span></span>
 <span><span class="va">node</span> <span class="op">&lt;-</span> <span class="va">IR90s</span><span class="op">$</span><span class="va">nodevars</span><span class="op">[</span><span class="va">top</span>, <span class="op">]</span></span>
-<span><span class="va">X_node</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span>`Log population` <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="va">node</span><span class="op">[</span>, <span class="st">"pop"</span><span class="op">]</span><span class="op">)</span>,</span>
-<span>    `Log GDP` <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="va">node</span><span class="op">[</span>, <span class="st">"gdp"</span><span class="op">]</span><span class="op">)</span>, Polity <span class="op">=</span> <span class="va">node</span><span class="op">[</span>, <span class="st">"polity"</span><span class="op">]</span><span class="op">)</span></span>
+<span><span class="va">X_node</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span></span>
+<span>    `Log population` <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="va">node</span><span class="op">[</span>, <span class="st">"pop"</span><span class="op">]</span><span class="op">)</span>,</span>
+<span>    `Log GDP` <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="va">node</span><span class="op">[</span>, <span class="st">"gdp"</span><span class="op">]</span><span class="op">)</span>,</span>
+<span>    Polity <span class="op">=</span> <span class="va">node</span><span class="op">[</span>, <span class="st">"polity"</span><span class="op">]</span></span>
+<span><span class="op">)</span></span>
 <span><span class="va">dyad</span> <span class="op">&lt;-</span> <span class="va">IR90s</span><span class="op">$</span><span class="va">dyadvars</span><span class="op">[</span><span class="va">top</span>, <span class="va">top</span>, <span class="op">]</span></span>
-<span><span class="va">X_dyad</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/array.html" class="external-link">array</a></span><span class="op">(</span><span class="cn">NA</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">30</span>, <span class="fl">30</span>, <span class="fl">4</span><span class="op">)</span>, dimnames <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">rownames</a></span><span class="op">(</span><span class="va">Y</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">Y</span><span class="op">)</span>,</span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Conflicts"</span>, <span class="st">"Log distance"</span>, <span class="st">"Shared IGOs"</span>, <span class="st">"Polity interaction (per 100)"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">X_dyad</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/array.html" class="external-link">array</a></span><span class="op">(</span></span>
+<span>    <span class="cn">NA</span>,</span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">30</span>, <span class="fl">30</span>, <span class="fl">4</span><span class="op">)</span>,</span>
+<span>    dimnames <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
+<span>        <span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">rownames</a></span><span class="op">(</span><span class="va">Y</span><span class="op">)</span>,</span>
+<span>        <span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">Y</span><span class="op">)</span>,</span>
+<span>        <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Conflicts"</span>, <span class="st">"Log distance"</span>, <span class="st">"Shared IGOs"</span>, <span class="st">"Polity interaction (per 100)"</span><span class="op">)</span></span>
+<span>    <span class="op">)</span></span>
+<span><span class="op">)</span></span>
 <span><span class="va">X_dyad</span><span class="op">[</span>, , <span class="fl">1</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="va">dyad</span><span class="op">[</span>, , <span class="st">"conflicts"</span><span class="op">]</span></span>
 <span><span class="va">X_dyad</span><span class="op">[</span>, , <span class="fl">2</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="va">dyad</span><span class="op">[</span>, , <span class="st">"distance"</span><span class="op">]</span><span class="op">)</span></span>
 <span><span class="va">X_dyad</span><span class="op">[</span>, , <span class="fl">3</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="va">dyad</span><span class="op">[</span>, , <span class="st">"shared_igos"</span><span class="op">]</span></span>
@@ -104,8 +114,16 @@ country covariates enter as <code>Xrow</code> for exporters and
 <code>Xcol</code> for importers.</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">t_fast</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.time.html" class="external-link">system.time</a></span><span class="op">(</span></span>
-<span>    <span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/ame_als.html">ame_als</a></span><span class="op">(</span><span class="va">Y</span>, Xdyad <span class="op">=</span> <span class="va">X_dyad</span>, Xrow <span class="op">=</span> <span class="va">X_node</span>, Xcol <span class="op">=</span> <span class="va">X_node</span>, R <span class="op">=</span> <span class="fl">2</span>,</span>
-<span>        family <span class="op">=</span> <span class="st">"normal"</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, seed <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span>
+<span>    <span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/ame_als.html">ame_als</a></span><span class="op">(</span></span>
+<span>        <span class="va">Y</span>,</span>
+<span>        Xdyad <span class="op">=</span> <span class="va">X_dyad</span>,</span>
+<span>        Xrow <span class="op">=</span> <span class="va">X_node</span>,</span>
+<span>        Xcol <span class="op">=</span> <span class="va">X_node</span>,</span>
+<span>        R <span class="op">=</span> <span class="fl">2</span>,</span>
+<span>        family <span class="op">=</span> <span class="st">"normal"</span>,</span>
+<span>        verbose <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>        seed <span class="op">=</span> <span class="fl">1</span></span>
+<span>    <span class="op">)</span></span>
 <span><span class="op">)</span><span class="op">[[</span><span class="st">"elapsed"</span><span class="op">]</span><span class="op">]</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
@@ -114,7 +132,7 @@ country covariates enter as <code>Xrow</code> for exporters and
 <span><span class="co">#&gt; Algorithm: iterative block coordinate descent (Hoff &amp; Minhas SIR estimator)</span></span>
 <span><span class="co">#&gt; Family: <span style="color: #00BB00;">normal</span> | Mode: <span style="color: #00BB00;">unipartite</span> | R = 2</span></span>
 <span><span class="co">#&gt; Network: 30 x 30, 1 time slice, 10 covariates</span></span>
-<span><span class="co">#&gt; Converged: <span style="color: #0000BB;">TRUE</span> (27 iterations); deviance = 19.6319 (optimiser objective</span></span>
+<span><span class="co">#&gt; Converged: <span style="color: #0000BB;">TRUE</span> (27 iterations); deviance = 19.6318 (optimiser objective</span></span>
 <span><span class="co">#&gt; 278.1799)</span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Latent dimensions: 86%, 14% of the latent product</span></span>
 <span><span class="co">#&gt; Estimator: empirical Bayes (exact Gaussian cell with the variance of the noise</span></span>
@@ -124,23 +142,23 @@ country covariates enter as <code>Xrow</code> for exporters and
 <span><span class="co">#&gt; ────────────────────────────────────────────────────────────────────────────────</span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">Regression coefficients</span></span></span>
 <span><span class="co">#&gt;                                   Estimate Std.Error CI 2.5% CI 97.5%</span></span>
-<span><span class="co">#&gt; intercept                          -4.1625    0.7203 -5.5742  -2.7507</span></span>
+<span><span class="co">#&gt; intercept                          -4.1625    0.7203 -5.5742  -2.7508</span></span>
 <span><span class="co">#&gt; Conflicts_dyad                     -0.0315    0.0374 -0.1049   0.0418</span></span>
 <span><span class="co">#&gt; Log distance_dyad                  -0.2828    0.0293 -0.3402  -0.2253</span></span>
 <span><span class="co">#&gt; Shared IGOs_dyad                    0.0151    0.0021  0.0109   0.0193</span></span>
 <span><span class="co">#&gt; Polity interaction (per 100)_dyad  -0.1318    0.0413 -0.2128  -0.0507</span></span>
-<span><span class="co">#&gt; Log population_row                 -0.2632    0.0751 -0.4104  -0.1160</span></span>
-<span><span class="co">#&gt; Log GDP_row                         0.5624    0.0894  0.3873   0.7376</span></span>
-<span><span class="co">#&gt; Polity_row                         -0.0081    0.0117 -0.0309   0.0148</span></span>
+<span><span class="co">#&gt; Log population_row                 -0.2632    0.0751 -0.4103  -0.1160</span></span>
+<span><span class="co">#&gt; Log GDP_row                         0.5623    0.0893  0.3872   0.7374</span></span>
+<span><span class="co">#&gt; Polity_row                         -0.0080    0.0117 -0.0309   0.0148</span></span>
 <span><span class="co">#&gt; Log population_col                 -0.2300    0.0711 -0.3694  -0.0906</span></span>
-<span><span class="co">#&gt; Log GDP_col                         0.5243    0.0857  0.3564   0.6922</span></span>
+<span><span class="co">#&gt; Log GDP_col                         0.5244    0.0857  0.3565   0.6923</span></span>
 <span><span class="co">#&gt; Polity_col                          0.0007    0.0110 -0.0208   0.0222</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">Variance components</span></span></span>
 <span><span class="co">#&gt;     Estimate Std.Error CI 2.5% CI 97.5%</span></span>
 <span><span class="co">#&gt; va    0.0880    0.0247  0.0488   0.1467</span></span>
 <span><span class="co">#&gt; cab   0.0689    0.0214  0.0340   0.0829</span></span>
-<span><span class="co">#&gt; vb    0.0780    0.0220  0.0431   0.1304</span></span>
+<span><span class="co">#&gt; vb    0.0781    0.0220  0.0432   0.1304</span></span>
 <span><span class="co">#&gt; rho   0.7025    0.0241  0.6521   0.7467</span></span>
 <span><span class="co">#&gt; ve    0.0612    0.0035  0.0546   0.0685</span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">va/vb: variances of the sender/receiver effects | cab: their covariance | rho:</span></span></span>
@@ -167,7 +185,7 @@ country covariates enter as <code>Xrow</code> for exporters and
 <span><span class="co">#&gt; <span style="color: #555555;">Posterior sds of the reported actor effects, positions and product cells (delta</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">method under the joint Laplace covariance): `fit$a_sd`, `fit$b_sd`, `fit$U_sd`,</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">`fit$V_sd`, `fit$UVPM_sd`; `latent_positions()` reports them as `posterior_sd`.</span></span></span></code></pre></div>
-<p>The fit took 2 seconds. The coefficient table gives each estimate
+<p>The fit took 3.2 seconds. The coefficient table gives each estimate
 with its standard error and 95% interval. Exports fall with distance and
 rise with the GDP of the exporter and of the importer.
 <code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code>, <code><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov()</a></code> and <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code>
@@ -189,13 +207,24 @@ has no latent term. The table averages five random masks.</p>
 <span>        <span class="va">mask</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/sample.html" class="external-link">sample</a></span><span class="op">(</span><span class="va">obs</span>, <span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fl">0.1</span> <span class="op">*</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">obs</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="cn">TRUE</span></span>
 <span>        <span class="va">Y_hide</span> <span class="op">&lt;-</span> <span class="va">Y</span></span>
 <span>        <span class="va">Y_hide</span><span class="op">[</span><span class="va">mask</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="cn">NA</span></span>
-<span>        <span class="va">f</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/ame_als.html">ame_als</a></span><span class="op">(</span><span class="va">Y_hide</span>, Xdyad <span class="op">=</span> <span class="va">X_dyad</span>, Xrow <span class="op">=</span> <span class="va">X_node</span>, Xcol <span class="op">=</span> <span class="va">X_node</span>, R <span class="op">=</span> <span class="va">R</span>,</span>
-<span>            family <span class="op">=</span> <span class="st">"normal"</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, seed <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span>
+<span>        <span class="va">f</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/ame_als.html">ame_als</a></span><span class="op">(</span></span>
+<span>            <span class="va">Y_hide</span>,</span>
+<span>            Xdyad <span class="op">=</span> <span class="va">X_dyad</span>,</span>
+<span>            Xrow <span class="op">=</span> <span class="va">X_node</span>,</span>
+<span>            Xcol <span class="op">=</span> <span class="va">X_node</span>,</span>
+<span>            R <span class="op">=</span> <span class="va">R</span>,</span>
+<span>            family <span class="op">=</span> <span class="st">"normal"</span>,</span>
+<span>            verbose <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>            seed <span class="op">=</span> <span class="fl">1</span></span>
+<span>        <span class="op">)</span></span>
 <span>        <span class="fu"><a href="../reference/evaluate_heldout.html">evaluate_heldout</a></span><span class="op">(</span><span class="va">Y</span>, <span class="va">f</span><span class="op">$</span><span class="va">YPM</span>, <span class="va">mask</span>, family <span class="op">=</span> <span class="st">"normal"</span>, fit <span class="op">=</span> <span class="va">f</span><span class="op">)</span><span class="op">$</span><span class="va">mean_logdens</span></span>
 <span>    <span class="op">}</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="op">}</span><span class="op">)</span></span>
-<span><span class="fu">knitr</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/knitr/man/kable.html" class="external-link">kable</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>Rank <span class="op">=</span> <span class="va">ranks</span>, `Held-out score` <span class="op">=</span> <span class="va">score</span>, check.names <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span>,</span>
-<span>    digits <span class="op">=</span> <span class="fl">3</span>, align <span class="op">=</span> <span class="st">"lc"</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu">knitr</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/knitr/man/kable.html" class="external-link">kable</a></span><span class="op">(</span></span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>Rank <span class="op">=</span> <span class="va">ranks</span>, `Held-out score` <span class="op">=</span> <span class="va">score</span>, check.names <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span>,</span>
+<span>    digits <span class="op">=</span> <span class="fl">3</span>,</span>
+<span>    align <span class="op">=</span> <span class="st">"lc"</span></span>
+<span><span class="op">)</span></span></code></pre></div>
 <table class="table">
 <thead><tr class="header">
 <th align="left">Rank</th>
@@ -227,20 +256,41 @@ has no latent term. The table averages five random masks.</p>
 </h2>
 <p><code>bootstrap =</code> refits the model to networks simulated from
 the fit and reports the spread of the coefficients. Two hundred refits
-take about a minute and a half. The bootstrap standard deviations are
-close to the default standard errors.</p>
+take a minute or two. The bootstrap standard deviations are close to the
+default standard errors.</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">boot</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/ame_als.html">ame_als</a></span><span class="op">(</span><span class="va">Y</span>, Xdyad <span class="op">=</span> <span class="va">X_dyad</span>, Xrow <span class="op">=</span> <span class="va">X_node</span>, Xcol <span class="op">=</span> <span class="va">X_node</span>, R <span class="op">=</span> <span class="fl">2</span>,</span>
-<span>    family <span class="op">=</span> <span class="st">"normal"</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, seed <span class="op">=</span> <span class="fl">1</span>, bootstrap <span class="op">=</span> <span class="fl">200</span>,</span>
-<span>    bootstrap_type <span class="op">=</span> <span class="st">"parametric"</span>, bootstrap_seed <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">boot</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/ame_als.html">ame_als</a></span><span class="op">(</span></span>
+<span>    <span class="va">Y</span>,</span>
+<span>    Xdyad <span class="op">=</span> <span class="va">X_dyad</span>,</span>
+<span>    Xrow <span class="op">=</span> <span class="va">X_node</span>,</span>
+<span>    Xcol <span class="op">=</span> <span class="va">X_node</span>,</span>
+<span>    R <span class="op">=</span> <span class="fl">2</span>,</span>
+<span>    family <span class="op">=</span> <span class="st">"normal"</span>,</span>
+<span>    verbose <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>    seed <span class="op">=</span> <span class="fl">1</span>,</span>
+<span>    bootstrap <span class="op">=</span> <span class="fl">200</span>,</span>
+<span>    bootstrap_type <span class="op">=</span> <span class="st">"parametric"</span>,</span>
+<span>    bootstrap_seed <span class="op">=</span> <span class="fl">1</span></span>
+<span><span class="op">)</span></span>
 <span><span class="va">se</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">boot_sd</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/apply.html" class="external-link">apply</a></span><span class="op">(</span><span class="va">boot</span><span class="op">$</span><span class="va">bootstrap</span><span class="op">$</span><span class="va">coefs</span>, <span class="fl">2</span>, <span class="va">sd</span><span class="op">)</span></span>
-<span><span class="va">labels</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Intercept"</span>, <span class="fu"><a href="https://rdrr.io/r/base/dimnames.html" class="external-link">dimnames</a></span><span class="op">(</span><span class="va">X_dyad</span><span class="op">)</span><span class="op">[[</span><span class="fl">3</span><span class="op">]</span><span class="op">]</span>, <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">X_node</span><span class="op">)</span>, <span class="st">"(exporter)"</span><span class="op">)</span>,</span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">X_node</span><span class="op">)</span>, <span class="st">"(importer)"</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">labels</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
+<span>    <span class="st">"Intercept"</span>,</span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/base/dimnames.html" class="external-link">dimnames</a></span><span class="op">(</span><span class="va">X_dyad</span><span class="op">)</span><span class="op">[[</span><span class="fl">3</span><span class="op">]</span><span class="op">]</span>,</span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">X_node</span><span class="op">)</span>, <span class="st">"(exporter)"</span><span class="op">)</span>,</span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">X_node</span><span class="op">)</span>, <span class="st">"(importer)"</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
 <span><span class="fu">knitr</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/knitr/man/kable.html" class="external-link">kable</a></span><span class="op">(</span></span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>Coefficient <span class="op">=</span> <span class="va">labels</span>, `Default SE` <span class="op">=</span> <span class="va">se</span>, `Bootstrap SD` <span class="op">=</span> <span class="va">boot_sd</span>,</span>
-<span>        check.names <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span>,</span>
-<span>    digits <span class="op">=</span> <span class="fl">3</span>, row.names <span class="op">=</span> <span class="cn">FALSE</span>, align <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"l"</span>, <span class="st">"c"</span>, <span class="st">"c"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<span>    <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
+<span>        Coefficient <span class="op">=</span> <span class="va">labels</span>,</span>
+<span>        `Default SE` <span class="op">=</span> <span class="va">se</span>,</span>
+<span>        `Bootstrap SD` <span class="op">=</span> <span class="va">boot_sd</span>,</span>
+<span>        check.names <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>    <span class="op">)</span>,</span>
+<span>    digits <span class="op">=</span> <span class="fl">3</span>,</span>
+<span>    row.names <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>    align <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"l"</span>, <span class="st">"c"</span>, <span class="st">"c"</span><span class="op">)</span></span>
+<span><span class="op">)</span></span></code></pre></div>
 <table class="table">
 <thead><tr class="header">
 <th align="left">Coefficient</th>
@@ -312,7 +362,8 @@ close to the default standard errors.</p>
 <p><code><a href="../reference/lame_als.html">lame_als()</a></code> takes a list of matrices, one per period, and
 a list of dyadic covariate arrays, in the same way. <code><a href="../reference/lame.html">lame()</a></code>
 with <code>method = "als"</code> adds effects and positions that move
-over time, as in <code><a href="../articles/dynamic.html">vignette("dynamic")</a></code>.</p>
+over time, the model that <code><a href="../articles/dynamic.html">vignette("dynamic")</a></code> fits with the
+sampler.</p>
 <p>The fast route fits normal, binary and count outcomes.</p>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

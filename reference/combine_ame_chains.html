@@ -68,7 +68,11 @@ conditional counts and joint-move diagnostics are retained in
 <code>sampler_diagnostics_by_chain</code>; move diagnostics from a single
 chain are not presented as pooled values. If a chain from an earlier release lacks the
 numerical/bound decomposition, the combined <code>sampler_health</code>
-is <code>NULL</code>; its available per-chain records remain accessible.</p>
+is <code>NULL</code>; its available per-chain records remain accessible.
+The stored position draws (<code>U_samples</code>, <code>V_samples</code>,
+<code>G_samples</code>, <code>U_draws</code>, <code>V_draws</code>) of every chain are
+rotated or reflected onto the first chain's orientation, one transform
+per chain, which leaves every product of positions unchanged.</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>

@@ -1018,13 +1018,6 @@
 
         <dt>
 
-          <code><a href="sm2el.html">sm2el()</a></code>
-
-        </dt>
-        <dd>Sociomatrix to edgelist</dd>
-
-        <dt>
-
           <code><a href="array_to_list.html">array_to_list()</a></code>
 
         </dt>
@@ -1097,7 +1090,7 @@
       </dl></div><div class="section level2">
       <h2 id="mcmc-samplers">MCMC Samplers<a class="anchor" aria-label="anchor" href="#mcmc-samplers"></a></h2>
 
-      <div class="section-desc"><p>Gibbs sampling functions for latent variables, regression coefficients, and variance components</p></div>
+      <div class="section-desc"><p>Gibbs sampling functions for regression coefficients and additive effects</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -1106,27 +1099,6 @@
 
       <dl><dt>
 
-          <code><a href="rZ_nrm_fc.html">rZ_nrm_fc()</a></code>
-
-        </dt>
-        <dd>Simulate missing values in a normal AME model</dd>
-
-        <dt>
-
-          <code><a href="rZ_bin_fc.html">rZ_bin_fc()</a></code>
-
-        </dt>
-        <dd>Draw latent Z for the binary probit model</dd>
-
-        <dt>
-
-          <code><a href="rZ_pois_fc.html">rZ_pois_fc()</a></code>
-
-        </dt>
-        <dd>Gibbs update for latent variable in a Poisson AME model</dd>
-
-        <dt>
-
           <code><a href="rbeta_ab_fc.html">rbeta_ab_fc()</a></code>
 
         </dt>
@@ -1134,199 +1106,10 @@
 
         <dt>
 
-          <code><a href="rbeta_ab_rep_fc.html">rbeta_ab_rep_fc()</a></code>
-
-        </dt>
-        <dd>Gibbs update of regression coefficients and additive effects for replicated relational data</dd>
-
-        <dt>
-
-          <code><a href="rSab_fc.html">rSab_fc()</a></code>
-
-        </dt>
-        <dd>Gibbs update for additive effects covariance</dd>
-
-        <dt>
-
-          <code><a href="rSuv_fc.html">rSuv_fc()</a></code>
-
-        </dt>
-        <dd>Gibbs update for multiplicative effects covariance</dd>
-
-        <dt>
-
-          <code><a href="rUV_fc.html">rUV_fc()</a></code>
-
-        </dt>
-        <dd>Gibbs sampling of U and V</dd>
-
-        <dt>
-
-          <code><a href="rUV_rep_fc.html">rUV_rep_fc()</a></code>
-
-        </dt>
-        <dd>Gibbs sampling of U and V from replicated relational data</dd>
-
-        <dt>
-
-          <code><a href="rUV_sym_fc.html">rUV_sym_fc()</a></code>
-
-        </dt>
-        <dd>Gibbs sampling of U and V</dd>
-
-        <dt>
-
-          <code><a href="rUV_dynamic_fc.html">rUV_dynamic_fc()</a></code>
-
-        </dt>
-        <dd>Gibbs sampling of dynamic U and V with AR(1) evolution</dd>
-
-        <dt>
-
-          <code><a href="rUV_dynamic_fc_cpp.html">rUV_dynamic_fc_cpp()</a></code>
-
-        </dt>
-        <dd>Update dynamic latent positions using AR(1) process</dd>
-
-        <dt>
-
-          <code><a href="rUV_dynamic_snap_fc.html">rUV_dynamic_snap_fc()</a></code>
-
-        </dt>
-        <dd>Gibbs sampling of dynamic U and V with snap-shift dynamics</dd>
-
-        <dt>
-
-          <code><a href="rUV_dynamic_snap_fc_cpp.html">rUV_dynamic_snap_fc_cpp()</a></code>
-
-        </dt>
-        <dd>Update dynamic latent positions with snap-shift model selection</dd>
-
-        <dt>
-
-          <code><a href="rUV_dynamic_snap_bip_fc_cpp.html">rUV_dynamic_snap_bip_fc_cpp()</a></code>
-
-        </dt>
-        <dd>Bipartite snap-shift dynamic UV Gibbs update</dd>
-
-        <dt>
-
-          <code><a href="rUV_dynamic_snap_sym_fc_cpp.html">rUV_dynamic_snap_sym_fc_cpp()</a></code>
-
-        </dt>
-        <dd>Symmetric snap-shift dynamic UV Gibbs update</dd>
-
-        <dt>
-
-          <code><a href="rUV_dynamic_t_fc.html">rUV_dynamic_t_fc()</a></code>
-
-        </dt>
-        <dd>Gibbs sampling of dynamic U and V with heavy-tailed (Student-t) innovations</dd>
-
-        <dt>
-
-          <code><a href="rUV_dynamic_t_fc_cpp.html">rUV_dynamic_t_fc_cpp()</a></code>
-
-        </dt>
-        <dd>Update dynamic latent positions with heavy-tailed (Student-t) AR(1) innovations</dd>
-
-        <dt>
-
-          <code><a href="raSab_bin_fc.html">raSab_bin_fc()</a></code>
-
-        </dt>
-        <dd>Sample additive row effects and their covariance for the binary family</dd>
-
-        <dt>
-
-          <code><a href="rrho_mh.html">rrho_mh()</a></code>
-
-        </dt>
-        <dd>Metropolis-Hastings update for the within-dyad correlation</dd>
-
-        <dt>
-
-          <code><a href="rs2_fc.html">rs2_fc()</a></code>
-
-        </dt>
-        <dd>Gibbs update for dyadic variance</dd>
-
-        <dt>
-
-          <code><a href="rs2_rep_fc.html">rs2_rep_fc()</a></code>
-
-        </dt>
-        <dd>Full-conditional draw of the dyadic variance for replicated relational data</dd>
-
-        <dt>
-
-          <code><a href="sample_dynamic_ab_cpp.html">sample_dynamic_ab_cpp()</a></code>
-
-        </dt>
-        <dd>Sample dynamic additive effects with AR(1) evolution</dd>
-
-        <dt>
-
           <code><a href="init_dynamic_ab_cpp.html">init_dynamic_ab_cpp()</a></code>
 
         </dt>
         <dd>Initialize dynamic additive effects with AR(1) structure</dd>
-
-        <dt>
-
-          <code><a href="rUV_dynamic_bip_fc_cpp.html">rUV_dynamic_bip_fc_cpp()</a></code>
-
-        </dt>
-        <dd>Bipartite dynamic UV Gibbs update</dd>
-
-        <dt>
-
-          <code><a href="rZ_nrm_batch_cpp.html">rZ_nrm_batch_cpp()</a></code>
-
-        </dt>
-        <dd>Batch normal Z sampling across all time periods</dd>
-
-        <dt>
-
-          <code><a href="rZ_bin_bip_batch_cpp.html">rZ_bin_bip_batch_cpp()</a></code>
-
-        </dt>
-        <dd>Batch binary Z sampling across all time periods (bipartite, rho=0)</dd>
-
-        <dt>
-
-          <code><a href="rbeta_ab_bip_gibbs_cpp.html">rbeta_ab_bip_gibbs_cpp()</a></code>
-
-        </dt>
-        <dd>Full bipartite Gibbs update for beta, a, b</dd>
-
-        <dt>
-
-          <code><a href="sample_beta_dynamic_cpp.html">sample_beta_dynamic_cpp()</a></code>
-
-        </dt>
-        <dd>Sample the dynamic-block beta path via FFBS</dd>
-
-        <dt>
-
-          <code><a href="sample_beta_static_cpp.html">sample_beta_static_cpp()</a></code>
-
-        </dt>
-        <dd>Sample the static-block beta conditional on the dynamic path</dd>
-
-        <dt>
-
-          <code><a href="sample_rho_beta_cpp.html">sample_rho_beta_cpp()</a></code>
-
-        </dt>
-        <dd>Sample the AR(1) rho for each dynamic block</dd>
-
-        <dt>
-
-          <code><a href="sample_sigma_beta_cpp.html">sample_sigma_beta_cpp()</a></code>
-
-        </dt>
-        <dd>Sample the AR(1) innovation sigma for each dynamic block</dd>
       </dl></div><div class="section level2">
       <h2 id="internal-helpers">Internal Helpers<a class="anchor" aria-label="anchor" href="#internal-helpers"></a></h2>
 
@@ -1388,24 +1171,10 @@
 
         <dt>
 
-          <code><a href="mhalf.html">mhalf()</a></code>
-
-        </dt>
-        <dd>Symmetric square root of a matrix</dd>
-
-        <dt>
-
           <code><a href="rmvnorm.html">rmvnorm()</a></code>
 
         </dt>
         <dd>Simulation from a multivariate normal distribution</dd>
-
-        <dt>
-
-          <code><a href="rwish.html">rwish()</a></code>
-
-        </dt>
-        <dd>Simulation from a Wishart distribution</dd>
       </dl></div><div class="section level2">
       <h2 id="datasets">Datasets<a class="anchor" aria-label="anchor" href="#datasets"></a></h2>
 

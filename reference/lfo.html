@@ -113,7 +113,10 @@ variance draw. Poisson scoring integrates the lognormal observation
 effect and uses held-out exposure. Supported families are normal, binary
 and Poisson; symmetric networks score each unordered dyad once.
 Refits retain the original covariate roles, selected dynamic coefficients
-and user priors, recomputing empirical defaults on training data only.</p>
+and user priors, recomputing empirical defaults on training data only.
+With <code>time_index</code>, a refit moves its coefficients, effects and
+positions over the gap into the held-out period, as <code>predict(h = 1)</code>
+does over a fitted gap.</p>
     </div>
 
     <div class="section level2">
@@ -132,9 +135,9 @@ and user priors, recomputing empirical defaults on training data only.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Periods evaluated: <span style="color: #0000BB;">4</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Refit per leave-out: <span style="color: #0000BB;">TRUE</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Total elpd_lfo: <span style="color: #0000BB;">-370.25</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Total elpd_lfo: <span style="color: #0000BB;">-415.33</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>  period      elpd n_obs</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>       4 -370.2466  2450</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>       4 -415.3279  2450</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 </code></pre></div>

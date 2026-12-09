@@ -98,8 +98,10 @@ the saved thinning setting <code>odens</code> determines how many draws are reta
 <dd><p>Checkpoint RDS file path, as written through
 <code>checkpoint_path</code>, or a fitted <code>lame</code> / <code>ame</code> object
 (for instance a fit returned with <code>fit$auto_extend$settled = FALSE</code>).
-A fit is continued from the state it stopped in, with the call that
-produced it, <code>burn = 0</code> and the seed advanced by the sweeps it ran.
+A fit is continued from the state it stopped in, with the arguments of the
+call that produced it (evaluated and kept in <code>fit$auto_extend$call_args</code>
+when the fit is returned unsettled, so the data need not be at hand; the call
+itself otherwise), <code>burn = 0</code> and the seed advanced by the sweeps it ran.
 For a pooled multi-chain fit every chain is continued from its own final state,
 and the chains are checked and compared again (see <code><a href="ame.html">ame</a></code>).</p></dd>
 

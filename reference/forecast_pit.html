@@ -125,6 +125,9 @@ calibrated joint network reference. <code>ks_inference</code> records this restr
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>Workflow: fit on periods <code>1:(T - h)</code>, forecast <code>h</code> steps
 ahead, score against the held-out <code>T - h + 1 : T</code> observations.
+The forecasts are those of <code>predict(fit, h = )</code>: with
+<code>time_index</code>, moving coefficients, effects and positions move over
+the last fitted gap into every held-out period.
 Returns a numeric vector of PIT values (one per observed dyad in the
 held-out periods), plus a one-row summary with the Kolmogorov-Smirnov
 statistic against Uniform(0, 1) and a fraction-of-observed-dyads
@@ -164,7 +167,7 @@ model assessment for count data. <em>Biometrics</em>, 65(4), 1254-1261.</p>
 <span class="r-in"><span>            nscan <span class="op">=</span> <span class="fl">60</span>, burn <span class="op">=</span> <span class="fl">15</span>, odens <span class="op">=</span> <span class="fl">5</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, chains <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">pit</span> <span class="op">&lt;-</span> <span class="fu">forecast_pit</span><span class="op">(</span><span class="va">fit</span>, y_future <span class="op">=</span> <span class="va">Y_test</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">pit</span><span class="op">$</span><span class="va">ks_stat</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 0.1847729</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 0.1687907</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">pit</span><span class="op">)</span></span></span>
 <span class="r-plt img"><img src="forecast_pit-1.png" alt="" width="700" height="433"></span>
 <span class="r-in"><span><span class="co"># }</span></span></span>

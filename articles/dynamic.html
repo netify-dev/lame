@@ -61,7 +61,7 @@
                         <h4 data-toc-skip class="author">Cassy Dorff,
 Shahryar Minhas, and Tosin Salau</h4>
             
-            <h4 data-toc-skip class="date">2026-12-02</h4>
+            <h4 data-toc-skip class="date">2026-12-09</h4>
       
       <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/vignettes/dynamic.Rmd" class="external-link"><code>vignettes/dynamic.Rmd</code></a></small>
       <div class="d-none name"><code>dynamic.Rmd</code></div>
@@ -79,18 +79,22 @@ period, and <code><a href="../reference/lame.html">lame()</a></code> matches the
 <p>The <code>cosponsorship</code> data follow the United States Senate
 through four Congresses, from 1997 to 2004. The rows are senators and
 the columns are 171 policy areas. A cell is 1 when the senator sponsored
-or cosponsored at least one bill in that area during that Congress. The
-last line of the chunk prints the number of senators and policy areas in
-each Congress.</p>
+or cosponsored at least one bill in that area during that Congress. To
+keep the vignette quick, the chunk keeps the 50 policy areas with the
+most sponsorships over the four Congresses. Its last line prints the
+number of senators and policy areas in each Congress.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://netify-dev.github.io/lame/">lame</a></span><span class="op">)</span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://ggplot2.tidyverse.org" class="external-link">ggplot2</a></span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/utils/data.html" class="external-link">data</a></span><span class="op">(</span><span class="va">cosponsorship</span><span class="op">)</span></span>
 <span><span class="va">Y</span> <span class="op">&lt;-</span> <span class="va">cosponsorship</span><span class="op">$</span><span class="va">Y</span></span>
+<span><span class="va">active</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/funprog.html" class="external-link">Reduce</a></span><span class="op">(</span><span class="va">`+`</span>, <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="va">Y</span>, <span class="va">colSums</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">keep</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/sort.html" class="external-link">sort</a></span><span class="op">(</span><span class="va">active</span>, decreasing <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">50</span><span class="op">]</span></span>
+<span><span class="va">Y</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="va">Y</span>, <span class="kw">function</span><span class="op">(</span><span class="va">y</span><span class="op">)</span> <span class="va">y</span><span class="op">[</span>, <span class="va">keep</span><span class="op">]</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">sapply</a></span><span class="op">(</span><span class="va">Y</span>, <span class="va">dim</span><span class="op">)</span></span>
 <span><span class="co">#&gt;      congress_105 congress_106 congress_107 congress_108</span></span>
 <span><span class="co">#&gt; [1,]           92          102           98           89</span></span>
-<span><span class="co">#&gt; [2,]          171          171          171          171</span></span></code></pre></div>
+<span><span class="co">#&gt; [2,]           50           50           50           50</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="positions-that-move">Positions that move<a class="anchor" aria-label="anchor" href="#positions-that-move"></a>
@@ -105,50 +109,61 @@ who stand close together work on the same areas.</p>
 <p>With <code>dynamic_uv = TRUE</code> each senator has a position in
 every Congress. The positions follow an AR(1) process: a senator stays
 near their last position unless their cosponsorships pull them
-elsewhere. <code>method = "als"</code> selects the fast route. The panel
-has about 65,000 cells and a position for every senator in every
-Congress, and the fit takes about two and a half minutes.</p>
+elsewhere. <code><a href="../reference/lame.html">lame()</a></code> runs two chains of 4,000 sweeps after a
+burn-in of 500, keeps every tenth draw, and returns once the two chains
+agree. The fit takes about twenty seconds.</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lame.html">lame</a></span><span class="op">(</span></span>
-<span>    <span class="va">Y</span>, family <span class="op">=</span> <span class="st">"binary"</span>, mode <span class="op">=</span> <span class="st">"bipartite"</span>,</span>
-<span>    R_row <span class="op">=</span> <span class="fl">2</span>, R_col <span class="op">=</span> <span class="fl">2</span>, dynamic_uv <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>    method <span class="op">=</span> <span class="st">"als"</span>, seed <span class="op">=</span> <span class="fl">6886</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span></span>
-<span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
+<span>    <span class="va">Y</span>,</span>
+<span>    family <span class="op">=</span> <span class="st">"binary"</span>,</span>
+<span>    mode <span class="op">=</span> <span class="st">"bipartite"</span>,</span>
+<span>    R_row <span class="op">=</span> <span class="fl">2</span>,</span>
+<span>    R_col <span class="op">=</span> <span class="fl">2</span>,</span>
+<span>    dynamic_uv <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>    burn <span class="op">=</span> <span class="fl">500</span>,</span>
+<span>    nscan <span class="op">=</span> <span class="fl">4000</span>,</span>
+<span>    odens <span class="op">=</span> <span class="fl">10</span>,</span>
+<span>    seed <span class="op">=</span> <span class="fl">6886</span>,</span>
+<span>    verbose <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span><span class="op">)</span></span></code></pre></div>
+<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── <span style="font-weight: bold;">Dynamic ALS summary</span> ──</span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Longitudinal AME model summary</span> <span style="color: #00BBBB;">──────────────────────────────────────────────</span></span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; Family: <span style="color: #00BB00;">binary</span> | Mode: <span style="color: #00BB00;">bipartite</span> | R = 2</span></span>
-<span><span class="co">#&gt; Network: 111 x 171, 4 time slices</span></span>
-<span><span class="co">#&gt; Dynamic UV: <span style="color: #0000BB;">TRUE</span> | Dynamic additive effects: <span style="color: #0000BB;">FALSE</span> | Dynamic beta: <span style="color: #0000BB;">FALSE</span></span></span>
-<span><span class="co">#&gt; Converged: <span style="color: #0000BB;">TRUE</span> (101 iterations); empirical-Bayes profile objective</span></span>
-<span><span class="co">#&gt; (Laplace-marginal deviance, position KL, hyperprior) = 62817.5424</span></span>
-<span><span class="co">#&gt; ────────────────────────────────────────────────────────────────────────────────</span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Coefficients</span></span></span>
-<span><span class="co">#&gt;           Estimate Std.Error CI 2.5% CI 97.5%</span></span>
-<span><span class="co">#&gt; intercept  -0.6875    0.0363 -0.7586  -0.6164</span></span>
+<span><span class="co">#&gt; ── Call </span></span>
+<span><span class="co">#&gt; Y ~ a[i] + b[j] + U[i,1:2] %*% G %*% V[j,1:2]', family = 'binary'</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Variance summaries</span></span></span>
-<span><span class="co">#&gt;    Estimate Std.Error CI 2.5% CI 97.5%</span></span>
-<span><span class="co">#&gt; va   0.0539    0.0077  0.0408   0.0712</span></span>
-<span><span class="co">#&gt; vb   0.1883    0.0211  0.1512   0.2345</span></span>
-<span><span class="co">#&gt; Estimator: empirical Bayes (Gaussian prior on the actor effects, covariance by</span></span>
-<span><span class="co">#&gt; EM, Laplace-marginal coefficients)</span></span>
-<span><span class="co">#&gt; Additive effects: static levels (EM estimate of their covariance under the</span></span>
-<span><span class="co">#&gt; `lame()` hyperprior in `fit$eb$sab`).</span></span>
-<span><span class="co">#&gt; Moving latent positions (mean-field Gaussian posterior): Persistence 0.8551 and</span></span>
-<span><span class="co">#&gt; innovation sd 0.4725 (stationary variance 0.8307) of the positions are</span></span>
-<span><span class="co">#&gt; estimates under the lame() hyperprior (fit$eb$uv_dynamics); the data carry</span></span>
-<span><span class="co">#&gt; enough signal to determine them (signal 3.31, from 2).</span></span>
-<span><span class="co">#&gt; <span style="color: #555555;">Standard errors and 95% intervals from the Laplace posterior given the</span></span></span>
-<span><span class="co">#&gt; <span style="color: #555555;">empirical-Bayes hyperparameters; those of the variance components by Louis'</span></span></span>
-<span><span class="co">#&gt; <span style="color: #555555;">identity (`fit$eb$vc_se`); effects in `fit$a_sd`, `fit$b_sd` and their paths,</span></span></span>
-<span><span class="co">#&gt; <span style="color: #555555;">product cells in `fit$UVPM_sd`.</span></span></span></code></pre></div>
+<span><span class="co">#&gt; ── Model </span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Time periods: <span style="color: #0000BB;">4</span></span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Family: <span style="color: #00BB00;">binary</span></span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Mode: <span style="color: #00BB00;">bipartite</span></span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Dynamic latent positions: enabled (kind = ar1, rho_uv = 0.895)</span></span>
+<span><span class="co">#&gt; </span></span>
+<span><span class="co">#&gt; ── Regression coefficients </span></span>
+<span><span class="co">#&gt;           Estimate StdError z_value p_value CI_lower CI_upper  Rhat Threshold</span></span>
+<span><span class="co">#&gt; intercept    0.977    0.021  46.785       0    0.938     1.02 1.001      1.05</span></span>
+<span><span class="co">#&gt;               ESS    </span></span>
+<span><span class="co">#&gt; intercept 484.778 ***</span></span>
+<span><span class="co">#&gt; ---</span></span>
+<span><span class="co">#&gt; Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1</span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Stars are a visual hint from the posterior mean / SD only; for inference use</span></span>
+<span><span class="co">#&gt;   the credible intervals.</span></span>
+<span><span class="co">#&gt; </span></span>
+<span><span class="co">#&gt; ── Variance components </span></span>
+<span><span class="co">#&gt;    Estimate StdError  Rhat Threshold     ESS</span></span>
+<span><span class="co">#&gt; va    0.105    0.019 1.002      1.05 769.304</span></span>
+<span><span class="co">#&gt; vb    0.132    0.041 1.002      1.05 471.877</span></span>
+<span><span class="co">#&gt;   va = row variance, vb = column variance</span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Threshold is the R-hat the between-chain gate held each monitored quantity</span></span>
+<span><span class="co">#&gt;   to: 1.05, or the R-hat that settled chains with the same effective draws</span></span>
+<span><span class="co">#&gt;   reach by chance, if larger.</span></span>
+<span><span class="co">#&gt; <span style="color: #00BB00;">✔</span> The chains agree on every monitored quantity (R-hat at most its threshold, with enough effective draws to compare).</span></span></code></pre></div>
 <p>The coefficient table gives the intercept on the probit scale.
 <code>va</code> and <code>vb</code> are the variances of the senator
-effects and the policy-area effects. The notes under the tables report
-the persistence of the positions from one Congress to the next and
-confirm that the panel carries enough signal to estimate it.</p>
+effects and the policy-area effects. The model section reports
+<code>rho_uv</code>, the persistence of the positions from one Congress
+to the next, and the last line confirms that the two chains agree.</p>
 </div>
 <div class="section level2">
 <h2 id="where-the-senators-stand">Where the senators stand<a class="anchor" aria-label="anchor" href="#where-the-senators-stand"></a>
@@ -157,7 +172,7 @@ confirm that the panel carries enough signal to estimate it.</p>
 dimensions by Congresses. The chunk below collects the positions of the
 senators seated in each Congress and adds their party from the
 <code>senators</code> table.</p>
-<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">pos</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/do.call.html" class="external-link">do.call</a></span><span class="op">(</span><span class="va">rbind</span>, <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">Y</span><span class="op">)</span>, <span class="kw">function</span><span class="op">(</span><span class="va">t</span><span class="op">)</span> <span class="op">{</span></span>
 <span>    <span class="va">seated</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">rownames</a></span><span class="op">(</span><span class="va">Y</span><span class="op">[[</span><span class="va">t</span><span class="op">]</span><span class="op">]</span><span class="op">)</span></span>
 <span>    <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
@@ -168,34 +183,32 @@ senators seated in each Congress and adds their party from the
 <span>    <span class="op">)</span></span>
 <span><span class="op">}</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">pos</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/merge.html" class="external-link">merge</a></span><span class="op">(</span><span class="va">pos</span>, <span class="va">cosponsorship</span><span class="op">$</span><span class="va">senators</span><span class="op">)</span></span>
-<span><span class="va">two</span> <span class="op">&lt;-</span> <span class="va">pos</span><span class="op">[</span><span class="va">pos</span><span class="op">$</span><span class="va">name</span> <span class="op"><a href="https://rdrr.io/r/base/match.html" class="external-link">%in%</a></span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Jeffords, James M. [VT]"</span>, <span class="st">"Miller, Zell [GA]"</span><span class="op">)</span>, <span class="op">]</span></span>
-<span><span class="va">two</span><span class="op">$</span><span class="va">label</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/grep.html" class="external-link">sub</a></span><span class="op">(</span><span class="st">",.*"</span>, <span class="st">""</span>, <span class="va">two</span><span class="op">$</span><span class="va">name</span><span class="op">)</span></span></code></pre></div>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<span><span class="va">jeffords</span> <span class="op">&lt;-</span> <span class="va">pos</span><span class="op">[</span><span class="va">pos</span><span class="op">$</span><span class="va">name</span> <span class="op">==</span> <span class="st">"Jeffords, James M. [VT]"</span>, <span class="op">]</span></span></code></pre></div>
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://ggplot2.tidyverse.org/reference/ggplot.html" class="external-link">ggplot</a></span><span class="op">(</span><span class="va">pos</span>, <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/aes.html" class="external-link">aes</a></span><span class="op">(</span><span class="va">d1</span>, <span class="va">d2</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
 <span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/geom_point.html" class="external-link">geom_point</a></span><span class="op">(</span><span class="fu"><a href="https://ggplot2.tidyverse.org/reference/aes.html" class="external-link">aes</a></span><span class="op">(</span>shape <span class="op">=</span> <span class="va">party</span><span class="op">)</span>, colour <span class="op">=</span> <span class="st">"grey55"</span>, size <span class="op">=</span> <span class="fl">2</span><span class="op">)</span> <span class="op">+</span></span>
-<span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/geom_point.html" class="external-link">geom_point</a></span><span class="op">(</span>data <span class="op">=</span> <span class="va">two</span>, size <span class="op">=</span> <span class="fl">3</span><span class="op">)</span> <span class="op">+</span></span>
-<span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/geom_text.html" class="external-link">geom_text</a></span><span class="op">(</span>data <span class="op">=</span> <span class="va">two</span>, <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/aes.html" class="external-link">aes</a></span><span class="op">(</span>label <span class="op">=</span> <span class="va">label</span><span class="op">)</span>, vjust <span class="op">=</span> <span class="op">-</span><span class="fl">0.9</span>, hjust <span class="op">=</span> <span class="st">"inward"</span>, fontface <span class="op">=</span> <span class="st">"bold"</span><span class="op">)</span> <span class="op">+</span></span>
+<span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/geom_point.html" class="external-link">geom_point</a></span><span class="op">(</span>data <span class="op">=</span> <span class="va">jeffords</span>, size <span class="op">=</span> <span class="fl">3</span><span class="op">)</span> <span class="op">+</span></span>
+<span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/geom_text.html" class="external-link">geom_text</a></span><span class="op">(</span>data <span class="op">=</span> <span class="va">jeffords</span>, label <span class="op">=</span> <span class="st">"Jeffords"</span>, vjust <span class="op">=</span> <span class="op">-</span><span class="fl">0.9</span>, hjust <span class="op">=</span> <span class="st">"inward"</span>, fontface <span class="op">=</span> <span class="st">"bold"</span><span class="op">)</span> <span class="op">+</span></span>
 <span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/scale_manual.html" class="external-link">scale_shape_manual</a></span><span class="op">(</span>values <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>Democrat <span class="op">=</span> <span class="fl">1</span>, Republican <span class="op">=</span> <span class="fl">16</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
 <span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/facet_wrap.html" class="external-link">facet_wrap</a></span><span class="op">(</span><span class="op">~</span><span class="va">congress</span><span class="op">)</span> <span class="op">+</span></span>
 <span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/labs.html" class="external-link">labs</a></span><span class="op">(</span>x <span class="op">=</span> <span class="st">"Dimension 1"</span>, y <span class="op">=</span> <span class="st">"Dimension 2"</span>, shape <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span> <span class="op">+</span></span>
 <span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/ggtheme.html" class="external-link">theme_bw</a></span><span class="op">(</span><span class="op">)</span> <span class="op">+</span></span>
 <span>    <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/theme.html" class="external-link">theme</a></span><span class="op">(</span></span>
 <span>        panel.border <span class="op">=</span> <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/element.html" class="external-link">element_blank</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>        axis.line <span class="op">=</span> <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/element.html" class="external-link">element_blank</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>        axis.ticks <span class="op">=</span> <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/element.html" class="external-link">element_blank</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>        legend.position <span class="op">=</span> <span class="st">"top"</span>,</span>
 <span>        strip.background <span class="op">=</span> <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/element.html" class="external-link">element_rect</a></span><span class="op">(</span>fill <span class="op">=</span> <span class="st">"black"</span>, colour <span class="op">=</span> <span class="st">"black"</span><span class="op">)</span>,</span>
 <span>        strip.text <span class="op">=</span> <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/element.html" class="external-link">element_text</a></span><span class="op">(</span>colour <span class="op">=</span> <span class="st">"white"</span>, hjust <span class="op">=</span> <span class="fl">0</span><span class="op">)</span></span>
 <span>    <span class="op">)</span></span></code></pre></div>
-<p><img src="dynamic_files/figure-html/positions-plot-1.png" class="r-plt" alt="Positions of senators in the two latent dimensions, one panel per Congress, with Democrats as open circles and Republicans as filled circles. Jeffords and Miller are labelled in each panel." width="100%" style="display: block; margin: auto;"></p>
+<p><img src="dynamic_files/figure-html/positions-plot-1.png" class="r-plt" alt="Positions of senators in the two latent dimensions, one panel per Congress, with Democrats as open circles and Republicans as filled circles. Jeffords is labelled in each panel." width="100%" style="display: block; margin: auto;"></p>
 <p>The model was given no party labels, and the second dimension
 separates the two parties in every Congress.</p>
-<p>Two senators are labelled. James Jeffords of Vermont was elected as a
+<p>One senator is labelled. James Jeffords of Vermont was elected as a
 Republican, left the party in 2001 during the 107th Congress, and sided
-with the Democrats from then on. In the 105th Congress his position is
-between the two parties, and by the 108th it is among the Democrats.
-Zell Miller of Georgia, a Democrat who joined the Senate in 2000,
-endorsed the Republican president for re-election in 2004. In the 106th
-Congress, his first, his position is between the parties, and by the
-108th it is among the Republicans.</p>
+with the Democrats from then on. His cosponsorships place him on the
+Democratic side in every Congress, already in the 105th, four years
+before he left the party.</p>
 </div>
 <div class="section level2">
 <h2 id="checking-against-hidden-cells">Checking against hidden cells<a class="anchor" aria-label="anchor" href="#checking-against-hidden-cells"></a>
@@ -205,7 +218,7 @@ probabilities on the hidden cells by the mean log probability of what
 was observed. Higher is better. The first model gives each senator one
 position for all four Congresses, and the second lets the positions
 move.</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">1</span><span class="op">)</span></span>
 <span><span class="va">hide</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="va">Y</span>, <span class="kw">function</span><span class="op">(</span><span class="va">y</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/base/array.html" class="external-link">array</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Uniform.html" class="external-link">runif</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span><span class="op">)</span> <span class="op">&lt;</span> <span class="fl">0.1</span>, <span class="fu"><a href="https://rdrr.io/r/base/dim.html" class="external-link">dim</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">Y_train</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/funprog.html" class="external-link">Map</a></span><span class="op">(</span><span class="kw">function</span><span class="op">(</span><span class="va">y</span>, <span class="va">h</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/base/replace.html" class="external-link">replace</a></span><span class="op">(</span><span class="va">y</span>, <span class="va">h</span>, <span class="cn">NA</span><span class="op">)</span>, <span class="va">Y</span>, <span class="va">hide</span><span class="op">)</span></span>
@@ -218,9 +231,14 @@ move.</p>
 <span>        <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Binomial.html" class="external-link">dbinom</a></span><span class="op">(</span><span class="va">y</span><span class="op">[</span><span class="va">hide</span><span class="op">[[</span><span class="va">t</span><span class="op">]</span><span class="op">]</span><span class="op">]</span>, <span class="fl">1</span>, <span class="va">p</span><span class="op">[</span><span class="va">hide</span><span class="op">[[</span><span class="va">t</span><span class="op">]</span><span class="op">]</span><span class="op">]</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
 <span>    <span class="op">}</span><span class="op">)</span></span>
 <span><span class="op">}</span></span>
+<span><span class="va">scores</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span></span>
+<span>    `Shared positions` <span class="op">=</span> <span class="fu">log_score</span><span class="op">(</span><span class="va">fit_shared</span><span class="op">)</span>,</span>
+<span>    `Moving positions` <span class="op">=</span> <span class="fu">log_score</span><span class="op">(</span><span class="va">fit_moving</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
 <span><span class="fu">knitr</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/knitr/man/kable.html" class="external-link">kable</a></span><span class="op">(</span></span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span>`Shared positions` <span class="op">=</span> <span class="fu">log_score</span><span class="op">(</span><span class="va">fit_shared</span><span class="op">)</span>, `Moving positions` <span class="op">=</span> <span class="fu">log_score</span><span class="op">(</span><span class="va">fit_moving</span><span class="op">)</span><span class="op">)</span>,</span>
-<span>    col.names <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste0</a></span><span class="op">(</span><span class="fl">105</span><span class="op">:</span><span class="fl">108</span>, <span class="st">"th"</span><span class="op">)</span>, digits <span class="op">=</span> <span class="fl">3</span>, align <span class="op">=</span> <span class="st">"c"</span></span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/base/format.html" class="external-link">format</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="va">scores</span>, <span class="fl">3</span><span class="op">)</span>, nsmall <span class="op">=</span> <span class="fl">3</span><span class="op">)</span>,</span>
+<span>    col.names <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste0</a></span><span class="op">(</span><span class="fl">105</span><span class="op">:</span><span class="fl">108</span>, <span class="st">"th"</span><span class="op">)</span>,</span>
+<span>    align <span class="op">=</span> <span class="st">"c"</span></span>
 <span><span class="op">)</span></span></code></pre></div>
 <table class="table">
 <thead><tr class="header">
@@ -233,17 +251,17 @@ move.</p>
 <tbody>
 <tr class="odd">
 <td align="left">Shared positions</td>
-<td align="center">-0.563</td>
-<td align="center">-0.530</td>
-<td align="center">-0.533</td>
-<td align="center">-0.526</td>
+<td align="center">-0.621</td>
+<td align="center">-0.477</td>
+<td align="center">-0.440</td>
+<td align="center">-0.484</td>
 </tr>
 <tr class="even">
 <td align="left">Moving positions</td>
-<td align="center">-0.487</td>
-<td align="center">-0.448</td>
-<td align="center">-0.463</td>
-<td align="center">-0.456</td>
+<td align="center">-0.527</td>
+<td align="center">-0.442</td>
+<td align="center">-0.390</td>
+<td align="center">-0.425</td>
 </tr>
 </tbody>
 </table>
@@ -254,10 +272,10 @@ every Congress.</p>
 <h2 id="where-next">Where next<a class="anchor" aria-label="anchor" href="#where-next"></a>
 </h2>
 <p><code>dynamic_ab = TRUE</code> lets the sender and receiver effects
-move in the same way. Without <code>method = "als"</code>,
-<code><a href="../reference/lame.html">lame()</a></code> runs the sampler with the same arguments.
-<code><a href="../articles/lame.html">vignette("lame")</a></code> introduces the model, and
-<code><a href="../articles/fast_estimation.html">vignette("fast_estimation")</a></code> covers the fast route.</p>
+move in the same way. <code>method = "als"</code> fits the same model
+without draws, by the fast route of
+<code><a href="../articles/fast_estimation.html">vignette("fast_estimation")</a></code>. <code><a href="../articles/lame.html">vignette("lame")</a></code>
+introduces the model.</p>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside>

@@ -238,7 +238,10 @@ fit used (the normal prior of <code>prior$rho_uv_mean</code> and
 <code>prior$rho_uv_sd</code>, or of <code>prior$rho_ab_mean</code> and
 <code>prior$rho_ab_sd</code>, truncated to the support of the sampler,
 \(|\rho| &lt; 0.99\), and for <code>rho_uv</code> folded onto \(|\rho|\), the gauge of
-its stored draws; see <code><a href="prior_summary.html">prior_summary()</a></code>) and returns the ratio in
+its stored draws, or truncated to \(0 \le \rho &lt; 0.99\) when the positions
+(<code>rho_uv</code>) or the effects (<code>rho_ab</code>) move over a gap of
+<code>time_index</code> that is not an integer; see
+<code><a href="prior_summary.html">prior_summary()</a></code>) and returns the ratio in
 <code>persistence_prior_check</code>. A ratio near one says that the posterior is
 as wide as the prior, so the data add little to that persistence. When the
 ratio is above 0.6 the printed summary states it, for example

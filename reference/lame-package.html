@@ -7,7 +7,7 @@ compositions across time periods, allowing for networks with different sets
 of actors at each time point; (2) significant performance improvements through
 C++ implementations via Rcpp and RcppArmadillo; (3) specialized functions for
 temporal network dynamics. The package supports four data types:
-normal (nrm), binary (bin), ordinal (ord) and Poisson count (poisson). Based on the AME framework originally developed
+&quot;normal&quot;, &quot;binary&quot;, &quot;ordinal&quot; and &quot;poisson&quot; (the family values of ame). Based on the AME framework originally developed
 by Hoff (2009) and Hoff, Fosdick, Volfovsky and Stovel (2013)."><meta property="og:description" content="An extension of the 'amen' package specifically designed for longitudinal
 network analysis. This package provides tools for fitting Additive and
 Multiplicative Effects (AME) models to longitudinal/replicated relational
@@ -16,7 +16,7 @@ compositions across time periods, allowing for networks with different sets
 of actors at each time point; (2) significant performance improvements through
 C++ implementations via Rcpp and RcppArmadillo; (3) specialized functions for
 temporal network dynamics. The package supports four data types:
-normal (nrm), binary (bin), ordinal (ord) and Poisson count (poisson). Based on the AME framework originally developed
+&quot;normal&quot;, &quot;binary&quot;, &quot;ordinal&quot; and &quot;poisson&quot; (the family values of ame). Based on the AME framework originally developed
 by Hoff (2009) and Hoff, Fosdick, Volfovsky and Stovel (2013)."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
@@ -66,7 +66,7 @@ compositions across time periods, allowing for networks with different sets
 of actors at each time point; (2) significant performance improvements through
 C++ implementations via Rcpp and RcppArmadillo; (3) specialized functions for
 temporal network dynamics. The package supports four data types:
-normal (nrm), binary (bin), ordinal (ord) and Poisson count (poisson). Based on the AME framework originally developed
+"normal", "binary", "ordinal" and "poisson" (the <code>family</code> values of <code><a href="ame.html">ame</a></code>). Based on the AME framework originally developed
 by Hoff (2009) and Hoff, Fosdick, Volfovsky and Stovel (2013).</p>
     </div>
 
@@ -98,22 +98,22 @@ starting values; use the MCMC estimators for final inference.</p></li>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Regression coefficients:</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>                 pmean   psd  z-stat p-val</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> intercept_dyad -2.707 0.109 -24.816 0.000</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rgpa_dyad       0.218 0.100   2.168 0.030</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rsmoke_dyad     0.249 0.140   1.776 0.076</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> cgpa_dyad       0.165 0.030   5.550 0.000</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> csmoke_dyad     0.104 0.046   2.266 0.023</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> igrade_dyad     1.139 0.032  35.186 0.000</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> igpa_dyad       0.053 0.017   3.168 0.002</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> ismoke_dyad     0.030 0.028   1.075 0.283</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> intercept_dyad -2.716 0.119 -22.795 0.000</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rgpa_dyad       0.234 0.103   2.282 0.022</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rsmoke_dyad     0.245 0.140   1.758 0.079</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> cgpa_dyad       0.165 0.034   4.790 0.000</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> csmoke_dyad     0.096 0.043   2.255 0.024</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> igrade_dyad     1.140 0.034  33.144 0.000</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> igpa_dyad       0.054 0.016   3.416 0.001</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> ismoke_dyad     0.029 0.030   0.974 0.330</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Variance parameters:</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     pmean   psd</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> va  0.824 0.112</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> cab 0.096 0.029</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> vb  0.082 0.010</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rho 0.919 0.002</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> ve  1.051 0.021</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> va  0.814 0.102</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> cab 0.098 0.029</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> vb  0.083 0.013</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rho 0.920 0.002</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> ve  1.059 0.023</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span></span></span>

@@ -6,7 +6,7 @@ Each reference path has the same number of periods as the fitted path,
 starts from the first state of the matched posterior draw, and follows that
 draw's persistence and innovation scale: it is the largest jump a path that
 begins where the fitted path begins makes by chance. The design-based
-innovation scale and the averaging of symmetric node coefficients are retained.
+innovation scale is retained (for a symmetric node coefficient, that of its one path on x_i + x_j).
 This is a posterior-conditioned transition reference, not an unconditional
 prior predictive check or a marginal-likelihood Bayes factor."><meta property="og:description" content="For each selected dynamic coefficient, compares the largest absolute first
 difference divided by its fitted innovation standard deviation
@@ -15,7 +15,7 @@ Each reference path has the same number of periods as the fitted path,
 starts from the first state of the matched posterior draw, and follows that
 draw's persistence and innovation scale: it is the largest jump a path that
 begins where the fitted path begins makes by chance. The design-based
-innovation scale and the averaging of symmetric node coefficients are retained.
+innovation scale is retained (for a symmetric node coefficient, that of its one path on x_i + x_j).
 This is a posterior-conditioned transition reference, not an unconditional
 prior predictive check or a marginal-likelihood Bayes factor."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
@@ -65,7 +65,7 @@ Each reference path has the same number of periods as the fitted path,
 starts from the first state of the matched posterior draw, and follows that
 draw's persistence and innovation scale: it is the largest jump a path that
 begins where the fitted path begins makes by chance. The design-based
-innovation scale and the averaging of symmetric node coefficients are retained.
+innovation scale is retained (for a symmetric node coefficient, that of its one path on x_i + x_j).
 This is a posterior-conditioned transition reference, not an unconditional
 prior predictive check or a marginal-likelihood Bayes factor.</p>
     </div>
@@ -168,9 +168,9 @@ panels of eight or more periods flag it in most cases.</p>
 <span class="r-in"><span>            nscan <span class="op">=</span> <span class="fl">60</span>, burn <span class="op">=</span> <span class="fl">15</span>, odens <span class="op">=</span> <span class="fl">5</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, chains <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">detect_change_point</span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      coef bf m_post_mean m_prior_q95 t_hat  warn</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 1 X1_dyad  0   0.7023245    2.471425     2 FALSE</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 2 X2_dyad  0   0.7410171    2.372276     4 FALSE</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 3 X3_dyad  0   1.2213628    2.541697     2 FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 1 X1_dyad  0   0.7925631    2.513889     2 FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 2 X2_dyad  0   0.8848088    2.435153     4 FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 3 X3_dyad  0   1.1897701    2.451499     3 FALSE</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 </code></pre></div>

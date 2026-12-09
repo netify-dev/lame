@@ -125,12 +125,12 @@ several such nodes look similar to each other.</p>
 <span class="r-in"><span>           burn <span class="op">=</span> <span class="fl">10</span>, nscan <span class="op">=</span> <span class="fl">100</span>, odens <span class="op">=</span> <span class="fl">1</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, chains <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">sim</span> <span class="op">&lt;-</span> <span class="fu">latent_similarity</span><span class="op">(</span><span class="va">fit</span>, <span class="st">"row"</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="va">sim</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/attr.html" class="external-link">attr</a></span><span class="op">(</span><span class="va">sim</span>, <span class="st">"order"</span><span class="op">)</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">5</span><span class="op">]</span>, <span class="fu"><a href="https://rdrr.io/r/base/attr.html" class="external-link">attr</a></span><span class="op">(</span><span class="va">sim</span>, <span class="st">"order"</span><span class="op">)</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">5</span><span class="op">]</span><span class="op">]</span>, <span class="fl">2</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>        node38 node67 node70 node29 node12</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> node38   1.00   0.96   0.96   0.94   0.93</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> node67   0.96   1.00   1.00   0.88   0.91</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> node70   0.96   1.00   1.00   0.90   0.93</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> node29   0.94   0.88   0.90   1.00   0.99</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> node12   0.93   0.91   0.93   0.99   1.00</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>        node32 node70 node3 node50 node26</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> node32   1.00   0.83  0.81   0.79   0.91</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> node70   0.83   1.00  1.00   1.00   0.97</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> node3    0.81   1.00  1.00   1.00   0.97</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> node50   0.79   1.00  1.00   1.00   0.96</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> node26   0.91   0.97  0.97   0.96   1.00</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 </code></pre></div>

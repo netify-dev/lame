@@ -71,7 +71,7 @@ additive and multiplicative effects framework is due to Hoff (2005, 2021).</p>
 <span>  R_col <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  mode <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"unipartite"</span>, <span class="st">"bipartite"</span><span class="op">)</span>,</span>
 <span>  family <span class="op">=</span> <span class="st">"normal"</span>,</span>
-<span>  intercept <span class="op">=</span> <span class="op">!</span><span class="op">(</span><span class="va">family</span> <span class="op">==</span> <span class="st">"ordinal"</span><span class="op">)</span>,</span>
+<span>  intercept <span class="op">=</span> <span class="op">!</span><span class="op">(</span><span class="va">family</span> <span class="op"><a href="https://rdrr.io/r/base/match.html" class="external-link">%in%</a></span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"ordinal"</span>, <span class="st">"ord"</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  symmetric <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  prior <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  g <span class="op">=</span> <span class="cn">NA</span>,</span>
@@ -137,7 +137,7 @@ an nB x pc matrix of column-node covariates. A <code>data.frame</code> is accept
 
 
 <dt id="arg-rvar">rvar<a class="anchor" aria-label="anchor" href="#arg-rvar"></a></dt>
-<dd><p>logical: fit row random effects (asymmetric case)?</p></dd>
+<dd><p>logical: fit row random effects (asymmetric case)? With one margin switched off, the coefficients are drawn with the other margin's effects integrated out, then those effects given them, as with both margins.</p></dd>
 
 
 <dt id="arg-cvar">cvar<a class="anchor" aria-label="anchor" href="#arg-cvar"></a></dt>
@@ -145,7 +145,7 @@ an nB x pc matrix of column-node covariates. A <code>data.frame</code> is accept
 
 
 <dt id="arg-dcor">dcor<a class="anchor" aria-label="anchor" href="#arg-dcor"></a></dt>
-<dd><p>logical: fit a dyadic correlation (asymmetric case)? Note: not used for bipartite networks. With <code>method = "als"</code> the argument goes to <code><a href="ame_als.html">ame_als</a></code>, whose directed binary probit, Poisson or normal fit then has the correlation in its likelihood.</p></dd>
+<dd><p>logical: fit a dyadic correlation (asymmetric case)? Note: not used for bipartite networks. With <code>method = "als"</code> the argument goes to <code><a href="ame_als.html">ame_als</a></code>, whose directed binary probit, Poisson or normal fit then has the correlation in its likelihood. In a directed binary fit with a static \(\rho\) every 25th sweep also draws \(\rho\) with the two latent responses of each dyad integrated out (bivariate normal probabilities of the observed pairs), then those responses given it, both exactly; given the latent responses alone \(\rho\) moves by about one over the square root of the number of dyads per sweep.</p></dd>
 
 
 <dt id="arg-nvar">nvar<a class="anchor" aria-label="anchor" href="#arg-nvar"></a></dt>
@@ -173,7 +173,8 @@ change over time) reproduces them without saturating.</p></dd>
 <dt id="arg-mode">mode<a class="anchor" aria-label="anchor" href="#arg-mode"></a></dt>
 <dd><p>character: either "unipartite" (default) for square networks or "bipartite" for rectangular networks.
 Not all combinations of <code>family</code> and <code>mode</code> are supported – see the table under <strong>Supported
-family x mode combinations</strong> below.</p></dd>
+family x mode combinations</strong> below.
+A bipartite fit with static positions draws, every sweep and exactly, the split of scale and direction between the positions and the interaction matrix (\(U A\), \(A^{-1} G B^{-T}\), \(V B\)), which leaves every product unchanged.</p></dd>
 
 
 <dt id="arg-family">family<a class="anchor" aria-label="anchor" href="#arg-family"></a></dt>
@@ -183,7 +184,9 @@ for the model assumptions behind each family.</p></dd>
 
 
 <dt id="arg-intercept">intercept<a class="anchor" aria-label="anchor" href="#arg-intercept"></a></dt>
-<dd><p>logical: fit model with an intercept?</p></dd>
+<dd><p>logical: fit model with an intercept? An ordinal fit with data-induced
+cutpoints has none, as its cutpoints take its place: <code>intercept = TRUE</code> leaves it out with a
+warning.</p></dd>
 
 
 <dt id="arg-symmetric">symmetric<a class="anchor" aria-label="anchor" href="#arg-symmetric"></a></dt>
@@ -240,10 +243,6 @@ default there is the variance of the response for the normal family
 the latent scale of the other families; elsewhere that prior is
 controlled separately by <code>g</code>.</p></dd>
 
-<dt>s2u0</dt>
-<dd><p>Prior variance for multiplicative effects (default: 1).
-<em>Used by the bipartite and longitudinal paths.</em></p></dd>
-
 <dt>Suv0</dt>
 <dd><p>Inverse-Wishart (inverse) scale matrix for the
 multiplicative-effects covariance. The prior scale is
@@ -264,7 +263,8 @@ response, as the product \(u_i'v_j\) is). Every period of a
 <code><a href="lame.html">lame</a></code> has the same default. A bipartite network has no covariance of this kind
 (the rows of its factors have a unit-free N(0, I) prior and the interaction matrix carries the
 scale), and supplying <code>Suv0</code> or <code>kappa0</code> for one is an error of class
-<code>"lame_prior_unused"</code>.</p></dd>
+<code>"lame_prior_unused"</code>, as for a symmetric network (its own position prior) and for
+<code>R = 0</code>.</p></dd>
 
 <dt>kappa0</dt>
 <dd><p>Prior degrees of freedom for the multiplicative-effects
@@ -282,36 +282,6 @@ scale \(s I\) with more pseudo-observations; \(m\) depends on
 the density, not on the number of actors. Higher values impose
 stronger shrinkage of the latent factors toward the prior scale.</p></dd>
 
-<dt>actor_move</dt>
-<dd><p>Logical, default <code>TRUE</code>. For <code>"poisson"</code> and
-<code>"ordinal"</code> fits (unipartite, directed or symmetric, and
-bipartite): translate each actor's level together with the latent
-values of its row and column (an exact draw: the Gaussian density of
-the latent array is unchanged, so the conditional is the level prior
-times the Poisson factor, or the interval the ranks or cutpoints
-allow), draw the location of the latent array (ordinal), and, for the
-Poisson family, translate the coefficients and move the dyadic
-variance and correlation together with the latent residuals and
-redraw the positions with the latent values of their rows and columns. The
-augmented sweep moves an actor with no events, and the intercept and
-the spread of the levels with it, by steps of order
-<code>sqrt(s2 / number of cells)</code>, which takes thousands of sweeps on a
-sparse panel; the updates leave the posterior unchanged. For binary fits (unipartite,
-directed or symmetric, with any additive margin in the model, a fit
-with none drawing the positions alone, and bipartite; complete or with
-missing cells and actors):
-redraw each actor's level and static position from its exact
-conditional with the latent array integrated out (an elliptical
-slice step). The augmented sweep moves an actor whose cells hold no
-events by a step of order <code>1 / sqrt(number of cells)</code> however
-wide its posterior is, so such an actor relaxes slowly; the update
-leaves the posterior unchanged. A bipartite fit of any family with an
-intercept also draws, exactly, along the ridge that the intercept
-shares with the means of its (uncentred) additive effects (a shift of
-the intercept and the opposite shift of the levels changes no
-predictor, so the draw has no likelihood term). <code>FALSE</code> omits them; the work is recorded in
-<code>fit$actor_move</code>.</p></dd>
-
 <dt>chain_extensions</dt>
 <dd><p>Number of times the chains are continued while the
 drift check or the between-chain check flags them (a drifting chain, an R-hat
@@ -320,24 +290,9 @@ chains; default 3). Chains that still drift or disagree after the last
 extension are returned with a warning of class <code>lame_chain_unsettled</code>
 and <code>fit$auto_extend$settled = FALSE</code>;
 chains still too short to compare are returned with a warning of class
-<code>lame_chain_not_compared</code>; 0 decides on the first block. An extension is
+<code>lame_chain_not_compared</code> and <code>fit$auto_extend$settled = FALSE</code>; 0 decides on the first block. An extension is
 a block of <code>nscan</code> sweeps, longer when series are short of effective
 draws (see the convergence policy).</p></dd>
-
-<dt>actor_move_every</dt>
-<dd><p>Number of sweeps between visits of that update
-(default 10, and 2 for the Poisson translations; 1 for the draw along
-the intercept ridge of bipartite fits).</p></dd>
-
-<dt>uv_g_scale_move</dt>
-<dd><p>Logical, default <code>TRUE</code>. For bipartite fits with
-positions: each sweep also draws, exactly, the factors by which the
-columns of the positions and the rows and columns of the interaction
-matrix are rescaled, and the shears between columns of a side (each a
-Gaussian draw), without changing their product, because the unit
-priors anchor the split of scale between them weakly and the
-conditional updates cross it slowly. <code>FALSE</code> omits it; its work is
-recorded in <code>fit$uv_g_scale_move</code>.</p></dd>
 
 <dt>uv_split_move</dt>
 <dd><p>Logical, default <code>TRUE</code>. For directed fits with latent factors
@@ -349,52 +304,10 @@ draws moved the split by a few percent per sweep against a posterior sd of
 0.2 to 0.5. At <code>R &gt;= 2</code> the rest of the gauge \(U \to UA\),
 \(V \to VA^{-T}\) is drawn the same way, one slice step for the scale of
 each column and one for each shear \(A = I + h e_k e_l'\); for symmetric fits
-each column of \(U\) is split against its eigen-weight. <code><a href="lame.html">lame()</a></code> draws the same split for position paths
-(<code>dynamic_uv = TRUE</code>, directed and bipartite), and with
-<code>prior$uv_rotation_move</code> the orientation of each period of directed
-paths at <code>R &gt;= 2</code>. Recorded in <code>fit$uv_split_move</code>.</p></dd>
-
-<dt>sparse_position_move</dt>
-<dd><p>Logical, default <code>TRUE</code>. For directed
-<code>"ordinal"</code> fits with latent factors (<code>R &gt; 0</code>): each
-sweep also draws the position of every sender and receiver together with the
-latent values of its row or column, exactly. Moving \(u_i\) changes the
-predictor of row \(i\) by a different amount in each column; carrying the
-latent values along changes no residual, so the conditional of the position is
-its prior times the indicator that the shifted row is still a latent row the
-data allow, drawn by an elliptical slice step. Actors the data bound on one
-side only (only the lowest category) move across
-their wide posterior in a few sweeps instead of by random walk. Recorded in
-<code>fit$sparse_position_move</code>.
-An ordinal fit that runs it visits the level translations of
-<code>actor_move</code> every sweep unless <code>actor_move_every</code> says otherwise.</p></dd>
-
-<dt>sparse_position_every</dt>
-<dd><p>Sweeps between visits of <code>sparse_position_move</code>
-(default 1: every sweep).</p></dd>
-
-<dt>cov_ridge_move</dt>
-<dd><p>Logical, default <code>TRUE</code>. For bipartite fits with a row
-or column covariate (a design slice that is constant along the columns or
-the rows): each sweep also draws, exactly, the amount by which the
-coefficient and the additive effects of that margin trade against one
-another without changing any cell's predictor. The two conditional
-draws cross this ridge slowly. Directed unipartite fits of <code>ame()</code> and
-<code><a href="lame.html">lame()</a></code> (static or dynamic additive effects, static coefficients) take the same
-draw. <code>FALSE</code> omits it.</p></dd>
-
-<dt>ab_shift_move</dt>
-<dd><p>Logical, default <code>TRUE</code>. For bipartite fits without an
-intercept (<code>intercept = FALSE</code>, the default of <code>"ordinal"</code>) with row and
-column effects (<code>rvar</code> and <code>cvar</code>): each sweep also draws, exactly, the
-shift of the row effects against the column effects. Adding \(c\) to every
-\(a_i\) and subtracting it from every \(b_j\) leaves every \(a_i + b_j\), so
-the likelihood, unchanged; only the prior of the effects pins \(c\), and the
-draws of \(a\) given \(b\) and \(b\) given \(a\) cross it slowly, so
-\(c\) is drawn from its normal conditional. Directed unipartite fits draw the
-coefficients and both effects jointly and need no such draw; <code><a href="lame.html">lame()</a></code> takes it
-for directed and bipartite fits. Recorded in <code>fit$ab_shift_move</code>.
-<code>FALSE</code> omits it.</p></dd>
+each column of \(U\) is split against its eigen-weight. For position paths
+(<code>dynamic_uv = TRUE</code>) <code><a href="lame.html">lame()</a></code> draws, under the same switch, the mirror
+of the persistence and the gauge of the paths from each period on (see
+<code><a href="lame.html">lame</a></code>). Recorded in <code>fit$uv_split_move</code>.</p></dd>
 
 <dt>ordinal_scale_move</dt>
 <dd><p>Logical, default <code>TRUE</code>. For
@@ -415,7 +328,8 @@ now 600 and 400. <code>FALSE</code> omits it; its work is recorded in
 <dt>binary_scale_move</dt>
 <dd><p>Logical, default <code>TRUE</code>. For <code>"binary"</code>
 fits: every <code>binary_scale_every</code> sweeps the coefficients and the
-additive effects are multiplied by a factor drawn exactly from its
+additive effects (and the interaction matrix of a bipartite fit with
+latent positions) are multiplied by a factor drawn exactly from its
 conditional density, with the latent array integrated out. The
 augmented sweep crosses that direction by steps of
 <code>1 / sqrt(number of cells)</code>, and when a covariate separates the
@@ -435,7 +349,9 @@ between the draws of that factor.</p></dd>
 </dl><p>Common usage: prior = list(Sab0 = diag(c(2, 2)), eta0 = 10) for moderate
 shrinkage, or prior = list(Sab0 = diag(c(0.5, 0.5))) for tighter control.
 For a unipartite cross-sectional <code>ame()</code> fit the prior is controlled by
-<code>Sab0</code>, <code>eta0</code>, <code>Suv0</code> and <code>g</code>.</p></dd>
+<code>Sab0</code>, <code>eta0</code>, <code>Suv0</code> and <code>g</code>.
+With <code>method = "als"</code> a prior entry other than <code>s20</code> (normal and Poisson) is an error of class
+<code>"lame_prior_unused"</code>: the fast route reads no other.</p></dd>
 
 
 <dt id="arg-g">g<a class="anchor" aria-label="anchor" href="#arg-g"></a></dt>
@@ -550,7 +466,13 @@ additive-effect draws on <code>fit$a_samples</code> / <code>fit$b_samples</code>
 <dd><p>integer or <code>NULL</code>: workers for the chains. The chains run
 forked on Unix, at most one worker per chain; <code>NULL</code> uses
 <code>getOption("lame.cores")</code> if set and otherwise all cores but one.
-Windows runs the chains one after the other.</p></dd>
+Windows runs the chains one after the other. A chain samples on up to 4
+threads once its network has 10000 cells (its share of the free cores while
+chains run at once); <code>options(lame.cores = k)</code> caps chains and threads
+together at <code>k</code>, and while <code>R CMD check</code> runs (2 cores) or
+<code>OMP_THREAD_LIMIT</code> is a positive whole number the package stays within
+that limit. Inside a forked process (<code><a href="https://rdrr.io/r/parallel/mclapply.html" class="external-link">parallel::mclapply()</a></code>) the chains
+run one after the other on one thread.</p></dd>
 
 
 <dt id="arg-chains">chains<a class="anchor" aria-label="anchor" href="#arg-chains"></a></dt>
@@ -623,7 +545,9 @@ prevents cellwise factorization. Default <code>FALSE</code>.</p></dd>
 data-induced cutpoints; <code>"explicit"</code> samples ordered cutpoints with the first fixed at zero and unit latent residual
 variance. Independent directed and symmetric models use the Cowles (1996)
 marginal Metropolis-Hastings update. Directed models with <code>dcor = TRUE</code>
-use cutpoint Gibbs updates conditional on the correlated latent observations.
+use cutpoint Gibbs updates conditional on the correlated latent observations,
+each followed by a joint move of the cutpoint with the latent values of the
+two categories it bounds.
 Explicit cutpoints are supported for unipartite models; predictions retain
 the original numeric category labels and use each saved cutpoint draw.
 Ignored for other families.</p></dd>
@@ -684,8 +608,9 @@ See <code><a href="gof.html">gof</a></code> for post-hoc computation and <code><
 
 <dt>U</dt>
 <dd><p>Multiplicative row/sender factors (n xR matrix): the factors of the
-posterior mean product <code>UVPM</code> at rank R, columns in decreasing order of
-its singular values (see <code><a href="latent_positions.html">latent_positions</a></code>)</p></dd>
+posterior mean product <code>UVPM</code> (plus the mean of <code>UV_MEAN</code> when the fit has
+one) at rank R, columns in decreasing order of its singular values (see
+<code><a href="latent_positions.html">latent_positions</a></code>)</p></dd>
 
 <dt>V</dt>
 <dd><p>Multiplicative column/receiver factors (m xR matrix); NULL for symmetric networks</p></dd>
@@ -695,7 +620,17 @@ its singular values (see <code><a href="latent_positions.html">latent_positions<
 
 <dt>G</dt>
 <dd><p>Bipartite networks only: the interaction matrix of \(U G V'\),
-the identity, so that \(U G V'\) is the best rank-R part of <code>UVPM</code></p></dd>
+the identity, so that \(U G V'\) is the best rank-R part of <code>UVPM</code> (plus the
+mean of <code>UV_MEAN</code> when the fit has one)</p></dd>
+
+<dt>UV_MEAN</dt>
+<dd><p>For a fit with an intercept and a positive rank that has a margin
+switched off (<code>rvar</code> or <code>cvar</code>, or <code>nvar</code> of a symmetric fit), other
+than an ordinal fit with data-induced cutpoints, a draws x 1 matrix: the average of
+\(U G V'\) (\(G\) the identity on a one-mode fit) over the cells, which the data
+identify only together with the intercept. The reported intercept of each draw carries
+it, <code>UVPM</code> has it removed, and <code>U</code>, <code>V</code> factor <code>UVPM</code> plus its
+mean</p></dd>
 
 <dt>U_sd, V_sd</dt>
 <dd><p>With saved latent draws (<code>posterior_options(save_UV =
@@ -723,9 +658,8 @@ predictor and of the residual variance; see the Poisson model details.</p></dd>
 
 <dt>sampler_health</dt>
 <dd><p>For MCMC fits, counts of numerical failures,
-separated from valid prior-bound rejections. A numerical failure (a caught
-collapsed reciprocity or utility-refresh error in unipartite fits, a failed
-U, V or G draw in bipartite ones) aborts the fit with an error of class
+separated from valid prior-bound rejections. A numerical failure in a
+sampler step aborts the fit with an error of class
 <code>lame_sampler_failure</code> that carries the counts in its <code>health</code>
 field, so a returned fit has none. A proposal outside the prior's box
 (<code>prior$uv_max_abs</code>, <code>prior$G_max</code>) is a Metropolis rejection of
@@ -738,63 +672,15 @@ and G counts per Gaussian interaction-matrix draw.</p></dd>
 included in the MCMC health counts. U and V proposal counts in bipartite
 fits can exceed this number because each sweep visits multiple actor rows.</p></dd>
 
-<dt>exact_fallbacks</dt>
-<dd><p>Named counts of the times a step kept its state after a
-numerical failure where keeping it leaves the posterior invariant; they do
-not stop the fit, <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> states them and a count above a tenth of
-the sweeps warns with class <code>lame_exact_fallbacks</code>. Empty when there was
-none.</p></dd>
-
-<dt>ab_shift_move</dt>
-<dd><p>For bipartite fits without an intercept, the sweeps the shift
-of the row effects against the column effects was drawn (<code>visits</code>) and the
-sweeps at which it moved them (<code>moved</code>; see <code>ab_shift_move</code> in
-<code>prior</code>); absent when the draw did not run</p></dd>
-
-<dt>uv_g_scale_move</dt>
-<dd><p>For bipartite fits with positions, the number of sweeps
-and of rescaled coordinates of the draw along the scale ridge of the positions
-and the interaction matrix (see <code>uv_g_scale_move</code> in <code>prior</code>); absent
-when the update did not run</p></dd>
-
 <dt>ordinal_scale_move</dt>
 <dd><p>For <code>"ordinal"</code> fits, the sweeps the scale moves
 visited (<code>visits</code>) and the sweeps at which the scale of the whole state
 moved (<code>orbit_moved</code>); absent when the moves did not run</p></dd>
 
-<dt>poisson_period_move</dt>
-<dd><p>For <code>"poisson"</code> fits, the sweeps the scale move
-visited (<code>visits</code>) and its proposals and accepts (<code>scale_attempts</code>,
-<code>scale_accepts</code>, and for the correlation alone <code>scale_rho_attempts</code>,
-<code>scale_rho_accepts</code>); absent when the move did not run</p></dd>
-
 <dt>binary_scale_move</dt>
 <dd><p>For <code>"binary"</code> fits, the draws of the scale of the linear
 predictor (<code>visits</code>), the evaluations of its density they used (<code>evals</code>) and the
 draws that moved the state (<code>moved</code>); absent when the draw did not run</p></dd>
-
-<dt>actor_move</dt>
-<dd><p>For Poisson and ordinal fits, the work of the translations of
-the levels with the latent array: <code>visits</code>, the level translations drawn
-(<code>level_calls</code>), the likelihood evaluations of the Poisson ones
-(<code>level_evals</code>), <code>stuck</code> and <code>skipped</code> steps, the draws of the
-location of the latent array (<code>location_calls</code>, ordinal), the
-coefficient translations (<code>coef_calls</code>, <code>coef_evals</code>,
-<code>coef_stuck</code>; Poisson), the position steps (<code>uv_calls</code>,
-<code>uv_evals</code>, <code>uv_stuck</code>; Poisson with positions) and the attempts and accepts of the scale move of
-the dyadic variance and correlation (<code>scale_attempts</code>,
-<code>scale_accepts</code>, <code>rho_attempts</code>, <code>rho_accepts</code>; Poisson);
-for binary fits, the work of the collapsed
-per-actor update: <code>visits</code>, the slice steps of the level translations
-(<code>level_calls</code>) and of the static positions (<code>uv_calls</code>), the
-likelihood evaluations they used (<code>level_evals</code>, <code>uv_evals</code>), the
-steps that failed to terminate (<code>stuck</code>) and, for bipartite fits, the
-draws along the ridge of the intercept and the additive-effect means
-(<code>ridge_calls</code>); for the
-other families of a bipartite fit with an intercept, <code>visits</code> and the
-draws along the ridge of the intercept and the level means
-(<code>ridge_calls</code>); absent when the updates did not run (see
-<code>actor_move</code> in <code>prior</code>)</p></dd>
 
 <dt>symmetric</dt>
 <dd><p>Logical indicating if network is symmetric</p></dd>
@@ -809,7 +695,8 @@ draws along the ridge of the intercept and the level means
 
 </dl><p><strong>Optional Posterior Samples (if requested via posterior_options):</strong></p>
 <dl><dt>U_samples</dt>
-<dd><p>Samples of U (n x R x iterations array)</p></dd>
+<dd><p>Samples of U (n x R x iterations array). The draws of all chains share one orientation, the first
+chain's; the orientation itself is a convention, as only products such as U V' are identified</p></dd>
 
 <dt>V_samples</dt>
 <dd><p>Samples of V (m x R x iterations array)</p></dd>
@@ -865,6 +752,14 @@ and <code>kappa0</code> degrees of freedom);
 the dyad-correlation \(\rho\) has a flat prior on \((-1, 1)\) (the prior
 <code><a href="lame.html">lame</a></code> uses), updated with Metropolis steps. See
 <code>prior_summary(fit)</code> for the priors actually used.</p>
+<p><strong>Binary fits.</strong> A directed binary fit draws, every fifth sweep, each
+actor's sender effect with its static row of U, then its receiver effect with
+its static row of V, with the latent array integrated out given the shared
+factor of each dyad, so that each cell contributes one probit factor: one
+Metropolis-Hastings step per side from the Gaussian of the local quadratic
+expansion of its conditional, then the latent array from its conditional. An
+actor with few ties then crosses its posterior in a few sweeps. See
+<code><a href="lame.html">lame</a></code>.</p>
 <p><strong>Choosing R.</strong> The multiplicative rank <code>R</code> controls the
 dimensionality of latent homophily / heterogeneity not explained
 by covariates and additive effects. <code>R = 0</code> fits an
@@ -974,9 +869,7 @@ exposure).</p>
 
 
 <p>Every <code>family</code> is supported under
-both <code>mode</code>s. The bipartite Z-samplers live in <code>R/rZ_bipartite.R</code>
-and dispatch per family; see also the inline comment in <code>R/lame.R</code>
-(the rectangular samplers live in <code>R/rZ_bipartite.R</code>).</p>
+both <code>mode</code>s.</p>
 <table class="table table"><tr><td><strong>family</strong></td><td><strong>unipartite</strong></td><td><strong>bipartite</strong></td></tr><tr><td>normal</td><td>yes</td><td>yes</td></tr><tr><td>binary</td><td>yes</td><td>yes</td></tr><tr><td>ordinal</td><td>yes</td><td>yes</td></tr><tr><td>poisson</td><td>yes</td><td>yes</td></tr></table><p>Symmetric (<code>symmetric = TRUE</code>) fits require a symmetric <code>Y</code> and
 symmetric <code>Xdyad</code> slices: the regression term of a symmetric fit is
 symmetric, so an asymmetric slice is an error (class
@@ -1179,7 +1072,8 @@ The chains are compared on a series only when they hold enough effective draws
 standard deviation apart at least 95 percent of the time; a series with fewer is
 flagged as having too few effective draws to compare (see <em>Gate thresholds</em>
 in <code><a href="lame.html">lame</a></code>). The monitored set is every regression coefficient,
-<code>va</code>, <code>vb</code>, <code>cab</code>, <code>ve</code>, <code>rho</code>, and summaries of the
+<code>va</code>, <code>vb</code>, <code>cab</code>, <code>ve</code>, <code>rho</code>, the free cutpoints of an explicit
+ordinal fit (<code>fit$ALPHA</code>), and summaries of the
 additive and latent structure recorded at every stored draw (the rms of
 <code>a</code> and <code>b</code>, the largest actor effect, the rms of the latent product
 \(UV'\), the norm of <code>G</code> of a bipartite fit and the split of scale between
@@ -1213,7 +1107,10 @@ every chain. Inspect the traces or run longer before relying on such a fit. If t
 block only hold too few effective draws on some series, the fit is returned with
 a warning of class <code>lame_chain_not_compared</code> that names them and the
 <code>nscan</code> that would be enough, and <code>fit$rhat</code> marks them
-<code>informative = FALSE</code>. <code>prior = list(chain_extensions = 0)</code> decides on
+<code>informative = FALSE</code>; that fit, like one whose run stopped at
+<code>max_seconds</code>, has <code>fit$auto_extend$settled</code> <code>FALSE</code>, <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code>
+says that its chains were not compared, and <code>lame_resume(fit, nscan = )</code>
+continues every chain. <code>prior = list(chain_extensions = 0)</code> decides on
 the first block; <code>chains = 1</code> runs one chain with the drift check only. No
 chain that still drifts, or an R-hat still above its threshold, after the last
 extension is returned with its draws. The
@@ -1252,23 +1149,23 @@ measured rates are in <code><a href="lame.html">lame</a></code>.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ── Regression coefficients </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>                Estimate StdError z_value p_value CI_lower CI_upper  Rhat</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> intercept_dyad   -2.692    0.105 -25.665       0   -2.878   -2.488 1.012</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rgpa_dyad         0.223    0.098   2.268   0.023    0.041    0.412 1.005</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rsmoke_dyad       0.253    0.151   1.671   0.095   -0.041    0.528 1.008</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> cgpa_dyad         0.169    0.034   4.889       0    0.107    0.239 0.994</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> csmoke_dyad        0.11    0.046   2.401   0.016    0.023    0.196 1.002</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> igrade_dyad       1.134    0.032  35.958       0     1.08    1.199 0.993</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> igpa_dyad         0.055    0.015   3.558       0    0.019    0.083 1.015</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> ismoke_dyad       0.028     0.03   0.949   0.343   -0.033    0.084 0.996</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> intercept_dyad   -2.695    0.115 -23.427       0   -2.905   -2.493 0.997</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rgpa_dyad         0.217    0.102    2.13   0.033    0.026    0.423 1.002</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rsmoke_dyad       0.248    0.135   1.828   0.067    0.002    0.526 1.026</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> cgpa_dyad         0.163    0.032    5.01       0    0.097    0.218 1.014</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> csmoke_dyad       0.105    0.045   2.326    0.02    0.016    0.184 1.011</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> igrade_dyad       1.132    0.035  32.382       0    1.069    1.203 0.993</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> igpa_dyad         0.056    0.015   3.621       0     0.03     0.09 1.008</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> ismoke_dyad       0.027     0.03   0.885   0.376   -0.022    0.088 0.996</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>                Threshold     ESS    </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> intercept_dyad      1.05     240 ***</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rgpa_dyad          1.058     240   *</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rsmoke_dyad        1.056     240   .</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rgpa_dyad           1.05     240   *</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rsmoke_dyad        1.052     240   .</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> cgpa_dyad           1.05     240 ***</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> csmoke_dyad         1.05     240   *</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> igrade_dyad         1.05     240 ***</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> igpa_dyad          1.072 159.484 ***</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> ismoke_dyad        1.051     240    </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> igrade_dyad        1.066 160.346 ***</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> igpa_dyad          1.054     240 ***</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> ismoke_dyad         1.05     240    </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ---</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">ℹ</span> Stars are a visual hint from the posterior mean / SD only; for inference use</span>
@@ -1276,11 +1173,11 @@ measured rates are in <code><a href="lame.html">lame</a></code>.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ── Variance components </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     Estimate StdError  Rhat Threshold ESS</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> va     0.832    0.117 1.009     1.054 240</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> cab    0.100    0.029 1.000     1.050 240</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> vb     0.084    0.013 0.998     1.054 240</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rho    0.920    0.002 1.002     1.050 240</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> ve     1.057    0.020 1.005     1.050 240</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> va     0.833    0.115 1.001     1.059 240</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> cab    0.099    0.031 1.022     1.050 240</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> vb     0.084    0.014 1.006     1.056 240</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rho    0.920    0.002 1.001     1.050 240</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> ve     1.056    0.020 1.007     1.050 240</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   va = sender variance, cab = sender-receiver covariance, vb = receiver</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   variance, rho = dyadic correlation, ve = residual variance</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">ℹ</span> Threshold is the R-hat the between-chain gate held each monitored quantity</span>
@@ -1289,23 +1186,23 @@ measured rates are in <code><a href="lame.html">lame</a></code>.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">✔</span> The chains agree on every monitored quantity (R-hat at most its threshold, with enough effective draws to compare).</span>
 <span class="r-in"><span><span class="va">fit</span><span class="op">$</span><span class="va">rhat</span>  <span class="co"># between-chain split R-hat, threshold and verdict of every series</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         parameter      rhat      ess ess_chain threshold informative ess_needed</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 1  intercept_dyad 1.0123475 58.76502  50.96452  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 2       rgpa_dyad 1.0053923 48.79951  48.30246  1.057691        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 3     rsmoke_dyad 1.0078978 49.78991  53.58882  1.056330        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 4       cgpa_dyad 0.9943543 60.00000  50.10016  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 5     csmoke_dyad 1.0015196 56.60553  43.75756  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 6     igrade_dyad 0.9931265 58.97941  52.58859  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 7       igpa_dyad 1.0150390 40.41347  35.38898  1.071996        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 8     ismoke_dyad 0.9961999 53.77508  42.32155  1.051381        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 9              va 1.0087514 51.69619  46.95752  1.053864        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 10            cab 1.0001741 58.30750  55.84584  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 11             vb 0.9979477 51.64208  45.62170  1.053932        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 12            rho 1.0020546 60.00000  54.05457  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 13             ve 1.0047601 57.93700  47.35582  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 14          a_rms 1.0005906 60.00000  60.00000  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 15          a_max 1.0044228 57.61228  39.34527  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 16          b_rms 1.0287023 54.44643  34.39379  1.050621        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 17          b_max 0.9959933 58.41778  48.89802  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 1  intercept_dyad 0.9967461 56.78948  49.62434  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 2       rgpa_dyad 1.0021972 60.00000  59.80702  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 3     rsmoke_dyad 1.0258965 53.25340  27.52486  1.051985        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 4       cgpa_dyad 1.0138864 60.00000  60.00000  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 5     csmoke_dyad 1.0111667 56.54080  48.48578  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 6     igrade_dyad 0.9930189 43.59384  33.36998  1.065896        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 7       igpa_dyad 1.0075116 51.20517  40.43717  1.054481        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 8     ismoke_dyad 0.9962796 56.52446  49.40375  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 9              va 1.0006186 47.94334  32.05634  1.058913        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 10            cab 1.0216282 58.89921  52.11664  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 11             vb 1.0059402 50.14512  44.01847  1.055856        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 12            rho 1.0005901 60.00000  48.94372  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 13             ve 1.0073968 56.65470  49.48970  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 14          a_rms 1.0142771 60.00000  58.96613  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 15          a_max 1.0038367 60.00000  52.41264  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 16          b_rms 0.9973180 51.88604  37.42231  1.053629        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 17          b_max 0.9964722 42.60274  33.82290  1.067695        TRUE   35.83402</span>
 <span class="r-in"><span><span class="co"># the defaults (burn = 500, nscan = 10000, odens = 25) are the length of a final run</span></span></span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>

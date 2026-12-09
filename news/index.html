@@ -40,7 +40,10 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="1.4.3" id="lame-143">lame 1.4.3<a class="anchor" aria-label="anchor" href="#lame-143"></a></h2>
-<ul><li>Families <code>cbin</code> and <code>frn</code> are no longer supported.</li>
+<ul><li>Performance improvements to the sampling loops.</li>
+<li>Families <code>cbin</code> and <code>frn</code> are no longer supported.</li>
+<li>
+<code><a href="../reference/lame.html">lame()</a></code> no longer takes <code>als_multistart</code>; use <code>multistart</code>.</li>
 <li>Latent positions of bipartite fits now use the whole posterior instead of a single draw, and their SDs are fixed (they were far too large for static fits).</li>
 <li>Fast binary fits (<code><a href="../reference/ame_als.html">ame_als()</a></code>, <code><a href="../reference/lame_als.html">lame_als()</a></code>) at rank above 0 keep a multiplicative term they used to lose without notice. A fit that keeps fewer dimensions than requested now says so with a warning.</li>
 <li>Fast fits that used to stop (not converged, separated covariate, extreme response scale) now return a fit with a warning, and are much faster on bipartite data.</li>

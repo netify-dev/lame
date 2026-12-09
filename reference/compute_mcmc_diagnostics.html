@@ -79,7 +79,8 @@ effective draws over all chains, the <code>ESS</code> column of <code><a href="h
 <code>ess</code> and <code>ess_chain</code> columns of <code>fit$rhat</code> count effective draws
 per split chain instead),
 <code>rhat_threshold</code>, <code>informative</code>, <code>param_names</code> (over
-<code>BETA</code> and <code>VC</code>), <code>n_chains</code> and <code>n_samples</code>. For robust fits, additionally returns <code>ess_bulk</code>,
+<code>BETA</code> and <code>VC</code>; a fit without coefficients has its variance
+components alone), <code>n_chains</code> and <code>n_samples</code>. For robust fits, additionally returns <code>ess_bulk</code>,
 <code>ess_tail</code>, a full <code>diagnostics</code> data frame, and <code>pass</code>.</p>
     </div>
     <div class="section level2">
@@ -137,7 +138,7 @@ and variance components.</p>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">✔</span> Every parameter passes the between-chain check (R-hat at most its threshold).</span>
 <span class="r-in"><span><span class="va">diag_out</span><span class="op">$</span><span class="va">rhat</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> intercept        va       cab        vb       rho        ve </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  1.010552  1.004534  1.016733  1.001682  1.010396  1.005345 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 0.9998712 1.0092952 1.0026062 1.0028702 1.0120222 1.0006752 </span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 </code></pre></div>

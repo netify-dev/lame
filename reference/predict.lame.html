@@ -97,9 +97,21 @@ coefficient reverts to its long-run mean and an RW1 coefficient keeps its
 last level; an RW2 or Matern 3/2 coefficient is drawn from the Gaussian
 conditional of its prior over the fitted and future periods (an RW2 path
 extends its last slope, a Matern path returns toward zero over its length
-scale), each at the draw's innovation scale. Dynamic coefficient forecasts
-require equally spaced periods; actor-specific coefficient laws are
-refused.</p></dd>
+scale), each at the draw's innovation scale. Actor-specific slopes
+(<code>dynamic_beta_per_actor</code>) move from each draw's last-period slopes by
+their AR(1) conditioned on the sum over actors being zero: over gap \(d\),
+\(\theta_{T+d} = \rho^d \theta_T\) plus independent innovations of variance
+\(\sigma^2 (1 - \rho^{2d}) / (1 - \rho^2)\), centred over the actors
+(<code>RHO_ACTOR</code>, <code>SIGMA_ACTOR</code>).
+Moving coefficients, moving positions and moving effects take the gaps of
+<code>time_index</code> and move over the last fitted gap \(d\) into every
+future period: an AR(1) coefficient with persistence \(\rho^d\) and
+innovation variance \(\sigma^2 (1 - \rho^{2d}) / (1 - \rho^2)\), an RW1
+path (and the intercept path of <code>dynamic_ab</code>) with variance
+\(\sigma^2 d\), RW2 and Matern 3/2 paths by their conditional at the
+future times; positions of kinds ar1, t and snap and the deviations of
+<code>dynamic_ab</code> likewise, a snap position resetting over gap \(d\)
+with probability \(1 - (1 - \pi)^d\), \(\pi\) = <code>pi_snap</code>.</p></dd>
 
 
 <dt id="arg-by-draw">by_draw<a class="anchor" aria-label="anchor" href="#arg-by-draw"></a></dt>
@@ -182,8 +194,12 @@ fits). Under the element-wise AR(1),
 \(E[u_{T+h} v_{T+h}'] = \rho_{uv}^{2h} E[u_T v_T']\) off the diagonal,
 so the forecast carries <code>UVPM</code> at period \(T\) forward by
 \(\rho_{uv}^{2h}\) and each draw's propagated coordinates enter only as
-the deviation around that mean. Static positions are carried forward
-unchanged. Dynamic additive effects are propagated as
+the deviation around that mean. On a fit with moving positions whose
+reported intercept carries the product's average the decay acts on the product as drawn, <code>UVPM</code>
+plus the average that the reported intercept carries (<code>UV_MEAN</code> at
+period \(T\)), and that average comes off the intercept. Static
+positions are carried forward unchanged. Dynamic additive effects are
+propagated as
 their actor level plus an AR(1) deviation.</p>
 <p>For MCMC Poisson models the response is the mean count of a cell in a
 period, \(e_t \exp(\eta + \sigma^2 / 2)\), with \(e_t\) the exposure
