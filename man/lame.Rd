@@ -24,7 +24,7 @@ lame(
   dynamic_beta_kind = c("ar1", "rw1", "rw2", "matern32"),
   dynamic_uv_kind = c("ar1", "snap", "t"),
   family = "normal",
-  intercept = !(family == "ordinal"),
+  intercept = !(family \%in\% c("ordinal", "ord")),
   symmetric = FALSE,
   prior = list(),
   g = NA,
@@ -64,7 +64,6 @@ lame(
   als_tol = NULL,
   als_lowrank_method = NULL,
   als_linear_solver = NULL,
-  als_multistart = NULL,
   multistart = c("none", "cheap", "full"),
   bootstrap = 0L,
   bootstrap_type = c("parametric", "block"),
@@ -96,7 +95,10 @@ With \code{method = "als"} and a normal, binary or Poisson dynamic fit by
 the empirical-Bayes estimator, \code{rvar}, \code{cvar}, \code{nvar} and
 \code{dcor} are honoured (a disabled margin is a point mass at zero, as in
 the sampler; see \code{dcor} for the correlation); the penalised routes
-name them in the warning about ignored arguments.}
+name them in the warning about ignored arguments.
+With one margin switched off, the coefficients are drawn with the other
+margin's effects integrated out, then those effects given them, as with
+both margins.}
 
 \item{cvar}{logical: fit column random effects (asymmetric case)? See
 \code{rvar} for \code{method = "als"}.}
@@ -131,6 +133,12 @@ every period adds, and a parameter they share absorbs its contrasts
 once): \eqn{\rho} runs to one, with static or dynamic positions or none,
 and the variance draw breaks down. Such a fit is an error of class
 \code{lame_symmetric_y}.
+In a directed binary fit with a static \eqn{\rho} every 25th sweep also
+draws \eqn{\rho} with the two latent responses of each dyad integrated out
+(bivariate normal probabilities of the observed pairs), then those
+responses given it, both exactly; given the latent responses alone
+\eqn{\rho} moves by about one over the square root of the number of
+dyads per sweep.
 With \code{method = "als"} a directed binary fit (the probit link of the
 empirical-Bayes default) models the correlation: the two cells of a dyad
 are one bivariate probit observation, the correlation is one number for
@@ -177,12 +185,27 @@ factors and carry the uncertainty of that scale
 
 \item{R_col}{integer: for bipartite networks, dimension of column node multiplicative effects (defaults to R)}
 
-\item{mode}{character: either "unipartite" (default) for square networks or "bipartite" for rectangular networks}
+\item{mode}{character: either "unipartite" (default) for square networks or "bipartite" for rectangular networks.
+A bipartite fit with static positions draws, every sweep and exactly, the split of scale and direction between the positions and the interaction matrix (\eqn{U A}, \eqn{A^{-1} G B^{-T}}, \eqn{V B}), which leaves every product unchanged.}
 
 \item{dynamic_uv}{logical: fit dynamic multiplicative effects (latent
 factors). The transition model is selected by \code{dynamic_uv_kind}.
 A directed fit with dynamic positions carries the dyadic correlation of
 \code{dcor} through the position kernel (see \code{dcor}).
+In a directed fit, or a bipartite fit of a family other than Poisson, with paths of kind \code{"ar1"} or
+\code{"t"}, every third sweep also draws the persistence \code{rho_uv} and then the variance of the paths with
+their standardised innovations held, so that every path and product moves with them; both draws are exact, with the latent responses carried (Poisson) or
+held (the other families).
+A directed binary fit takes these draws with the latent responses integrated out, together with a Hamiltonian
+Monte Carlo step that moves the position paths, the effects, the intercept path that \code{dynamic_ab} adds and, without
+moving coefficients, the static coefficients
+at once: with moving effects (\code{dynamic_ab}) both every fifth sweep, without them the draws every second sweep and
+the Hamiltonian step every third with longer trajectories. It also draws, with the latent responses integrated out,
+the size of every period's product (every tenth sweep with moving effects, every second without) and, every tenth
+sweep, each actor's whole path (an elliptical slice step).
+In such a fit a fresh call with two or more chains and \code{prior$chain_extensions} above 0 first runs a pilot of a quarter of \code{nscan} (its draws discarded, not an extension) without these draws, the actor draws and the split of the paths; when the pilot's effective draws, scaled to \code{nscan}, are enough to compare the chains, the first block continues without them, otherwise it runs every draw after a new burn-in, as do the extensions and \code{lame_resume()}.
+A bipartite binary fit with paths of kind \code{"ar1"} or \code{"t"} over two or more periods also draws, every tenth sweep and with the latent responses integrated out, the size of every period's product, every fourth sweep each row and column actor's additive effect together with its whole path, with the latent responses integrated out (one Metropolis-Hastings step from the local quadratic expansion), and every sweep the split of scale and direction between the paths and the interaction matrix; all draws are exact.
+A symmetric Poisson fit with moving positions draws, every second sweep, each eigen-weight with the latent responses carried along, so that only its prior and the counts weigh the draw (exact).
 \code{fit$U} / \code{fit$V} hold the positions factored from each period's
 posterior mean product (see \code{\link{latent_positions}}); the per-iteration
 cubes are kept as \code{fit$U_draws} / \code{fit$V_draws} by the default
@@ -215,9 +238,11 @@ For example, an actor's tendency to form outgoing ties might gradually increase 
 decrease across observation periods. The AR(1) specification ensures temporal smoothness
 while allowing for actor-specific evolution patterns. Implementation uses conjugate
 updates where possible and C++ for computational efficiency. Default FALSE.
-With an intercept (every family but ordinal), \code{dynamic_ab = TRUE} also makes the
+With an intercept (every family), \code{dynamic_ab = TRUE} also makes the
 intercept a dynamic coefficient, a random-walk path over the periods that \code{summary()}
-reports with the coefficient paths.
+reports with the coefficient paths. An ordinal intercept moves the same way: explicit
+cutpoints, anchored at zero, identify its path, while with data-induced cutpoints the data
+identify neither its level nor its period shifts, so the path follows its prior.
 Each dynamic effect is a per-actor level plus a zero-mean AR(1)
 deviation: the level is pooled over every period (its variance is the
 reported \code{va} / \code{vb}) and the deviation carries the
@@ -253,9 +278,20 @@ intercept. The rule applies with \code{dynamic_rho = TRUE}, whose
 coefficient paths are filtered under each period's \eqn{\rho_t}, and with
 the tempered sampler, which carries the random-walk intercept in its
 replica state.
+With every margin of effects switched off (\code{rvar = cvar = FALSE},
+or \code{nvar = FALSE} in a symmetric fit) no effect moves, so the fit is
+the moving intercept alone, or the static fit without an intercept, and
+reports no \code{rho_ab}, \code{sigma_ab} or effect paths
+(\code{fit$dynamic_ab} is \code{FALSE}).
 
 The reported intercept and effects are the identified quantities when
 the fit has a multiplicative term; see the details.
+Moving the coefficient of a row or column covariate (a node covariate in
+a symmetric fit) by some amount, and the effects of its margin and the
+intercept path by the matching opposite amounts, changes no predictor; the
+conditional draws cross that direction slowly when the covariate is far
+from mean zero, so each sweep also draws the steps of all such coefficients
+jointly and exactly from their Gaussian conditional.
 
 A directed binary panel carrying fewer than
 1.2 events per actor-period (two periods or
@@ -281,7 +317,17 @@ Static latent positions are centered for reporting, with the removed
 product components carried by the reported intercept and effects.
 Dynamic latent coordinates retain the coordinates drawn under their
 proper path prior. Compare fitted predictors and per-period products
-across chains; raw coordinates can differ through latent rotations.}
+across chains; raw coordinates can differ through latent rotations.
+On a fit with an intercept and a positive rank whose positions move or that
+has a margin switched off (\code{rvar}, \code{cvar}, or \code{nvar} of a
+symmetric fit), other than an ordinal fit with data-induced cutpoints (whose
+rank likelihood identifies neither), the data identify the intercept only
+together with the average of \eqn{U_t G V_t'} (\eqn{G} the identity on a
+one-mode fit) over the cells of each period's actors, so the reported
+intercept carries that average (each period's own when both the intercept
+and the positions move, otherwise their mean over the panel's cells),
+\code{fit$UVPM} has it removed and \code{fit$UV_MEAN} holds it for each
+draw and period, while the coordinates and fitted values stay as drawn.}
 
 \item{dynamic_beta}{logical, character, integer, or logical-vector flag
 selecting which regression coefficients evolve over time via independent
@@ -302,8 +348,14 @@ parameters \eqn{\rho_\beta} (truncated-Normal prior, default mean 0.8,
 bounded between 0 and 0.999) and \eqn{\sigma_\beta^2} (inverse-Gamma
 prior, default shape 2 with a scale set from the response scale, see
 \code{prior}). The joint posterior over the time path \eqn{\beta_t}
-is drawn by Forward-Filter / Backward-Sample (FFBS) inside the MCMC
-loop, conditional on the current static-block beta and on (a, b, U, V).
+is drawn conditional on the current static-block beta and on (a, b, U, V):
+the paths of all dynamic coefficients and their long-run means in one joint
+Gaussian draw.
+A moving coefficient of a row or column covariate (a node covariate in a
+symmetric fit) trades the same way with the effects of its margin and the
+intercept, period by period under \code{dynamic_ab} and as a whole path
+when the effects are fixed and the covariate does not change over the
+periods; each sweep draws those steps jointly and exactly as well.
 When the intercept or a nodal coefficient is dynamic, a sum-to-zero
 contrast basis is applied to the additive-effect sampler to keep
 \eqn{a_i + intercept_t} identified. Requires at least 2 time periods.
@@ -311,6 +363,10 @@ contrast basis is applied to the additive-effect sampler to keep
 (\code{R} > 0) and additive random effects for every family, across
 unipartite/bipartite and directed/symmetric panels and in combination
 with \code{dynamic_ab} / \code{dynamic_uv}.
+In a symmetric fit a moving node coefficient is one path on \eqn{x_i + x_j}
+with the prior of a single moving coefficient, on the scale of the static node
+coefficient and reported as \code{<name>_node}; the \eqn{\rho_\beta} and
+\eqn{\sigma_\beta} of its block describe that path.
 An AR(1) coefficient reverts to its own long-run mean \eqn{\mu_k}:
 \deqn{\beta_{k,t} - \mu_k = \rho_\beta (\beta_{k,t-1} - \mu_k) + e_{k,t},
   \quad e_{k,t} \sim N(0, \sigma_\beta^2 \lambda_k),}
@@ -356,28 +412,8 @@ binary panels that left the scale and the persistence with 4 to 20 times
 fewer effective draws (panels of 5 to 170 actors; at 170 actors 357 of 1,600
 draws of the scale on a normal panel and 304 on a binary one, where every
 sweep gives 1,599 and 1,335).
-An interweaving step also moves the hyperparameters together with the path,
-before the path is redrawn given them. It proposes new values of
-\eqn{(\sigma_\beta, \rho_\beta)} by a symmetric walk on
-\eqn{(\log \sigma_\beta, \mathrm{logit}\,\rho_\beta)}, rebuilds the path
-from the same standardised innovations (the state equation divided by the
-innovation scale; \code{"rw2"} and \code{"matern32"}: the first period
-stays fixed and the change since then scales with \eqn{\sigma_\beta}, the
-length scale being fixed) and accepts with the
-Metropolis ratio of the likelihood of the rebuilt path and the
-hyperprior (the pooled hierarchies included). It targets the funnel of
-hierarchical models: where the data say little about the path (few actors,
-many periods) and the prior of the scale is diffuse, the centred draws alone
-move the scale slowly, because the scale given the path is pinned at the
-spread of the path in hand. On a panel of six actors and 30 periods with
-\code{prior$sigma_beta_shape = 0.5} and \code{prior$sigma_beta_scale = 1e-4} the
-step raised the effective draws of the scale 2.8 times and those of the persistence 2.0 times over the draws at every
-sweep; at the default prior it raised them 1.0 to 1.5 times on the panels
-checked (5 to 30 actors, 12 to 60 periods), which about repays the time it
-takes there (10 to 60 percent of a sweep). Where the data pin the path (a
-dense panel) about nine proposals in ten are rejected and the step costs 3
-percent of a sweep at 170 actors. \code{prior$beta_hyper_nc = FALSE} omits the
-step, and \code{fit$beta_hyper_move} records its attempts and accepts.
+The persistence of each block is drawn with its
+innovation variance integrated out, then the innovation variance.
 With \code{method = "als"}, selected intercept, dyadic, row-node, and
 column-node coefficients are supported on normal, binary, and Poisson panels,
 including named panels where actors enter or exit. Dynamic ALS uses
@@ -386,7 +422,7 @@ period-specific \code{Xrow} or
 coefficients still use per-actor means. The ALS estimator fits the same
 long-run means (\code{fit$mu_beta}), as random effects under the static
 coefficient prior, with Laplace standard errors in \code{fit$eb$mu_beta_se}.
-Dynamic intercepts are unavailable when \code{family = "ordinal"}.
+\code{dynamic_beta} cannot name the intercept when \code{family = "ordinal"}.
 Default FALSE.}
 
 \item{dynamic_rho}{logical. For directed unipartite normal models, allow the
@@ -418,9 +454,6 @@ inference. Decision tree: \strong{mean-reverting?} AR(1).
 \strong{Permanent / unit-root drift?} RW1.
 \strong{Smooth with curvature?} \code{"rw2"} (second-order random walk).
 \strong{Smooth with a known length-scale?} \code{"matern32"} (Matern 3/2).
-Note: \code{"rw2"} and \code{"matern32"} use an R-level joint Gaussian
-sampler and run substantially slower per iteration than the C++ FFBS
-used for \code{"ar1"} / \code{"rw1"} (roughly 2-4x on n = 100, T = 10).
 On \code{method = "als"} the coefficient paths are \code{"ar1"},
 \code{"rw1"} or \code{"rw2"}, including the empirical-Bayes estimator;
 \code{"matern32"} is refused there and needs \code{method = "mcmc"}.}
@@ -441,15 +474,25 @@ persistence, innovation scale and reset rate; a symmetric one carries one set
 of unit-variance paths, so its linked reset scale is 1. Under \code{"snap"},
 a reset lands on the stationary distribution of the position paths unless
 \code{prior$snap_kappa} fixes its scale, and \code{rho_uv} and
-\code{sigma_uv} are updated jointly with the latent reset indicators. Each
-actor's whole path is also drawn with its resets summed out
-(\code{prior$actor_move_paths}, see Details), so a period change can pass
-between a reset and a drift explanation.
+\code{sigma_uv} are updated jointly with the latent reset indicators.
+Each
+actor's path is drawn by forward filtering and backward sampling given its
+local scales or resets; under \code{"snap"} each period's reset indicator and
+position are then drawn together, the position integrated out of the
+indicator's odds, so a period change can pass between a reset and a drift
+explanation; the local scales come from their gamma conditionals, \code{rho_uv}
+with the variance of the paths integrated out, then that variance, and the reset
+rate from its conditional (a beta on equally spaced periods, a slice step otherwise).
+Every sweep a \code{"snap"} fit also proposes the sign change of all paths from
+each period on (the products stay the same), accepted with that period's reset
+indicators integrated out and followed by a fresh draw of them, so a chain passes
+between a sign change at a period and resets of the actors there.
 At every rank, \code{summary()}, \code{print()} and \code{trace_plot()}
 report \code{rho_uv}, \code{sigma_uv} and the reset rate \code{pi_snap} of
 a \code{"snap"} fit, and the two-chain check monitors them; at rank two or
-more the exact rotation move (\code{prior$uv_rotation_move}) keeps the
-orientations of the periods of a directed fit aligned, and bipartite and
+more exact rotations and reflections of the paths from a period on (see
+\code{prior$uv_split_move}) keep the orientations of the periods of a
+directed fit aligned, and bipartite and
 symmetric fits draw their own gauge given the resets. They report \code{rho_uv} and
 \code{sigma_uv} of a \code{"t"} fit at every rank too, and the check
 monitors them. A \code{"t"} chain starts from a dynamic ALS fit by default
@@ -472,7 +515,9 @@ first period).}
 \item{family}{character: one of "normal","binary","ordinal","poisson" - see
 the details below}
 
-\item{intercept}{logical: fit model with an intercept?}
+\item{intercept}{logical: fit model with an intercept? An ordinal fit with data-induced
+cutpoints has none, as its cutpoints take its place: \code{intercept = TRUE} leaves it out with a
+warning.}
 
 \item{symmetric}{logical: is the sociomatrix symmetric? A symmetric fit needs a
 symmetric \code{Y} in every period and symmetric \code{Xdyad} slices, as
@@ -524,8 +569,10 @@ inverse-Wishart covariance with the degrees of freedom and the
 data-scaled \code{Suv0} of \code{kappa0} and \code{Suv0} in
 \code{\link{ame}}, read off every period of the panel (the static
 factors are shared by the periods). \code{Suv0} and
-\code{kappa0} apply to \code{\link{ame}} of a unipartite network only; a bipartite network has
-no such covariance, and supplying either is an error of class \code{"lame_prior_unused"}.}
+\code{kappa0} apply to a directed one-mode network with static positions, in \code{\link{ame}} and here (a number for
+\code{Suv0} is read as that multiple of the identity). A network without that covariance refuses them with an
+error of class \code{"lame_prior_unused"}: a bipartite network (the interaction matrix carries the scale), a
+symmetric one (it has its own position prior), moving positions (AR(1) paths) and \code{R = 0}.}
 \item{etaab}{Prior degrees of freedom for covariance of additive effects
 (default: 4 + 3 \\* n/100). Controls shrinkage of row/column random effects.}
 \item{ab_min_observed}{Observation count used to shrink sparse actor
@@ -533,14 +580,15 @@ initial values (default: max(10, T)). Subsequent actor updates use
 the specified Gaussian prior without deterministic shrinkage.}
 \item{rho_uv_mean}{For dynamic_uv=TRUE: Prior mean of the persistence
 \eqn{\rho_{uv}} of the latent positions, a normal prior truncated to
-(-0.99, 0.99). Default 0.7 on the MCMC path for every family, kind and
+(-0.99, 0.99), or to [0, 0.99) when a gap of \code{time_index} is not an
+integer (the persistence is per unit of \code{time_index}). Default 0.7 on the MCMC path for every family, kind and
 mode (the dynamic ALS estimator keeps 0.5 for Gaussian bipartite AR(1)
 fits and 0.9 otherwise). Values close to 1 indicate high persistence.}
 \item{rho_uv_sd}{For dynamic_uv=TRUE: Prior SD of \eqn{\rho_{uv}}. Default 0.3
 on the MCMC path (the ALS estimator keeps 0.2 and 0.1). A setting of
 either is used as given and the other keeps its default, so a fit that
 sets both is unchanged by the default. The data see
-\eqn{|\rho_{uv}|} only (see \code{uv_rho_flip_move}) and the draws are
+\eqn{|\rho_{uv}|} only (see \code{uv_split_move}) and the draws are
 stored with \eqn{\rho_{uv} \ge 0}, so the prior acts through its mass
 folded onto [0, 0.99). The default comes from a simulation study
 (AR(1) positions at rank two, 20 and 40 actors, 4, 6 and 10 periods, true
@@ -610,11 +658,8 @@ smaller scales or a half-Cauchy on \eqn{\sigma_{uv}} moved the
 persistence at 0.3 and 0.6 up by about 0.1 posterior sd. With this
 prior the posterior allows the small innovation variances of
 persistent paths, which the conditional draws of the paths and of
-\eqn{(\rho_{uv}, w)} cross slowly, so directed and bipartite fits of
-the \code{"ar1"} kind also take a non-centred update of
-\eqn{(\rho_{uv}, w)} with the whitened innovations held fixed, binary
-and Poisson fits also with the latent array carried along the product
-(\code{fit$uv_nc_hyper_move}). On the release sweep's dynamic
+\eqn{(\rho_{uv}, w)} cross slowly, so \eqn{\rho_{uv}} is drawn
+with \eqn{w} integrated out, then \eqn{w}. On the release sweep's dynamic
 positions cells the two-chain check then extends the chains as often
 as under the former prior (1.22 against 1.23 extensions a fit over 144 fits, none
 refused).}
@@ -672,7 +717,10 @@ default bound, and no proposal fell outside it.}
 the latent coordinate paths. Default 10 for bipartite fits, where
 \eqn{G} absorbs the scale, and none for unipartite fits. On the
 validation panels the posterior of the innovation SD stayed below
-1.4, a seventh of the rail.}
+1.4, a seventh of the rail. On a symmetric fit it bounds the innovation
+SD of the unit-variance paths, \eqn{\sqrt{1 - \rho_{uv}^2}} (the
+reported \code{sigma_uv}), so that a value below one keeps
+\code{|rho_uv|} at or above \code{sqrt(1 - sigma_uv_max^2)}.}
 \item{uv_var_cap}{For dynamic_uv=TRUE: bound on the stationary variance
 of a latent coordinate path. This is joint prior support for
 \code{sigma_uv} and \code{rho_uv}; both updates respect it.
@@ -697,198 +745,50 @@ while \code{rho_uv}, \code{sigma_uv} and the norms of \code{U} and
 also defaults to 8 and \code{G_max} to 20 rather than 50 and 100, so that
 once a fit separates the data the product \eqn{U G V'} is bounded on the
 latent scale instead of running away.}
-\item{uv_temper_move}{Logical, default \code{TRUE}. For symmetric Poisson fits with \code{dynamic_uv} of the
-\code{"ar1"} kind: every \code{uv_temper_every} sweeps (a positive whole number, default 5; a fit with the
-transition and the \code{uv_nc_move} step costs 1.4 times one without them) make a tempered transition (Neal 1996) of one randomly chosen
-eigen-direction (its weight and coordinate paths, the latent array carried with the predictor), which crosses
-between the signatures of the weights that the other draws cross only in thousands of sweeps. Recorded in
-\code{fit$uv_temper_move}.}
-\item{uv_nc_move}{Logical, default \code{TRUE}. For \code{dynamic_uv} of the \code{"ar1"} and \code{"snap"} kinds: in
-symmetric fits, draw the persistence \code{rho_uv} given the standardised innovations of the paths
-(the paths then follow the new persistence; a snap reset position, which does not involve it, is held), and in bipartite fits draw the factor by which the paths, the
-innovation scale \code{sigma_uv} and the interaction matrix trade scale at no cost to the predictor
-(under \code{"snap"} with a fixed \code{prior$snap_kappa}, the reset positions add their prior ratio). The
-conditional draws cross these directions slowly (30 to 70 effective draws of 400 for the
-persistence of a 50-actor symmetric panel). \code{FALSE} omits them.}
-\item{cov_ridge_move}{Logical, default \code{TRUE}. For directed fits with a row or column
-covariate (a design slice constant along the columns or the rows) and static
-coefficients: each sweep also draws, exactly, the amount by which the coefficient
-and the additive effects of that margin (the levels and, with \code{dynamic_ab},
-the deviation paths; the intercept takes the constant of the centring) trade
-against one another without changing any cell's predictor, up to a
-constant of each period that the latent array absorbs. The conditional draws cross
-this ridge slowly (the coefficient of a period-varying nodal covariate had
-38 to 99 effective draws of 800 on a 170-actor ordinal panel). \code{FALSE} omits it.}
-\item{sparse_position_move}{For directed \code{"ordinal"} fits with latent factors (\code{R > 0}, not \code{dynamic_uv}): each
-sweep also draws the position of every sender and receiver together with the
-latent values of its row or column, exactly. Moving \eqn{u_i} changes the
-predictor of row \eqn{i} by a different amount in each column; carrying the
-latent values along changes no residual, so the conditional of the position is
-its prior times the indicator that the shifted row is still a latent row the
-data allow, drawn by an elliptical slice step. Actors the data bound on one
-side only (only the lowest category) move across
-their wide posterior in a few sweeps instead of by random walk. Recorded in
-\code{fit$sparse_position_move}.
-An ordinal fit that runs it visits the level translations of
-\code{actor_move} every sweep unless \code{actor_move_every} says otherwise.}
-\item{sparse_position_every}{Sweeps between visits of \code{sparse_position_move}
-(default 1: every sweep).}
-\item{uv_split_move}{For directed, symmetric and bipartite fits with latent positions
-(\code{R > 0}, or \code{R_row > 0} and \code{R_col > 0}; bipartite fits only with
-\code{dynamic_uv}): draw the split of the scale between the two factors exactly
-(default \code{TRUE}). Multiplying \eqn{U} by \eqn{c} and \eqn{V} by \eqn{1/c}
-leaves the product, so the likelihood, unchanged; with the covariance of the rows
+\item{uv_split_move}{Exact draws along the directions of the latent positions that
+leave the product, so the likelihood, unchanged (default \code{TRUE}).
+For static directed positions (\code{R > 0}): the split of the scale between the
+two factors. Multiplying \eqn{U} by \eqn{c} and \eqn{V} by \eqn{1/c}
+leaves the product unchanged; with the covariance of the rows
 integrated out the factors have a matrix-t prior, and \eqn{\log c} is drawn from
 its density along the orbit by a slice step. The conditional draws of the sweep
 moved the split by a few percent per sweep against a posterior sd of 0.2 to 0.5
 (24 to 54 effective draws of 1,600 in the static directed cells of the acceptance
 sweep, 4 on a 170-actor ordinal panel); the coordinates of the actors the data say
-little about, and their products, followed it. For static positions at \eqn{R \ge 2}
+little about, and their products, followed it. At \eqn{R \ge 2}
 the rest of the gauge \eqn{U \to UA}, \eqn{V \to VA^{-T}} follows under the same
 prior: one slice step for the scale of each column and one for each shear
 \eqn{A = I + h e_k e_l'}, which together reach every \eqn{A} of positive
 determinant; without them the stretch of \eqn{A} kept an autocorrelation of 0.9
 at lag 20 sweeps and the two-chain check refused a \code{dynamic_rho} fit on the
 split. Static symmetric factors split each column of \eqn{U} against its
-eigen-weight. With \code{dynamic_uv = TRUE}
-(directed unipartite fits of every \code{dynamic_uv_kind}, and bipartite fits)
-the same orbit is drawn for the position paths: \eqn{U_t \to cU_t},
-\eqn{V_t \to V_t/c} for all periods together, then for each period alone, each
-\eqn{\log c} by a slice step from the AR(1) prior of the paths (with the
-scale-mixture weights of kind \code{"t"} and the resets of kind \code{"snap"})
-and the Jacobian of the map, cut at \code{prior$uv_max_abs}. Without it the
-two-chain check refused fits on the split \eqn{\log(||U_t|| / ||V_t||)}. The
-paths then draw the rest of their common gauge \eqn{U_t \to U_t A},
-\eqn{V_t \to V_t A^{-T}} for every period together (bipartite paths against
-\eqn{G \to A^{-1}G}, \eqn{G \to G C^{-T}}): the scale of each column by a slice
-step and each shear \eqn{A = I + h e_k e_l'} as a Gaussian, both from the path
-prior along the orbit and the Jacobian; symmetric \code{"ar1"} and \code{"snap"}
-paths split each column against its weight. The two-chain check monitors the split of symmetric
-fits too (\eqn{V = UL}, named \code{uv_split} as for directed fits).
-Recorded in \code{fit$uv_split_move} (visits, and visits that moved the split).
-\code{FALSE} omits the draw.}
-\item{uv_rotation_move}{For directed unipartite fits with \code{dynamic_uv = TRUE}
-and \code{R >= 2}, of every \code{dynamic_uv_kind}: draw the orientation of the
-position paths exactly (default \code{TRUE}). \eqn{U_s \to U_s Q},
-\eqn{V_s \to V_s Q} for \eqn{s = t, \dots, N} with \eqn{Q} orthogonal (a rotation
-or a reflection) leaves every \eqn{U_s V_s'}, so the likelihood, unchanged, and
-changes the AR(1) prior of the paths only through the transition into \eqn{t};
-\eqn{Q} then has a matrix Fisher density (with the scale-mixture weights of kind
-\code{"t"} and the resets of kind \code{"snap"}), drawn for each
-\eqn{t = 2, \dots, N} one coordinate plane at a time from its two von Mises
-components, cut at \code{prior$uv_max_abs}. Under kind \code{"snap"} each plane
-also tries its mirror image with the resets of that transition summed out, by a
-Metropolis step, and those resets are then drawn again. The conditional draws
-cannot reach a reflection, and without the move a kind \code{"snap"} chain whose
-later periods came out reflected against an earlier one explained it by resetting
-most actors there, so the two-chain check refused rank-2 fits on AR(1) data.
-Recorded in \code{fit$uv_rotation_move} (visits, and visits that moved an
-orientation). Bipartite fits carry \eqn{U_t G V_t'} with \eqn{G} common to the
-periods and have no such freedom beyond the signs along \eqn{G}. Symmetric
-\code{"snap"} fits at \code{R >= 2} draw the same freedom of \eqn{U_t L U_t'}: for each
-pair of coordinates, the rotation (weights of one sign) or boost (weights of opposite
-signs) of the pair in the coordinates scaled by \eqn{|L|^{1/2}}, applied from each
-period on, by a slice step along its group from the path prior given the resets
-(the conditional draws turn a period only one actor at a time).
-\code{FALSE} omits the draw.}
-\item{uv_rho_flip_move}{For fits with \code{dynamic_uv = TRUE} (unipartite and
-bipartite, directed and symmetric, every rank and every \code{dynamic_uv_kind}):
-a Metropolis move between \eqn{\rho_{uv}} and its mirror image, once per sweep
-(default \code{TRUE}). Changing the sign of \eqn{\rho_{uv}} together with the sign
-of every position in every second period, \eqn{x_t \to (-1)^{t-1} x_t} on both
-sides, leaves each product \eqn{U_t V_t'} (\eqn{U_t G V_t'}, \eqn{U_t L U_t'}),
-so the likelihood, and each transition \eqn{x_t - \rho_{uv} x_{t-1}} up to its
-sign, so the AR(1) prior of the paths with its resets and weights; only the prior
-of \eqn{\rho_{uv}} tells the two states apart, and the move is accepted with
-probability \eqn{\min\{1, \pi(-\rho_{uv}) / \pi(\rho_{uv})\}}. Its uniform is the
-one the draw of \eqn{\rho_{uv}} in the same sweep used, rescaled, so the move draws
-no random numbers. The conditional draws of the paths and of \eqn{\rho_{uv}} cannot
-cross between the two states: a chain whose \eqn{\rho_{uv}} passed zero early in
-the burn-in took alternating period signs and stayed at the negative mirror of the
-persistence, and the two-chain check refused it on \eqn{\rho_{uv}}. Recorded in
-\code{fit$uv_rho_flip_move} (visits, and visits that moved to the mirror).
-\code{FALSE} omits the move. Since the data see \eqn{|\rho_{uv}|} only, every
+eigen-weight. The two-chain check monitors the split of directed and symmetric
+fits (\eqn{V = UL} for the latter, named \code{uv_split}).
+For moving positions (\code{dynamic_uv = TRUE}), at every sweep: the move between
+\eqn{\rho_{uv}} and its mirror image (changing the sign of \eqn{\rho_{uv}} together
+with the sign of every position in every second period leaves each product and the
+AR(1) prior of the paths, so only the prior of \eqn{\rho_{uv}} tells the two states
+apart and the move is accepted on its ratio), and the gauge of the paths from each
+period on: for directed fits an orthogonal map (a rotation or a reflection) of each
+coordinate plane, for bipartite fits the reflections along the singular
+directions of \eqn{G}, and for symmetric fits the sign of each coordinate, each
+drawn from its exact conditional, which only the transition into that period
+sees. The conditional draws of the paths cannot reach these states.
+Also at every sweep, the split of scale between the paths, drawn exactly
+under their AR(1) prior: for directed fits \eqn{U_t \to U_t A}, \eqn{V_t \to V_t A^{-T}}
+in every period together, then each period alone, then (at \eqn{R \ge 2}) the
+scale of each column and each shear, then on each tail of periods (every period
+from a given one on) the scale of each column and (at \eqn{R \ge 2}) each shear,
+which the transition into the tail also sees; for symmetric fits each coordinate's
+scale against its eigen-weight (\eqn{U_r \to c U_r}, \eqn{L_r \to L_r / c^2}).
+Since the data see \eqn{|\rho_{uv}|} only, every
 stored draw is kept in the gauge \eqn{\rho_{uv} \ge 0}: a draw taken at negative
 \eqn{\rho_{uv}} is stored as its mirror (the same likelihood and path prior), so
 \code{fit$rho_uv}, \code{fit$U_draws} and \code{fit$V_draws}, the forecast states,
 the two-chain check and \code{trace_plot()} all see one gauge; the sampler itself
-goes on from its state, and \code{fit$start_vals} holds that state.}
-\item{uv_sym_sign_move}{For symmetric fits with \code{dynamic_uv = TRUE}: an exact
-draw, every sweep, of the sign of each coordinate path in each period (default
-\code{TRUE}). Changing the sign of coordinate \eqn{r} of every actor in period
-\eqn{t} leaves \eqn{U_t L U_t'}, so the likelihood; the AR(1) prior of the
-unit-variance paths sees the signs through the products of adjacent periods only
-(of the drifting transitions under kind \code{"snap"}, a reset position being
-symmetric about zero), and the relative signs are drawn from their exact conditional. The conditional
-draws of the paths cannot change a sign, so without the move two chains could keep
-different signs in some periods and report different persistences (the two-chain
-check refused 6 of 24 weakly informed symmetric panels under the default prior,
-1 with the move). Recorded in \code{fit$uv_sym_sign_move} (visits, and visits
-that changed a sign). \code{FALSE} omits the move.}
-\item{uv_sym_pair_move}{For symmetric fits with \code{dynamic_uv = TRUE} of the
-\code{"ar1"} kind and \code{R >= 2} (\code{"snap"} fits draw the same group given
-their resets, see \code{uv_rotation_move}): an exact draw, every sweep, of the
-rest of the gauge of the paths against their weights (default \code{TRUE}).
-\eqn{U_t L U_t'} is unchanged by
-\eqn{U_t \to U_t A} whenever \eqn{A L A' = L}: for two coordinates whose weights
-have opposite signs \eqn{A} is a hyperbolic rotation of the coordinates scaled by
-\eqn{|L_r|^{1/2}}, for two of the same sign a circular one. The angle of each pair
-is drawn by a slice step from its exact density under the AR(1) prior of the
-paths, for every period together and from each period on, cut at
-\code{prior$uv_max_abs}. The conditional draws of the paths cannot move along
-these directions, and without the move a chain at a persistence near 0.9 could
-sit at a different gauge from the other chain and report a different
-\code{rho_uv}. Recorded in \code{fit$uv_sym_pair_move} (visits, and visits that
-moved a pair). \code{FALSE} omits the move.}
-\item{uv_size_move}{For directed and bipartite binary and Poisson fits with
-\code{dynamic_uv = TRUE}: exact draws, every sweep, of the size of the product of
-the positions in every period together (through \eqn{G} in bipartite fits, through
-the paths and \code{sigma_uv} in directed ones) and in each period alone (default
-\code{TRUE}). The latent array is integrated out of the binary draws (the dyadic
-correlation kept through a shared factor) and redrawn after them, and carried with
-the predictor by the Poisson draws; under kind \code{"t"} the weights of the
-transitions into and out of the period are integrated out and drawn again. The
-conditional draws move the size of a period's product only as far as the latent
-array lets them. Recorded in \code{fit$uv_size_move} (visits, and visits that
-moved a size). \code{FALSE} omits the draws.}
-\item{uv_rho_nc_move}{For directed and bipartite normal, binary and Poisson fits
-with \code{dynamic_uv = TRUE}, of every \code{dynamic_uv_kind}: an exact draw, every
-sweep, of \code{rho_uv} with the stationary variance of the paths and their
-standardised innovations held, so the paths follow \code{rho_uv} and
-\code{sigma_uv} follows the stationary variance (default \code{TRUE}). The
-likelihood of the product enters as for \code{uv_size_move}; the unobserved cells
-of a normal fit are carried. Given the paths \code{rho_uv} is pinned far more
-tightly than its posterior, so its draw alone mixes slowly. Recorded in
-\code{fit$uv_rho_nc_move} (visits, and visits that moved \code{rho_uv}). Under
-\code{"snap"}, in bipartite fits too, the positions at the resets are held.
-Symmetric fits draw \code{rho_uv} the same way through \code{uv_nc_move}.
-\code{FALSE} omits the draw.}
-\item{ab_shift_move}{For directed and bipartite fits without an intercept
-(\code{intercept = FALSE}, the default of \code{"ordinal"}) with sender and receiver
-effects (\code{rvar} and \code{cvar}): draw the shift of the sender effects against the
-receiver effects exactly (default \code{TRUE}). Adding \eqn{c} to every \eqn{a_i} and
-subtracting it from every \eqn{b_j} leaves every \eqn{a_i + b_j}, so the likelihood,
-unchanged; only the prior of the effects pins \eqn{c}, and \eqn{c} is drawn from that
-normal conditional once per sweep. With \code{dynamic_ab = TRUE} the per-actor levels
-move and the deviations are kept. With an intercept the effects are centred and the
-draw is not needed. Recorded in \code{fit$ab_shift_move} (visits, and visits that moved
-the effects). \code{FALSE} omits the draw.}
-\item{symmetric_node_tie}{For symmetric binary and ordinal fits with a nodal
-covariate: draw the row and the column coefficient of the covariate as one
-(default \code{TRUE}). The design carries a nodal covariate twice, and the
-coefficients of its two slices enter the predictor of a symmetric network
-only through their mean, so the data leave their difference to its prior.
-The exact symmetric draws of the binary and ordinal families return a
-difference of the width of that prior, and the draws of the additive effects,
-of the positions and of the dynamic coefficients that read the predictor
-carried it as noise: a fit with \code{dynamic_ab} and a time-varying nodal
-covariate let the node coefficient and the effect paths walk off together
-(the innovation sd of the paths ran to 20 and more against 0.3), and the
-persistence of dynamic positions was pulled down. Each draw of the
-coefficients is now followed by replacing the pair by its mean, which keeps
-the predictor symmetric. Fits without dynamic effects, positions or
-coefficients, and the normal and Poisson families, are not affected.
-\code{FALSE} restores the earlier draws.}
+goes on from its state, and \code{fit$start_vals} holds that state.
+Recorded in \code{fit$uv_split_move} (visits, and visits that moved the split
+or the gauge). \code{FALSE} omits these draws.}
 \item{rho_ab_mean}{For dynamic_ab=TRUE: Prior mean for additive effects AR(1)
 parameter (default: 0.8). Controls temporal smoothness of sender/receiver effects.}
 \item{rho_ab_sd}{For dynamic_ab=TRUE: Prior SD for additive effects AR(1)
@@ -917,52 +817,13 @@ variance of an additive-effect path, in the same units as
 \code{Inf} (no bound). Set it, for example to 4, only when the additive
 effects themselves are running away; on a near-separable panel a bound
 here pushes the separation into the interaction matrix instead.}
-\item{actor_factor_slice}{For supported directed binary rank-two AR(1)
-factor panels with dynamic actor effects and static coefficients, use
-paired actor/factor elliptical slice updates of the observed likelihood.
-Default \code{TRUE}; \code{FALSE} disables this additional transition.
-Actor centering and factor bounds are preserved.}
-\item{bipartite_scale_move}{For Gaussian, binary, Poisson or ordinal bipartite panels
-(the last two with \code{actor_move}) with moving AR(1)
-factors and a static interaction matrix: jointly rescale both factor paths,
-their innovation scale and the interaction matrix (default \code{TRUE}).
-This preserves fitted values and the original posterior target, including
-all prior bounds. Set \code{FALSE} to retain the conditional updates alone.}
-\item{marginal_move}{Run the joint observed-data updates and associated
-persistence, scale and translation moves for supported binary
-configurations (default \code{TRUE}); see Details.}
 \item{binary_scale_move}{For \code{"binary"} fits (every mode, not with
-\code{dynamic_rho}): draw the factor by which the coefficients and the static
-additive effects are multiplied, exactly and with the latent array
+\code{dynamic_rho}, nor in a directed fit with both \code{dynamic_ab} and moving latent positions): draw the factor by which the coefficients and the
+additive effects with their paths (and the interaction matrix of a bipartite fit with latent positions) are multiplied, exactly and with the latent array
 integrated out, every \code{binary_scale_every} sweeps (default
 \code{TRUE}); \code{FALSE} omits it. See Details.}
 \item{binary_scale_every}{For \code{"binary"} fits: number of sweeps between
 draws of that factor (default 5).}
-\item{level_move_every}{For binary unipartite and bipartite fits: number of
-sweeps between visits of the scale move (default 30).}
-\item{level_move_tries}{For binary unipartite and bipartite fits: proposals per visit
-of the scale move (default 8). Raising either this or the frequency buys
-a longer effective sample along the level / spread ridge at a cost per
-sweep; the visit pays for the factor draw and the latent redraw once, so
-more proposals per visit are cheaper than more visits.}
-\item{dev_move}{For binary unipartite \code{dynamic_ab} fits: walk the
-second direction of the scale move, the per-period deviations together
-with \code{sigma_ab} (default \code{TRUE}). See Details.}
-\item{dev_move_tries}{Proposals per visit along that direction
-(default 8).}
-\item{actor_move}{For \code{"poisson"} and \code{"ordinal"} fits (unipartite,
-directed or symmetric, or bipartite; static or \code{dynamic_ab} effects;
-static coefficients or, for the level translations, \code{dynamic_beta} of
-kind \code{"ar1"} or \code{"rw1"}): run the translations of the levels with
-their latent rows and columns, and the further updates listed in Details
-(default \code{TRUE}). For binary fits (unipartite: directed or symmetric, with
-any additive margin and static coefficients or \code{dynamic_beta} of kind
-\code{"ar1"} or \code{"rw1"}, incomplete panels included; or bipartite with
-an additive margin or static positions, with static coefficients or
-\code{dynamic_beta} of kind \code{"ar1"} or \code{"rw1"}): run the
-collapsed per-actor update (default \code{TRUE}). With
-\code{dynamic_uv}, Poisson and binary fits also redraw the position paths
-(\code{actor_move_paths}). See Details.}
 \item{chain_extensions}{Number of times the chains are continued while the
 drift check or the between-chain check flags them (a drifting chain, an R-hat
 above its threshold, or a series with too few effective draws to compare the
@@ -970,28 +831,9 @@ chains; default 3). Chains that still drift or disagree after the last
 extension are returned with a warning of class \code{lame_chain_unsettled}
 and \code{fit$auto_extend$settled = FALSE};
 chains still too short to compare are returned with a warning of class
-\code{lame_chain_not_compared}; 0 decides on the first block. An extension is
+\code{lame_chain_not_compared} and \code{fit$auto_extend$settled = FALSE}; 0 decides on the first block. An extension is
 a block of \code{nscan} sweeps, longer when series are short of effective
 draws (see the convergence policy).}
-\item{actor_move_every}{Number of sweeps between visits of the collapsed
-per-actor update (default 10), of the translations of the Poisson (default
-2) and ordinal (default 10) families. The position paths of a
-\code{dynamic_uv_kind = "snap"} fit are visited every sweep (a binary fit by
-default; the other families always, Poisson with its translations).}
-\item{actor_move_rho}{For directed fits with \code{dcor = TRUE}, also
-update the dyadic correlation with the latent responses integrated out at
-each visit of the collapsed per-actor update (default \code{TRUE}).}
-\item{beta_hyper_nc}{For \code{dynamic_beta} fits: run the interweaving
-step that moves the hyperparameters of the coefficient paths with the path
-(default \code{TRUE}); \code{FALSE} omits it and keeps the draws at every
-sweep. See the \code{dynamic_beta} argument.}
-\item{poisson_period_move}{For \code{"poisson"} fits with \code{dynamic_beta}:
-translate every period, and the whole path, of each dynamic coefficient with
-its latent slice at every sweep (default \code{TRUE}); \code{FALSE} omits
-them. See Details.}
-\item{poisson_static_move}{For \code{"poisson"} fits with \code{dynamic_beta}
-and static coefficients: translate each static coefficient with the whole
-latent array every \code{actor_move_every} sweeps (default \code{TRUE}).}
 \item{ordinal_scale_move}{For \code{"ordinal"} fits (unipartite and
 bipartite, static or dynamic coefficients and effects): draw, at every
 sweep, the scale of the whole state (the coefficients, the static additive
@@ -1000,30 +842,8 @@ effects and the latent array together, with the free cutpoints of
 cutpoints, the shift and the scale of the latent array of each period alone,
 each exactly along a transformation that keeps every rank (default
 \code{TRUE}); \code{FALSE} omits them. See Details.}
-\item{actor_hyper_nc}{For \code{dynamic_beta_per_actor} fits: run the
-interweaving step that moves the innovation variance and the persistence of
-the actor-specific paths with the paths (default \code{TRUE}); \code{FALSE}
-omits it and keeps the draws at every sweep.}
-\item{actor_move_paths}{For Poisson and binary fits with moving positions
-(\code{dynamic_uv = TRUE}), and for every family under kind \code{"snap"}:
-redraw the whole position path of each actor at each visit (default
-\code{TRUE}), under kind \code{"snap"} with the resets summed out and then
-drawn again; \code{FALSE} omits it and leaves the
-other updates of \code{actor_move} as they are. See Details.}
-\item{ab_hyper_move}{For \code{dynamic_ab} fits with an additive margin
-(every family and mode): draw the level variances (their covariance for
-directed unipartite fits), the innovation scale and the persistence of
-the additive effects given their totals with the levels integrated out
-(default \code{TRUE}). See Details.}
-\item{ab_hyper_move_tries}{Proposals per sweep of that update (default 8).}
-\item{ab_period_move}{For \code{"poisson"} fits with \code{dynamic_ab}: move each actor-period
-effect together with the latent values of its row (column), in pairs when the effects of a period
-sum to zero, exactly and at every sweep (default \code{TRUE}). See Details.}
-\item{uv_g_scale_move}{For bipartite fits with static positions: draw the
-scale split between the positions and the interaction matrix exactly
-(default \code{TRUE}). See Details.}
 \item{als_start}{For directed unipartite \code{dynamic_uv} fits of the
-\code{"ar1"} or \code{"t"} kind (normal, Poisson or binary outcome):
+\code{"ar1"} or \code{"t"} kind (normal, Poisson, binary or ordinal outcome):
 start the chain from a dynamic AR(1) ALS fit of the same model (default
 \code{TRUE}; see Details).
 \code{FALSE} keeps the cold start.}
@@ -1070,21 +890,29 @@ override it.}
 innovation standard deviation (default: 0.25; \code{0.25 * sd(Y)} for
 the normal family). Affects mixing, not
 the stationary distribution.}
-\item{beta0_mean}{For dynamic_beta: Mean of the Gaussian prior on the
-first observed coefficient state under RW1 (default: 0). An AR(1)
-path starts from its stationary law around its long-run mean, whose
-prior is that of a static coefficient (see \code{dynamic_beta}).}
-\item{beta0_var}{For dynamic_beta: Variance of the Gaussian prior on the
-first observed coefficient state under RW1 (default: 10;
-\code{10 * var(Y)} for the normal family, in the unit of the response).
-This prior is independent of the sampled evolution parameters.
-RW2 uses its proper difference-precision prior and Matern 3/2 its
-covariance kernel over all observed periods instead.}
+\item{beta0_mean}{For an RW1 path (a coefficient with
+\code{dynamic_beta_kind = "rw1"}, or the intercept path that
+\code{dynamic_ab} adds when the kind is \code{"ar1"} or \code{"rw1"}):
+mean of the Gaussian prior on its first period (default: 0), one number.
+An AR(1) path starts from its stationary law around its long-run mean,
+whose prior is that of a static coefficient (see \code{dynamic_beta}),
+and the level of an RW2 or Matern 3/2 path has that prior too, so a fit
+without an RW1 path refuses \code{beta0_mean} and \code{beta0_var} with
+an error of class \code{"lame_prior_unused"}.}
+\item{beta0_var}{For an RW1 path: variance of the Gaussian prior on its
+first period (default: 10; \code{10 * var(Y)} for the normal family, in
+the unit of the response), one positive number. This prior is independent
+of the sampled evolution parameters.}
 }
 Common usage: prior = list(Sab0 = diag(c(1, 1)), eta0 = 10) for stronger
 shrinkage, or prior = list(rho_uv_mean = 0.95) for higher temporal persistence,
 or prior = list(rho_beta_mean = 0.95, sigma_beta_scale = 0.01) for very smooth
-time-varying coefficients with tight innovations.}
+time-varying coefficients with tight innovations.
+With \code{method = "als"} a prior entry the fast route does not read is an error of class
+\code{"lame_prior_unused"}: a static fit reads only \code{s20} (normal and Poisson); a dynamic fit reads
+\code{Sab0}, \code{eta0}, \code{etaab}, \code{s20} (normal and Poisson) and the entries of the parts that move
+(\code{rho_ab_*}, \code{sigma_ab_*}; \code{rho_uv_*}, \code{sigma_uv_*}, \code{t_nu}; \code{sigma_beta_*},
+\code{rho_beta_*} of an AR(1) path and \code{beta0_var} of an RW1 path).}
 
 \item{g}{optional scalar or vector for g-prior on regression coefficients.
 Default is \code{n^2}, where \code{n} is the number of actors (\code{nA} for a
@@ -1128,7 +956,7 @@ lengthen a finished chain use \code{\link{lame_resume}}.}
 
 \item{odens}{output density for the Markov chain}
 
-\item{plot}{logical: plot results while running?}
+\item{plot}{logical: plot the results when the run ends?}
 
 \item{verbose}{logical: print progress while running? Default FALSE.
 A dynamic fit with \code{method = "als"} names each stage as it starts
@@ -1192,7 +1020,9 @@ latent-position matrices on \code{fit$U_samples} / \code{fit$V_samples}
 (\code{[actor, dim, draw]} arrays, as \code{\link{ame}} does). Bipartite
 fits with positive latent ranks additionally store the
 interaction-matrix draws on \code{fit$G_samples}
-(\code{[R_row, R_col, draw]}).
+(\code{[R_row, R_col, draw]}). The position draws of all chains share one
+orientation, the first chain's; the orientation itself is a convention, as
+only products such as \eqn{U V'} are identified.
 \code{save_ab = TRUE} stores identified additive-effect draws in
 \code{a_samples} / \code{b_samples} (actor by draw) for static effects,
 or \code{a_draws} / \code{b_draws} (actor by period by draw) for
@@ -1275,12 +1105,8 @@ scale for the outcome and covariate units.
 Stored fits record these choices in \code{per_actor_prior}. Draws are
 stored in \code{fit$THETA_ACTOR} when retained; summary mode stores
 \code{fit$theta_actor_mean} and \code{fit$theta_actor_sd}.
-The innovation variance and the persistence are drawn from their exact
-conditionals at every sweep from the first one, and an interweaving step
-moves them together with the paths (\code{prior$actor_hyper_nc}). Where each
-actor's data say little about its path, which is the usual case, the
-draws at every sweep leave them with 220 to 900 effective draws in 2,000,
-and the step multiplies that by 1.1 to 2.4.}
+The persistence is drawn at every sweep with the innovation variance
+integrated out, then the innovation variance.}
 
 \item{per_actor_covariate_idx}{positive integer; index into the
 dyadic covariate cube to slope on for the per-actor extension.
@@ -1305,9 +1131,33 @@ hyperparameter chains).}
 
 \item{time_index}{optional numeric vector of length \eqn{T} giving
 observation times. Default \code{NULL} treats periods as equally
-spaced. Strictly-increasing values are required when supplied. Unequal
-gaps scale the AR(1) / RW1 transition variance and are also used by the
-RW2 and Matern 3/2 dynamic-beta precision builders.}
+spaced, as does a \code{time_index} whose gaps are all 1.
+Strictly-increasing values are required when supplied. A persistence is
+then per unit of \code{time_index}: over a gap \eqn{d} an AR(1) path moves
+with coefficient \eqn{\rho^d} and innovation variance
+\eqn{\sigma^2 (1 - \rho^{2d}) / (1 - \rho^2)}, \eqn{\sigma^2} the
+innovation variance of a unit gap, so its stationary variance is the same
+in every period (a random walk: \eqn{\sigma^2 d}). This holds for
+dynamic coefficients (\code{dynamic_beta} kinds \code{"ar1"} and
+\code{"rw1"}, and the intercept path that \code{dynamic_ab} adds), for the
+actor deviations of \code{dynamic_ab} (\code{rho_ab} and \code{sigma_ab})
+and for moving positions of kinds \code{"ar1"} and \code{"t"}
+(\code{rho_uv} and \code{sigma_uv}; a \code{"t"} transition over gap
+\eqn{d} has that variance divided by its local scale), and for their
+dynamic ALS start; RW2 and Matern 3/2 coefficient paths take the times in
+their precision builders. A negative persistence needs integer gaps: with a
+fractional gap \code{rho_beta}, \code{rho_ab} and \code{rho_uv} are kept
+at or above 0. Moving positions of kind \code{"snap"} reset per unit of
+time: over a gap \eqn{d} a reset occurs with probability
+\eqn{1 - (1 - \pi)^d}, \eqn{\pi} the reset rate \code{pi_snap} of a unit
+gap, and lands on the reset distribution of a unit gap; without a reset the
+position drifts as an \code{"ar1"} path over the gap. \code{simulate()} and
+\code{predict(h = )} move positions
+and effects as the fit did, and \code{predict(h = )},
+\code{forecast_pit()} and \code{lfo()} move coefficient paths the same way
+(forecasts over the last fitted gap).
+\code{method = "als"} treats periods as equally
+spaced and says so when the gaps differ.}
 
 \item{period_exposure}{optional non-negative numeric vector of length
 \eqn{T} giving period-level exposure offsets. \strong{Wired for Poisson:}
@@ -1321,11 +1171,13 @@ covariate offset). \code{NULL} (default) or all-ones uses the
 unscaled likelihood path. Zero exposure is supported when all observed
 counts in that period are zero; its observed log-likelihood is zero.}
 
-\item{max_seconds}{optional positive scalar; if the MCMC wall-clock
-time exceeds this many seconds, the chain terminates cleanly and
+\item{max_seconds}{optional positive scalar; if the elapsed time of the
+call (on the monotonic clock, unaffected by changes of the system time)
+exceeds this many seconds, the chain terminates cleanly and
 \code{fit$terminated_early} is set to \code{TRUE}. The draw arrays hold
 the draws stored until then. When the time runs out before the first
-stored draw, \code{fit$no_draws_stored} is \code{TRUE}, every draw array
+stored draw, \code{lame()} warns with class \code{lame_no_draws},
+\code{fit$no_draws_stored} is \code{TRUE}, every draw array
 (\code{BETA}, \code{VC} and the others) has no draws along its draw
 dimension, the posterior means are \code{NA}, \code{print()} says so, and
 \code{coef()}, \code{summary()} and the other methods that summarise
@@ -1334,14 +1186,13 @@ draws stop with an error of class \code{lame_no_draws};
 chains.}
 
 \item{checkpoint_path}{optional file path. When set, the chain
-periodically writes \code{BETA}, \code{VC}, the full sampler state,
-seed, completed iteration count, remaining burn-in and original call
-to this file. Use \code{\link{lame_resume}}
+periodically writes the full sampler state, seed, completed iteration
+count, remaining burn-in and original call to this file. Use \code{\link{lame_resume}}
 or pass the same path back as \code{resume_from = path} to
 continue.}
 
-\item{checkpoint_every}{positive integer; iterations between
-checkpoint writes. Default \code{100L}.}
+\item{checkpoint_every}{positive integer; the least number of
+iterations between checkpoint writes. Default \code{100L}.}
 
 \item{log_lik_method}{one of \code{"observed_exact"} (default),
 \code{"observed_approx"}, or \code{"augmented"}. Observed marginal scores
@@ -1369,7 +1220,9 @@ contribution.}
 data-induced cutpoints; \code{"explicit"} samples ordered cutpoints with the first fixed at zero and unit latent residual
 variance. Independent directed and symmetric models use the Cowles (1996)
 marginal Metropolis-Hastings update. Directed models with \code{dcor = TRUE}
-use cutpoint Gibbs updates conditional on the correlated latent observations.
+use cutpoint Gibbs updates conditional on the correlated latent observations,
+each followed by a joint move of the cutpoint with the latent values of the
+two categories it bounds.
 Explicit cutpoints are supported for unipartite models; predictions retain
 the original numeric category labels and use each saved cutpoint draw.
 Ignored for other families.}
@@ -1401,6 +1254,8 @@ warm-started MCMC run via \code{\link{als_start_vals}}. Under
 \code{dynamic_ab} the reported \code{VC} entries \code{va} and \code{vb}
 are the variances of the actor \emph{levels}, as in an MCMC fit, estimated
 by EM (\code{fit$eb$sab}).
+The dense algebra of the dynamic route runs on the threads of
+\code{options(lame.als_threads)}; its results do not depend on them.
 Node-covariate coefficients use the same orthogonal additive-effect
 decomposition as \code{\link{lame_als}}; dynamic node coefficients use
 period-specific node values when selected by \code{dynamic_beta}, while
@@ -1466,12 +1321,6 @@ static block updates, \code{"eigen"}, \code{"qr"}, or \code{"auto"}.
 (\code{"eigen"}). The dynamic ALS route uses its own path solvers and
 aborts if a value is given.}
 
-\item{als_multistart}{optional character (only used when
-\code{method = "als"} with no dynamic arguments, and \code{R > 0}):
-\code{"none"}, \code{"cheap"}, or \code{"full"}, forwarded to
-\code{\link{lame_als}}. \code{NULL} (default) defers to
-\code{multistart}. Supplying both uses \code{als_multistart}.}
-
 \item{multistart}{character (only used when \code{method = "als"} with no
 dynamic arguments, and \code{R > 0}): \code{"none"} (default),
 \code{"cheap"} (4 starts), or \code{"full"} (8 starts). Forwarded to
@@ -1519,7 +1368,13 @@ chain and the drift check only. ALS fits run one chain.}
 \item{cores}{integer or \code{NULL}: workers for the chains. The chains run
 forked on Unix, at most one worker per chain; \code{NULL} uses
 \code{getOption("lame.cores")} if set and otherwise all cores but one.
-Windows runs the chains one after the other.}
+Windows runs the chains one after the other. A chain samples on up to 4
+threads once its network has 10000 cells (its share of the free cores while
+chains run at once); \code{options(lame.cores = k)} caps chains and threads
+together at \code{k}, and while \code{R CMD check} runs (2 cores) or
+\code{OMP_THREAD_LIMIT} is a positive whole number the package stays within
+that limit. Inside a forked process (\code{parallel::mclapply()}) the chains
+run one after the other on one thread.}
 
 \item{resume_from}{optional path to a checkpoint file produced by a
 previous \code{lame(..., checkpoint_path = path)} call. When
@@ -1606,13 +1461,23 @@ with the directions that leave the product unchanged left out (below the
 signal threshold at least the variational sd of each row, as
 \code{ame_als()}), and an undirected one also \code{L_sd} and
 \code{L_ci}, the sd and interval of each eigenvalue}
-\item{UVPM}{on the union of actors; under changing composition the dynamic array has NA rows and columns for actors absent from a period, and a static fit gives one matrix for every pair. posterior mean of UV}
-\item{ULUPM}{posterior mean of ULU (symmetric case)}
+\item{UVPM}{on the union of actors; under changing composition the dynamic array has NA rows and columns for actors absent from a period, and a static fit gives one matrix for every pair. posterior mean of UV; on a fit whose reported intercept carries the average of the product (\code{UV_MEAN}), of UV less that average}
+\item{ULUPM}{posterior mean of ULU (symmetric case); equal to \code{UVPM}, so on a fit with \code{UV_MEAN} it is ULU less that average}
+\item{UV_MEAN}{for a fit with an intercept and a positive rank whose
+positions move or that has a margin switched off (not an ordinal fit with
+data-induced cutpoints; see \code{dynamic_ab}'s details),
+a draws x periods matrix: the average of \eqn{U_t G V_t'} over the cells
+of the actors present in the period that each stored intercept draw carries
+(each period's own average when the intercept moves, their mean over the
+panel's cells otherwise); the reported intercept plus the reported effects plus
+\code{UVPM} is the fitted predictor}
 \item{L}{for symmetric fits, the diagonal of the product \eqn{U L U'}: the
-eigenvalues of \code{ULUPM} when the positions are static; when they are
+eigenvalues of \code{ULUPM} (plus the mean of \code{UV_MEAN} when the fit
+has one) when the positions are static; when they are
 dynamic, one diagonal for every period that carries the scale and sign of
 each direction, so that \eqn{U_t L U_t'} is the best rank-R part of each
-period's \code{ULUPM} with those signs}
+period's \code{ULUPM} (plus that period's mean of \code{UV_MEAN}) with
+those signs}
 \item{EZ}{posterior mean of the linear predictor Z, on the link scale
 for every family (the log rate for Poisson, the probit scale for the
 binary and ordinal families); \code{YPM} is the response-scale
@@ -1639,121 +1504,28 @@ Older fit objects do not carry this record.}
 \item{sampler_health}{A data frame separating numerical failures from
 valid prior-bound rejections for each conditional sampler step. The
 compatibility counts in \code{tryErrorChecks} and \code{mh_counters}
-contain both. A numerical failure, in a conditional step or in a joint
-Hamiltonian, actor-factor slice or bipartite scale move, aborts the fit
+contain both. A numerical failure in a sampler step aborts the fit
 with an error of class \code{lame_sampler_failure} (the counts are in the
 \code{health} field of the condition), so a returned fit has none. A
 proposal outside the prior's box (\code{prior$uv_max_abs},
 \code{prior$G_max}) is a Metropolis rejection of the model, counted here;
 \code{summary()} states it when it is on one percent or more of the
-sweeps. Joint Hamiltonian acceptance and rejection
-records are kept in their corresponding move fields.
+sweeps.
 \code{sampler_health_iterations} gives the number of sweeps counted,
 including burn-in.}
-\item{exact_fallbacks}{Named counts of the times a step kept its state after a
-numerical failure where keeping it leaves the posterior invariant (a block
-skipped given quantities it does not move, a proposal rejected, or the same
-conditional drawn by a second kernel). They do not stop the fit;
-\code{print()} and \code{summary()} state them, and a count above a tenth of
-the sweeps warns with class \code{lame_exact_fallbacks}. Empty when there was
-none.}
 \item{var_cap_hits}{number of sweeps in which a stationary-variance cap
 (\code{prior$uv_var_cap}, \code{prior$ab_var_cap}) removed most of a
 conditional draw}
-\item{level_move}{for binary unipartite and bipartite fits, the attempts,
-accepts, acceptance rate and final step SD of the level direction of the
-joint scale move (absent when the move did not run)}
-\item{actor_move}{for Poisson and ordinal fits, the work of the translations:
-\code{visits}, the level translations drawn (\code{level_calls}) with the
-likelihood evaluations of the Poisson ones (\code{level_evals}) and the
-steps that failed to terminate (\code{stuck}) or that were left to the
-sampler because the current state lay outside the interval the translation
-needs (\code{skipped}), the draws of the location of the latent array
-(\code{location_calls}, ordinal), the coefficient translations
-(\code{coef_calls}, \code{coef_evals}, \code{coef_stuck}; Poisson), the
-position steps (\code{uv_calls}, \code{uv_evals}, \code{uv_stuck};
-Poisson with static positions) and the attempts and accepts of the scale
-move of the dyadic variance and correlation (\code{scale_attempts},
-\code{scale_accepts}, and \code{rho_attempts}, \code{rho_accepts} of its
-correlation-only proposals; Poisson: the carried scale move, with
-\code{dynamic_rho} the one of the translations); for binary fits, the work of the collapsed per-actor
-update: \code{visits}, the slice steps of the level translations
-(\code{level_calls}) and of the static positions (\code{uv_calls}), the
-likelihood evaluations they used (\code{level_evals}, \code{uv_evals}), the
-steps that failed to terminate (\code{stuck}) and the attempts and accepts of
-the reciprocity update (\code{rho_attempts}, \code{rho_accepts}; zero for
-bipartite fits, which add the slice steps of the deviation paths of actor
-pairs under \code{dynamic_ab}, \code{dev_calls} and \code{dev_evals});
-with moving
-positions, Poisson and binary fits add the path steps drawn
-(\code{dpm_calls}), the likelihood evaluations they used
-(\code{dpm_evals}) and those that failed to terminate (\code{dpm_stuck}),
-and symmetric fits the proposals and accepts of the scale ridge draw
-(\code{dpm_scale_attempts}, \code{dpm_scale_accepts});
-absent when the updates did not run}
-\item{beta_hyper_move}{for \code{dynamic_beta} fits, the sweeps, proposals and
-accepts of the interweaving step of the path hyperparameters and its
-acceptance rate; absent when the step did not run}
-\item{poisson_period_move}{for \code{"poisson"} fits, the visits, the translations
-of the periods (\code{period_calls}) and of the whole paths (\code{path_calls}) and
-of the static coefficients (\code{static_calls}) drawn, the evaluations their
-slice steps used, and the proposals and accepts of the carried scale move
-(\code{scale_attempts}, \code{scale_accepts}, and for the correlation alone
-\code{scale_rho_attempts}, \code{scale_rho_accepts}); absent when the moves did not run}
 \item{binary_scale_move}{for \code{"binary"} fits, the draws of the scale of the linear
 predictor (\code{visits}), the evaluations of its density they used (\code{evals}) and the
 draws that moved the state (\code{moved}); absent when the draw did not run}
 \item{ordinal_scale_move}{for \code{"ordinal"} fits, the sweeps the scale moves visited
 (\code{visits}) and the sweeps at which the scale of the whole state moved
 (\code{orbit_moved}); absent when the moves did not run}
-\item{pa_hyper_move}{for \code{dynamic_beta_per_actor} fits, the sweeps, proposals and
-accepts of the interweaving step of the actor-specific slope hyperparameters and its
-acceptance rate; absent when the step did not run}
-\item{uv_nc_move}{for \code{dynamic_uv} fits of the \code{"ar1"} and \code{"snap"} kinds, the calls and the draws that
-changed the value (\code{sym_calls}, \code{sym_moved}, \code{bip_calls}, \code{bip_moved}) of the non-centred
-persistence step (symmetric) and scale step (bipartite); absent when the move did not run}
-\item{uv_nc_hyper_move}{for directed and bipartite \code{dynamic_uv} fits of the \code{"ar1"} kind
-under the stationary-variance prior (\code{prior$uv_var_shape}), the visits and the accepted
-proposals of the non-centred update of \code{rho_uv} and the stationary variance (four proposals
-of each per visit, and four more of each with the latent array carried along in binary and
-Poisson fits); absent when the step did not run}
-\item{uv_temper_move}{for symmetric Poisson \code{dynamic_uv} fits, the tempered transitions made, accepted
-and those that changed the sign of the weight; absent when the move did not run}
-\item{ab_period_move}{for \code{"poisson"} fits with \code{dynamic_ab}, the sweeps, the pairs (or single
-effects) moved and the slice evaluations of the translations of the actor-period effects; absent
-when the move did not run}
-\item{ab_hyper_move}{for \code{dynamic_ab} fits, the proposals and accepts of
-the update of the additive-effect hyperparameters given the totals and the
-acceptance rate; absent when the update did not run}
-\item{uv_g_scale_move}{for bipartite fits with static positions, the number of
-sweeps and of rescaled coordinates of the draw along the scale ridge of
-the positions and the interaction matrix; absent when the update did not run}
-\item{marginal_move}{For supported binary fits, joint-update attempts,
-accepts, acceptance rate, final step size and numerical rejections.}
-\item{bipartite_scale_move}{For supported Gaussian, binary, Poisson or ordinal bipartite fits, joint
-scale attempts, accepts, acceptance rate, prior-bound rejections and
-numerical rejections. The fixed proposal requires no adaptive tuning.}
-\item{actor_factor_slice}{For supported binary fits, completed paired
-actor/factor rounds, block and likelihood evaluation counts, prior-bound
-rejections, and separate numerical failures.}
-\item{dynamic_marginal_move}{For supported binary fits with moving factors,
-Hamiltonian attempts, accepts, acceptance rate, tuned step size,
-numerical rejections, prior-bound rejections and proposals whose
-likelihood underflowed to zero density (\code{underflow_rejections}).}
-\item{nc_ar_move}{Attempts and accepts for the joint persistence and
-path-scale updates of the factors and actor effects.}
-\item{translation_move}{Number of visits to the factor/actor translation
-update, counting each margin separately.}
-\item{rho_collapsed_move}{Attempts, accepts and acceptance rate for dyadic
-correlation updates with binary latent responses integrated out.}
-\item{uv_scale_move}{Attempts, accepts and acceptance rate for joint
-latent-factor and innovation-scale updates.}
-\item{dev_move}{the same for the deviation direction, present for binary
-unipartite \code{dynamic_ab} fits}
 \item{als_start}{for \code{dynamic_uv} fits, whether the chain started from
 a dynamic ALS fit (\code{FALSE} when start values were supplied, when
-\code{prior$als_start = FALSE}, for the snap kind, symmetric and
-bipartite fits and the rank families, or when the ALS fit failed or fell
+\code{prior$als_start = FALSE}, for the snap kind and for symmetric and
+bipartite fits, or when the ALS fit failed or fell
 outside the range the sampler holds)}
 \item{sigma_ab_prior_scale}{for \code{dynamic_ab} fits, the inverse-gamma
 scale of the deviation innovation variance, fixed before sampling}
@@ -1766,7 +1538,8 @@ identity when the positions are static (the scale is split evenly between
 \code{UVPM}); when they
 are dynamic, a diagonal matrix fixed across periods that carries the scale,
 so that \eqn{U_t G V_t'} is the best rank-R part of each period's
-\code{UVPM}}
+\code{UVPM} (plus that period's mean of \code{UV_MEAN} when the fit has
+one)}
 \item{GOF}{a named list with one element per goodness-of-fit statistic
 (\code{sd.rowmean}, \code{sd.colmean}, \code{dyad.dep}, \code{cycle.dep},
 \code{trans.dep}; for \code{mode = "bipartite"}, \code{sd.rowmean},
@@ -2013,7 +1786,8 @@ enough effective draws for its threshold to catch chains one posterior standard
 deviation apart at least 95 percent of the time; a series with fewer is flagged
 as having too few effective draws to compare (see \emph{Gate thresholds} below). The monitored set
 is every regression coefficient (each period's under \code{dynamic_beta}), \code{va}, \code{vb}, \code{cab},
-\code{ve}, \code{rho}, the dynamic hyperparameters, and summaries of the
+\code{ve}, \code{rho}, the free cutpoints of an explicit ordinal fit (\code{fit$ALPHA}),
+the dynamic hyperparameters, and summaries of the
 additive and latent structure recorded at every stored draw (the rms of
 \code{a} and \code{b}, the largest actor effect, the rms of the latent product
 \eqn{UGV'}, the norm of \code{G} of a bipartite fit and the split of scale
@@ -2050,7 +1824,10 @@ chain. Inspect the traces or run longer before relying on such a fit. If the cha
 block only hold too few effective draws on some series, the fit is returned with
 a warning of class \code{lame_chain_not_compared} that names them and the
 \code{nscan} that would be enough, and \code{fit$rhat} marks them
-\code{informative = FALSE}. \code{prior = list(chain_extensions = 0)} decides on
+\code{informative = FALSE}; that fit, like one whose run stopped at
+\code{max_seconds}, has \code{fit$auto_extend$settled} \code{FALSE}, \code{print()}
+says that its chains were not compared, and \code{lame_resume(fit, nscan = )}
+continues every chain. \code{prior = list(chain_extensions = 0)} decides on
 the first block; \code{chains = 1} runs one chain with the drift check only. No
 chain that still drifts, or an R-hat still above its threshold, after the last
 extension is returned with its draws.
@@ -2246,279 +2023,7 @@ estimators report. Predictive quantiles and event probabilities come from
 posterior predictive draws (\code{simulate()}, \code{predict(fit, h = 1, interval = "prediction")}).
 Zero exposure gives a structural zero count.
 
-\strong{Joint scale move (binary, unipartite and bipartite):}
-
-A probit panel identifies the scale of the linear predictor only weakly:
-a higher intercept with less spread in the additive effects and smaller
-latent positions fits a sparse panel nearly as well, so the level of the
-predictor and the spread of the effects trade off along a ridge. The
-conditional sweep cannot step along it, because conditioning on the latent
-\eqn{Z} pins the scale of every block, and a cold start can take many
-thousands of sweeps to arrive. Binary unipartite fits therefore carry a
-Metropolis step that multiplies the coefficients and additive effects by a
-factor \eqn{c} and the latent positions by \eqn{\sqrt{c}}, with the
-variance parameters held fixed over the step and following it through their
-own draws. Under \code{dynamic_ab} the same visit walks a second direction:
-the per-period deviations of the additive effects together with
-\eqn{\sigma_{ab}}, whose amplitude relative to that innovation scale is a
-ridge of its own (the deviation draw pins the deviations given
-\eqn{\sigma_{ab}} and its draw pins \eqn{\sigma_{ab}} given them). Moving
-the two together leaves their AR(1) prior invariant, so only the likelihood
-and the inverse-gamma prior on \eqn{\sigma_{ab}^2} resist; set
-\code{prior$dev_move = FALSE} to leave that direction out. The step
-integrates \eqn{Z} out (the dyad errors are split into a shared factor and
-an independent part; the factor is drawn from its conditional and the
-independent part integrated out), so it is accepted against the exact
-conditional posterior and leaves it unchanged; \eqn{Z} is redrawn from its
-conditional when the step is accepted. It is visited every \code{prior$level_move_every} sweeps
-(default 30) with \code{prior$level_move_tries} proposals per visit
-(default 8), adapts its step size during burn-in only, and reports its
-acceptance rate in \code{fit$level_move}. It is off for other families,
-symmetric fits and \code{dynamic_rho}.
-Changing coefficients with static factors are supported for ranks 1 and 2
-when both actor margins and \code{dynamic_ab} are enabled,
-\code{dcor = FALSE}, and the coefficient law is AR(1) or RW1 on the
-regular grid, with zero initial means and diagonal innovation scaling.
-The static factor covariance is integrated in the acceptance density.
-
-That configuration also receives a joint Hamiltonian update of coefficients,
-actor effects and factors with the binary latent responses integrated out.
-It requires at least three actors and one static coefficient. The update
-uses exact actor contrasts, keeps hyperparameters fixed, and adapts its
-step size during burn-in only. Bounded momentum kicks preserve reversal and
-phase-space volume; the Metropolis correction retains the original target.
-It runs every 20 sweeps; acceptance and
-numerical rejections are recorded in \code{fit$marginal_move}. Set
-\code{prior$marginal_move = FALSE} to omit this update.
-With static additive effects, an intercept, both actor margins and the
-same rank-one or rank-two changing-coefficient configuration, a joint
-observed-data update moves static actor contrasts, coefficients and factors.
-It integrates out the static factor covariance under its original prior.
-Bounded momentum updates and a Metropolis correction preserve the original
-target. The move begins after half of burn-in and runs every 20 sweeps;
-its step size adapts only during burn-in. Acceptance and numerical
-rejections are recorded in \code{fit$marginal_move}. Set
-\code{prior$marginal_move = FALSE} to omit this static-actor update.
-
-Other changing-coefficient and static-factor configurations retain their
-existing updates.
-
-Binary bipartite fits with an intercept, both margins, static coefficients
-and, when they have a multiplicative term, a static interaction matrix carry
-the same step on the whole predictor: the coefficients, the additive effects
-(and their deviations under \code{dynamic_ab}) and the interaction matrix
-\eqn{G} are multiplied by \eqn{c} with the latent positions held. The cells
-of a bipartite panel have no dyadic correlation, so no shared factor is
-drawn, and the prior terms of every block the factor touches (the
-coefficient prior, the effects, their AR(1) deviations, the \eqn{N(0, 1)}
-prior of the entries of \eqn{G} cut at \code{prior$G_max}) are included in
-the acceptance ratio.
-
-Binary unipartite fits (directed or symmetric, with any additive margin in
-the model, and with static coefficients or \code{dynamic_beta} of kind
-\code{"ar1"} or \code{"rw1"}) also receive a collapsed per-actor
-update. The data-augmentation sweep draws an actor's
-parameters from a normal whose precision is the number of cells the actor
-appears in, so an actor whose cells hold no events (a flat likelihood on a
-half line) moves by about \eqn{1/\sqrt{m}} per sweep however wide its
-posterior is, and relaxes in about \eqn{v m} sweeps: thousands of sweeps
-for the additive level of an inactive actor, and \eqn{10^5} for static
-positions that have spread out, because the positions also feed the factor
-covariance they are drawn under. The update integrates the latent array out
-(as the scale move does) and draws, one actor at a time, an exact elliptical
-slice step of the actor's sender and receiver level translations and, for
-static positions, of its sender and receiver positions. The level
-translation adds a constant to one actor's predictor while the other levels
-and the intercept absorb the re-centring, so it keeps the sum-to-zero
-constraint and touches one row (or column) of the likelihood. The latent
-array is redrawn afterwards, so the posterior is unchanged; there is
-nothing to tune. It is available for \code{dynamic_ab} and static effects,
-ranks 0 to any with static positions (positions that move over time keep
-their own updates; only the levels are moved), and is visited every
-\code{prior$actor_move_every} sweeps (default 10). The positions are left to
-the sampler during the first half of burn-in, when it runs under a fixed
-diffuse prior that lets the positions of actors without information take any
-scale. In a symmetric fit an actor has one level, which enters both its row
-and its column, and the positions are those of the eigenmodel (\eqn{u_i}
-with the diagonal weights held fixed during the visit, drawn under the
-sampler's own precision prior); there is no dyadic correlation. Panels with
-absent actors (changing composition) are covered: only observed cells enter
-a likelihood, an actor
-with no observed cell in a block has the prior as its conditional there and
-the slice step moves it across that prior, the translation moves the level
-of absent periods with the rest, and the missing cells are redrawn from the
-model afterwards, as the sampler does.
-Set
-\code{prior$actor_move = FALSE} to omit it; its work is recorded in
-\code{fit$actor_move}. For directed fits with \code{dcor = TRUE} the same
-visit also updates the dyadic correlation with both latent responses of each
-dyad integrated out (an independent proposal from its \eqn{1 - \rho^2}
-prior, accepted on the exact pair likelihood, followed by an exact redraw of
-the latent array), because given the augmented array the correlation moves
-by about \eqn{1/\sqrt{\mathrm{dyads}}} and mixes slowly when few dyads are
-mutual; \code{prior$actor_move_rho = FALSE} omits that part.
-
-The Poisson and ordinal families have the same slow direction, and the
-latent array cannot be integrated out, so their update carries it along:
-an actor's level is translated together with the latent values of its row
-(its column, or the pairs of a symmetric network), which leaves every
-residual, hence the Gaussian density of the latent array, unchanged. The
-shift is then an exact draw from the level prior (with the intercept that
-absorbs the re-centring) times the data factor of the row: the log-concave
-Poisson factor of the observed cells (an elliptical slice step) or, for the
-ordinal family, the indicator that the shifted values keep their ranks (or
-stay inside their cutpoint intervals), which cuts the prior at both ends
-and is drawn as a truncated normal. The intercept, the spread of the
-levels and the levels of the inactive actors, which the sweep alone crosses
-over thousands of sweeps on a sparse panel, then mix within a few visits.
-With static coefficients the Poisson family also translates each
-coefficient with the latent array, and moves the dyadic variance and the
-dyadic correlation together with the latent residuals (a Metropolis step
-whose ratio is the change of the Poisson factor and the priors), because
-given the array the residuals are prior draws wherever the counts say
-little, and, with static positions, redraws each actor's position with the
-latent values of its row or column carried along (an elliptical slice step
-under the factor prior the sampler draws under; the positions are left to
-the sampler during the first half of burn-in, when it runs under a fixed
-diffuse prior); the ordinal family draws the location of the latent array
-(the means of the levels, or the intercept), which the rank likelihood
-leaves free and explicit cutpoints confine to a strip. Visits are every
-\code{prior$actor_move_every} sweeps (default 10).
-
-With moving positions (\code{dynamic_uv = TRUE} with a positive rank, of the
-\code{"ar1"} and \code{"snap"} kinds, or the \code{"t"} kind of a directed
-network) the sweep
-moves the position path of an actor whose cells say little (no events, or
-absent from most periods) by a step of about \eqn{\sqrt{s_2 / m}} per sweep,
-\eqn{m} the number of its cells, however wide the posterior of the path is
-(\eqn{s_2} is the dyadic variance, near 0.05 for a sparse Poisson panel and 1
-for the probit families). The paths of such actors then wander at no likelihood
-cost, and the squared product of the positions, the persistence and
-innovation scale of the paths and the intercept follow them with
-autocorrelation times of hundreds to thousands of sweeps. Every
-\code{prior$actor_move_every} sweeps the update therefore redraws each actor's
-whole path, the senders' and then the receivers' (a symmetric network's
-once), with one elliptical slice step under the AR(1) prior of the path
-(stationary start; the local innovation scales of the \code{"t"} kind), the
-persistence and the innovation scale being held. For the Poisson family the
-latent values of the actor's row or column are moved with the predictor, which
-changes no residual, so the conditional of the path is its prior times the
-Poisson factor of the cells. For the binary family the latent array is
-integrated out as in the collapsed update above (the shared dyad factor of a
-directed network is drawn once per visit, each observed cell contributes a
-probit factor, and the latent array is redrawn at the end). Bipartite fits use
-their interaction matrix and symmetric fits the signed weights of their
-unit-variance coordinate paths. A directed binary fit with
-\code{dynamic_ab} at rank two already has the paired-actor slice step
-described below and is left to it; ordinal fits keep the sampler's own
-updates. Under the \code{"snap"} kind every family takes a compiled visit of
-the paths (every sweep; Poisson fits with their translations): binary and
-Poisson fits with the factors above, the normal and ordinal
-families with the latent array held and the Gaussian density of
-each latent cell given its reciprocal partner (bipartite and symmetric cells
-have none; a symmetric actor's line holds each of its pairs once, and the
-visit moves both triangles and the diagonal). A bipartite fit visits its row
-and then its column paths, each with its own resets, through \eqn{G}; a
-symmetric fit visits its one set of unit-variance paths through their
-weights. Each path takes five exact
-steps given the rest of the state. Its prior with the
-resets summed out is \eqn{N(x_1; 0, \sigma^2 / (1 - \rho^2) I) \prod_t m(x_t \mid x_{t-1})},
-\eqn{m(x_t \mid x_{t-1}) = (1 - \pi) N(\rho x_{t-1}, \sigma^2 I) + \pi N(0, \kappa^2 I)}:
-(1) a slice step under a Gaussian reference prior, the AR(1) path or with equal
-chance the path that resets at one later period, whose likelihood is the factor
-of the cells times the ratio of the two priors, so the step can open or close a
-reset; (2) Metropolis steps on \eqn{\log c} for \eqn{x_s \to c x_s},
-\eqn{s \ge t_0} with \eqn{t_0} drawn at random, with the Jacobian
-\eqn{c^{R (N - t_0 + 1)}}, which crosses the width of a reset position; (3) the
-resets given the path; (4) a slice step given the resets; (5) the resets again.
-The sampler's own update draws an actor's reset and position for one period at
-a time given the latent array and the neighbouring periods, so on its own it
-rarely passes between a reset and a
-drift explanation of a period change. Given the resets the prior of the paths
-is Gaussian, with each reset position entering the moments of the paths at
-weight \eqn{\sigma^2 / \kappa^2} and no transition from the period before, so
-the exact gauge moves of bipartite and symmetric paths (the scale split, the
-common gauge against \eqn{G}, the split of a symmetric column against its
-weight, the period signs and the signs along the singular directions of
-\eqn{G}) read those moments, and the persistence of symmetric paths is drawn
-from their drifting transitions alone (the first period and, under the linked
-scale of 1, a reset position do not depend on it). A symmetric \code{"ar1"} Poisson or
-binary fit also draws, every sweep, the scale ridge between its coordinate
-paths and their weights (scaling a coordinate of every path by \eqn{c} and its
-weight by \eqn{1/c^2} changes no cell of the predictor, so the draw is a
-Metropolis step on \eqn{\log c} with the ratio of the priors; it is
-recorded as \code{dpm_scale_attempts} and \code{dpm_scale_accepts}) and draws
-the persistence \code{rho_uv} with a proposal scale taken from the
-transitions of the paths, where the fixed scale of the sampler's own draw is
-10 to 90 times the width of the conditional at persistences from 0.9 to 0.985
-and moves \code{rho_uv} in one call of every ten to ninety.
-\code{prior$actor_move_paths = FALSE} omits this part only.
-
-With \code{dynamic_beta} the prior of the intercept enters the density of a
-level translation through its path: the translation moves the whole path by
-the same constant, which changes the prior of the first state and, unless
-the path is a random walk, of the transitions. A static intercept next to
-moving coefficients enters through its own prior, and moving coefficients
-other than the intercept are not touched. A fit with no additive margin
-(\code{rvar = cvar = FALSE}, or a symmetric fit with \code{nvar = FALSE}) and
-static positions runs the position steps alone, and a fit with one margin
-translates the levels of that margin. Coefficient paths of the other kinds
-(\code{"rw2"}, \code{"matern32"}) or on a non-unit period grid keep their
-own updates.
-
-The same update runs for bipartite binary fits (and in \code{\link{ame}}
-for a bipartite cross-section): each row and column actor's level
-translation, which moves the intercept with it and touches one row or
-column of the likelihood, and, for static positions, its position, as exact
-elliptical slice draws with the latent array integrated out; under
-\code{dynamic_ab} it also draws the deviation paths of random pairs of actors
-of a margin with their sum held. A bipartite
-cell has no partner cell, so there is no reciprocity update, and the
-positions have a fixed unit-variance prior, so there is no factor covariance
-to draw. Missing cells and the cells of an actor absent from a period carry
-no likelihood, and the update is never switched off by missingness. With
-\code{dynamic_beta} of kind \code{"ar1"} or \code{"rw1"} on the unit period
-grid the translation moves the whole intercept path by the same constant
-(a static intercept next to moving coefficients by the same amount), and the
-prior of the intercept enters the density of the translation through its
-path, as for unipartite fits.
-
-A \code{"poisson"} fit translates the coefficients that move as well. The
-counts of a period fix the log of its mean to about
-\eqn{1/\sqrt{\mathrm{events}}}, while given the latent array the intercept of
-the period is known to \eqn{\sqrt{s^2/\mathrm{cells}}}, 10 to 20 times less on a
-sparse panel (0.015 to 0.022 against 0.0012 at 170 actors); the sweep moved the
-intercepts of the periods, and with them the coefficient of a dyadic covariate
-and the dyadic variance and correlation, by random walk. The gate panel of 170
-actors and four periods had 3 to 14 effective draws of the period intercepts in
-1,600 (split R-hat 1.5), 6 of the covariate coefficient, 6 of the correlation and 16 of
-the variance. Raising coefficient \eqn{k} of one period by \eqn{\delta} and the
-latent values of the period by \eqn{\delta x_{kt}} leaves every residual unchanged,
-so the shift is an exact draw (an elliptical slice step) from the prior of the
-shifted path times the log-concave Poisson factor of the period's cells. The prior
-is the one of the path's kind (\code{"ar1"}, \code{"rw1"}, \code{"rw2"},
-\code{"matern32"}, on any time grid), read from the precision the path sampler
-uses. The whole path of a coefficient is translated the same way, and so are the
-static coefficients next to moving ones, with the latent array of every period, at
-the visits of the translations of the actor levels
-(\code{prior$poisson_period_move = FALSE} and
-\code{prior$poisson_static_move = FALSE} omit them). Those fits, and every other
-\code{"poisson"} fit without \code{dynamic_rho}, then move the dyadic variance and
-correlation at every sweep with the latent residuals carried along their
-conditional law: given the counts the residuals of a dyad are close to a Gaussian
-with mean \eqn{m} and covariance \eqn{V} (the Gaussian prior times the first-order
-terms of the Poisson factors), the move maps \eqn{e' = m' + L'L^{-1}(e - m)} for a
-proposed variance and correlation, and accepts with the Metropolis ratio of the
-joint density (the change of the Poisson factors, of the Gaussian density and
-the Jacobian of the map). The residuals of the cells with a count are tilted by about
-\eqn{s^2 (y - \lambda)}, which follows the variance and not its square root, so scaling
-them as the translations of the actor levels do accepts steps of a few hundredths in
-the log variance, and this map accepts steps of 0.1 to 0.8. The visits of the translations of
-the actor levels are every second sweep for the Poisson family (every tenth left the
-least active actors with 30 to 80 effective draws of 2,000); \code{fit$poisson_period_move}
-records the moves. On the gate panel the period intercepts then have 1,370 to 1,450 effective draws of
-1,600, the covariate coefficient 1,320, the correlation 650, the variance 850 and the
-slowest actor effect 400, and the split R-hat is 1.006; a sweep takes about a third longer.
+\strong{Moves of the families:}
 
 An \code{"ordinal"} fit draws the scale of its latent array along the transformations that
 keep every rank. With the default data-induced cutpoints a cell of the latent array is drawn between
@@ -2538,7 +2043,9 @@ have 600 and 400 effective draws of the coefficient and 400 and 270 of the corre
 multiplicative effects, the dynamic additive effects and the dynamic positions stay unscaled
 parts of the predictor: the moves stay exact, and their efficiency is the share of the signal they
 scale. With explicit cutpoints the scale of the whole state carries the free cutpoints with it; the
-cutpoints of a directed fit with \code{dcor = TRUE} are drawn given the latent array, and on 50 actors
+cutpoints of a directed fit with \code{dcor = TRUE} are drawn given the latent array and then each moves
+jointly with the latent values of the two categories it bounds (a log-scale step of the gap below it, the
+latent axis mapped piecewise linearly), and on 50 actors
 the coefficient had 56 effective draws of 500 and the correlation 47, now 440 and 290
 (\code{prior$ordinal_scale_move = FALSE} omits the moves; \code{fit$ordinal_scale_move} records
 them).
@@ -2554,80 +2061,58 @@ separating coefficient had 12 effective draws of 2,000 (steps of 0.03 against a 
 sd of 0.6), and on a bipartite panel, whose coefficients have the independent prior
 \eqn{N(0, g)} with \eqn{g} the number of cells, it was still climbing after 8,000 sweeps
 (14.0 and 15.6 for two seeds, against a posterior mean of 59). Every
-\code{prior$binary_scale_every}-th sweep (default 5) the coefficients and the static additive
+\code{prior$binary_scale_every}-th sweep (default 5) the coefficients and the additive
 effects are therefore multiplied by a factor drawn exactly from its conditional density, a
 group move whose invariant measure is \eqn{dc/c}: the dyad errors of a directed network are
 split into a shared factor, drawn from its conditional given the latent array, and independent
 parts that are integrated out, so that each cell contributes one probit factor, and the latent
-array is redrawn from its conditional afterwards (the device of the collapsed actor updates).
-The multiplicative effects, the dynamic additive effects and the actor-specific slopes stay where
-they are and the draw stays exact; its efficiency is the share of the signal it scales. The same
+array is redrawn from its conditional afterwards. The paths of moving coefficients, of
+actor-specific slopes and of moving additive effects (\code{dynamic_ab}, with the intercept's
+path) are multiplied with them.
+The multiplicative effects stay where they are and the draw stays exact; its efficiency is the
+share of the signal it scales. The same
 panels then have 460 and 140 effective draws of 2,000 after 8,000 sweeps, two seeds agree, and the
-posterior mean is the same at 2,000, 8,000 and 32,000 sweeps. The draw runs in every binary
-configuration of \code{ame()} and \code{lame()} except \code{dynamic_rho}, next to the joint
-scale move and the Hamiltonian updates described above where those run: in the Hamiltonian
-configuration (changing coefficients and effects, rank one) the separating coefficient had 16 to
-20 effective draws of 2,000 after 8,000 sweeps (the two seeds agreed on its mean to within the
-Monte Carlo error) and now has 1,000 to 1,200, and in the static directed configuration 140 to
-200 and now 630 to 910.
+posterior mean is the same at 2,000, 8,000 and 32,000 sweeps. The draw runs in the binary
+configurations of \code{ame()} and \code{lame()} other than \code{dynamic_rho}; in a directed
+\code{lame()} fit with both \code{dynamic_ab} and moving latent positions the Hamiltonian Monte Carlo
+step described below moves the coefficients with the paths instead.
+In a bipartite fit with latent positions the interaction matrix is multiplied too, and with it every product.
 \code{prior$binary_scale_move = FALSE} omits it; \code{fit$binary_scale_move} records it.
+A directed \code{"binary"} fit with additive effects or static latent positions also draws each actor's effects and
+position with the latent array integrated out. Every fifth sweep the dyad errors are split into the shared factor,
+drawn given the latent array, and independent parts, so that each cell contributes one probit factor; each actor's
+sender effect with its static row of U, then its receiver effect with its static row of V (with \code{dynamic_ab} the
+effect's whole path), take one joint Metropolis-Hastings step from the Gaussian of the local quadratic expansion of
+their conditional, centred effects in the form that keeps their sum at zero through the intercept; with
+\code{dynamic_ab} the intercept path it adds then takes one such step as a whole. The latent
+array is redrawn from its conditional. Given the latent array alone the effect and position of an actor with few ties
+move by small steps; collapsed they cross their posterior in a few sweeps.
 
-The actor-period effects of a \code{"poisson"} fit with \code{dynamic_ab} are moved together with the
-latent values of their rows and columns. Given the latent array an effect has the precision of the
-cells it touches over the residual variance, so a Poisson panel of sparse counts moved the effects,
-and with them the innovation scale \code{sigma_ab}, the persistence and the levels, by small steps
-(on 50 actors in five periods \code{sigma_ab} had 6 to 34 effective draws of 800 and the effects of
-the first and last period, whose paths have one neighbour, R-hat up to 1.34). Each sweep moves an effect
-and the latent values of its row by one amount, the cell residuals staying where they are, so that the
-conditional is the prior of the effect given its neighbours and level times a Poisson factor that is
-two sums per row; the draw is an elliptical slice step, and with an intercept the effects of a period
-are moved in pairs, which keeps their sum. \code{sigma_ab} then has 216 to 311 effective draws
-(\code{prior$ab_period_move = FALSE} omits the move; \code{fit$ab_period_move} records it).
-
-Under \code{dynamic_ab} (every family; bipartite, directed and symmetric
-unipartite networks) the effect of an actor in a period is a level plus a
-stationary AR(1) deviation, and the likelihood sees only their sum, so a
-short or sparse panel splits the common variance of the effects between the
-level variance and a persistent deviation almost freely, and the sweep,
-which draws the levels given the hyperparameters and the hyperparameters
-given the levels, crosses that ridge only over thousands of sweeps. Each
-sweep therefore draws the level variances (for a directed network their
-covariance, the pair of an actor's levels being correlated), the
-innovation scale and the persistence from their density given the totals,
-with the levels integrated out, before the levels are redrawn from their
-conditional. The update uses only the totals, so it needs no latent array
-and does not depend on the family, leaves the posterior unchanged and is
-recorded in \code{fit$ab_hyper_move}; \code{prior$ab_hyper_move = FALSE}
-omits it and \code{prior$ab_hyper_move_tries} sets the proposals per sweep
-(default 8). For bipartite fits with static positions the scale of the
-positions trades against the scale of the interaction matrix, which the
-unit priors anchor weakly. Each sweep also draws, exactly from its
-conditional, the factors by which the columns of the positions and the rows
-and columns of the interaction matrix are rescaled, and the shears between
-columns of a side (each a Gaussian draw), without changing their
-product (recorded in \code{fit$uv_g_scale_move};
-\code{prior$uv_g_scale_move = FALSE} omits it).
-
-Directed binary panels with rank-two Gaussian AR(1) position paths,
-dynamic additive effects, static coefficients, an intercept, both actor
-margins and the default unit period grid also receive joint Hamiltonian
-updates. These integrate both binary latent responses out and retain the
-full reciprocal-pair likelihood. Factor persistence and stationary scale
-move in the same Hamiltonian trajectory as their whitened paths, with
-their original priors and transformation Jacobians retained. The metric
-uses fixed prior references rather than either proposed endpoint.
-Additional updates move persistence with
-path scales, translate factors while integrating and redrawing actor levels,
-and update dyadic correlation with the latent responses integrated out.
-Hamiltonian step sizes adapt during burn-in only and survive checkpoints.
-Set \code{prior$marginal_move = FALSE} to disable this group.
-Other configurations retain their existing updates. These moves preserve
-the posterior target.
+A \code{"poisson"} fit with an intercept moves, at every sweep, each actor's
+additive effect together with the latent values of its row (its column, or the
+pairs of a symmetric network), and then the intercept together with the whole
+latent array. The shift leaves every residual, hence the Gaussian density of
+the latent array, unchanged, so its target is the prior of the effects and the
+intercept times the log-concave Poisson factor of the cells it touches; it is
+drawn by an independence Metropolis step from the Gaussian at the mode of that
+target. Centred effects are moved in the compensated form that keeps their sum
+at zero. Given the latent array alone the intercept and the levels of actors
+whose cells hold few events would move by small steps; with the shift they
+cross their posterior in a few sweeps. Every sweep also moves the dyadic
+variance and correlation with the latent residuals carried along their
+conditional law: given the counts the residuals of a dyad are close to a
+Gaussian with mean \eqn{m} and covariance \eqn{V} (the Gaussian prior times the
+first-order terms of the Poisson factors), the move maps
+\eqn{e' = m' + L'L^{-1}(e - m)} for a proposed variance and correlation, and
+accepts with the Metropolis ratio of the joint density (the change of the
+Poisson factors, of the Gaussian density and the Jacobian of the map).
 
 A directed unipartite \code{dynamic_uv} fit of the \code{"ar1"} or
 \code{"t"} kind with a normal, Poisson or binary outcome starts its chain
 from a dynamic AR(1) ALS fit of the same model, mapped through
-\code{\link{als_start_vals}}, unless
+\code{\link{als_start_vals}}, and an ordinal one from the positions and
+their \code{rho_uv} and \code{sigma_uv} of the normal ALS fit to the
+per-period normal scores of its categories, unless
 \code{start_vals} is supplied or \code{prior$als_start = FALSE}. Bipartite
 fits keep the cold start: a bipartite ALS solution parks its scale in the
 interaction matrix. An ALS start places the initial path on the observed

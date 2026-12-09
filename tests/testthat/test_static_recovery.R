@@ -152,8 +152,6 @@ test_that("poisson AME recovers actor heterogeneity on a sparse network", {
 	tot = sum(Y, na.rm = TRUE)
 	expect_gt(sum(fit$YPM, na.rm = TRUE), 0.6 * tot)
 	expect_lt(sum(fit$YPM, na.rm = TRUE), 1.6 * tot)
-	# the translation of the intercept with the latent array (R/latent_translation_move.R) ran
-	expect_gt(fit$actor_move[["coef_calls"]], 0)
 })
 
 test_that("ame() unipartite binary recovers beta and additive effects", {

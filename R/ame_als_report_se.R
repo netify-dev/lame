@@ -820,7 +820,7 @@
 # inflated by the same loss of degrees of freedom.
 # intervals are on the log scale for variances, the fisher z scale for rho and score-type
 # (.ae_eb_cab_score_ci), inside its bound, for cab
-.ae_eb_vc_se <- function(out, ab, rs = NULL) {
+.ae_eb_vc_se <- function(out, rs = NULL) {
 	VC <- out$VC
 	se <- setNames(rep(NA_real_, length(VC)), names(VC))
 	lo <- hi <- se
@@ -877,7 +877,7 @@
 		# variational posterior shows; a determined product is counted by the laplace df
 		info <- out$eb$variational$information
 		weak <- .ae_default(out$R, 0L) > 0L && !is.null(info) && isTRUE(info[["per_loading"]] < info[["threshold"]])
-		vi <- if (weak) .ae_gauss_ve_interval(out, rs, z)
+		vi <- if (weak) .ae_gauss_ve_interval(out, z)
 		if (!is.null(vi)) {
 			se[["ve"]] <- vi[["sd"]]; lo[["ve"]] <- vi[["lower"]]; hi[["ve"]] <- vi[["upper"]]
 		} else {
@@ -915,7 +915,7 @@
 # (candes, sing-long and trzasko 2013): sum_k (1 + |m - n|) psi_k / s_k + 2 sum_k sum_{j != k}
 # s_k psi_k / (s_k^2 - s_j^2), with s the singular values of the residual and psi those of the
 # fitted product. an undirected fit keeps the laplace df
-.ae_gauss_ve_interval <- function(out, rs, z) {
+.ae_gauss_ve_interval <- function(out, z) {
 	res <- unlist(out$residuals, use.names = FALSE)
 	ok <- is.finite(res)
 	if (!any(ok) || isTRUE(out$symmetric) || is.null(out$a_sd) || is.null(out$b_sd)) return(NULL)
@@ -970,7 +970,7 @@
 }
 
 # attach the standard errors of the reported quantities to an assembled EB fit
-.ae_eb_attach_se <- function(out, rs, ab, longitudinal) {
+.ae_eb_attach_se <- function(out, rs, longitudinal) {
 	if (!is.null(rs)) {
 		nm_a <- names(out$a); nm_b <- names(out$b)
 		out$a_sd <- setNames(if (isTRUE(longitudinal)) rs$a_centred else rs$a, nm_a)
@@ -1031,7 +1031,6 @@
 			}
 			out <- .ae_eb_eigen_interval(out, rs$L, rs$L_shift, out$eb$factor_posterior$Sig, L_extra = L_extra)
 			out <- .ae_eb_weak_symmetric(out, out$eb$variational$information, out$eb$factor_posterior$Sig, L_extra = L_extra)
-			R <- length(out$L)
 			zero <- abs(out$L) <= sqrt(.Machine$double.eps) * max(1, abs(out$L))
 			# a column held at zero: the fit estimates its positions at zero, and its eigenvector is not
 			# determined, uniform on the unit sphere of centred vectors as below the threshold
@@ -1046,7 +1045,7 @@
 			}
 		}
 	}
-	vs <- .ae_eb_vc_se(out, ab, rs)
+	vs <- .ae_eb_vc_se(out, rs)
 	out$eb$vc_information <- rs$sab_info
 	out$eb$df_effective <- rs$df_eff
 	out$eb$df_linear <- rs$df_linear

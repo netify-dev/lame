@@ -9,7 +9,6 @@
 #'   diagonal cells even when the matrix is square.
 #' @return a matrix with the dimensions of \code{EZ} of counts
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
-#' @importFrom stats rpois
 #' @keywords internal
 #' @export simY_pois
 simY_pois <- function(EZ, bipartite = FALSE) {

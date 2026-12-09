@@ -1,6 +1,6 @@
-# the diagonal innovation geometry of the regular-grid coefficient sampler, recovered from
-# the saved designs (expanded symmetric layout); `kinds` the coefficient laws the caller handles
-.lame_beta_transition_scale <- function(object, kinds_ok = c("ar1", "rw1")) {
+# diagonal innovation geometry of the regular-grid coefficient sampler, from the saved designs;
+# `kinds` the laws the caller handles, `per_actor` whether it handles actor-specific slopes
+.lame_beta_transition_scale <- function(object, kinds_ok = c("ar1", "rw1"), per_actor = FALSE) {
 	B <- object$BETA
 	names_beta <- dimnames(B)[[2L]]
 	mask <- object$beta_dynamic_mask
@@ -24,18 +24,18 @@
 	}
 	kinds <- .lame_beta_block_kinds(object)
 	if (!all(c(object$dynamic_beta_kind %||% "ar1", kinds) %in% kinds_ok) ||
-			!is.null(object$dynamic_beta_per_actor)) {
+			(!isTRUE(per_actor) && !is.null(object$dynamic_beta_per_actor))) {
 		cli::cli_abort(
 			"This diagnostic or forecast is not implemented for this coefficient transition model.",
 			class = "lame_beta_transition"
 		)
 	}
+	# scales per unit of time_index: the caller steps them over the gaps or needs equal gaps
 	ti <- object$time_index
 	if (!is.null(ti) && (!is.numeric(ti) || length(ti) != dim(B)[3L] ||
-			any(!is.finite(ti)) || any(diff(ti) <= 0) ||
-			length(unique(diff(ti))) > 1L)) {
+			any(!is.finite(ti)) || any(diff(ti) <= 0))) {
 		cli::cli_abort(
-			"This diagnostic or forecast requires equally spaced coefficient periods.",
+			"The fit's time_index must be finite and strictly increasing, one value per period.",
 			class = "lame_beta_transition"
 		)
 	}
@@ -74,15 +74,24 @@
 	}
 	XtX <- lapply(X, function(x) crossprod(matrix(x, prod(dim(x)[1:2]), dim(x)[3L])))
 	ncells <- lapply(X, function(x) prod(dim(x)[1:2]))
-	lambda <- build_beta_state_scales(
-		list(dynamic_idx = expanded),
-		XtX,
-		ncells
-	)[[1L]]
 	variance <- numeric(length(names_beta))
-	for (j in seq_along(expanded)) {
-		k <- stored[expanded[j]]
-		variance[k] <- variance[k] + lambda[j, j] / counts[k]^2
+	if (isTRUE(object$symmetric)) {
+		# one path per stored coefficient on the sum of its design slices (x_i + x_j for a node coefficient)
+		S <- outer(stored, seq_along(names_beta), "==") * 1
+		lambda <- build_beta_state_scales(
+			list(dynamic_idx = which(mask)),
+			lapply(XtX, function(m) crossprod(S, m %*% S)),
+			ncells
+		)[[1L]]
+		variance[mask] <- diag(lambda)
+	} else {
+		# directed and two-mode fits: one path per coefficient
+		lambda <- build_beta_state_scales(
+			list(dynamic_idx = expanded),
+			XtX,
+			ncells
+		)[[1L]]
+		variance[stored[expanded]] <- diag(lambda)
 	}
 	if (any(!is.finite(variance)) || any(variance[mask] <= 0)) {
 		cli::cli_abort("The fitted coefficient innovation scales are invalid.", class = "lame_beta_transition")

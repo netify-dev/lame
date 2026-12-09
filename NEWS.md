@@ -1,6 +1,8 @@
 # lame 1.4.3
 
+* Performance improvements to the sampling loops.
 * Families `cbin` and `frn` are no longer supported.
+* `lame()` no longer takes `als_multistart`; use `multistart`.
 * Latent positions of bipartite fits now use the whole posterior instead of a
   single draw, and their SDs are fixed (they were far too large for static
   fits).

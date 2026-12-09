@@ -104,23 +104,6 @@ test_that("compact_ame drops empty slots, keeps the class and sparsifies sparse 
 	expect_identical(cs$U_samples, fit$U_samples)
 })
 
-test_that("rZ_bin_fc draws the latent array on the half-line the ties imply", {
-	set.seed(31)
-	n = 60
-	Y = matrix(rbinom(n * n, 1, .5), n); Y[cbind(1:5, 6:10)] = NA
-	EZ = matrix(0, n, n); Z = matrix(0, n, n)
-	z = rZ_bin_fc(Z, EZ, 0, Y)
-	off = row(Y) != col(Y)
-	expect_equal(dim(z), dim(Y))
-	expect_true(all(z[off & Y %in% 1] > 0)); expect_true(all(z[off & Y %in% 0] < 0))
-	expect_true(all(is.finite(z[is.na(Y)])))
-	# with EZ = 0 and no correlation a tie's latent value is half-normal with mean sqrt(2 / pi)
-	ones = z[off & Y %in% 1]
-	expect_lt(abs(mean(ones) - sqrt(2 / pi)) / (sqrt(1 - 2 / pi) / sqrt(length(ones))), 4)
-	zr = rZ_bin_fc(z, EZ, .5, Y)
-	expect_true(all(zr[off & Y %in% 1] > 0)); expect_true(all(zr[off & Y %in% 0] < 0))
-})
-
 test_that("evaluate_heldout's normal density uses the fit's residual variance", {
 	y = c(1, 2, 3, 4); p = c(1.5, 2, 2, 4); m = rep(TRUE, 4)
 	# without the fit the density is withheld; error summaries are reported

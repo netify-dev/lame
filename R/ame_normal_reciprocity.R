@@ -95,7 +95,7 @@
 	ut <- upper.tri(residual)
 	e1 <- residual[ut]
 	e2 <- t(residual)[ut]
-	# the actual complete latent pairs used by rrho_mh must be exactly degenerate
+	# the complete latent pairs must be exactly degenerate
 	if (!length(e1) || any(!is.finite(e1)) || any(!is.finite(e2)) ||
 			!(all(e1 == e2) || all(e1 == -e2))) return(NULL)
 	if (!forest && length(e1) < .lame_rho_improper_dyads()) return(NULL)

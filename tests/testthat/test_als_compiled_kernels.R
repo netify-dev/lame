@@ -260,9 +260,9 @@ test_that("the sums of the pair engine and the signed weighted sums equal their 
 	h0 = lame:::.ae_eb_hprime(eta, "probit", t0)
 	h1 = ae_probit_hprime_r(eta, t0$ld, t0$lp1, t0$lp0)
 	expect_equal(h0, h1, tolerance = 1e-12)
-	# the log bivariate cdf of the correlation estimate is that of the sampler's function
+	# the log bivariate cdf of the correlation estimate is that of its reference
 	a = rnorm(500, 0, 1.5); b = rnorm(500, 0, 1.5); r = runif(500, -0.95, 0.95)
-	expect_equal(lame:::.ae_bvn_log(a, b, r), lame:::.lame_binary_dynamic_bvn_log(a, b, r), tolerance = 1e-12)
+	expect_equal(lame:::.ae_bvn_log(a, b, r), .ae_bvn_log_r(a, b, r), tolerance = 1e-12)
 	# the data sums of the bcd do not depend on the number of threads
 	W = array(runif(n * n * Tt), c(n, n, Tt)); W[sample(length(W), 60)] = 0
 	Z = array(rnorm(n * n * Tt), c(n, n, Tt))

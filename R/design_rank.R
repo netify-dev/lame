@@ -33,6 +33,8 @@
 	aliased <- sort(q$pivot[(q$rank + 1L):p])
 	# exact aliasing leaves a remainder at rounding level
 	rd <- abs(diag(qr.R(q)))
+	# fewer observed cells than columns: the columns beyond them have no remainder at all
+	rd <- c(rd, rep(0, p - length(rd)))
 	exact <- all(rd[(q$rank + 1L):p] <= 1e-10 * max(rd, 1e-300))
 	kept <- setdiff(seq_len(p), aliased)
 	# each aliased column as the combination of the others it equals

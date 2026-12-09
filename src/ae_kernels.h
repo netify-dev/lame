@@ -24,12 +24,16 @@
 #include <omp.h>
 #endif
 
+// true in a process forked from another (fork_guard.cpp)
+bool lame_forked_child();
+
 namespace lame_ae {
 
-// the number of OpenMP threads a kernel uses: the number asked for, at most the processors there are, and
-// one where the platform has no OpenMP
+// OpenMP threads of a kernel: as asked, capped at the processors; one without OpenMP or in a forked
+// chain, since libgomp cannot start a team in a child whose parent has run one
 inline int resolve_threads(int threads) {
 #ifdef _OPENMP
+	if (lame_forked_child()) return 1;
 	const int nt = std::max(1, threads);
 	return std::max(1, std::min(nt, omp_get_num_procs()));
 #else

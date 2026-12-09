@@ -32,7 +32,7 @@ library(lame)
 
 ## What the fast route is
 
-`ame()` and `lame()` fit additive and multiplicative effects models with a sampler. `ame_als()` and `lame_als()` fit the same model without sampling: they estimate it by alternating fits and give standard errors from the fitted model. A fit takes seconds where a chain takes minutes.
+`ame()` and `lame()` fit additive and multiplicative effects models with a sampler. `ame_als()` and `lame_als()` fit the same model without sampling: they estimate it by alternating fits and give standard errors from the fitted model, in seconds and without draws.
 
 The examples use `IR90s`, log exports among the 30 countries with the largest GDP in 1990, with country and country-pair covariates.
 
@@ -42,11 +42,21 @@ top <- order(-IR90s$nodevars[, "gdp"])[1:30]
 Y <- log(IR90s$dyadvars[top, top, "exports"] + 1)
 diag(Y) <- NA
 node <- IR90s$nodevars[top, ]
-X_node <- cbind(`Log population` = log(node[, "pop"]),
-	`Log GDP` = log(node[, "gdp"]), Polity = node[, "polity"])
+X_node <- cbind(
+	`Log population` = log(node[, "pop"]),
+	`Log GDP` = log(node[, "gdp"]),
+	Polity = node[, "polity"]
+)
 dyad <- IR90s$dyadvars[top, top, ]
-X_dyad <- array(NA, c(30, 30, 4), dimnames = list(rownames(Y), colnames(Y),
-	c("Conflicts", "Log distance", "Shared IGOs", "Polity interaction (per 100)")))
+X_dyad <- array(
+	NA,
+	c(30, 30, 4),
+	dimnames = list(
+		rownames(Y),
+		colnames(Y),
+		c("Conflicts", "Log distance", "Shared IGOs", "Polity interaction (per 100)")
+	)
+)
 X_dyad[, , 1] <- dyad[, , "conflicts"]
 X_dyad[, , 2] <- log(dyad[, , "distance"])
 X_dyad[, , 3] <- dyad[, , "shared_igos"]
@@ -59,8 +69,16 @@ X_dyad[, , 4] <- dyad[, , "polity_int"] / 100
 
 ```{r fast-fit}
 t_fast <- system.time(
-	fit <- ame_als(Y, Xdyad = X_dyad, Xrow = X_node, Xcol = X_node, R = 2,
-		family = "normal", verbose = FALSE, seed = 1)
+	fit <- ame_als(
+		Y,
+		Xdyad = X_dyad,
+		Xrow = X_node,
+		Xcol = X_node,
+		R = 2,
+		family = "normal",
+		verbose = FALSE,
+		seed = 1
+	)
 )[["elapsed"]]
 summary(fit)
 ```
@@ -81,37 +99,69 @@ score <- sapply(ranks, function(R) {
 		mask[sample(obs, round(0.1 * length(obs)))] <- TRUE
 		Y_hide <- Y
 		Y_hide[mask] <- NA
-		f <- ame_als(Y_hide, Xdyad = X_dyad, Xrow = X_node, Xcol = X_node, R = R,
-			family = "normal", verbose = FALSE, seed = 1)
+		f <- ame_als(
+			Y_hide,
+			Xdyad = X_dyad,
+			Xrow = X_node,
+			Xcol = X_node,
+			R = R,
+			family = "normal",
+			verbose = FALSE,
+			seed = 1
+		)
 		evaluate_heldout(Y, f$YPM, mask, family = "normal", fit = f)$mean_logdens
 	}))
 })
-knitr::kable(data.frame(Rank = ranks, `Held-out score` = score, check.names = FALSE),
-	digits = 3, align = "lc")
+knitr::kable(
+	data.frame(Rank = ranks, `Held-out score` = score, check.names = FALSE),
+	digits = 3,
+	align = "lc"
+)
 ```
 
 Rank 2 has the highest average score.
 
 ## Bootstrap standard errors
 
-`bootstrap =` refits the model to networks simulated from the fit and reports the spread of the coefficients. Two hundred refits take about a minute and a half. The bootstrap standard deviations are close to the default standard errors.
+`bootstrap =` refits the model to networks simulated from the fit and reports the spread of the coefficients. Two hundred refits take a minute or two. The bootstrap standard deviations are close to the default standard errors.
 
 ```{r bootstrap}
-boot <- ame_als(Y, Xdyad = X_dyad, Xrow = X_node, Xcol = X_node, R = 2,
-	family = "normal", verbose = FALSE, seed = 1, bootstrap = 200,
-	bootstrap_type = "parametric", bootstrap_seed = 1)
+boot <- ame_als(
+	Y,
+	Xdyad = X_dyad,
+	Xrow = X_node,
+	Xcol = X_node,
+	R = 2,
+	family = "normal",
+	verbose = FALSE,
+	seed = 1,
+	bootstrap = 200,
+	bootstrap_type = "parametric",
+	bootstrap_seed = 1
+)
 se <- sqrt(diag(vcov(fit)))
 boot_sd <- apply(boot$bootstrap$coefs, 2, sd)
-labels <- c("Intercept", dimnames(X_dyad)[[3]], paste(colnames(X_node), "(exporter)"),
-	paste(colnames(X_node), "(importer)"))
+labels <- c(
+	"Intercept",
+	dimnames(X_dyad)[[3]],
+	paste(colnames(X_node), "(exporter)"),
+	paste(colnames(X_node), "(importer)")
+)
 knitr::kable(
-	data.frame(Coefficient = labels, `Default SE` = se, `Bootstrap SD` = boot_sd,
-		check.names = FALSE),
-	digits = 3, row.names = FALSE, align = c("l", "c", "c"))
+	data.frame(
+		Coefficient = labels,
+		`Default SE` = se,
+		`Bootstrap SD` = boot_sd,
+		check.names = FALSE
+	),
+	digits = 3,
+	row.names = FALSE,
+	align = c("l", "c", "c")
+)
 ```
 
 ## Panels and outcome types
 
-`lame_als()` takes a list of matrices, one per period, and a list of dyadic covariate arrays, in the same way. `lame()` with `method = "als"` adds effects and positions that move over time, as in `vignette("dynamic")`.
+`lame_als()` takes a list of matrices, one per period, and a list of dyadic covariate arrays, in the same way. `lame()` with `method = "als"` adds effects and positions that move over time, the model that `vignette("dynamic")` fits with the sampler.
 
 The fast route fits normal, binary and count outcomes.

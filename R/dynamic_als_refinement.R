@@ -45,7 +45,7 @@
 			Tt = nt,
 			time_names = prep$time_names
 		)
-		out$Omat <- apply(out$Oarr, c(1L, 2L), mean)
+		out$Omat <- rowMeans(out$Oarr, dims = 2L)
 		out
 	}
 	weights <- array(as.numeric(is.finite(prep$Yarr)), dim(prep$Yarr))

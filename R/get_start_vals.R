@@ -15,10 +15,7 @@
 #'   hyperparameter scalars \code{rho_uv}, \code{sigma_uv}, \code{rho_ab},
 #'   and \code{sigma_ab} present in \code{start_vals} (for example from
 #'   \code{\link{als_start_vals}}) are passed through so a dynamic MCMC run
-#'   can warm-start them, as are the adapted step sizes
-#'   \code{level_move_sd} and \code{dev_move_sd} of the binary scale move, so
-#'   that a run continued with \code{\link{lame_resume}} keeps the step it
-#'   had tuned rather than re-adapting from the default.
+#'   can warm-start them.
 #' @param bip logical; \code{TRUE} for a bipartite (rectangular) panel, in
 #'   which case the Poisson start values keep the diagonal of a square matrix
 #'   as a real cell
@@ -155,10 +152,7 @@ get_start_vals <- function(
 
 	# dynamic hyperparameter scalars (e.g. from als_start_vals) pass through;
 	# lame() reads them when the matching dynamic option is on
-	for (nm in c(
-		"rho_uv", "sigma_uv", "rho_ab", "sigma_ab",
-		"level_move_sd", "dev_move_sd"
-	)) {
+	for (nm in c("rho_uv", "sigma_uv", "rho_ab", "sigma_ab")) {
 		val <- user_start[[nm]]
 		if (!is.null(val)) {
 			if (!is.numeric(val) || length(val) != 1L || !is.finite(val)) {
@@ -172,11 +166,8 @@ get_start_vals <- function(
 
 }
 
-# signed starting factors for a static symmetric fit: the leading R
-# eigenvectors (by absolute eigenvalue) of the period-averaged residual
-# without its additive part, scaled as ame()'s SVD start. V = U L carries each
-# eigenvalue's sign, which rUV_sym_fc_cpp reads as the starting weight; NULL
-# when the residual has no signal
+# signed starting factors of a static symmetric fit: leading R eigenvectors of the mean residual,
+# V = U L carrying each eigenvalue's sign; NULL when the residual has no signal
 .lame_signed_sym_start <- function(Z, R, unit_sd = 1, canonical_sign = FALSE) {
 	Zbar <- if (length(dim(Z)) == 3L) apply(Z, c(1L, 2L), mean, na.rm = TRUE) else Z
 	if (!is.matrix(Zbar) || nrow(Zbar) != ncol(Zbar) || nrow(Zbar) < R) return(NULL)

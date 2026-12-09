@@ -15,7 +15,7 @@
 	value
 }
 
-# log bivariate normal cdf of .lame_binary_dynamic_bvn_log() computed by the compiled kernel
+# log bivariate normal cdf computed by the compiled kernel
 # (pbivnorm's scheme), with the same quadrature fallback below 1e-10
 .ae_bvn_log <- function(a, b, rho) {
 	rho <- rep(rho, length.out = length(a))

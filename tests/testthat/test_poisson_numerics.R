@@ -33,31 +33,6 @@ test_that("count dispersion uses the uncapped fitted mean", {
 	expect_equal(lame:::.poisson_inverse_log1p(log1p(2e6)), 2e6, tolerance = 1e-10)
 })
 
-test_that("latent count updates move and preserve the extreme-tail Gaussian reference", {
-	set.seed(66432L);n = 4096L;mu = -1000;ez = matrix(mu, 2, 2);y = matrix(c(NA, 1, 1, NA), 2)
-	before = matrix(rnorm(2 * n, mu + 1), n, 2);after = matrix(0, n, 2)
-	for (k in 1:n) {
-		z = ez;z[c(2, 3)] = before[k, ];z = lame:::rZ_pois_fc_cpp(z, ez, 0, 1, y);after[k, ] = z[c(2, 3)]
-	}
-	delta = after - before
-	expect_gt(mean(delta != 0), .1)
-	expect_lt(abs(mean(delta)), 5 * sd(as.vector(delta)) / sqrt(length(delta)))
-	for (mode in c('symmetric', 'bipartite')) {
-		initial = rnorm(n, mu + 1);updated = numeric(n)
-		for (k in 1:n) {
-			if (mode == 'symmetric') {z = matrix(initial[k], 2, 2);updated[k] = lame:::rZ_pois_sym_fc(z, ez, 1, y)[1, 2]} else updated[k] = lame:::rZ_pois_bip_fc(
-				matrix(initial[k], 1, 1),
-				matrix(mu, 1, 1),
-				1,
-				matrix(1, 1, 1)
-			)[1, 1]
-		}
-		delta = updated - initial
-		expect_gt(mean(delta != 0), .1)
-		expect_lt(abs(mean(delta)), 5 * sd(delta) / sqrt(n))
-	}
-})
-
 test_that("square bipartite observation helpers retain every eligible cell", {
 	ez = matrix(1000, 3, 3)
 	expect_true(all(simY_bin(ez, 0, bipartite = TRUE) == 1))

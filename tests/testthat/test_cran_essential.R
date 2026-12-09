@@ -87,7 +87,6 @@ test_that("simulate works for ame and lame", {
 # plotting functions
 
 test_that("plotting functions produce ggplot objects", {
-	skip_on_cran()
 	set.seed(6886)
 	n = 10
 	Y = matrix(rnorm(n * n), n, n)
@@ -257,15 +256,14 @@ test_that("list_to_array converts Y list to 3D array", {
 	expect_equal(dim(arr$Y)[3], 2)
 })
 
-test_that("el2sm and sm2el round-trip", {
+test_that("el2sm rebuilds the sociomatrix of an edge list", {
 	set.seed(6886)
 	n = 6
 	Y = matrix(rbinom(n * n, 1, 0.3), n, n)
 	diag(Y) = 0
 	rownames(Y) = colnames(Y) = paste0("n", 1:n)
 
-	el = sm2el(Y)
-	expect_true(is.data.frame(el) || is.matrix(el))
+	el = which(Y != 0, arr.ind = TRUE)
 
 	Y2 = el2sm(el)
 	expect_equal(dim(Y2), dim(Y))

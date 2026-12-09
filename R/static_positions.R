@@ -62,6 +62,27 @@
 	R_v <- dim(Vd)[2L]
 	k <- if (kind == "symmetric") length(L) else min(R_u, R_v, n_u, n_v)
 	if (k == 0L) return(NULL)
+	# directed and symmetric draws factored and matched in compiled code (same sums and strengths)
+	if (kind %in% c("directed", "symmetric") && k == R_u && R_u == R_v && ncol(U) == k &&
+			(kind == "symmetric" || ncol(V) == k)) {
+		keep <- which(vapply(seq_len(S_all), function(s) all(is.finite(Ud[, , s])) && all(is.finite(Vd[, , s])), logical(1)))
+		S <- length(keep)
+		if (S < 2L) return(NULL)
+		Vref <- if (kind == "symmetric") U else V
+		mom <- .dyn_pos_moments_cpp(
+			Ud, Vd, numeric(0), as.integer(keep),
+			array(as.numeric(U), c(n_u, k, 1L)), array(as.numeric(Vref), c(n_v, k, 1L)),
+			list(seq_len(n_u)), list(seq_len(n_v)),
+			if (kind == "directed") 0L else 1L, as.integer(k), as.integer(sum(L > 0)),
+			if (kind == "symmetric") as.numeric(L) else numeric(0), 1,
+			if (kind == "symmetric") ifelse(L < 0, -1, 1) else numeric(0)
+		)
+		sd_m <- function(sq, sm) sqrt(pmax((sq - sm^2 / S) / (S - 1L), 0))
+		U_sd <- matrix(sd_m(mom$U_sq[, , 1L], mom$U_sum[, , 1L]), n_u, k, dimnames = dimnames(U))
+		if (kind == "symmetric") return(list(U_sd = U_sd, d_draws = mom$d_draws))
+		V_sd <- matrix(sd_m(mom$V_sq[, , 1L], mom$V_sum[, , 1L]), n_v, k, dimnames = dimnames(V))
+		return(list(U_sd = U_sd, V_sd = V_sd, d_draws = mom$d_draws))
+	}
 	U_sum <- U_sq <- matrix(0, n_u, k)
 	V_sum <- V_sq <- matrix(0, n_v, k)
 	Ur <- U[, seq_len(k), drop = FALSE]
@@ -170,6 +191,9 @@
 	kind <- if (bip) "bipartite" else if (sym) "symmetric" else "directed"
 	P <- if (sym) fit[["ULUPM"]] %||% fit[["UVPM"]] else fit[["UVPM"]]
 	if (is.null(P) || length(dim(P)) != 2L) return(fit)
+	# the positions factor the product as drawn: UVPM plus the average the reported intercept carries
+	uv_mean <- fit[["UV_MEAN", exact = TRUE]]
+	if (is.matrix(uv_mean) && nrow(uv_mean) > 0L) P <- P + mean(uv_mean)
 	V0 <- fit[["V"]]
 	R_u <- dim(U0)[2L]
 	R_v <- if (bip) {

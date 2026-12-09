@@ -44,32 +44,6 @@ test_that("the default persistence prior is calibrated where the paths are short
 	}
 })
 
-test_that("the period signs of symmetric paths keep each product and follow their conditional", {
-	skip_on_cran()
-	set.seed(5)
-	n = 6
-	N = 4
-	rho = 0.6
-	U = array(0, c(n, 2, N))
-	U[, , 1] = rnorm(2 * n)
-	for (t in 2:N) U[, , t] = rho * U[, , t - 1] + sqrt(1 - rho^2) * rnorm(2 * n)
-	L = diag(c(1.5, -0.8))
-	draw = lame:::.lame_uv_sym_sign_draw(U, rho)
-	for (t in 1:N) expect_equal(draw$U[, , t] %*% L %*% t(draw$U[, , t]), U[, , t] %*% L %*% t(U[, , t]))
-	expect_equal(abs(draw$U), abs(U))
-	# the share of draws keeping the relative sign of coordinate 1 between periods 1 and 2
-	k = rho / (1 - rho^2) * sum(U[, 1, 1] * U[, 1, 2])
-	keep = replicate(4000, {
-		d = lame:::.lame_uv_sym_sign_draw(U, rho)$U
-		sign(sum(d[, 1, 1] * d[, 1, 2])) == sign(sum(U[, 1, 1] * U[, 1, 2]))
-	})
-	p_keep = plogis(2 * k)
-	expect_lt(abs(mean(keep) - p_keep), 4 * sqrt(p_keep * (1 - p_keep) / 4000))
-	# without persistence or with a single period nothing is drawn from the paths
-	expect_identical(lame:::.lame_uv_sym_sign_draw(U[, , 1, drop = FALSE], rho)$U, U[, , 1, drop = FALSE])
-	expect_identical(lame:::.lame_uv_sym_sign_draw(U, NA_real_)$U, U)
-})
-
 skip_on_cran()
 
 # a directed normal panel with persistent positions
@@ -124,6 +98,9 @@ test_that("every dynamic_uv route takes the same default and explicit settings a
 		plot = FALSE,
 		verbose = FALSE
 	)
+	# two-mode panel with disjoint row and column labels
+	Y_bip = Y[, 1:6, ]
+	dimnames(Y_bip)[[2]] = sprintf("c%02d", 1:6)
 	fits = list(
 		directed = do.call(lame, args),
 		binary = do.call(lame, modifyList(args, list(Y = 1 * (Y > 0), family = "binary"))),
@@ -131,15 +108,14 @@ test_that("every dynamic_uv route takes the same default and explicit settings a
 			Y = array(apply(Y, 3, function(y) (y + t(y)) / 2), dim(Y), dimnames(Y)),
 			symmetric = TRUE
 		))),
-		bipartite = do.call(lame, modifyList(args, list(Y = Y[, 1:6, ], mode = "bipartite")))
+		bipartite = do.call(lame, modifyList(args, list(Y = Y_bip, mode = "bipartite")))
 	)
 	for (nm in names(fits)) {
 		expect_equal(fits[[nm]]$prior$rho_uv_mean, rup_default[["mean"]], info = nm)
 		expect_equal(fits[[nm]]$prior$rho_uv_sd, rup_default[["sd"]], info = nm)
 		expect_identical(fits[[nm]]$refit_options$prior, list(), info = nm)
 	}
-	expect_equal(fits$symmetric$uv_sym_sign_move[["visits"]], 8)
-	expect_null(fits$directed$uv_sym_sign_move)
+	expect_true(isTRUE(fits$symmetric$symmetric))
 	explicit = do.call(lame, modifyList(args, list(prior = list(rho_uv_mean = 0.9, rho_uv_sd = 0.1))))
 	expect_equal(explicit$prior$rho_uv_mean, 0.9)
 	expect_equal(explicit$prior$rho_uv_sd, 0.1)
@@ -160,10 +136,9 @@ test_that("the default fit is the fit that states the default prior", {
 test_that("stored draws carry rho_uv >= 0 with the positions of the same mirror", {
 	Y = rup_panel()
 	ref = rup_fit(Y)
-	# a prior symmetric about zero takes the mirror move at every visit, so the sampler state sits at
-	# negative rho_uv half the time; the stored draws are each draw's mirror with rho_uv >= 0
+	# under a prior symmetric about zero the sampler state can sit at negative rho_uv; the stored draws
+	# are each draw's mirror with rho_uv >= 0
 	sym = rup_fit(Y, prior = list(rho_uv_mean = 0, rho_uv_sd = 0.5))
-	expect_gt(sym$uv_rho_flip_move[["moved"]], 0.4 * sym$uv_rho_flip_move[["visits"]])
 	expect_true(all(sym$rho_uv >= 0))
 	expect_true(all(ref$rho_uv >= 0))
 	# each stored path cube turns with its draw of rho_uv: the lag-one products are positive

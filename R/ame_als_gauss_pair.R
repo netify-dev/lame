@@ -40,47 +40,26 @@
 
 # expected working problem of every cell when dyads are pairs: the .ae_mf_cells arrays (pair log likelihood
 # and whitened second moment in the first cell), the cross weight cw, G = W y, and the statistics, score and curvature of rho
+# (compiled kernel ae_gauss_pair_cells_cpp)
 .ae_gauss_pair_cells <- function(cx, S, eta, V3, rho) {
 	pc <- cx$pair
 	ve <- S$ve
-	yy <- cx$y
-	yy[c(pc$one, pc$two)] <- NA_real_
-	wk <- .ae_gauss_cells(yy, eta, V3, ve)
-	m1 <- eta[pc$one]; m2 <- eta[pc$two]
-	v1 <- V3[pc$one]; v2 <- V3[pc$two]
 	cvv <- .ae_pair_cov(cx, S)
-	r1 <- pc$y1 - m1; r2 <- pc$y2 - m2
-	A <- sum(r1^2 + r2^2 + v1 + v2)
-	B <- sum(r1 * r2 + cvv)
+	pk <- ae_gauss_pair_cells_cpp(cx$y, eta, V3, pc$one, pc$two, pc$y1, pc$y2, cvv, rho, ve, .ae_threads())
+	A <- pk$A
+	B <- pk$B
 	P <- pc$n_pairs
 	q <- 1 - rho^2
-	k <- 1 / (ve * q)
-	z <- wk$z; w <- wk$w; ell <- wk$ell; ee <- wk$ee
-	cw <- G <- array(0, dim(cx$y))
-	# a pair cell's response is its observation less rho times the other cell's residual
-	z[pc$one] <- pc$y1 - rho * r2
-	z[pc$two] <- pc$y2 - rho * r1
-	w[pc$one] <- k; w[pc$two] <- k
-	cw[pc$one] <- -rho * k; cw[pc$two] <- -rho * k
-	G[pc$one] <- k * (pc$y1 - rho * pc$y2)
-	G[pc$two] <- k * (pc$y2 - rho * pc$y1)
-	rest <- which(is.finite(yy))
-	G[rest] <- wk$w[rest] * wk$z[rest]
-	# log likelihood of a pair and its whitened second moment, in the first cell
-	ee_pair <- ((r1^2 + r2^2 + v1 + v2) - 2 * rho * (r1 * r2 + cvv)) / q
-	ell[pc$one] <- -log(2 * pi * ve) - 0.5 * log(q) - 0.5 * k * ((r1^2 + r2^2 + v1 + v2) - 2 * rho * (r1 * r2 + cvv))
-	ell[pc$two] <- 0
-	ee[pc$one] <- ee_pair; ee[pc$two] <- 0
 	# score and curvature of rho
 	N <- B * (1 + rho^2) - rho * A
 	rs <- P * rho / q + N / (ve * q^2)
 	rc <- P * (1 + rho^2) / q^2 + ((2 * rho * B - A) * q + 4 * rho * N) / (ve * q^3)
 	post <- if (P >= 3L) .ae_gauss_rho_post(A, B, P, ve) else list(mean = 0, sd = NA_real_)
 	list(
-		wk = list(z = z, w = w, ell = ell, ee = ee),
+		wk = list(z = pk$z, w = pk$w, ell = pk$ell, ee = pk$ee),
 		pair = list(
-			cw = cw,
-			G = G,
+			cw = pk$cw,
+			G = pk$G,
 			rs = rs,
 			rc = rc,
 			rho = rho,
@@ -95,18 +74,10 @@
 
 # cavity weights of pair cells: the information of y ~ N(m, s2 [[1, rho], [rho, 1]] + [[v1, cv], [cv, v2]])
 # returns the diagonal weights (single-cell weight when the partner is missing) and the cross weights
+# (compiled kernel ae_gauss_pair_info_w_cpp)
 .ae_gauss_pair_info_w <- function(cx, eta, V3, cv, rho, ve) {
 	pc <- cx$pair
-	yy <- cx$y
-	yy[c(pc$one, pc$two)] <- NA_real_
-	w <- .ae_gauss_info_w(yy, eta, V3, ve)
-	cw <- array(0, dim(cx$y))
-	c11 <- ve + V3[pc$one]; c22 <- ve + V3[pc$two]; c12 <- rho * ve + cv
-	det <- c11 * c22 - c12^2
-	w[pc$one] <- c22 / det
-	w[pc$two] <- c11 / det
-	cw[pc$one] <- -c12 / det; cw[pc$two] <- -c12 / det
-	list(w = w, cw = cw)
+	ae_gauss_pair_info_w_cpp(cx$y, eta, V3, pc$one, pc$two, as.double(cv), rho, ve, .ae_threads())
 }
 
 # refuse a directed normal network whose reciprocal pairs are all exactly equal, as the sampler does

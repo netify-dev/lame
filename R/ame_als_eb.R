@@ -591,7 +591,7 @@
 	# the cross blocks were filled in the upper triangle only
 	H[lower.tri(H)] <- t(H)[lower.tri(H)]
 	# the pair information of a dyadic correlation couples the factors of a dyad's actors
-	if (!is.null(ctx$cross)) H <- .ae_pair_extend(H, ctx, ab, fit)
+	if (!is.null(ctx$cross)) H <- .ae_pair_extend(H, ctx, fit)
 	H
 }
 
@@ -618,9 +618,9 @@
 	)
 }
 
-# the penalised information of everything at a fitted iterate and, unless `inverse`
-# is FALSE, its inverse; `w` holds the iterate's Fisher weights
-.ae_eb_joint <- function(prep, ab, fit, w, R, inverse = TRUE, cross = NULL) {
+# the penalised information of everything at a fitted iterate and its inverse; `w` holds the
+# iterate's Fisher weights
+.ae_eb_joint <- function(prep, ab, fit, w, R, cross = NULL) {
 	nr <- prep$nr; nc <- prep$nc; p <- prep$p_dyad; Tt <- prep$Tt
 	Warr <- w; Warr[!is.finite(Warr)] <- 0
 	st <- ae_bcd_stats_cpp(Warr, Warr, prep$X, nr, nc, Tt, p, .ae_threads())
@@ -634,10 +634,8 @@
 	sys <- .ae_jb_system(ctx, ab, fit, if (use_f) R else 0L)
 	out <- list(ctx = ctx, st = st, wsum = wsum, sys = sys, lay = .ae_eb_layout(ctx, ab, if (use_f) R else 0L))
 	# the covariance (.ae_ji_*()) and that of the effects and factors given the coefficients
-	if (inverse) {
-		out$S <- .ae_jb_inverse(sys)
-		out$Sz <- .ae_jb_inverse_z(sys, out$S)
-	}
+	out$S <- .ae_jb_inverse(sys)
+	out$Sz <- .ae_jb_inverse_z(sys, out$S)
 	out
 }
 
@@ -657,7 +655,6 @@
 		object$W_row,
 		object$W_col,
 		object$mode,
-		sym,
 		object$row_names,
 		object$col_names,
 		object$time_names
@@ -684,7 +681,7 @@
 
 # Laplace state of a fitted object: the joint information at the fitted iterate and
 # the time sums of h' at the fitted predictor
-.ae_eb_laplace_state <- function(object, inverse = TRUE) {
+.ae_eb_laplace_state <- function(object) {
 	st <- .ae_eb_state(object)
 	prep <- st$prep; ab <- st$ab; fit <- st$fit; R <- st$R
 	eta0 <- simplify2array(object$EZ)
@@ -705,7 +702,7 @@
 		obs = obs,
 		link = link,
 		hp = rowSums(hp3, dims = 2L),
-		jp = .ae_eb_joint(prep, ab, fit, st$w, R, inverse, cross = st$cross)
+		jp = .ae_eb_joint(prep, ab, fit, st$w, R, cross = st$cross)
 	)
 }
 
@@ -905,7 +902,8 @@
 }
 
 # inverse penalised Fisher information at the final IRLS weights `Wobs`: covariance
-# of the reported coefficients, joint with the factors and conditional on them
+# of the reported coefficients, joint with the factors and conditional on them. `inverse` is the
+# value `keep_inverse` returns for the same inputs (the conditional and joint inverses), taken as is
 .ae_eb_vcov <- function(
 	prep,
 	fit,
@@ -917,7 +915,9 @@
 	vb = NULL,
 	extra = NULL,
 	evidence_only = FALSE,
-	report = TRUE
+	report = TRUE,
+	inverse = NULL,
+	keep_inverse = FALSE
 ) {
 	nr <- prep$nr; nc <- prep$nc; p <- prep$p_dyad; Tt <- prep$Tt
 	Warr <- Wobs; Warr[!is.finite(Warr)] <- 0
@@ -953,13 +953,13 @@
 	)
 	# the evidence alone needs the log determinants, not the inverse (.ae_gauss_evidence)
 	if (isTRUE(evidence_only)) return(list(vcov = NULL, vcov_cond = NULL, evidence = evidence_of(), elbo = NULL))
-	cond <- .ae_jb_inverse(sys0)
+	cond <- if (!is.null(inverse)) inverse$cond else .ae_jb_inverse(sys0)
 	Sf <- NULL
 	# the reported intercept also carries the grand mean of the product (.ae_report_fold): its
 	# covariance with every element of the solve and its variance, by the delta method
 	fold <- NULL
 	if (use_f) {
-		Sf <- .ae_jb_inverse(sysf)
+		Sf <- if (!is.null(inverse)) inverse$Sf else .ae_jb_inverse(sysf)
 		gf <- .ae_eb_fold_grad(ab, fit, vb)
 		jf <- m0 + seq_along(gf)
 		if (length(gf) == Sf$d - m0 && any(gf != 0)) {
@@ -1079,7 +1079,7 @@
 	}
 	Tp <- matrix(0, length(idx), m0)
 	Tp[, idx] <- A
-	list(
+	out <- list(
 		vcov = wrap(joint, Tp, fold, added),
 		vcov_cond = wrap(cond, Tp),
 		vcov_centred = wrap(joint, Tm, fold, added),
@@ -1090,4 +1090,6 @@
 		evidence = evidence,
 		elbo = if (!is.null(vb)) vb$elbo
 	)
+	if (isTRUE(keep_inverse)) out$inverse <- list(cond = cond, Sf = Sf)
+	out
 }

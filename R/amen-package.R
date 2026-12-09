@@ -8,7 +8,7 @@
 #' of actors at each time point; (2) significant performance improvements through
 #' C++ implementations via Rcpp and RcppArmadillo; (3) specialized functions for
 #' temporal network dynamics. The package supports four data types:
-#' normal (nrm), binary (bin), ordinal (ord) and Poisson count (poisson). Based on the AME framework originally developed
+#' "normal", "binary", "ordinal" and "poisson" (the \code{family} values of \code{\link{ame}}). Based on the AME framework originally developed
 #' by Hoff (2009) and Hoff, Fosdick, Volfovsky and Stovel (2013).
 #'
 #' \strong{Estimators.} The package offers two estimation routes:
@@ -33,9 +33,8 @@
 #' @keywords internal
 #' @import Rcpp
 #' @importFrom Rcpp evalCpp
-#' @importFrom graphics abline arrows hist matplot par points text
-#' @importFrom stats cor cov density median pnorm qnorm quantile rgamma rnorm runif sd symnum time var pgamma qgamma
-#' @importFrom utils setTxtProgressBar txtProgressBar
+#' @importFrom graphics hist par points text
+#' @importFrom stats cor cov density median pnorm qnorm quantile rgamma rnorm runif sd symnum time var
 #' @useDynLib lame, .registration = TRUE
 #'
 #' @examples

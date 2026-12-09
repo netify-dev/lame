@@ -61,6 +61,8 @@ test_that("ame_als_bootstrap() needs ten valid replicates", {
 # replicates that did not converge
 
 test_that("replicates that did not converge are dropped, counted, and kept out of the intervals", {
+	# the test counts the refits in this process
+	withr::local_options(lame.cores = 1L)
 	f = lame_als(boot_fixture(), R = 0, family = "normal", verbose = FALSE)
 	drop = c(4L, 17L)
 	k = 0L
@@ -98,6 +100,8 @@ test_that("replicates that did not converge are dropped, counted, and kept out o
 })
 
 test_that("more than 5 percent of dropped replicates is refused, at the replicate that crosses the cap", {
+	# the test counts the refits in this process
+	withr::local_options(lame.cores = 1L)
 	f = lame_als(boot_fixture(), R = 0, family = "normal", verbose = FALSE)
 	calls = 0L
 	real = lame:::.ae_boot_refit
@@ -143,6 +147,8 @@ test_that("more than 5 percent of dropped replicates is refused, at the replicat
 })
 
 test_that("a replicate that errors or returns non-finite coefficients counts as dropped", {
+	# the test counts the refits in this process
+	withr::local_options(lame.cores = 1L)
 	f = lame_als(boot_fixture(), R = 0, family = "normal", verbose = FALSE)
 	k = 0L
 	real = lame:::.ae_boot_refit
@@ -164,6 +170,8 @@ test_that("a replicate that errors or returns non-finite coefficients counts as 
 # one refit per replicate
 
 test_that("a replicate is refit once, from the variational state of the fit", {
+	# the test counts the refits in this process
+	withr::local_options(lame.cores = 1L)
 	f = lame_als(boot_fixture(), R = 0, family = "normal", verbose = FALSE)
 	calls = 0L
 	real = lame::ame_als_refit

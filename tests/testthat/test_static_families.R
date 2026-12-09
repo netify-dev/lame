@@ -538,12 +538,6 @@ test_that("symmetric poisson fits use the pair sampler and recover the coefficie
 	Y[lower.tri(Y)] = t(Y)[lower.tri(Y)]
 	diag(Y) = NA
 	dimnames(Y) = list(nm, nm)
-	# the pair kernel keeps the latent array symmetric and moves it
-	Z0 = matrix(0, n, n)
-	Z1 = rZ_pois_sym_fc(Z0, 0.3 + 0.6 * ifelse(is.na(Xt), 0, Xt), 0.3, Y)
-	expect_equal(Z1, t(Z1))
-	expect_true(all(is.finite(Z1)))
-	expect_gt(mean(Z1[upper.tri(Z1)] != 0), 0.2)
 	fit = suppressWarnings(ame(
 		Y,
 		array(Xt, c(n, n, 1), dimnames = list(nm, nm, "x1")),

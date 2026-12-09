@@ -52,8 +52,32 @@ test_that('valid prior-bound rejections and zero counts are not failures and say
 	)
 }
 
+# compiled sampler of moving bipartite positions: errors and non-finite states stop the fit
 test_that('a caught native sampler error aborts the fit and carries its counts', {
-	local_mocked_bindings(rUV_dynamic_bip_fc_cpp = function(...) stop('injected native failure'), .package = 'lame')
+	real = lame:::.ame_core_run
+	local_mocked_bindings(.ame_core_run = function(...) stop('injected native failure'), .package = 'lame')
+	expect_error(
+		lame(
+			Y = .health_fit_data(),
+			mode = 'bipartite',
+			R = 1L,
+			family = 'normal',
+			dynamic_uv = TRUE,
+			burn = 0L,
+			nscan = 10L,
+			odens = 1L,
+			verbose = FALSE,
+			gof = FALSE,
+			seed = 29164L,
+			chains = 1L
+		),
+		'injected native failure'
+	)
+	local_mocked_bindings(.ame_core_run = function(dat, prior, init, ctl) {
+		out = real(dat, prior, init, ctl)
+		out$health[['nonfinite_state']] = 2
+		out
+	}, .package = 'lame')
 	e = expect_error(
 		lame(
 			Y = .health_fit_data(),
@@ -66,21 +90,23 @@ test_that('a caught native sampler error aborts the fit and carries its counts',
 			odens = 1L,
 			verbose = FALSE,
 			gof = FALSE,
-			seed = 29164L
+			seed = 29164L,
+			chains = 1L
 		),
 		class = 'lame_sampler_failure'
 	)
-	h = e$health
-	expect_gt(h$numerical_failures[h$step == 'UV'], 0)
-	expect_equal(h$prior_bound_rejections[h$step == 'UV'], 0)
+	expect_match(gsub('[[:space:]]+', ' ', conditionMessage(e)), 'non-finite in 2 of 10 sweeps')
+	expect_identical(e$health[['nonfinite_state']], 2)
 })
 
+# sweeps whose position path leaves prior$uv_max_abs are counted and reported
 test_that('actual bounded Gaussian proposals have exact separate fit counts', {
-	native = get('rUV_dynamic_bip_fc_cpp', asNamespace('lame')); visits = 0L
-	local_mocked_bindings(rUV_dynamic_bip_fc_cpp = function(...) {
-		z = native(...)
-		visits <<- visits + as.integer(z$bound_rejections > 0)
-		z
+	real = lame:::.ame_core_run
+	visits = 0
+	local_mocked_bindings(.ame_core_run = function(dat, prior, init, ctl) {
+		out = real(dat, prior, init, ctl)
+		visits <<- out$moves[['uv_rail']]
+		out
 	}, .package = 'lame')
 	a = .capture_sampler_health_messages(lame(
 		Y = .health_fit_data(),
@@ -94,10 +120,11 @@ test_that('actual bounded Gaussian proposals have exact separate fit counts', {
 		prior = list(uv_max_abs = .05),
 		verbose = FALSE,
 		gof = FALSE,
-		seed = 29164L
+		seed = 29164L,
+		chains = 1L
 	))
 	f = a$value; h = f$sampler_health
-	expect_gt(visits, 0L)
+	expect_gt(visits, 0)
 	expect_equal(h$prior_bound_rejections[h$step == 'UV'], visits)
 	expect_equal(f$tryErrorChecks$UV, visits)
 	expect_equal(h$numerical_failures[h$step == 'UV'], 0)
@@ -111,7 +138,7 @@ test_that('pooled fits retain a failure from a later chain and sum bound counts'
 		tryErrorChecks = list(UV = uv, G = g),
 		sampler_health = .lame_sampler_health(list(UV = uv, G = g), uv_bound, g_bound),
 		sampler_health_iterations = iters,
-		marginal_move = c(attempts = 10, accepts = 5, step_sd = .1)
+		uv_split_move = c(visits = 10, moved = 5)
 	)
 	a = make(2L, 0L, 2L, 0L, 20L); b = make(3L, 4L, 2L, 4L, 40L)
 	f = combine_ame_chains(list(a, b), diagnostics = FALSE)
@@ -120,68 +147,13 @@ test_that('pooled fits retain a failure from a later chain and sum bound counts'
 	expect_equal(f$tryErrorChecks, list(UV = 5, G = 4))
 	expect_equal(f$refusal_share, c(UV = 5 / 60, G = 4 / 60))
 	expect_equal(f$sampler_health_iterations, 60)
-	expect_null(f$marginal_move)
-	expect_identical(f$sampler_diagnostics_by_chain[[2L]]$marginal_move, b$marginal_move)
+	expect_null(f$uv_split_move)
+	expect_identical(f$sampler_diagnostics_by_chain[[2L]]$uv_split_move, b$uv_split_move)
 	b$sampler_health = NULL
 	legacy = combine_ame_chains(list(a, b), diagnostics = FALSE)
 	expect_null(legacy$sampler_health)
 	expect_identical(legacy$sampler_diagnostics_by_chain[[1L]]$sampler_health, a$sampler_health)
 	expect_equal(legacy$tryErrorChecks, list(UV = 5, G = 4))
-})
-
-
-test_that('joint numerical rejections abort the fit even when conditional health is clean', {
-	f = list(
-		marginal_move = c(numerical_rejections = 1),
-		dynamic_marginal_move = c(numerical_rejections = 2, bound_rejections = 90)
-	)
-	e = expect_error(.lame_report_joint_sampler_health(f), class = 'lame_sampler_failure')
-	expect_match(conditionMessage(e), 'marginal_move')
-	expect_match(conditionMessage(e), 'dynamic_marginal_move')
-	f$marginal_move['numerical_rejections'] = 0
-	f$dynamic_marginal_move['numerical_rejections'] = 0
-	expect_no_error(.lame_report_joint_sampler_health(f))
-})
-
-test_that('an actual joint trajectory numerical rejection aborts the fit', {
-	set.seed(361853); n = 6L; nt = 2L
-	X = lapply(
-		seq_len(nt),
-		function(t) array(
-			rnorm(n * n),
-			c(n, n, 1),
-			dimnames = list(as.character(1:n), as.character(1:n), 'x')
-		)
-	)
-	Y = lapply(seq_len(nt), function(t) {
-		z = matrix(rbinom(n * n, 1, .2), n, n, dimnames = list(as.character(1:n), as.character(1:n)))
-		diag(z) = NA; z[1, 2] = 1; z[2, 1] = 0; z
-	})
-	local_mocked_bindings(.lame_binary_hmc_step = function(q, ...) {
-		list(q = q, accepted = FALSE, prob = 0, nonfinite = TRUE)
-	}, .package = 'lame')
-	e = expect_error(
-		suppressMessages(lame(
-			Y = Y,
-			Xdyad = X,
-			R = 1L,
-			family = 'binary',
-			dcor = FALSE,
-			dynamic_ab = TRUE,
-			dynamic_beta = 'x_dyad',
-			dynamic_beta_kind = 'rw1',
-			burn = 0L,
-			nscan = 20L,
-			odens = 5L,
-			seed = 71833L,
-			verbose = FALSE,
-			plot = FALSE,
-			gof = FALSE
-		)),
-		class = 'lame_sampler_failure'
-	)
-	expect_match(conditionMessage(e), 'Joint Hamiltonian trajectories', fixed = TRUE)
-	expect_equal(unname(e$failures['marginal_move']), 1)
 })
 
 .separation_fit = function(eta, family = 'binary', R = 2L) {
@@ -254,8 +226,19 @@ test_that('the shipped binary panel fits without a separation warning', {
 	data(YX_bin_list, package = 'lame', envir = environment())
 	Yb = lapply(YX_bin_list$Y, function(y) 1 * (y > 0))
 	expect_no_warning(
-		suppressMessages(lame(Yb, Xdyad = YX_bin_list$X, family = 'binary', R = 0, burn = 15, nscan = 60, odens = 5,
-			chains = 1, verbose = FALSE, plot = FALSE, gof = FALSE)),
+		suppressMessages(lame(
+			Yb,
+			Xdyad = YX_bin_list$X,
+			family = 'binary',
+			R = 0,
+			burn = 15,
+			nscan = 60,
+			odens = 5,
+			chains = 1,
+			verbose = FALSE,
+			plot = FALSE,
+			gof = FALSE
+		)),
 		class = 'lame_separation'
 	)
 })

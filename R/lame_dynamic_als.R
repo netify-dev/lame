@@ -113,7 +113,11 @@
 # penalty of a coefficient path: an ar1 path is stationary around its own long-run mean mu, a free
 # parameter profiled out, so the penalty is b' (K - K 1 1' K / 1' K 1) b with K the stationary AR(1)
 # precision; rw1, rw2 and a persistence of one keep .lda_path_penalty
-.lda_beta_path_penalty <- function(Tt, lambda, kind = "rw1", rho = 1) {
+.lda_beta_path_penalty <- function(Tt, lambda, kind = "rw1", rho = 1, gaps = NULL) {
+	# a random walk over unequal time gaps: increments of variance d in units of a unit gap's
+	if (!is.null(gaps) && (identical(kind, "rw1") || (identical(kind, "ar1") && rho >= 1))) {
+		return(.lda_path_penalty_weighted(Tt, lambda, NULL, 1, gaps))
+	}
 	if (!identical(kind, "ar1") || rho >= 1 || lambda <= 0 || Tt < 2L) return(.lda_path_penalty(Tt, lambda, kind, rho))
 	K <- .lda_path_penalty(Tt, lambda, kind, rho)
 	K[1L, 1L] <- K[1L, 1L] + lambda * (1 - rho^2)
@@ -131,18 +135,56 @@
 	sum(k1 * path) / sum(k1)
 }
 
-.lda_path_penalty_weighted <- function(Tt, lambda, weights = NULL, rho = 1) {
+.lda_path_penalty_weighted <- function(Tt, lambda, weights = NULL, rho = 1, gaps = NULL) {
 	K <- matrix(0, Tt, Tt)
 	if (lambda <= 0 || Tt < 2L) return(K)
 	w <- if (is.null(weights)) rep(1, Tt) else as.numeric(weights)
 	if (length(w) != Tt) w <- rep(1, Tt)
 	w[!is.finite(w) | w < 0] <- 0
+	# unequal time gaps: each transition's own coefficient and weight
+	f <- rep_len(rho, Tt - 1L)
+	if (!is.null(gaps)) {
+		z <- .lda_gap_transition(rho, gaps)
+		f <- z$f
+		w[-1L] <- w[-1L] * z$w
+	}
 	D <- matrix(0, Tt - 1L, Tt)
 	for (t in seq_len(Tt - 1L)) {
-		D[t, t] <- -rho
+		D[t, t] <- -f[t]
 		D[t, t + 1L] <- 1
 	}
 	lambda * crossprod(sqrt(w[-1L]) * D)
+}
+
+# AR(1) path penalty over a time gap d: coefficient rho^d and weight (1 - rho^2) / (1 - rho^(2 d)),
+# the inverse transition variance in unit-gap units (1 / d for a random walk), as in the sampler
+.lda_gap_transition <- function(rho, gaps) {
+	f <- rho^gaps
+	w <- if (abs(rho - 1) < 1e-12) 1 / gaps else (1 - rho^2) / (1 - rho^(2 * gaps))
+	list(f = f, w = w)
+}
+
+# the gaps of a time_index of `Tt` periods, or NULL when it is absent or every gap is 1
+.lda_time_gaps <- function(time_index, Tt) {
+	if (is.null(time_index)) return(NULL)
+	if (!is.numeric(time_index) || length(time_index) != Tt || any(!is.finite(time_index))) {
+		cli::cli_abort("{.arg time_index} must be a finite numeric vector with one value per period.")
+	}
+	gaps <- diff(as.numeric(time_index))
+	if (any(gaps <= 0)) cli::cli_abort("{.arg time_index} must be strictly increasing.")
+	if (all(abs(gaps - 1) <= 1e-10)) return(NULL)
+	gaps
+}
+
+# gap-weighted innovations of paths whose last dimension is the periods: x_t - f_t x_{t-1}
+# times the square root of the transition's weight
+.lda_gap_innov <- function(M, rho, gaps = NULL) {
+	d <- dim(M)
+	nt <- d[length(d)]
+	X <- matrix(M, ncol = nt)
+	if (is.null(gaps)) return(X[, -1L, drop = FALSE] - rho * X[, -nt, drop = FALSE])
+	z <- .lda_gap_transition(rho, gaps)
+	(X[, -1L, drop = FALSE] - X[, -nt, drop = FALSE] * rep(z$f, each = nrow(X))) * rep(sqrt(z$w), each = nrow(X))
 }
 
 # effective df of a bipartite fit's position paths: trace(H^-1 K) of the joint
@@ -162,9 +204,8 @@
 	rho_uv,
 	transition_u = NULL,
 	transition_v = NULL,
-	level_prec_g = 1,
-	details = FALSE,
-	row_unit = 1
+	row_unit = 1,
+	gaps = NULL
 ) {
 	nr <- dim(U)[1L]
 	nc <- dim(V)[1L]
@@ -179,7 +220,8 @@
 			Tt,
 			lambda_uv,
 			if (is.null(transition_u)) rep(1, Tt) else transition_u[i, ],
-			rho_uv
+			rho_uv,
+			gaps
 		)
 	})
 	pen_v <- lapply(seq_len(nc), function(j) {
@@ -187,7 +229,8 @@
 			Tt,
 			lambda_uv,
 			if (is.null(transition_v)) rep(1, Tt) else transition_v[j, ],
-			rho_uv
+			rho_uv,
+			gaps
 		)
 	})
 	pdiag <- function(t, s) {
@@ -274,26 +317,14 @@
 	if (Tt > 1L) for (t in (Tt - 1L):1L) {
 		x[[t]] <- z[[t]] - Sinv[[t]] %*% (B[[t]] * x[[t + 1L]])
 	}
-	schur <- KG + diag(level_prec_g, ng)
+	schur <- KG + diag(1, ng)
 	information <- KG
 	for (t in seq_len(Tt)) {
 		schur <- schur - crossprod(BXG[[t]], x[[t]])
 		information <- information + crossprod(x[[t]], K[[t]] %*% x[[t]]) -
 			crossprod(KXG[[t]], x[[t]]) - crossprod(x[[t]], KXG[[t]])
 	}
-	answer <- total + sum(inv(schur) * information)
-	if (details) return(list(
-		trace = answer,
-		conditional = total,
-		A = A,
-		K = K,
-		B = B,
-		KXG = KXG,
-		BXG = BXG,
-		KG = KG,
-		schur = schur
-	))
-	answer
+	total + sum(inv(schur) * information)
 }
 
 .lda_path_hessian <- function(
@@ -303,15 +334,18 @@
 	rho = 1,
 	transition_weights = NULL,
 	level_prec = 0,
-	ridge = 1e-8
+	ridge = 1e-8,
+	gaps = NULL
 ) {
 	Tt <- length(obs_prec)
-	P <- if (!is.null(transition_weights) && !identical(kind, "rw2")) {
+	# unequal time gaps (gaps not NULL): each transition's coefficient and weight (.lda_gap_transition)
+	P <- if ((!is.null(transition_weights) || !is.null(gaps)) && !identical(kind, "rw2")) {
 		.lda_path_penalty_weighted(
 			Tt,
 			lambda,
 			transition_weights,
-			rho = if (identical(kind, "ar1")) rho else 1
+			rho = if (identical(kind, "ar1")) rho else 1,
+			gaps = gaps
 		)
 	} else {
 		.lda_path_penalty(Tt, lambda, kind, rho)
@@ -325,11 +359,14 @@
 .lda_safe_pinv <- function(A) {
 	if (!nrow(A)) return(matrix(0, 0L, 0L))
 	A <- (A + t(A)) / 2
-	eg <- tryCatch(eigen(A, symmetric = TRUE), error = function(e) cli::cli_abort(
-		c('A path system of the dynamic ALS fit could not be decomposed.', 'x' = '{conditionMessage(e)}'),
-		class = 'lame_als_numerical',
-		call = NULL
-	))
+	eg <- tryCatch(
+		eigen(A, symmetric = TRUE),
+		error = function(e) cli::cli_abort(
+			c('A path system of the dynamic ALS fit could not be decomposed.', 'x' = '{conditionMessage(e)}'),
+			class = 'lame_als_numerical',
+			call = NULL
+		)
+	)
 	lam <- eg$values
 	thr <- max(lam, 0) * sqrt(.Machine$double.eps)
 	keep <- is.finite(lam) & lam > thr
@@ -350,7 +387,8 @@
 	rho = 1,
 	transition_weights = NULL,
 	level_prec = 0,
-	ridge = 1e-8
+	ridge = 1e-8,
+	gaps = NULL
 ) {
 	n <- nrow(rhs)
 	Tt <- ncol(rhs)
@@ -372,7 +410,8 @@
 			rho,
 			tw,
 			level_prec,
-			ridge
+			ridge,
+			gaps
 		))
 		Kinv[[i]] <- Ki
 		S <- S + Ki
@@ -839,7 +878,8 @@
 					Tt,
 					lambda_beta * .lda_beta_ms(beta_dyn, k),
 					kind,
-					.lda_beta_rho(beta_dyn, k, rho_beta)
+					.lda_beta_rho(beta_dyn, k, rho_beta),
+					prep$beta_gaps
 				)
 		}
 	}
@@ -976,7 +1016,8 @@
 	kind = "ar1",
 	transition_a = NULL,
 	transition_b = NULL,
-	level_prec = 0
+	level_prec = 0,
+	gaps = NULL
 ) {
 	nr <- dim(Z)[1L]
 	nc <- dim(Z)[2L]
@@ -1010,7 +1051,8 @@
 		kind,
 		rho_ab,
 		transition_weights = transition_a,
-		level_prec = level_prec
+		level_prec = level_prec,
+		gaps = gaps
 	)
 	den_b <- matrix(0, nc, Tt)
 	rhs_b <- matrix(0, nc, Tt)
@@ -1037,7 +1079,8 @@
 		kind,
 		rho_ab,
 		transition_weights = transition_b,
-		level_prec = level_prec
+		level_prec = level_prec,
+		gaps = gaps
 	)
 	list(a = a_mat, b = b_mat)
 }
@@ -1052,7 +1095,8 @@
 	rho_ab,
 	kind = "ar1",
 	transition_a = NULL,
-	level_prec = 0
+	level_prec = 0,
+	gaps = NULL
 ) {
 	n <- dim(Z)[1L]
 	Tt <- dim(Z)[3L]
@@ -1106,7 +1150,8 @@
 		kind,
 		rho_ab,
 		transition_weights = transition_a,
-		level_prec = level_prec
+		level_prec = level_prec,
+		gaps = gaps
 	)
 	list(a = a_mat, b = a_mat)
 }
@@ -1125,9 +1170,9 @@
 			0
 		)
 	}
-	wsum <- apply(ifelse(mask, W, 0), c(1, 2), sum)
-	base_rs <- apply(base, 1, sum)
-	base_cs <- apply(base, 2, sum)
+	wsum <- rowSums(ifelse(mask, W, 0), dims = 2L)
+	base_rs <- rowSums(base)
+	base_cs <- rowSums(aperm(base, c(2L, 1L, 3L)))
 	cnt_row <- rowSums(wsum)
 	cnt_col <- colSums(wsum)
 	ab <- .ae_additive_solve(
@@ -1172,7 +1217,7 @@
 	nc <- dim(Z)[2L]
 	Tt <- dim(Z)[3L]
 	mask <- is.finite(Z)
-	wsum <- apply(ifelse(mask, W, 0), c(1, 2), sum)
+	wsum <- rowSums(ifelse(mask, W, 0), dims = 2L)
 	res_sum <- matrix(0, nr, nc)
 	for (t in seq_len(Tt)) {
 		Wt <- W[, , t]
@@ -1228,7 +1273,8 @@
 	rho_uv,
 	transition_weights = NULL,
 	ridge = 1e-6,
-	level_prec = 0
+	level_prec = 0,
+	gaps = NULL
 ) {
 	d <- dim(other_cube)
 	R <- d[2L]
@@ -1240,7 +1286,7 @@
 		tw <- if (is.null(transition_weights)) rep(1, Tt) else
 			transition_weights[idx_path, ]
 		P <- kronecker(
-			.lda_path_penalty_weighted(Tt, lambda_uv, tw, rho_uv),
+			.lda_path_penalty_weighted(Tt, lambda_uv, tw, rho_uv, gaps),
 			diag(R)
 		)
 		H <- P
@@ -1310,7 +1356,8 @@
 	transition_u = NULL,
 	transition_v = NULL,
 	ridge = 1e-6,
-	level_prec = 0
+	level_prec = 0,
+	gaps = NULL
 ) {
 	udn <- dimnames(U_cube)
 	vdn <- dimnames(V_cube)
@@ -1338,8 +1385,8 @@
 			# both factors carry the same path, so both smoothness penalties and both
 			# level priors act on it
 			P <- kronecker(
-				.lda_path_penalty_weighted(Tt, lambda_uv, tw_u, rho_uv) +
-					.lda_path_penalty_weighted(Tt, lambda_uv, tw_v, rho_uv),
+				.lda_path_penalty_weighted(Tt, lambda_uv, tw_u, rho_uv, gaps) +
+					.lda_path_penalty_weighted(Tt, lambda_uv, tw_v, rho_uv, gaps),
 				diag(R)
 			)
 			H <- P + diag(2 * level_prec + ridge, R * Tt)
@@ -1385,9 +1432,9 @@
 	rho_uv,
 	transition_u = NULL,
 	transition_v = NULL,
-	align = TRUE,
 	level_prec = 0,
-	ridge = 1e-6
+	ridge = 1e-6,
+	gaps = NULL
 ) {
 	Tt <- dim(Z)[3L]
 	udn <- dimnames(U_cube)
@@ -1408,7 +1455,8 @@
 		rho_uv = rho_uv,
 		transition_weights = transition_u,
 		level_prec = level_prec,
-		ridge = ridge
+		ridge = ridge,
+		gaps = gaps
 	)
 	dimnames(U_cube) <- udn
 	V_cube <- .lda_update_uv_path_block(
@@ -1421,19 +1469,18 @@
 		rho_uv = rho_uv,
 		transition_weights = transition_v,
 		level_prec = level_prec,
-		ridge = ridge
+		ridge = ridge,
+		gaps = gaps
 	)
 	dimnames(V_cube) <- vdn
-	if (isTRUE(align)) {
-		uv <- .lda_align_uv_cube(
-			U_cube,
-			V_cube,
-			weights_u = transition_u,
-			weights_v = transition_v
-		)
-		U_cube <- uv$U
-		V_cube <- uv[["V"]]
-	}
+	uv <- .lda_align_uv_cube(
+		U_cube,
+		V_cube,
+		weights_u = transition_u,
+		weights_v = transition_v
+	)
+	U_cube <- uv$U
+	V_cube <- uv[["V"]]
 	Oarr <- .lda_uv_to_o_array(U_cube, V_cube)
 	list(U = U_cube, V = V_cube, Oarr = Oarr)
 }
@@ -1452,7 +1499,8 @@
 	transition_u = NULL,
 	transition_v = NULL,
 	level_prec = 0,
-	ridge = 1e-6
+	ridge = 1e-6,
+	gaps = NULL
 ) {
 	Tt <- dim(Z)[3L]
 	RA <- dim(U_cube)[2L]
@@ -1489,7 +1537,8 @@
 		rho_uv = rho_uv,
 		transition_weights = transition_u,
 		level_prec = level_prec,
-		ridge = ridge
+		ridge = ridge,
+		gaps = gaps
 	)
 	dimnames(U_cube) <- udn
 	U_eff <- array(
@@ -1515,7 +1564,8 @@
 		rho_uv = rho_uv,
 		transition_weights = transition_v,
 		level_prec = level_prec,
-		ridge = ridge
+		ridge = ridge,
+		gaps = gaps
 	)
 	dimnames(V_cube) <- vdn
 	dimnames(G) <- gdn
@@ -1667,7 +1717,7 @@
 	if (is.null(d) || length(d) != 3L || d[3L] < 2L) return(NULL)
 	innov <- cube[, , -1L, drop = FALSE] -
 		rho * cube[, , -d[3L], drop = FALSE]
-	apply(innov^2, c(1, 3), sum)
+	rowSums(aperm(innov^2, c(1L, 3L, 2L)), dims = 2L)
 }
 
 # the "t" transition kind replaces the Gaussian AR(1) penalty lambda * ss by the
@@ -1874,14 +1924,16 @@
 	pen_ab <- 0
 	if (isTRUE(dynamic_ab) && lambda_ab > 0 && prep$Tt > 1L) {
 		for (i in seq_len(nrow(a_mat))) {
-			d <- a_mat[i, -1L] - rho_ab * a_mat[i, -prep$Tt]
+			d <- if (is.null(prep$ab_gaps)) a_mat[i, -1L] - rho_ab * a_mat[i, -prep$Tt] else
+				as.numeric(.lda_gap_innov(a_mat[i, , drop = FALSE], rho_ab, prep$ab_gaps))
 			wa <- if (is.null(transition_a)) rep(1, prep$Tt - 1L) else
 				pmax(0, transition_a[i, -1L])
 			pen_ab <- pen_ab + lambda_ab * sum(wa * d^2)
 		}
 		if (!isTRUE(symmetric)) {
 			for (j in seq_len(nrow(b_mat))) {
-				d <- b_mat[j, -1L] - rho_ab * b_mat[j, -prep$Tt]
+				d <- if (is.null(prep$ab_gaps)) b_mat[j, -1L] - rho_ab * b_mat[j, -prep$Tt] else
+					as.numeric(.lda_gap_innov(b_mat[j, , drop = FALSE], rho_ab, prep$ab_gaps))
 				wb <- if (is.null(transition_b)) rep(1, prep$Tt - 1L) else
 					pmax(0, transition_b[j, -1L])
 				pen_ab <- pen_ab + lambda_ab * sum(wb * d^2)
@@ -1895,7 +1947,8 @@
 				prep$Tt,
 				lambda_beta * .lda_beta_ms(beta_dyn, k),
 				beta_kind,
-				.lda_beta_rho(beta_dyn, k, rho_beta)
+				.lda_beta_rho(beta_dyn, k, rho_beta),
+				prep$beta_gaps
 			)
 			pen_beta <- pen_beta + as.numeric(t(coef_path[k, ]) %*% P %*% coef_path[k, ])
 		}
@@ -1911,20 +1964,38 @@
 		pen_uv <- .lda_t_path_penalty(U, rho_uv, lambda_uv, pres_u) +
 			.lda_t_path_penalty(V, rho_uv, lambda_uv, pres_v)
 	} else if (isTRUE(dynamic_uv) && lambda_uv > 0 && prep$Tt > 1L &&
+			!is.null(U) && !is.null(V) && length(dim(U)) == 3L &&
+			!is.null(prep$uv_gaps)) {
+		# unequal time gaps: each transition's innovation in units of a unit gap's
+		for (i in seq_len(dim(U)[1L])) {
+			wu <- if (is.null(transition_u)) rep(1, prep$Tt - 1L) else
+				pmax(0, transition_u[i, -1L])
+			pen_uv <- pen_uv + lambda_uv * sum(
+				wu * colSums(.lda_gap_innov(U[i, , , drop = FALSE], rho_uv, prep$uv_gaps)^2)
+			)
+		}
+		for (j in seq_len(dim(V)[1L])) {
+			wv <- if (is.null(transition_v)) rep(1, prep$Tt - 1L) else
+				pmax(0, transition_v[j, -1L])
+			pen_uv <- pen_uv + lambda_uv * sum(
+				wv * colSums(.lda_gap_innov(V[j, , , drop = FALSE], rho_uv, prep$uv_gaps)^2)
+			)
+		}
+	} else if (isTRUE(dynamic_uv) && lambda_uv > 0 && prep$Tt > 1L &&
 			!is.null(U) && !is.null(V) && length(dim(U)) == 3L) {
 		for (i in seq_len(dim(U)[1L])) {
 			d <- U[i, , -1L, drop = FALSE] -
 				rho_uv * U[i, , -prep$Tt, drop = FALSE]
 			wu <- if (is.null(transition_u)) rep(1, prep$Tt - 1L) else
 				pmax(0, transition_u[i, -1L])
-			pen_uv <- pen_uv + lambda_uv * sum(wu * apply(d^2, 3, sum))
+			pen_uv <- pen_uv + lambda_uv * sum(wu * colSums(d^2, dims = 2L))
 		}
 		for (j in seq_len(dim(V)[1L])) {
 			d <- V[j, , -1L, drop = FALSE] -
 				rho_uv * V[j, , -prep$Tt, drop = FALSE]
 			wv <- if (is.null(transition_v)) rep(1, prep$Tt - 1L) else
 				pmax(0, transition_v[j, -1L])
-			pen_uv <- pen_uv + lambda_uv * sum(wv * apply(d^2, 3, sum))
+			pen_uv <- pen_uv + lambda_uv * sum(wv * colSums(d^2, dims = 2L))
 		}
 	}
 	# fixed-precision marginal level prior on the multiplicative terms, matching
@@ -2152,7 +2223,7 @@
 # pooled over every series. the penalty shrinks the paths, so this is a starting
 # value for the MCMC rather than an estimate. only objects whose last dimension
 # is `periods` are differenced
-.lda_innov_sd <- function(paths, rho, periods) {
+.lda_innov_sd <- function(paths, rho, periods, gaps = NULL) {
 	if (!is.list(paths)) paths <- list(paths)
 	innov <- numeric(0)
 	for (path in paths) {
@@ -2160,13 +2231,10 @@
 		d <- dim(path)
 		if (is.null(d) || periods < 2L || d[length(d)] != periods) next
 		M <- if (length(d) == 3L) matrix(path, ncol = d[3L]) else path
-		innov <- c(
-			innov,
-			as.numeric(
-				M[, -1L, drop = FALSE] -
-					rho * M[, -ncol(M), drop = FALSE]
-			)
-		)
+		innov <- c(innov, as.numeric(if (is.null(gaps)) {
+			M[, -1L, drop = FALSE] -
+				rho * M[, -ncol(M), drop = FALSE]
+		} else .lda_gap_innov(M, rho, gaps)))
 	}
 	innov <- innov[is.finite(innov)]
 	if (length(innov) < 2L) return(NULL)
@@ -2266,7 +2334,7 @@
 	}
 	descent_history <- if (!is.null(pdev_trace)) pdev_trace else objective_trace
 	Omat_store <- if (isTRUE(dynamic_uv)) {
-		apply(Oarr, c(1, 2), mean)
+		rowMeans(Oarr, dims = 2L)
 	} else Omat
 	dec <- .lda_decompose_node_paths(prep, symmetric, coef_path, a_mat, b_mat)
 	coef_path <- dec$coef_path
@@ -2347,7 +2415,8 @@
 					"ar1",
 					rho_ab,
 					tw,
-					level_prec_path
+					level_prec_path,
+					gaps = prep$ab_gaps
 				)
 				Si <- tryCatch(solve(Hi), error = function(e) .lda_safe_pinv(Hi))
 				total <- total + sum(diag(Si) * den_mat[i, ])
@@ -2460,7 +2529,7 @@
 				if (!any(Kd != 0)) next
 				n_act <- n_act + 1L
 				P <- kronecker(
-					.lda_path_penalty_weighted(Tt, lambda_uv, tw, rho_uv),
+					.lda_path_penalty_weighted(Tt, lambda_uv, tw, rho_uv, prep$uv_gaps),
 					diag(Rm)
 				)
 				if (t_kind) {
@@ -2514,7 +2583,8 @@
 					rho_uv,
 					transition_u,
 					transition_v,
-					row_unit = uv_unit_f
+					row_unit = uv_unit_f,
+					gaps = prep$uv_gaps
 				) -
 					(R_uv + R_uv_col) * t_eff
 			} else {
@@ -2562,8 +2632,8 @@
 			if (!any(Kd != 0)) next
 			n_act <- n_act + 1L
 			P <- kronecker(
-				.lda_path_penalty_weighted(Tt, lambda_uv, tw_u, rho_uv) +
-					.lda_path_penalty_weighted(Tt, lambda_uv, tw_v, rho_uv),
+				.lda_path_penalty_weighted(Tt, lambda_uv, tw_u, rho_uv, prep$uv_gaps) +
+					.lda_path_penalty_weighted(Tt, lambda_uv, tw_v, rho_uv, prep$uv_gaps),
 				diag(R_uv)
 			)
 			if (t_kind) {
@@ -2820,10 +2890,10 @@
 		residual_rho_path = rho_path,
 		rho_path_role = if (is.null(rho_path)) NULL else "residual_diagnostic",
 		rho_uv = if (isTRUE(dynamic_uv)) rho_uv else NULL,
-		sigma_uv = if (isTRUE(dynamic_uv)) .lda_innov_sd(list(U, V), rho_uv, Tt) else NULL,
+		sigma_uv = if (isTRUE(dynamic_uv)) .lda_innov_sd(list(U, V), rho_uv, Tt, prep$uv_gaps) else NULL,
 		rho_ab = if (isTRUE(dynamic_ab)) rho_ab else NULL,
 		sigma_ab = if (isTRUE(dynamic_ab)) {
-			.lda_innov_sd(if (isTRUE(symmetric)) list(a_mat) else list(a_mat, b_mat), rho_ab, Tt)
+			.lda_innov_sd(if (isTRUE(symmetric)) list(a_mat) else list(a_mat, b_mat), rho_ab, Tt, prep$ab_gaps)
 		} else NULL,
 		rho_beta = if (isTRUE(beta_dyn$any)) rho_beta else NULL,
 		# only evolving coefficients carry innovations; a static row would add
@@ -2836,8 +2906,22 @@
 				c(beta_dyn$rho_k, rep(rho_beta, length(beta_mask)))[seq_along(beta_mask)][beta_mask]
 			rho_rows <- rep_len(rho_rows, sum(beta_mask))
 			rows <- coef_path[beta_mask, , drop = FALSE]
-			mu_rows <- vapply(seq_len(nrow(rows)), function(j) .lda_beta_path_mean(rows[j, ], dynamic_beta_kind, rho_rows[j]), 0)
-			.lda_innov_sd(rows - mu_rows, rho_rows, Tt)
+			mu_rows <- vapply(
+				seq_len(nrow(rows)),
+				function(j) .lda_beta_path_mean(rows[j, ], dynamic_beta_kind, rho_rows[j]),
+				0
+			)
+			# over unequal time gaps a random-walk row takes the gaps (increments of variance d)
+			if (is.null(prep$beta_gaps)) .lda_innov_sd(rows - mu_rows, rho_rows, Tt) else {
+				innov <- unlist(lapply(seq_len(nrow(rows)), function(j) {
+					x <- matrix(rows[j, ] - mu_rows[j], 1L)
+					if (rho_rows[j] >= 1 || identical(dynamic_beta_kind, "rw1")) .lda_gap_innov(x, 1, prep$beta_gaps) else
+						x[, -1L] - rho_rows[j] * x[, -Tt]
+				}))
+				innov <- innov[is.finite(innov)]
+				out_sd <- if (length(innov) >= 2L) stats::sd(innov) else NA_real_
+				if (is.finite(out_sd) && out_sd > 0) out_sd else NULL
+			}
 		} else NULL,
 		# long-run means of the ar1 coefficient paths
 		mu_beta = if (isTRUE(beta_dyn$any) && any(beta_mask) && identical(dynamic_beta_kind, "ar1") &&
@@ -2968,6 +3052,7 @@ lame_dynamic_als <- function(
 	dynamic_beta_pool = NULL,
 	beta_kind_intercept = NULL,
 	sym_node_legacy = FALSE,
+	time_index = NULL,
 	...
 ) {
 	notes_top <- .ae_notes_open()
@@ -3127,6 +3212,7 @@ lame_dynamic_als <- function(
 	)
 	# kind of the intercept that the dynamic_ab rule adds to ar1 blocks
 	if (!is.null(beta_kind_intercept)) call_args$beta_kind_intercept <- beta_kind_intercept
+	if (!is.null(time_index)) call_args$time_index <- time_index
 	Y <- .ae_binary_input(Y, family)
 	prep <- .ae_prepare(
 		Y,
@@ -3148,6 +3234,12 @@ lame_dynamic_als <- function(
 		cli::cli_warn("{.arg symmetric} is ignored for bipartite networks.")
 		symmetric <- FALSE
 	}
+	# time gaps of time_index for the gap-aware transitions of ar1 position paths; NULL when all are 1
+	time_gaps <- .lda_time_gaps(time_index, prep$Tt)
+	prep$uv_gaps <- if (isTRUE(dynamic_uv) && identical(dynamic_uv_kind, "ar1")) time_gaps else NULL
+	# the deviations of moving effects and random-walk coefficient paths take the gaps likewise
+	prep$ab_gaps <- if (isTRUE(dynamic_ab)) time_gaps else NULL
+	prep$beta_gaps <- time_gaps
 	if (symmetric && prep$nr != prep$nc) {
 		cli::cli_abort("Symmetric dynamic ALS requires a square network.")
 	}
@@ -3252,10 +3344,8 @@ lame_dynamic_als <- function(
 		dynamic_beta_parse,
 		full_layout$names,
 		full_layout$block,
-		intercept = TRUE,
 		Tn = prep$Tt,
-		family = family,
-		mode = mode
+		family = family
 	)
 	node_dynamic <- beta_dyn_full$mask &
 		full_layout$block %in% c("row", "col")
@@ -3298,18 +3388,18 @@ lame_dynamic_als <- function(
 		# the paths use period-specific node values, so the static-mean warnings
 		# below do not apply
 		.lame_inform_cov_na(prep$cov_na$n)
+		if (!is.null(time_gaps)) {
+			cli::cli_warn(c(
+				"The dynamic empirical-Bayes estimator treats periods as equally spaced: {.arg time_index} is ignored.",
+				"i" = "Use {.code method = \"mcmc\"} for the transitions over the gaps that {.arg time_index} describes ({.code ?lame})."
+			))
+		}
 		.lde_check_supported(
 			prep,
-			symmetric,
-			R_eff,
-			R_row_eff,
-			R_col_eff,
-			dynamic_ab,
 			dynamic_uv,
 			dynamic_uv_kind,
 			beta_dyn,
 			dynamic_beta_kind,
-			prior,
 			link
 		)
 		if (isTRUE(lowrank_user) && R_eff > 0L) {
@@ -3363,12 +3453,40 @@ lame_dynamic_als <- function(
 				dynamic_beta_parse,
 				full_layout$names,
 				full_layout$block,
-				intercept = TRUE,
 				Tn = prep$Tt,
-				family = family,
-				mode = mode
+				family = family
 			)$mask
 		} else NULL
+		# refuses prior entries this route does not read for the parts that move
+		# (rw2 fits give every path the rw2 precision, .lde_beta_layout)
+		beta_kinds <- character(0)
+		if (!is.null(beta_mask) && any(beta_mask)) {
+			beta_kinds <- rep(dynamic_beta_kind, sum(beta_mask))
+			if (!is.null(beta_kind_intercept) && !identical(dynamic_beta_kind, "rw2")) {
+				beta_kinds[full_layout$block[beta_mask] == "intercept"] <- beta_kind_intercept
+			}
+		}
+		.ae_refuse_unused_prior(
+			prior,
+			c(
+				"Sab0",
+				"eta0",
+				"etaab",
+				if (pln_eb || nrm_eb) "s20",
+				if (isTRUE(dynamic_ab)) c("rho_ab_mean", "rho_ab_sd", "sigma_ab_shape", "sigma_ab_scale"),
+				if (isTRUE(dynamic_uv)) c(
+					"rho_uv_mean",
+					"rho_uv_sd",
+					"sigma_uv_shape",
+					"sigma_uv_scale",
+					if (identical(dynamic_uv_kind, "t")) "t_nu"
+				),
+				if (any(beta_kinds == "ar1")) c("rho_beta_mean", "rho_beta_sd", "rho_beta_lower", "rho_beta_upper"),
+				if (length(beta_kinds)) c("sigma_beta_shape", "sigma_beta_scale", "sigma_beta_init"),
+				if (any(beta_kinds == "rw1")) "beta0_var"
+			),
+			"dynamic fast (ALS) estimator"
+		)
 		# a replay of this call (ame_als_refit, stability restarts) must not read as a
 		# user choice of solver, which the EB estimator does not use
 		if (!isTRUE(lowrank_user)) call_args$lowrank_method <- NULL
@@ -3376,36 +3494,39 @@ lame_dynamic_als <- function(
 		# keep the budget the fit used
 		eb_budget <- if (missing(max_iter)) 1000L else max_iter
 		call_args$max_iter <- eb_budget
-		return(.ae_notes_attach(.lde_dynamic_fit(
-			prep,
-			family,
-			mode,
-			symmetric,
-			link,
-			prior,
-			eb_budget,
-			tol,
-			verbose,
-			seed,
-			call,
-			call_args,
-			start = start,
-			start_jitter = start_jitter,
-			stability = stability,
-			R = R_eb,
-			beta_mask = beta_mask,
-			beta_kind = dynamic_beta_kind,
-			dynamic_ab = isTRUE(dynamic_ab),
-			rvar = rvar_eff,
-			cvar = cvar_eff,
-			R_row = if (isTRUE(prep$bip)) R_row_eff,
-			R_col = if (isTRUE(prep$bip)) R_col_eff,
-			beta_pool = .ae_default(dynamic_beta_pool, "none"),
-			dynamic_uv = isTRUE(dynamic_uv),
-			dynamic_uv_kind = dynamic_uv_kind,
-			dcor = dcor_eb,
-			beta_kind_by_block = if (!is.null(beta_kind_intercept)) c(intercept = beta_kind_intercept)
-		), notes_top))
+		return(.ae_notes_attach(
+			.lde_dynamic_fit(
+				prep,
+				family,
+				mode,
+				symmetric,
+				link,
+				prior,
+				eb_budget,
+				tol,
+				verbose,
+				seed,
+				call,
+				call_args,
+				start = start,
+				start_jitter = start_jitter,
+				stability = stability,
+				R = R_eb,
+				beta_mask = beta_mask,
+				beta_kind = dynamic_beta_kind,
+				dynamic_ab = isTRUE(dynamic_ab),
+				rvar = rvar_eff,
+				cvar = cvar_eff,
+				R_row = if (isTRUE(prep$bip)) R_row_eff,
+				R_col = if (isTRUE(prep$bip)) R_col_eff,
+				beta_pool = .ae_default(dynamic_beta_pool, "none"),
+				dynamic_uv = isTRUE(dynamic_uv),
+				dynamic_uv_kind = dynamic_uv_kind,
+				dcor = dcor_eb,
+				beta_kind_by_block = if (!is.null(beta_kind_intercept)) c(intercept = beta_kind_intercept)
+			),
+			notes_top
+		))
 	}
 	# the penalised routes honour none of these switches
 	.lda_warn_ignored_switches(names(Filter(
@@ -3418,6 +3539,16 @@ lame_dynamic_als <- function(
 			dynamic_beta_pool = dynamic_beta_pool
 		)
 	)))
+	# the gaps reach ar1 position paths, the effects' paths and random-walk coefficient paths
+	beta_rw_only <- !isTRUE(beta_dyn$any) || identical(dynamic_beta_kind, "rw1") ||
+		(identical(dynamic_beta_kind, "ar1") && identical(beta_kind_intercept, "rw1") &&
+				identical(names(beta_dyn$mask)[beta_dyn$mask], "intercept"))
+	if (!is.null(time_gaps) && (!beta_rw_only || (isTRUE(dynamic_uv) && is.null(prep$uv_gaps)))) {
+		cli::cli_warn(c(
+			"The penalised dynamic ALS fit takes the gaps of {.arg time_index} for moving positions of kind {.val ar1}, moving effects and random-walk coefficient paths only; other paths move one step per period.",
+			"i" = "Use {.code method = \"mcmc\"} for the transitions over the gaps that {.arg time_index} describes ({.code ?lame})."
+		))
+	}
 
 	dyn_node_names <- .lda_dynamic_node_names(beta_dyn)
 	vary_row_static <- setdiff(
@@ -3482,8 +3613,9 @@ lame_dynamic_als <- function(
 	lambda_beta <- as.numeric(lams$beta)
 	lambda_uv <- as.numeric(lams$uv)
 	if (lambda_uv_default) lambda_uv <- lambda_uv * uv_unit
-	# AR(1) persistence of each smoothness penalty: not estimated, it sits at the
-	# prior mean the MCMC uses, so an ALS warm start hands the chain its usual start
+	# AR(1) persistence of each penalty is not estimated: it sits at the MCMC prior mean;
+	# the penalised route reads these three prior entries and no other
+	.ae_refuse_unused_prior(prior, c("rho_ab_mean", "rho_beta_mean", "rho_uv_mean"), "penalised dynamic fast estimator")
 	rho_ab <- .lda_clip_rho(prior$rho_ab_mean, 0.8)
 	rho_beta <- .lda_clip_rho(prior$rho_beta_mean, 0.8)
 	# an rw1 intercept among ar1 blocks takes the ar1 path penalty at rho = 1
@@ -3658,7 +3790,7 @@ lame_dynamic_als <- function(
 					time_names = prep$time_names
 				)
 			}
-			Omat <- apply(Oarr, c(1, 2), mean)
+			Omat <- rowMeans(Oarr, dims = 2L)
 		} else {
 			uv_names <- paste0("dim", seq_len(R))
 			if (isTRUE(dynamic_uv) && isTRUE(symmetric) && !is.null(fit0$L)) {
@@ -3709,7 +3841,7 @@ lame_dynamic_als <- function(
 					V <- sf[["V"]]
 					Oarr <- sf$Oarr
 				}
-				Omat <- apply(Oarr, c(1, 2), mean)
+				Omat <- rowMeans(Oarr, dims = 2L)
 				L <- NULL
 			} else {
 				if (!is.null(U)) dimnames(U) <- list(prep$row_names, uv_names)
@@ -3740,7 +3872,7 @@ lame_dynamic_als <- function(
 			} else {
 				.lda_uv_to_o_array(U, V)
 			}
-			Omat <- apply(Oarr, c(1, 2), mean)
+			Omat <- rowMeans(Oarr, dims = 2L)
 		}
 	}
 	if (start_jitter > 0) {
@@ -3780,7 +3912,7 @@ lame_dynamic_als <- function(
 					Tt = prep$Tt,
 					time_names = prep$time_names
 				)
-				Omat <- apply(Oarr, c(1, 2), mean)
+				Omat <- rowMeans(Oarr, dims = 2L)
 			} else if (length(dim(U)) == 3L) {
 				uv <- .lda_align_uv_cube(U, V)
 				U <- uv$U
@@ -3798,7 +3930,7 @@ lame_dynamic_als <- function(
 					V <- sf[["V"]]
 					Oarr <- sf$Oarr
 				}
-				Omat <- apply(Oarr, c(1, 2), mean)
+				Omat <- rowMeans(Oarr, dims = 2L)
 			} else {
 				Omat <- tcrossprod(U, V)
 				Oarr <- .lda_o_array(Omat, prep$Tt)
@@ -4005,7 +4137,7 @@ lame_dynamic_als <- function(
 		} else {
 			.lda_uv_to_o_array(U, V)
 		}
-		Omat <<- apply(Oarr, c(1L, 2L), mean)
+		Omat <<- rowMeans(Oarr, dims = 2L)
 		L <<- NULL
 		TRUE
 	}
@@ -4214,7 +4346,8 @@ lame_dynamic_als <- function(
 						rho_ab = rho_ab,
 						kind = "ar1",
 						transition_a = transition_a,
-						level_prec = level_prec_ab
+						level_prec = level_prec_ab,
+						gaps = prep$ab_gaps
 					)
 				} else {
 					.lda_update_dynamic_ab(
@@ -4229,7 +4362,8 @@ lame_dynamic_als <- function(
 						kind = "ar1",
 						transition_a = transition_a,
 						transition_b = transition_b,
-						level_prec = level_prec_ab
+						level_prec = level_prec_ab,
+						gaps = prep$ab_gaps
 					)
 				}
 				a_mat <- ab$a
@@ -4280,7 +4414,8 @@ lame_dynamic_als <- function(
 						transition_u = transition_u,
 						transition_v = transition_v,
 						level_prec = level_prec_uv,
-						ridge = 1e-6 * uv_unit
+						ridge = 1e-6 * uv_unit,
+						gaps = prep$uv_gaps
 					)
 					U <- uv$U
 					V <- uv[["V"]]
@@ -4314,7 +4449,8 @@ lame_dynamic_als <- function(
 						transition_u = transition_u,
 						transition_v = transition_v,
 						level_prec = level_prec_uv,
-						ridge = 1e-6 * uv_unit
+						ridge = 1e-6 * uv_unit,
+						gaps = prep$uv_gaps
 					)
 					U <- uv$U
 					V <- uv[["V"]]
@@ -4333,13 +4469,14 @@ lame_dynamic_als <- function(
 						transition_u = transition_u,
 						transition_v = transition_v,
 						level_prec = level_prec_uv,
-						ridge = 1e-6 * uv_unit
+						ridge = 1e-6 * uv_unit,
+						gaps = prep$uv_gaps
 					)
 					U <- uv$U
 					V <- uv[["V"]]
 					Oarr <- uv$Oarr
 				}
-				Omat <- apply(Oarr, c(1, 2), mean)
+				Omat <- rowMeans(Oarr, dims = 2L)
 				L <- NULL
 			} else if (R_eff > 0L) {
 				if (prep$bip) {
@@ -4371,7 +4508,7 @@ lame_dynamic_als <- function(
 						Tt = prep$Tt,
 						time_names = prep$time_names
 					)
-					Omat <- apply(Oarr, c(1, 2), mean)
+					Omat <- rowMeans(Oarr, dims = 2L)
 					L <- NULL
 				} else {
 					lr <- .lda_update_static_lowrank(
@@ -4404,7 +4541,8 @@ lame_dynamic_als <- function(
 								prep$Tt,
 								lambda_uv,
 								if (is.null(transition)) NULL else transition[i, ],
-								rho_uv
+								rho_uv,
+								prep$uv_gaps
 							)
 							for (r in seq_len(dim(cube)[2L])) value <- value +
 								drop(crossprod(cube[i, r, ], P %*% cube[i, r, ]))
@@ -4426,7 +4564,7 @@ lame_dynamic_als <- function(
 						Tt = prep$Tt,
 						time_names = prep$time_names
 					)
-					Omat <- apply(Oarr, c(1L, 2L), mean)
+					Omat <- rowMeans(Oarr, dims = 2L)
 				}
 			}
 		})
@@ -4560,7 +4698,7 @@ lame_dynamic_als <- function(
 					U <- best_state$U + fraction * (proposal$U - best_state$U)
 					V <- best_state$V + fraction * (proposal$V - best_state$V)
 					Oarr <- .lda_uv_to_o_array(U, V)
-					Omat <- apply(Oarr, c(1L, 2L), mean)
+					Omat <- rowMeans(Oarr, dims = 2L)
 					trial_value <- penalized_deviance_at()
 					if (is.finite(trial_value) && trial_value <= best_pdev) {
 						pdev <- trial_value
@@ -4617,7 +4755,6 @@ lame_dynamic_als <- function(
 				converged <- FALSE
 				break
 			}
-			prev_pdev <- pdev
 			outer_k <- outer_k + 1L
 			rw <- irls_reweight()
 			Z <- rw$Z
@@ -5076,9 +5213,13 @@ print.summary.lame_dynamic_als <- function(x, digits = 4, ...) {
 		.ae_print_estimator(x, x$family)
 		.lde_print_eb(x, digits, se_block = FALSE)
 		if (!is.null(x$eb$se) && !is.null(x$hyper_table)) {
-			cli::cli_text(cli::col_grey("Standard errors and 95% intervals from the Laplace posterior given the empirical-Bayes hyperparameters; those of the variance components and of the innovation scales of the coefficient paths by Louis' identity ({.code fit$eb$vc_se}, {.code fit$eb$hyper_se}); effects in {.code fit$a_sd}, {.code fit$b_sd} and their paths, product cells in {.code fit$UVPM_sd}."))
+			cli::cli_text(
+				cli::col_grey("Standard errors and 95% intervals from the Laplace posterior given the empirical-Bayes hyperparameters; those of the variance components and of the innovation scales of the coefficient paths by Louis' identity ({.code fit$eb$vc_se}, {.code fit$eb$hyper_se}); effects in {.code fit$a_sd}, {.code fit$b_sd} and their paths, product cells in {.code fit$UVPM_sd}.")
+			)
 		} else if (!is.null(x$eb$se)) {
-			cli::cli_text(cli::col_grey("Standard errors and 95% intervals from the Laplace posterior given the empirical-Bayes hyperparameters; those of the variance components by Louis' identity ({.code fit$eb$vc_se}); effects in {.code fit$a_sd}, {.code fit$b_sd} and their paths, product cells in {.code fit$UVPM_sd}."))
+			cli::cli_text(
+				cli::col_grey("Standard errors and 95% intervals from the Laplace posterior given the empirical-Bayes hyperparameters; those of the variance components by Louis' identity ({.code fit$eb$vc_se}); effects in {.code fit$a_sd}, {.code fit$b_sd} and their paths, product cells in {.code fit$UVPM_sd}.")
+			)
 		}
 	})
 	invisible(x)

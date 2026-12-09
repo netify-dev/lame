@@ -158,7 +158,6 @@ summary.ame <- function(object, ...) {
 		dynamic_uv = isTRUE(fit$dynamic_uv),
 		dynamic_ab = isTRUE(fit$dynamic_ab),
 		diagnostics = diag_block,
-		fallback_line = .lame_fallback_share_line(fit),
 		unsettled_line = .lame_chain_unsettled_line(fit$auto_extend),
 		latent_strength = .lame_dim_strength(fit),
 		rank_text = .lame_rank_text(fit)
@@ -187,24 +186,26 @@ print.summary.ame <- function(x, digits = 3, ...) {
 		cli::cli_verbatim(call_lines)
 
 		cli::cli_h3("Regression coefficients")
-		coef_table <- x$beta
-		coef_table <- round(coef_table, digits)
-		stars <- symnum(
-			x$beta[, "p_value"],
-			corr = FALSE,
-			na = FALSE,
-			cutpoints = c(0, 0.001, 0.01, 0.05, 0.1, 1),
-			symbols = c("***", "**", "*", ".", " ")
-		)
-		coef_table <- cbind(coef_table, " " = stars)
-		cli::cli_verbatim(utils::capture.output(print(coef_table, quote = FALSE, right = TRUE)))
-		cli::cli_verbatim(
-			"---",
-			"Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1"
-		)
-		cli::cli_bullets(c(
-			"i" = "Stars are a visual hint from the posterior mean / SD only; for inference use the credible intervals."
-		))
+		if (nrow(x$beta) > 0L) {
+			coef_table <- x$beta
+			coef_table <- round(coef_table, digits)
+			stars <- symnum(
+				x$beta[, "p_value"],
+				corr = FALSE,
+				na = FALSE,
+				cutpoints = c(0, 0.001, 0.01, 0.05, 0.1, 1),
+				symbols = c("***", "**", "*", ".", " ")
+			)
+			coef_table <- cbind(coef_table, " " = stars)
+			cli::cli_verbatim(utils::capture.output(print(coef_table, quote = FALSE, right = TRUE)))
+			cli::cli_verbatim(
+				"---",
+				"Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1"
+			)
+			cli::cli_bullets(c(
+				"i" = "Stars are a visual hint from the posterior mean / SD only; for inference use the credible intervals."
+			))
+		} else cli::cli_bullets(c(" " = .lame_no_coef_text))
 
 		cli::cli_h3("Variance components")
 		vc_print <- .lame_vc_print(x)
@@ -214,7 +215,6 @@ print.summary.ame <- function(x, digits = 3, ...) {
 		.lame_print_latent_lines(x)
 		# why va and cab are not estimated, or the prior they are reported under
 		for (st_ in .lame_ab_statements(x)) cli::cli_alert_info("{st_}", wrap = TRUE)
-		if (!is.null(x$fallback_line)) cli::cli_alert_info("{x$fallback_line}", wrap = TRUE)
 		if (!is.null(x$unsettled_line)) cli::cli_alert_warning("{x$unsettled_line}", wrap = TRUE)
 		.lame_print_gate_verdict(x$diagnostics)
 	})
@@ -284,6 +284,9 @@ print.summary.ame <- function(x, digits = 3, ...) {
 	}
 	tab
 }
+
+# the line a summary prints in place of the coefficient table of a fit without coefficients
+.lame_no_coef_text <- "None: the model has no intercept and no covariates."
 
 # the chain block of a summary: chains, largest R-hat, smallest ESS and the gate's verdict
 .lame_summary_diag <- function(fit) {

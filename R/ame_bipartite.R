@@ -20,7 +20,7 @@ ame_bipartite <- function(
 	R_row = 0,
 	R_col = 0,
 	family = "normal",
-	intercept = !(family == "ordinal"),
+	intercept = !(family %in% c("ordinal", "ord")),
 	prior = list(),
 	g = NA,
 	seed = 6886,
@@ -71,8 +71,6 @@ ame_bipartite <- function(
 	if (is.null(etaab)) etaab <- eta0
 	s20 <- prior$s20
 	if (is.null(s20)) s20 <- 1
-	s2u0 <- prior$s2u0
-	if (is.null(s2u0)) s2u0 <- 1
 	# the bilinear term U G V' needs both ranks positive
 	if (xor(R_row > 0L, R_col > 0L)) {
 		cli::cli_warn(c(
@@ -254,7 +252,7 @@ ame_bipartite <- function(
 			},
 			# ordinal: the probit-moment scale
 			{
-				sc_ab <- .lame_probit_ab_scale(Y, family)
+				sc_ab <- .lame_probit_ab_scale(Y)
 				sc_ab$vscale
 			}
 		)
@@ -441,17 +439,6 @@ ame_bipartite <- function(
 		cli::cli_text("R_row = {.val {R_row}}, R_col = {.val {R_col}}")
 		cli::cli_text("Settings: Burn-in = {.val {burn}}, MCMC = {.val {nscan}}, Thin = {.val {odens}}")
 
-		if (gof) {
-			n_gof_stats <- 3
-			if (!is.null(custom_gof)) {
-				if (is.function(custom_gof)) {
-					n_gof_stats <- n_gof_stats + length(custom_gof(Y))
-				} else if (is.list(custom_gof)) {
-					n_gof_stats <- n_gof_stats + length(custom_gof)
-				}
-			}
-		}
-
 		start_time <- Sys.time()
 
 		if (burn > 0) {
@@ -459,741 +446,110 @@ ame_bipartite <- function(
 		}
 	}
 
-	# latent-array update by family; ordinal respects its rank constraints
-	update_Z_fn <- switch(
-		family,
-		# missing cells are imputed from their conditional so every sufficient statistic sees a full matrix
-		normal = function(Z, EZ, s2, Y) {
-			Zn <- Y
-			miss <- is.na(Y)
-			if (any(miss)) Zn[miss] <- EZ[miss] + rnorm(sum(miss), 0, sqrt(s2))
-			Zn
-		},
-		binary = function(Z, EZ, s2, Y) {
-			# the probit scale is 1; missing cells draw from N(EZ, 1)
-			Z_new <- EZ + matrix(rnorm(nA * nB), nA, nB)
-			obs <- !is.na(Y)
-			idx0 <- obs & Y == 0
-			idx1 <- obs & Y == 1
-			# exact one-sided truncated-normal draws on the log.p scale (clipping at 0 would leave an atom
-			# at 0 and attenuate the coefficients)
-			if (any(idx1)) {
-				u <- pmax(runif(sum(idx1)), .Machine$double.xmin)
-				Z_new[idx1] <- EZ[idx1] + qnorm(
-					log(u) +
-						pnorm(-EZ[idx1], lower.tail = FALSE, log.p = TRUE),
-					lower.tail = FALSE,
-					log.p = TRUE
-				)
-			}
-			if (any(idx0)) {
-				u <- pmax(runif(sum(idx0)), .Machine$double.xmin)
-				Z_new[idx0] <- EZ[idx0] + qnorm(
-					log(u) +
-						pnorm(-EZ[idx0], log.p = TRUE),
-					log.p = TRUE
-				)
-			}
-			Z_new
-		},
-		poisson = function(Z, EZ, s2, Y) {
-			rZ_pois_bip_fc(Z, EZ, s2, Y)
-		},
-		ordinal = function(Z, EZ, s2, Y) {
-			rZ_ord_bip_fc(Z, EZ, Y)
-		},
-		cli::cli_abort(paste("Unknown family:", family))
-	)
-
-	needs_s2 <- family %in% c("normal", "poisson")
 	s2_prior_scale <- .lame_residual_prior_scale(Y, family, prior$s20)
 	# coefficient prior N(0, g s20 I): s20 is the response variance for a normal response, 1 on the
 	# latent scale of the other families, or the user's prior$s20
 	s20_beta <- if (identical(family, "normal") && is.null(prior$s20)) s2_prior_scale else s20
 
-	UV_cache <- if (!is.null(U) && !is.null(V) && !is.null(G)) {
-		U %*% G %*% t(V)
-	} else {
-		matrix(0, nA, nB)
-	}
-
-	# EZ_cache from the current parameter values
-	EZ_cache <- matrix(0, nA, nB)
-	if (p > 0) for (k in 1:p) EZ_cache <- EZ_cache + beta[k] * X[, , k]
-	if (rvar) EZ_cache <- EZ_cache + a
-	if (cvar) for (j in 1:nB) EZ_cache[, j] <- EZ_cache[, j] + b[j]
-	EZ_cache <- EZ_cache + UV_cache
-
-	if (p > 0) {
-		XtX <- matrix(0, p, p)
-		for (k1 in 1:p) {
-			for (k2 in k1:p) {
-				XtX[k1, k2] <- sum(X[, , k1] * X[, , k2], na.rm = TRUE)
-				if (k1 != k2) XtX[k2, k1] <- XtX[k1, k2]
-			}
-		}
-	}
-
-	iter_save <- 0
-
-	# the levels are not centred, so the intercept and the level means share a flat ridge
-	# exact draw along it (.lame_nom_ridge_bip) for every family but binary, which draws it in its own update
-	ridge_move <- !identical(family, "binary") && isTRUE(intercept) && p > 0 && (isTRUE(rvar) || isTRUE(cvar))
-	if (!is.null(prior[["actor_move"]])) ridge_move <- ridge_move && isTRUE(prior[["actor_move"]])
-	ridge_every <- max(1L, as.integer(prior[["actor_move_every"]] %||% 1L))
-	ridge_calls <- 0
-	# exact draw of the shift a + c, b - c of a fit without an intercept (R/ab_shift.R)
-	ab_shift_on <- !isTRUE(intercept) && isTRUE(rvar) && isTRUE(cvar) && !identical(prior[["ab_shift_move"]], FALSE)
-	ab_shift_stats <- c(visits = 0, moved = 0)
-
 	# count failed conditional proposals over all sweeps
 	tryErrorChecks <- list(U = 0L, V = 0L, G = 0L)
-	.lame_fallback_reset()
 
-	# collapsed per-actor update (R/binary_actor_collapsed_move_bip.R): an exact elliptical slice draw of each
-	# actor's level and position with the latent array integrated out, for actors with few events
-	# prior$actor_move = FALSE switches it off, prior$actor_move_every sets the sweeps between visits
-	if (!is.null(prior[["actor_move"]]) &&
-			(!is.logical(prior[["actor_move"]]) || length(prior[["actor_move"]]) != 1L ||
-					is.na(prior[["actor_move"]]))) cli::cli_abort("prior$actor_move must be TRUE or FALSE.")
-	if (!is.null(prior[["actor_move_every"]]) &&
-			(!is.numeric(prior[["actor_move_every"]]) || length(prior[["actor_move_every"]]) != 1L ||
-					!is.finite(prior[["actor_move_every"]]) || prior[["actor_move_every"]] < 1 ||
-					prior[["actor_move_every"]] != floor(prior[["actor_move_every"]])))
-		cli::cli_abort("prior$actor_move_every must be a positive whole number.")
-	actor_move <- identical(family, "binary") &&
-		(isTRUE(rvar) || isTRUE(cvar) || (R_row > 0 && R_col > 0)) &&
-		nA >= 2L && nB >= 2L && isTRUE(s2 == 1)
-	if (!is.null(prior[["actor_move"]])) actor_move <- actor_move && isTRUE(prior[["actor_move"]])
-	actor_move_uv <- actor_move && R_row > 0 && R_col > 0 && !is.null(U) && !is.null(V) && !is.null(G)
-	actor_move_stats <- c(visits = 0, level_calls = 0, level_evals = 0, uv_calls = 0, uv_evals = 0, stuck = 0)
-	# exact draw along the scale ridge of the positions and G (R/binary_bipartite_scale_moves.R)
-	# prior$uv_g_scale_move = FALSE switches it off
-	uv_g_scale_move <- R_row > 0 && R_col > 0 && !identical(prior[["uv_g_scale_move"]], FALSE)
-	# exact draw along the ridge between row / column covariates and the additive effects
-	# (R/bipartite_cov_ridge.R); prior$cov_ridge_move = FALSE switches it off
-	cov_ridge <- p > 0 && (isTRUE(rvar) || isTRUE(cvar)) && !identical(prior[["cov_ridge_move"]], FALSE)
-	uv_g_scale_stats <- c(visits = 0, drawn = 0)
-	if (actor_move) {
-		am_cx <- .lame_actor_move_context_bip(array(Y, c(nA, nB, 1L)))
-		am_every <- max(1L, as.integer(prior[["actor_move_every"]] %||% 10L))
-		# with an intercept a level translates together with it, otherwise alone
-		am_comp <- isTRUE(intercept) && p > 0
-		# the uncentred levels and the intercept also share a flat ridge
-		if (am_comp) actor_move_stats <- c(actor_move_stats, ridge_calls = 0)
-	}
-	# translations of the additive levels with their latent rows and columns for Poisson and ordinal
-	# fits (R/latent_translation_move.R), plus a location draw for the ordinal family
-	# prior$actor_move = FALSE switches them off, prior$actor_move_every sets the sweeps between visits
-	ltm_on <- family %in% c("poisson", "ordinal") && nA >= 2L && nB >= 2L &&
-		(identical(family, "poisson") || isTRUE(rvar) || isTRUE(cvar)) && !identical(prior[["actor_move"]], FALSE)
-	ltm_stats <- c(visits = 0, level_calls = 0, level_evals = 0, stuck = 0, skipped = 0, location_calls = 0)
-	if (ltm_on) {
-		ltm_cx <- .lame_ltm_context(array(Y, c(nA, nB, 1L)), family, "bip")
-		# Poisson visits every 2nd sweep by default (as in lame()), other families every 10th
-		ltm_every <- max(
-			1L,
-			as.integer(prior[["actor_move_every"]] %||% (if (identical(family, "poisson")) 2L else 10L))
-		)
-		ltm_comp <- isTRUE(intercept) && p > 0
-		ltm_loc <- identical(family, "ordinal")
-		# Poisson: the coefficients move with the latent array too, and the residual variance with the latent residuals
-		ltm_coef <- identical(family, "poisson") && p > 0L && length(dim(X)) == 3L && dim(X)[3L] == p &&
-			all(is.finite(X))
-		if (ltm_coef) ltm_Xk <- lapply(seq_len(p), function(k) array(X[, , k], c(nA, nB, 1L)))
-		ltm_scale <- identical(family, "poisson")
-		ltm_uv <- identical(family, "poisson") && R_row > 0 && R_col > 0 && !is.null(U) && !is.null(V) && !is.null(G)
-		ltm_stats <- c(
-			ltm_stats,
-			coef_calls = 0,
-			coef_evals = 0,
-			coef_stuck = 0,
-			scale_attempts = 0,
-			scale_accepts = 0,
-			rho_attempts = 0,
-			rho_accepts = 0,
-			uv_calls = 0,
-			uv_evals = 0,
-			uv_stuck = 0
-		)
-	}
-
-	# exact scale draws of the whole state and of the rank-likelihood latent array (R/ordinal_scale_move.R)
-	# prior$ordinal_scale_move = FALSE switches them off
-	osm_on <- identical(family, "ordinal") && !identical(prior[["ordinal_scale_move"]], FALSE)
-	osm_stats <- c(visits = 0, orbit_moved = 0)
-	# exact draw of the scale of a binary probit predictor with Z integrated out (R/binary_scale_orbit.R)
-	# prior$binary_scale_move = FALSE switches it off, prior$binary_scale_every sets the sweeps between visits
-	bso_on <- identical(family, "binary") && !identical(prior[["binary_scale_move"]], FALSE) && isTRUE(s2 == 1)
-	bso_stats <- c(visits = 0, evals = 0, moved = 0)
-	if (bso_on) {
-		bso_every <- max(1L, as.integer(prior[["binary_scale_every"]] %||% 5L))
-		bso_cx <- .lame_bso_context(array(Y, c(nA, nB, 1L)), "bip")
-	}
-	# Poisson residual variance moves with the latent residuals along their conditional law
-	# every sweep (R/poisson_period_move.R)
-	ppm_scale_on <- identical(family, "poisson")
-	ppm_stats <- c(visits = 0, scale_attempts = 0, scale_accepts = 0, scale_rho_attempts = 0, scale_rho_accepts = 0)
-	# the context also serves the coefficient translations
-	if (ppm_scale_on || (ltm_on && ltm_coef)) {
-		ppm_cx <- .lame_ppm_context(array(Y, c(nA, nB, 1L)), "bip", ltm = if (ltm_on) ltm_cx else NULL)
-	}
-	if (ppm_scale_on && ltm_on) ltm_scale <- FALSE
+	# records of the binary and ordinal scale moves the core carries
+	bso_stats <- osm_stats <- NULL
 
 	# MCMC loop
 	.chain_acc <- NULL
-	for (iter in 1:(nscan + burn)) {
-		EZ_curr <- EZ_cache
-
-		Z <- update_Z_fn(Z, EZ_curr, s2, Y)
-
-		if (p > 0) {
-			resid <- Z
-			if (rvar) resid <- resid - a
-			if (cvar) {
-				for (j in 1:nB) {
-					resid[, j] <- resid[, j] - b[j]
-				}
-			}
-			if (!is.null(U) && !is.null(V) && !is.null(G)) {
-				resid <- resid - UV_cache
-			}
-
-			XtX <- matrix(0, p, p)
-			Xty <- rep(0, p)
-
-			for (k1 in 1:p) {
-				for (k2 in 1:p) {
-					XtX[k1, k2] <- sum(X[, , k1] * X[, , k2], na.rm = TRUE)
-				}
-				Xty[k1] <- sum(X[, , k1] * resid, na.rm = TRUE)
-			}
-
-			if (length(g) == 1L && is.na(g)) g <- nA * nB
-
-			V_beta <- solve(XtX / s2 + diag(p) / (g * s20_beta))
-			m_beta <- V_beta %*% (Xty / s2)
-
-			beta <- m_beta + t(chol(V_beta)) %*% rnorm(p)
-		}
-
-		if (rvar) {
-			resid <- Z
-			if (p > 0) {
-				for (k in 1:p) {
-					resid <- resid - beta[k] * X[, , k]
-				}
-			}
-			if (cvar) {
-				for (j in 1:nB) {
-					resid[, j] <- resid[, j] - b[j]
-				}
-			}
-			if (!is.null(U) && !is.null(V) && !is.null(G)) {
-				resid <- resid - UV_cache
-			}
-
-			for (i in 1:nA) {
-				prec_a <- nB / s2 + 1 / Sab[1, 1]
-				mean_a <- sum(resid[i, ], na.rm = TRUE) / s2 / prec_a
-				a[i] <- rnorm(1, mean_a, sqrt(1 / prec_a))
-			}
-		}
-
-		if (cvar) {
-			resid <- Z
-			if (p > 0) {
-				for (k in 1:p) {
-					resid <- resid - beta[k] * X[, , k]
-				}
-			}
-			if (rvar) resid <- resid - a
-			if (!is.null(U) && !is.null(V) && !is.null(G)) {
-				resid <- resid - UV_cache
-			}
-
-			for (j in 1:nB) {
-				prec_b <- nA / s2 + 1 / Sab[2, 2]
-				mean_b <- sum(resid[, j], na.rm = TRUE) / s2 / prec_b
-				b[j] <- rnorm(1, mean_b, sqrt(1 / prec_b))
-			}
-		}
-
-		if (rvar || cvar) {
-			# va and vb are drawn independently (no row-column covariance)
-			if (rvar) {
-				Sab[1, 1] <- 1 / rgamma(1, (etaab + nA) / 2, (etaab * Sab0[1, 1] + sum(a^2)) / 2)
-			}
-			if (cvar) {
-				Sab[2, 2] <- 1 / rgamma(1, (etaab + nB) / 2, (etaab * Sab0[2, 2] + sum(b^2)) / 2)
-			}
-			Sab[1, 2] <- Sab[2, 1] <- 0
-		}
-
-		if (cov_ridge) {
-			cr <- .lame_bip_cov_ridge(X, beta, a, b, g * s20_beta, Sab[1, 1], Sab[2, 2], isTRUE(rvar), isTRUE(cvar))
-			beta[] <- cr$beta
-			a <- cr$a
-			b <- cr$b
-			rm(cr)
-		}
-
-		if (R_row > 0 && R_col > 0) {
-			resid <- Z
-			if (p > 0) {
-				for (k in 1:p) {
-					resid <- resid - beta[k] * X[, , k]
-				}
-			}
-			if (rvar) resid <- resid - a
-			if (cvar) {
-				for (j in 1:nB) {
-					resid[, j] <- resid[, j] - b[j]
-				}
-			}
-
-			# exact row draws given the other factor and G (R/bipartite_uv_gibbs.R)
-			U[] <- .lame_bip_factor_draw(array(resid, c(nA, nB, 1L)), V %*% t(G), s2)
-			V[] <- .lame_bip_factor_draw(array(t(resid), c(nB, nA, 1L)), U %*% G, s2)
-
-			# conjugate draw of G, which carries the scale of the multiplicative term under the unit
-			# N(0, I) prior on U and V; sample_G_bip_cpp builds the precision and mean
-			if (R_row > 0 && R_col > 0) {
-				G_new <- tryCatch(
-					sample_G_bip_cpp(
-						array(resid, c(nA, nB, 1)),
-						array(U, c(nA, R_row, 1)),
-						array(V, c(nB, R_col, 1)),
-						lambdaG = 1 / .lame_weight_prior_var(Y, family),
-						s2 = s2
-					),
-					error = function(e) {
-						tryErrorChecks$G <<- tryErrorChecks$G + 1L
-						G
-					}
-				)
-				if (is.matrix(G_new) && identical(dim(G_new), as.integer(c(R_row, R_col))) &&
-						all(is.finite(G_new))) {
-					G <- G_new
-				} else {
-					tryErrorChecks$G <- tryErrorChecks$G + 1L
-				}
-			}
-			if (uv_g_scale_move && is.matrix(G)) {
-				rg <- .lame_bip_uv_g_scale_step(U, V, G, g_var = unit_var)
-				U <- rg$U
-				V <- rg$V
-				G <- rg$G
-				uv_g_scale_stats <- uv_g_scale_stats + c(1, rg$drawn)
-				rm(rg)
-			}
-			UV_cache <- U %*% G %*% t(V)
-		}
-
-		if (needs_s2) {
-			# residual variance on the Gaussian latent scale (normal and Poisson)
-			resid <- Z
-			if (p > 0) {
-				for (k in 1:p) {
-					resid <- resid - beta[k] * X[, , k]
-				}
-			}
-			if (rvar) resid <- resid - a
-			if (cvar) {
-				for (j in 1:nB) {
-					resid[, j] <- resid[, j] - b[j]
-				}
-			}
-			if (!is.null(U) && !is.null(V) && !is.null(G)) {
-				resid <- resid - UV_cache
-			}
-
-			shape <- (sum(is.finite(resid)) + 1) / 2
-			rate <- (sum(resid^2, na.rm = TRUE) + s2_prior_scale) / 2
-			s2 <- 1 / rgamma(1, shape, rate)
-		}
-
-		# recompute EZ_cache from the current parameter values
-		EZ_cache <- matrix(0, nA, nB)
-		if (p > 0) for (k in 1:p) EZ_cache <- EZ_cache + beta[k] * X[, , k]
-		if (rvar) EZ_cache <- EZ_cache + a
-		if (cvar) for (j in 1:nB) EZ_cache[, j] <- EZ_cache[, j] + b[j]
-		EZ_cache <- EZ_cache + UV_cache
-
-		if (ridge_move && (iter %% ridge_every == 0L)) {
-			rg <- .lame_nom_ridge_bip(
-				as.numeric(beta),
-				a,
-				b,
-				diag(p) / (g * s20_beta),
-				Sab[1L, 1L],
-				Sab[2L, 2L],
-				rvar,
-				cvar
-			)
-			if (rg$calls > 0) {
-				beta[] <- rg$beta
-				a <- rg$a
-				b <- rg$b
-				ridge_calls <- ridge_calls + 1
-			}
-		}
-
-		# collapsed per-actor update; the next sweep redraws the latent array given the moved state
-		if (actor_move && (iter %% am_every == 0L)) {
-			am_out <- .lame_actor_move_visit_bip(
-				EZ_cache,
-				as.numeric(beta),
-				a,
-				b,
-				NULL,
-				NULL,
-				if (actor_move_uv) U else NULL,
-				if (actor_move_uv) V else NULL,
-				if (actor_move_uv) G else NULL,
-				Sab[1L, 1L],
-				Sab[2L, 2L],
-				diag(p) / (g * s20_beta),
-				am_comp,
-				am_cx,
-				isTRUE(rvar),
-				isTRUE(cvar),
-				free_means = TRUE
-			)
-			if (p > 0) beta[] <- am_out$beta
-			a <- am_out$la
-			b <- am_out$lb
-			if (actor_move_uv) {
-				U <- am_out$U
-				V <- am_out$V
-				UV_cache <- U %*% G %*% t(V)
-			}
-			EZ_cache <- matrix(am_out$EZ, nA, nB)
-			actor_move_stats[c("visits", names(am_out$stats))] <-
-				actor_move_stats[c("visits", names(am_out$stats))] + c(1, am_out$stats)
-			rm(am_out)
-		}
-
-		# translations of the levels with their latent rows and columns (Poisson, ordinal)
-		if (ltm_on && (iter %% ltm_every == 0L)) {
-			ltm_st <- .lame_ltm_visit(
-				ltm_cx,
-				array(Z, c(nA, nB, 1L)),
-				array(EZ_cache, c(nA, nB, 1L)),
-				a,
-				b,
-				NULL,
-				NULL,
-				as.numeric(beta),
-				Sab,
-				diag(p) / (g * s20_beta),
-				centred = ltm_comp,
-				lev = c(isTRUE(rvar), isTRUE(cvar))
-			)
-			ltm_stats[c("visits", names(ltm_st$stats))] <- ltm_stats[c("visits", names(ltm_st$stats))] + c(1, ltm_st$stats)
-			if (ltm_loc) {
-				ltm_st <- .lame_ltm_location(
-					ltm_cx,
-					ltm_st$Z,
-					ltm_st$EZ,
-					ltm_st$la,
-					ltm_st$lb,
-					NULL,
-					NULL,
-					ltm_st$beta,
-					Sab,
-					diag(p) / (g * s20_beta),
-					centred = ltm_comp,
-					lev = c(isTRUE(rvar), isTRUE(cvar))
-				)
-				ltm_stats["location_calls"] <- ltm_stats["location_calls"] + 1
-			}
-			ltm_Z <- ltm_st$Z
-			ltm_EZ <- ltm_st$EZ
-			ltm_beta <- ltm_st$beta
-			if (ltm_coef) {
-				ltm_cf <- .lame_ppm_static(ppm_cx, ltm_Z, ltm_EZ, ltm_beta, ltm_Xk, diag(p) / (g * s20_beta))
-				ltm_Z <- ltm_cf$Z; ltm_EZ <- ltm_cf$EZ; ltm_beta <- ltm_cf$beta
-				ltm_stats[names(ltm_cf$stats)] <- ltm_stats[names(ltm_cf$stats)] + ltm_cf$stats
-				rm(ltm_cf)
-			}
-			if (ltm_uv) {
-				ltm_uo <- .lame_ltm_uv_visit(ltm_cx, ltm_Z, ltm_EZ, U, V, G)
-				ltm_Z <- ltm_uo$Z; ltm_EZ <- ltm_uo$EZ
-				U <- ltm_uo$U; V <- ltm_uo$V
-				UV_cache <- U %*% G %*% t(V)
-				ltm_stats[names(ltm_uo$stats)] <- ltm_stats[names(ltm_uo$stats)] + ltm_uo$stats
-				rm(ltm_uo)
-			}
-			if (ltm_scale) {
-				ltm_sc <- .lame_ltm_scale(
-					ltm_cx,
-					ltm_Z,
-					ltm_EZ,
-					s2,
-					0,
-					c(shape0 = 1 / 2, rate0 = s2_prior_scale / 2),
-					two = FALSE
-				)
-				ltm_Z <- ltm_sc$Z; s2 <- ltm_sc$s2
-				ltm_stats[names(ltm_sc$stats)] <- ltm_stats[names(ltm_sc$stats)] + ltm_sc$stats
-				rm(ltm_sc)
-			}
-			Z[] <- ltm_Z
-			EZ_cache <- matrix(ltm_EZ, nA, nB)
-			if (p > 0) beta[] <- ltm_beta
-			a <- ltm_st$la
-			b <- ltm_st$lb
-			rm(ltm_st, ltm_Z, ltm_EZ, ltm_beta)
-		}
-
-		# Poisson residual variance with the latent residuals carried along their conditional law
-		if (ppm_scale_on) {
-			ppm_sc <- .lame_ppm_scale(
-				ppm_cx,
-				array(Z, c(nA, nB, 1L)),
-				array(EZ_cache, c(nA, nB, 1L)),
-				s2,
-				0,
-				c(shape0 = 1 / 2, rate0 = s2_prior_scale / 2),
-				FALSE,
-				.lame_rho_prior_log
-			)
-			Z[] <- ppm_sc$Z
-			s2 <- ppm_sc$s2
-			ppm_stats <- ppm_stats + c(1, ppm_sc$stats)
-			# the record of the translations is the work of the scale move that ran
-			if (ltm_on) {
-				ltm_stats[c("scale_attempts", "scale_accepts")] <- ltm_stats[c("scale_attempts", "scale_accepts")] +
-					ppm_sc$stats[c("scale_attempts", "scale_accepts")]
-			}
-			rm(ppm_sc)
-		}
-
-		# scale of the whole state and the shift and scale of the rank-likelihood latent array
-		if (osm_on) {
-			osm_ab <- .lame_osm_prior_ab(a, b, Sab, rvar, cvar, bip = TRUE)
-			osm_o <- .lame_osm_visit(
-				array(Z, c(nA, nB, 1L)),
-				array(EZ_cache, c(nA, nB, 1L)),
-				array(UV_cache, c(nA, nB, 1L)),
-				"bip",
-				0,
-				s2,
-				A_pri = if (is.null(osm_ab)) 0 else (if (p > 0) sum(beta^2 / (g * s20_beta)) else 0) + osm_ab[1L],
-				B_pri = 0,
-				d_th = if (is.null(osm_ab)) 0 else p + osm_ab[2L],
-				orbit = !is.null(osm_ab)
-			)
-			Z[] <- osm_o$Z
-			osm_stats <- osm_stats + c(1, osm_o$c != 1)
-			if (osm_o$c != 1) {
-				if (p > 0) beta[] <- osm_o$c * beta
-				a <- osm_o$c * a
-				b <- osm_o$c * b
-				EZ_cache <- osm_o$c * (EZ_cache - UV_cache) + UV_cache
-			}
-			rm(osm_o, osm_ab)
-		}
-
-		# scale of a binary predictor, with the latent array integrated out
-		if (bso_on && (iter %% bso_every == 0L)) {
-			bso_ab <- .lame_osm_prior_ab(a, b, Sab, rvar, cvar, bip = TRUE)
-			if (!is.null(bso_ab)) {
-				bso_o <- .lame_bso_visit(
-					array(Z, c(nA, nB, 1L)),
-					array(EZ_cache, c(nA, nB, 1L)),
-					array(UV_cache, c(nA, nB, 1L)),
-					bso_cx,
-					0,
-					A_pri = (if (p > 0) sum(beta^2 / (g * s20_beta)) else 0) + bso_ab[1L],
-					B_pri = 0,
-					d_th = p + bso_ab[2L]
-				)
-				bso_stats <- bso_stats + c(1, bso_o$evals, bso_o$c != 1)
-				if (bso_o$c != 1) {
-					Z[] <- bso_o$Z
-					if (p > 0) beta[] <- bso_o$c * beta
-					a <- bso_o$c * a
-					b <- bso_o$c * b
-					EZ_cache <- bso_o$c * (EZ_cache - UV_cache) + UV_cache
-				}
-				rm(bso_o)
-			}
-			rm(bso_ab)
-		}
-
-		# shift the senders against the receivers; every a_i + b_j, so EZ_cache, is unchanged
-		if (ab_shift_on) {
-			ab_c <- .lame_ab_shift_draw(a, b, Sab, paired = FALSE)
-			if (ab_c != 0) {
-				a <- a + ab_c
-				b <- b - ab_c
-			}
-			ab_shift_stats <- ab_shift_stats + c(1, ab_c != 0)
-		}
-
-		if (iter > burn && (iter - burn) %% odens == 0) {
-			iter_save <- iter_save + 1
-			# store the draw in its identified form, as the one-mode sampler and lame() do: positions centred over
-			# the actors, with the row, column and grand means of the product added to a, b and the intercept; the
-			# sampler state is unchanged
-			beta_rep <- beta; a_rep <- a; b_rep <- b
-			U_rep <- U; V_rep <- V
-			if (isTRUE(rvar) && isTRUE(cvar) && !is.null(U) && !is.null(V) && !is.null(G) &&
-					NCOL(U) > 0L && NCOL(V) > 0L &&
-					all(is.finite(U)) && all(is.finite(V)) && all(is.finite(G))) {
-				cen_rep <- .lame_center_uv_period(U, V, G)
-				if (!is.null(cen_rep)) {
-					if (isTRUE(intercept) && length(beta_rep) > 0L && is.finite(beta_rep[1L])) {
-						beta_rep[1L] <- beta_rep[1L] + cen_rep$const
-						a_rep <- a_rep + cen_rep$a_row
-					} else {
-						# without an intercept the senders carry the grand mean
-						a_rep <- a_rep + cen_rep$a_add
-					}
-					b_rep <- b_rep + cen_rep$b_col
-					U_rep <- cen_rep$U; V_rep <- cen_rep[["V"]]
-				}
-			}
-
-			# summaries the chain policy compares across the run
-			.chain_acc <- .lame_chain_acc_update(
-				.chain_acc,
-				iter_save,
-				n_eff,
-				if (rvar) a_rep else NULL,
-				if (cvar) b_rep else NULL,
-				U_rep,
-				V_rep,
-				G,
-				actors = list(rownames(Y), colnames(Y))
-			)
-
-			if (iter_save <= n_eff) {
-				BETA[iter_save, ] <- beta_rep
-				VC[iter_save, ] <- c(Sab[1, 1], Sab[1, 2], Sab[2, 2], 0, s2) # no rho for bipartite
-
-				if (rvar) { APS <- APS + a_rep; APS2 <- APS2 + a_rep^2 }
-				if (cvar) { BPS <- BPS + b_rep; BPS2 <- BPS2 + b_rep^2 }
-				if (!is.null(U) && !is.null(V) && !is.null(G)) {
-					UVPS <- UVPS + U_rep %*% G %*% t(V_rep)
-				}
-
-				# save posterior samples if requested
-				if (!is.null(posterior_opts)) {
-					# U / V samples (thinned)
-					if (posterior_opts$save_UV && !is.null(U) && !is.null(V)) {
-						if (iter_save %% posterior_opts$thin_UV == 0) {
-							UV_sample_idx <- UV_sample_idx + 1
-							if (UV_sample_idx <= dim(U_samples)[3]) {
-								U_samples[, , UV_sample_idx] <- U_rep
-								V_samples[, , UV_sample_idx] <- V_rep
-								if (!is.null(G)) G_samples[, , UV_sample_idx] <- G
-							}
-						}
-					}
-
-					# a / b samples (thinned)
-					if (posterior_opts$save_ab) {
-						if (iter_save %% posterior_opts$thin_ab == 0) {
-							ab_sample_idx <- ab_sample_idx + 1
-							if (rvar && !is.null(a_samples) && ab_sample_idx <= ncol(a_samples)) {
-								a_samples[, ab_sample_idx] <- a_rep
-							}
-							if (cvar && !is.null(b_samples) && ab_sample_idx <= ncol(b_samples)) {
-								b_samples[, ab_sample_idx] <- b_rep
-							}
-						}
-					}
-				}
-			}
-
-			EZ_curr <- matrix(0, nA, nB)
-			if (p > 0) {
-				for (k in 1:p) {
-					EZ_curr <- EZ_curr + beta[k] * X[, , k]
-				}
-			}
-			if (rvar) EZ_curr <- EZ_curr + a
-			if (cvar) {
-				for (j in 1:nB) {
-					EZ_curr[, j] <- EZ_curr[, j] + b[j]
-				}
-			}
-			if (!is.null(U) && !is.null(V) && !is.null(G)) {
-				EZ_curr <- EZ_curr + U %*% G %*% t(V)
-			}
-
-			draw_y <- function() {
-				if (family == "normal") {
-					EZ_curr + matrix(rnorm(nA * nB, 0, sqrt(s2)), nA, nB)
-				} else if (family == "binary") {
-					1 * (EZ_curr + matrix(rnorm(nA * nB, 0, sqrt(s2)), nA, nB) > 0)
-				} else if (family == "ordinal") {
-					# categories from the observed frequencies, as in the unipartite sampler
-					simY_ord(EZ_curr, 0, Y, bipartite = TRUE)
-				} else if (family == "poisson") {
-					# include the latent overdispersion: y ~ Pois(exp(z)), z ~ N(EZ, s2)
-					z_sim <- EZ_curr + matrix(rnorm(nA * nB, 0, sqrt(s2)), nA, nB)
-					simY_pois(z_sim, bipartite = TRUE)
-				} else {
-					EZ_curr
-				}
-			}
-			Y_sim <- draw_y()
-
-			if (iter_save <= n_eff) {
-				# the replicate's mean given this draw where it has a closed form, otherwise the average of
-				# ten replicates; binary is drawn with sd sqrt(s2)
-				YPS <- YPS + .predictive_mean_term(
-					Y_sim,
-					EZ_curr,
-					family,
-					s2 = s2,
-					draw = draw_y,
-					seed = seed,
-					index = iter_save
-				)
-			}
-
-			if (gof && iter_save <= n_eff) {
-				# compare the replicate with the observed statistics on the observed cells only
-				Y_sim[is.na(Y)] <- NA
-				gof_vals <- gof_stats_bipartite(Y_sim, warn_square = FALSE, family = family)
-				GOF[iter_save + 1, 1:3] <- gof_vals
-
-				if (!is.null(custom_gof)) {
-					if (is.function(custom_gof)) {
-						tryCatch({
-							custom_vals <- custom_gof(Y_sim)
-							GOF[iter_save + 1, (4):(3 + length(custom_vals))] <- custom_vals
-						}, error = function(e) .record_custom_gof_err(.cg_tracker, e))
-					} else if (is.list(custom_gof)) {
-						for (i in seq_along(custom_gof)) {
-							if (is.function(custom_gof[[i]])) {
-								tryCatch({
-									GOF[iter_save + 1, 3 + i] <- custom_gof[[i]](Y_sim)
-								}, error = function(e) .record_custom_gof_err(.cg_tracker, e))
-							}
-						}
-					}
-				}
-			}
-		}
-
-		if (verbose) {
-			if (iter <= burn) {
-				cli::cli_progress_update(id = NULL)
-				if (iter == burn) {
-					cli::cli_progress_done()
-					cli::cli_progress_bar("Sampling", total = nscan, clear = TRUE)
-				}
-			} else if (iter > burn) {
-				cli::cli_progress_update(id = NULL)
-			}
-		}
+	core_out <- .ame_core_bipartite(
+		Y,
+		X,
+		p,
+		g,
+		s20_beta,
+		Sab0,
+		etaab,
+		s2_prior_scale,
+		prior,
+		family,
+		rvar,
+		cvar,
+		R_row,
+		R_col,
+		intercept,
+		Z,
+		beta,
+		a,
+		b,
+		s2,
+		Sab,
+		U,
+		V,
+		G,
+		burn,
+		nscan,
+		odens,
+		gof,
+		posterior_opts,
+		environment(),
+		verbose,
+		custom = if (gof) .ame_core_custom_gof(custom_gof, n_custom_stats, .cg_tracker, Y),
+		ctl_extra = if (isTRUE(periodic_save)) .ame_core_save(
+			out_file,
+			burn,
+			nscan,
+			odens,
+			save_interval,
+			BETA,
+			VC,
+			if (gof) GOF,
+			X,
+			Y,
+			FALSE,
+			model.name,
+			two_mode = TRUE
+		)
+	)
+	iter_save <- core_out$n_stored
+	# average of the product each draw's reported intercept carries (a margin off)
+	uv_mean_draws <- core_out$UV_MEAN
+	BETA <- matrix(core_out$BETA, iter_save, p, dimnames = list(NULL, colnames(BETA)))
+	VC <- matrix(core_out$VC, iter_save, 5L, dimnames = list(NULL, colnames(VC)))
+	if (gof) GOF[1L + seq_len(iter_save), 1:3] <- core_out$GOF
+	if (gof && !is.null(core_out$GOF_custom)) GOF[1L + seq_len(iter_save), 3L + seq_len(ncol(core_out$GOF_custom))] <- core_out$GOF_custom
+	APS[] <- core_out$APS
+	BPS[] <- core_out$BPS
+	APS2[] <- core_out$APS2
+	BPS2[] <- core_out$BPS2
+	UVPS[] <- core_out$UVPS
+	YPS[] <- core_out$YPS
+	if (!is.null(core_out$U_samples)) {
+		U_samples <- core_out$U_samples
+		V_samples <- core_out$V_samples
+		G_samples <- core_out$G_samples
+		UV_sample_idx <- dim(U_samples)[3L]
 	}
+	if (!is.null(core_out$a_samples)) a_samples <- core_out$a_samples
+	if (!is.null(core_out$b_samples)) b_samples <- core_out$b_samples
+	ab_sample_idx <- max(ncol(a_samples) %||% 0L, ncol(b_samples) %||% 0L)
+	uv_on <- R_row > 0 && R_col > 0
+	.chain_acc <- .ame_core_chain_acc(core_out$chain, n_eff, isTRUE(rvar), isTRUE(cvar), uv_on, uv_on)
+	# the last state, to continue the chain
+	Z[] <- core_out$final$Z
+	beta <- as.numeric(core_out$final$beta)
+	a <- as.numeric(core_out$final$a)
+	b <- as.numeric(core_out$final$b)
+	if (uv_on) {
+		U[] <- core_out$final$U
+		V[] <- core_out$final$V
+		G[] <- core_out$final$G
+	}
+	s2 <- core_out$final$s2
+	Sab <- core_out$final$Sab
+	if (identical(family, "binary")) dimnames(Z) <- dimnames(Y)
+	mv <- core_out$moves
+	if (mv[["scale_visits"]] > 0)
+		bso_stats <- c(visits = mv[["scale_visits"]], evals = mv[["scale_evals"]], moved = mv[["scale_moved"]])
+	if (mv[["ord_visits"]] > 0) osm_stats <- c(visits = mv[["ord_visits"]], orbit_moved = mv[["ord_moved"]])
+	rm(core_out)
 
 	# output assembly
 	if (verbose) {
@@ -1247,7 +603,6 @@ ame_bipartite <- function(
 		mh_counters = tryErrorChecks,
 		sampler_health = .lame_sampler_health(tryErrorChecks),
 		sampler_health_iterations = nscan + burn,
-		exact_fallbacks = .lame_fallback_take(),
 		# resolved g and prior, for prior_summary()
 		g = g,
 		prior = prior,
@@ -1268,20 +623,9 @@ ame_bipartite <- function(
 		BPM_sd = BPM_sd
 	)
 
-	# collapsed per-actor update record: visits and slice likelihood evaluations
-	if (actor_move && actor_move_stats[["visits"]] > 0) fit$actor_move <- actor_move_stats
-	if (ltm_on && ltm_stats[["visits"]] > 0) fit$actor_move <- ltm_stats
 	# rank-likelihood scale record: visits and visits at which the whole-state scale moved
-	if (osm_on && osm_stats[["visits"]] > 0) fit$ordinal_scale_move <- osm_stats
-	if (bso_on && bso_stats[["visits"]] > 0) fit$binary_scale_move <- bso_stats
-	if (ppm_scale_on && ppm_stats[["visits"]] > 0) fit$poisson_period_move <- ppm_stats
-	if (ridge_move && ridge_calls > 0)
-		fit$actor_move <- c(
-			if (is.null(fit$actor_move)) c(visits = ridge_calls) else fit$actor_move,
-			ridge_calls = ridge_calls
-		)
-	if (uv_g_scale_stats[["visits"]] > 0) fit$uv_g_scale_move <- uv_g_scale_stats
-	if (ab_shift_on && ab_shift_stats[["visits"]] > 0) fit$ab_shift_move <- ab_shift_stats
+	if (!is.null(osm_stats)) fit$ordinal_scale_move <- osm_stats
+	if (!is.null(bso_stats)) fit$binary_scale_move <- bso_stats
 	if (!is.null(chain_summary)) fit$chain_summary <- chain_summary
 
 	if (!is.null(posterior_opts)) {
@@ -1313,8 +657,8 @@ ame_bipartite <- function(
 		.maybe_warn_custom_gof(.cg_tracker, where = "GOF")
 
 	.lame_report_sampler_health(fit$sampler_health, fit$sampler_health_iterations)
-	.lame_report_fallbacks(fit$exact_fallbacks, fit$sampler_health_iterations)
 	if (!is.null(s2_prior_scale)) fit$s2_prior_scale <- s2_prior_scale
+	if (!is.null(uv_mean_draws)) fit$UV_MEAN <- matrix(as.numeric(uv_mean_draws)[seq_len(nrow(fit$BETA))], ncol = 1L)
 	class(fit) <- "ame"
 	# reported positions: the factors of UVPM, with posterior sds from the saved draws
 	fit <- .lame_static_positions(fit)
@@ -1327,30 +671,4 @@ ame_bipartite <- function(
 	}
 
 	return(fit)
-}
-
-# intercept-means ridge of a bipartite fit with uncentred levels (ame()):
-# beta_0 - c1 - c2, a + c1, b + c2 leaves the likelihood unchanged, so (c1, c2)
-# is an exact Gaussian draw from the conditional prior of the shift. a level not
-# in the model is left out.
-.lame_nom_ridge_bip <- function(beta, a, b, iV0, va, vb, rvar = TRUE, cvar = TRUE) {
-	none <- list(beta = beta, a = a, b = b, calls = 0)
-	act <- c(isTRUE(rvar) && is.finite(va) && va > 0, isTRUE(cvar) && is.finite(vb) && vb > 0)
-	if (!any(act) || !length(beta)) return(none)
-	m1 <- drop(iV0 %*% beta)[1L]
-	v0 <- iV0[1L, 1L]
-	P <- matrix(v0, 2L, 2L) + diag(c(length(a) / va, length(b) / vb), 2L)
-	h <- c(m1 - sum(a) / va, m1 - sum(b) / vb)
-	P <- P[act, act, drop = FALSE]
-	h <- h[act]
-	ch <- tryCatch(chol(P), error = function(e) NULL)
-	if (is.null(ch) || !all(is.finite(h))) {
-		.lame_fallback_note('nomination_ridge')
-		return(none)
-	}
-	cc <- solve(P, h) + backsolve(ch, stats::rnorm(length(h)))
-	if (act[1L]) a <- a + cc[1L]
-	if (act[2L]) b <- b + cc[sum(act)]
-	beta[1L] <- beta[1L] - sum(cc)
-	list(beta = beta, a = a, b = b, calls = 1)
 }

@@ -54,8 +54,18 @@ test_that('a bipartite linear predictor that cannot be formed warns instead of v
 	expect_null(fit$EZ)
 })
 
-test_that('a failed bipartite dynamic position draw aborts with its message and sweep', {
-	local_mocked_bindings(rUV_dynamic_bip_fc_cpp = function(...) stop('injected position failure'), .package = 'lame')
+# a non-finite state stops the fit with the count of such sweeps (lame_sampler_failure)
+core_nonfinite = function(k) {
+	real = lame:::.ame_core_run
+	function(dat, prior, init, ctl) {
+		out = real(dat, prior, init, ctl)
+		out$health[["nonfinite_state"]] = k
+		out
+	}
+}
+
+test_that('a bipartite dynamic position state that is not finite aborts with the count of sweeps', {
+	local_mocked_bindings(.ame_core_run = core_nonfinite(3), .package = 'lame')
 	set.seed(3)
 	Y = lapply(1:3, function(t) matrix(rnorm(6 * 5), 6, 5, dimnames = list(paste0('r', 1:6), paste0('c', 1:5))))
 	e = expect_error(
@@ -66,31 +76,30 @@ test_that('a failed bipartite dynamic position draw aborts with its message and 
 		class = 'lame_sampler_failure'
 	)
 	msg = gsub('[[:space:]]+', ' ', conditionMessage(e))
-	expect_match(msg, 'injected position failure')
-	expect_match(msg, 'UV, first failure at sweep 1')
-	expect_identical(e$first_errors$UV$sweep, 1L)
+	expect_match(msg, 'non-finite in 3 of 15 sweeps')
+	expect_match(msg, 'No fit is returned')
 })
 
 test_that('a non-finite additive level draw is a counted failure, never a silent zero', {
 	skip_on_cran()
-	expect_error(lame:::.lame_ab_level_joint(c(NaN, 1), c(1, 1), c(1, 1), c(1, 1), diag(2), symmetric = TRUE), 'Nonfinite additive level draw')
-	expect_error(lame:::.lame_ab_level_joint(c(NaN, 1, 2), c(1, 1, 1), c(1, 1), c(1, 1), diag(2)), 'Nonfinite additive level draw')
-	local_mocked_bindings(.lame_ab_level_draw = function(...) stop('injected level failure'), .package = 'lame')
+	# moving effects on the compiled sampler: a non-finite path stops the fit
+	local_mocked_bindings(.ame_core_run = core_nonfinite(1), .package = 'lame')
 	e = expect_error(
 		suppressWarnings(lame(rr_panel(), R = 0, family = 'normal', dynamic_ab = TRUE, burn = 5, nscan = 10, odens = 1, verbose = FALSE, gof = FALSE, chains = 1)),
 		class = 'lame_sampler_failure'
 	)
-	expect_match(gsub('[[:space:]]+', ' ', conditionMessage(e)), 'ab, first failure at sweep 1: injected level failure')
+	expect_match(gsub('[[:space:]]+', ' ', conditionMessage(e)), 'non-finite in 1 of 15 sweeps')
 })
 
-test_that('the compiled binary latent kernel falls back to the exact R kernel, counted in ame() and lame()', {
+test_that('the binary latent draw is exact far in the tails, in ame() and lame(), with nothing to fall back on', {
 	skip_on_cran()
-	local_mocked_bindings(rZ_bin_fused_cpp = function(...) stop('injected kernel failure'), .package = 'lame')
+	# a covariate that separates the ties puts latent cells far in the tails
 	Yb = rr_panel(binary = TRUE)
-	fa = suppressWarnings(ame(Yb[[1]], R = 0, family = 'binary', burn = 5, nscan = 10, odens = 1, verbose = FALSE, gof = FALSE, chains = 1))
-	expect_equal(unname(fa$exact_fallbacks['Z_compiled']), 15)
-	fl = suppressWarnings(lame(Yb, R = 0, family = 'binary', burn = 5, nscan = 10, odens = 1, verbose = FALSE, gof = FALSE, chains = 1))
-	expect_equal(unname(fl$exact_fallbacks['Z_compiled']), 15 * 3)
+	X = lapply(Yb, function(y) { x = 40 * (2 * y - 1); x[is.na(x)] = 0; array(x, c(dim(y), 1), dimnames = c(dimnames(y), list('sep'))) })
+	fa = suppressWarnings(ame(Yb[[1]], Xdyad = X[[1]], R = 0, family = 'binary', burn = 5, nscan = 10, odens = 1, verbose = FALSE, gof = FALSE, chains = 1))
+	expect_true(all(is.finite(fa$BETA)) && all(is.finite(fa$YPM[!is.na(Yb[[1]])])))
+	fl = suppressWarnings(lame(Yb, Xdyad = X, R = 0, family = 'binary', burn = 5, nscan = 10, odens = 1, verbose = FALSE, gof = FALSE, chains = 1))
+	expect_true(all(is.finite(fl$BETA)))
 	expect_true(all(fl$sampler_health$numerical_failures == 0))
 })
 
@@ -117,24 +126,6 @@ test_that('lame_multi issues each panel\'s warnings once, under the panel name',
 	expect_match(conditionMessage(panel_ws[[2]]), 'west')
 	expect_match(conditionMessage(panel_ws[[1]]), 'panel issue {braces}', fixed = TRUE)
 	expect_length(panel_ws[[1]]$warnings, 2L)
-})
-
-test_that('an underflowed proposal of the joint factor HMC is counted as underflow, not as a bound', {
-	calls = 0L
-	local_mocked_bindings(
-		.lame_binary_dynamic_ar_hmc_mass = function(cx, h) rep(1, 3),
-		.lame_binary_dynamic_ar_hmc_evaluate = function(q, cx, h) {
-			calls <<- calls + 1L
-			if (calls <= 2L) list(logp = 0, gradient = rep(0, 3), bound = FALSE)
-			else list(logp = -Inf, gradient = NULL, bound = FALSE)
-		},
-		.package = 'lame'
-	)
-	z = lame:::.lame_binary_dynamic_ar_hmc_step(c(0, 0, 0), list(), list(), 0.1, L = 3L)
-	expect_true(z$underflow)
-	expect_false(z$bound)
-	expect_false(z$nonfinite)
-	expect_false(z$accepted)
 })
 
 test_that('dynamic_ab with an intercept dropped as redundant fits without the rule-added path', {

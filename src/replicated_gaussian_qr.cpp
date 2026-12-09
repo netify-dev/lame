@@ -1,3 +1,9 @@
+// no floating-point contraction in this file: the draws do not depend on the compiler's default
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
 // Joint Gaussian full conditional of regression coefficients and additive
 // actor effects for replicated (longitudinal) unipartite relational data.
 //
@@ -139,7 +145,6 @@ struct Design {
 
 struct System {
 	uword n, p, k, nr;
-	bool center;
 	mat G;              // 2 x k actor root
 	vec beta_mean;      // p
 	mat beta_root;      // p x p, covariance beta_root beta_root'
@@ -149,7 +154,7 @@ struct System {
 };
 
 System build_system(const Design& ds, const cube& Z, const mat& Sab, const vec& rho_in,
-		double s2, const mat& P0, const vec& m0, bool center) {
+		double s2, const mat& P0, const vec& m0) {
 	const uword n = ds.n, p = ds.p, nt = ds.nt;
 	if (Z.n_rows != n || Z.n_cols != n || Z.n_slices != nt)
 		Rcpp::stop("Gaussian response dimensions disagree with the design.");
@@ -164,10 +169,10 @@ System build_system(const Design& ds, const cube& Z, const mat& Sab, const vec& 
 		Rcpp::stop("Dyadic correlation must lie strictly between -1 and 1.");
 
 	System sy;
-	sy.n = n; sy.p = p; sy.center = center;
+	sy.n = n; sy.p = p;
 	sy.G = actor_root(Sab);
 	const uword k = sy.G.n_cols, nh = n - 1;
-	sy.k = k; sy.nr = center ? nh : n;
+	sy.k = k; sy.nr = n;
 	vec wp = 1 / sqrt(s2 * (1 + rho)), wm = 1 / sqrt(s2 * (1 - rho));
 	const double sn = std::sqrt(2.0 / n);
 
@@ -256,7 +261,7 @@ System build_system(const Design& ds, const cube& Z, const mat& Sab, const vec& 
 		if (p) B0.row(t) = wp(t) * ds.b0.row(t);
 		y0(t) = wp(t) * z0(t);
 	}
-	if (!center && k) {
+	if (k) {
 		mat E(nt + k, k, fill::zeros);
 		for (uword t = 0; t < nt; ++t)
 			E.row(t) = std::sqrt(double(n)) * wp(t) * (sy.G.row(0) + sy.G.row(1));
@@ -298,7 +303,7 @@ System build_system(const Design& ds, const cube& Z, const mat& Sab, const vec& 
 
 // actor block roots and their inverses, Helmert blocks first, then the mean
 mat block_inverse(const System& sy, uword h) {
-	const mat& R = (!sy.center && h == sy.n - 1) ? sy.R0 : sy.Rc;
+	const mat& R = h == sy.n - 1 ? sy.R0 : sy.Rc;
 	return solve(trimatu(R), eye(sy.k, sy.k));
 }
 
@@ -312,10 +317,8 @@ void actor_effects(const System& sy, const mat& F, vec& a, vec& b) {
 		a = helmert(W.col(0).head(n - 1), n);
 		b = helmert(W.col(1).head(n - 1), n);
 	}
-	if (!sy.center) {
-		a += W(n - 1, 0) / std::sqrt(double(n));
-		b += W(n - 1, 1) / std::sqrt(double(n));
-	}
+	a += W(n - 1, 0) / std::sqrt(double(n));
+	b += W(n - 1, 1) / std::sqrt(double(n));
 }
 
 // thin QR of an m x p block; a block with fewer rows than columns keeps
@@ -376,9 +379,9 @@ List replicated_gaussian_design_cpp(const arma::cube& mX, int n) {
 // One draw of (beta, a, b) from the joint full conditional.
 // [[Rcpp::export]]
 List replicated_gaussian_draw_cpp(const List& design, const arma::cube& ZT, const arma::mat& Sab,
-		const arma::vec& rho, double s2, const arma::mat& P0, const arma::vec& m0, bool center = false) {
+		const arma::vec& rho, double s2, const arma::mat& P0, const arma::vec& m0) {
 	const Design ds(design);
-	const System sy = build_system(ds, ZT, Sab, rho, s2, P0, m0, center);
+	const System sy = build_system(ds, ZT, Sab, rho, s2, P0, m0);
 	const uword p = sy.p, k = sy.k;
 	vec beta = sy.beta_mean;
 	if (p) beta += sy.beta_root * vec(randn<vec>(p));

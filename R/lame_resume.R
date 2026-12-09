@@ -43,8 +43,10 @@
 #' @param path Checkpoint RDS file path, as written through
 #' \code{checkpoint_path}, or a fitted \code{lame} / \code{ame} object
 #' (for instance a fit returned with \code{fit$auto_extend$settled = FALSE}).
-#' A fit is continued from the state it stopped in, with the call that
-#' produced it, \code{burn = 0} and the seed advanced by the sweeps it ran.
+#' A fit is continued from the state it stopped in, with the arguments of the
+#' call that produced it (evaluated and kept in \code{fit$auto_extend$call_args}
+#' when the fit is returned unsettled, so the data need not be at hand; the call
+#' itself otherwise), \code{burn = 0} and the seed advanced by the sweeps it ran.
 #' For a pooled multi-chain fit every chain is continued from its own final state,
 #' and the chains are checked and compared again (see \code{\link{ame}}).
 #' @param nscan_more Optional integer, the new \code{nscan} for the

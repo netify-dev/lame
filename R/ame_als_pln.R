@@ -96,9 +96,8 @@
 
 # variance of the noise
 
-# prior of ve for counts: scaled inverse chi-square on s20. a scale the user gives carries one
-# degree of freedom, as rs2_fc() does; without one the prior has none (nu0 = 0), so no scale
-# pulls ve, which the likelihood of a count network barely informs
+# prior of ve for counts: scaled inverse chi-square on s20; a user scale carries one degree of
+# freedom, otherwise the prior is flat (nu0 = 0)
 .ae_pln_ve_prior <- c(nu0 = 1, s20 = 1)
 .ae_pln_ve_flat <- c(nu0 = 0, s20 = 1)
 .ae_pln_ve_prior_of <- function(s20 = NULL, nu0 = NULL) {
@@ -125,7 +124,6 @@
 # Aitken delta-squared extrapolation of the slowly contracting EM image of log ve over `lag` steps,
 # damped and bounded by `max_step`; NA until three increments agree in ratio
 .ae_pln_aitken <- function(hist, lag = 5L, max_step = 0.5, damp = 0.5, agree = 0.05) {
-	if (isFALSE(getOption("lame.als_aitken", TRUE))) return(NA_real_)
 	n <- length(hist)
 	if (n < 3L * lag + 1L) return(NA_real_)
 	x3 <- hist[n]; x2 <- hist[n - lag]; x1 <- hist[n - 2L * lag]; x0 <- hist[n - 3L * lag]

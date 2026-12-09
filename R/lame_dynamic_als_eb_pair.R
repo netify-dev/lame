@@ -326,7 +326,7 @@
 # covariance `lap$cvpair`). `w` diagonal weights, `cw` cross weights (NULL
 # without a dyadic correlation)
 .lde_cavity_w <- function(ctx, eta, V3, lap, hyp) {
-	if (isTRUE(ctx$nrm)) return(.lde_cavity_w_nrm(ctx, eta, V3, lap, hyp))
+	if (isTRUE(ctx$nrm)) return(.lde_cavity_w_nrm(ctx, V3, lap, hyp))
 	if (isTRUE(ctx$pln)) return(.lde_cavity_w_pln(ctx, eta, V3, hyp))
 	if (!isTRUE(ctx$dcor) || is.null(lap$cvpair)) return(list(w = .ae_mf_info_w(ctx$y, eta, V3, ctx$link), cw = NULL))
 	.ae_pair_info_w(list(pair = ctx$pc, y = ctx$y, link = ctx$link), eta, V3, lap$cvpair, hyp$rho_d)

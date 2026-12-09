@@ -20,7 +20,14 @@ finite_pos = function(x) length(x) > 0 && all(is.finite(x)) && all(x > 0)
 
 test_that("a directed fit reports sds of the effects, positions and product cells", {
 	d = sim_se_net("binary", seed = 11)
-	f = ame_als(d$y, Xdyad = d$x, Xrow = d$xr, R = 2, family = "binary", verbose = FALSE)
+	# 16 actors are below what the fast route keeps a binary product on: both columns are retired
+	expect_warning(
+		{
+			f = ame_als(d$y, Xdyad = d$x, Xrow = d$xr, R = 2, family = "binary", verbose = FALSE)
+		},
+		class = "lame_als_retirement"
+	)
+	expect_identical(f$R, 0L)
 	# the fitted state, columns without product included (the report drops them, .ae_drop_empty_columns)
 	f = lame:::.ae_product_restore(f, state = FALSE)
 	expect_true(finite_pos(f$a_sd))
@@ -175,7 +182,12 @@ test_that("a weak undirected fit reports eigenvalue intervals on both signs and 
 
 test_that("a count product held at zero does not charge its prior width to the coefficients", {
 	d = sim_weak_net("poisson", 30, 24, 1, "bipartite")
-	f = ame_als(d$y, Xdyad = d$x, R = 2, family = "poisson", mode = "bipartite", verbose = FALSE)
+	expect_warning(
+		{
+			f = ame_als(d$y, Xdyad = d$x, R = 2, family = "poisson", mode = "bipartite", verbose = FALSE)
+		},
+		class = "lame_als_retirement"
+	)
 	# the fitted state, columns without product included (the report drops them, .ae_drop_empty_columns)
 	f = lame:::.ae_product_restore(f, state = FALSE)
 	f0 = ame_als(d$y, Xdyad = d$x, R = 0, family = "poisson", mode = "bipartite", verbose = FALSE)
@@ -243,7 +255,12 @@ test_that("an undirected column inside the sign margin takes the two-sign interv
 
 test_that("an undirected column held at zero reports its zero positions with the uniform-direction sd", {
 	d = sim_weak_net("poisson", 25, 25, 3, "symmetric")
-	f = ame_als(d$y, Xdyad = d$x, R = 2, family = "poisson", symmetric = TRUE, verbose = FALSE)
+	expect_warning(
+		{
+			f = ame_als(d$y, Xdyad = d$x, R = 2, family = "poisson", symmetric = TRUE, verbose = FALSE)
+		},
+		class = "lame_als_retirement"
+	)
 	# the fitted state, columns without product included (the report drops them, .ae_drop_empty_columns)
 	f = lame:::.ae_product_restore(f, state = FALSE)
 	zero = f$L == 0

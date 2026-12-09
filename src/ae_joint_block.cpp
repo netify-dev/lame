@@ -1,3 +1,9 @@
+// no floating-point contraction in this file: the draws do not depend on the compiler's default
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
 // Per-actor blocks of the joint information of the effects and factors of the empirical-bayes ALS
 // estimator (R/ame_als_joint_block.R): on the longer side of a bipartite or directed fit every actor's
 // effect and its R factor entries couple only to each other and to the other side, so the information

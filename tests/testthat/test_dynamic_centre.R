@@ -211,6 +211,8 @@ test_that("the intercept of a fit with moving positions carries the uncertainty 
 		draws = rowMeans(m$BETA[, "intercept", ])
 		expect_gt(fit$eb$se[["intercept"]] / sd(draws), 0.75, label = kind)
 		expect_lt(fit$eb$se[["intercept"]] / sd(draws), 1.35, label = kind)
-		expect_lt(abs(fit$coefficients[["intercept"]] - mean(draws)) / sd(draws), 0.7, label = kind)
+		# it carries the average of the product (fit$UV_MEAN): the fast fit's intercept plus its average
+		c_als = mean(apply(fit$UVPM, 3L, mean))
+		expect_lt(abs(fit$coefficients[["intercept"]] + c_als - mean(draws)) / sd(draws), 0.7, label = kind)
 	}
 })

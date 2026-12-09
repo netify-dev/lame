@@ -205,7 +205,6 @@ uv_plot <- function(
 					fit,
 					U,
 					V,
-					time_point,
 					plot_type,
 					show_arrows,
 					title,
@@ -342,8 +341,8 @@ uv_plot <- function(
 		V_r <- V[, dims, drop = FALSE]
 		for (j in seq_along(dims)) {
 			d <- dims[j]
-			u_sd <- sd(U[, d])
-			v_sd <- sd(V[, d])
+			u_sd <- sd(U[, d], na.rm = TRUE)
+			v_sd <- sd(V[, d], na.rm = TRUE)
 			if (u_sd > 1e-10 && v_sd > 1e-10) {
 				scale_factor <- max(u_sd, v_sd)
 				U_s[, j] <- U[, d] / scale_factor
@@ -353,8 +352,8 @@ uv_plot <- function(
 		}
 		# bipartite sides differ in size, so the row cloud is rescaled for display
 		if (is_bip && show_row && show_col) {
-			rms_u <- sqrt(mean(rowSums(U_s^2)))
-			rms_v <- sqrt(mean(rowSums(V_r^2)))
+			rms_u <- sqrt(mean(rowSums(U_s^2), na.rm = TRUE))
+			rms_v <- sqrt(mean(rowSums(V_r^2), na.rm = TRUE))
 			if (rms_u > 1e-10 && rms_v > 1e-10) {
 				U_s <- U_s * (rms_v / rms_u)
 				rescaled <- TRUE
@@ -363,7 +362,8 @@ uv_plot <- function(
 	}
 
 	# per-node attributes shared by all panels
-	keep <- c(rep(show_row, n_row), rep(show_col, n_col))
+	# an actor absent from the drawn period (changing composition) has no position there
+	keep <- c(rep(show_row, n_row) & rowSums(!is.finite(U)) == 0, rep(show_col, n_col) & rowSums(!is.finite(V)) == 0)
 	side <- c(rep("row", n_row), rep("col", n_col))
 	node_base <- data.frame(
 		name = c(row.names, col.names),
@@ -651,8 +651,8 @@ uv_plot <- function(
 	mv <- sqrt(rowSums(V2^2))
 	u_norm <- U2
 	v_norm <- V2
-	ok_u <- mu > 1e-10
-	ok_v <- mv > 1e-10
+	ok_u <- is.finite(mu) & mu > 1e-10
+	ok_v <- is.finite(mv) & mv > 1e-10
 	u_norm[ok_u, ] <- U2[ok_u, , drop = FALSE] / mu[ok_u]
 	v_norm[ok_v, ] <- V2[ok_v, , drop = FALSE] / mv[ok_v]
 	v_norm <- v_norm * vscale
@@ -986,7 +986,6 @@ uv_plot_dynamic_internal <- function(
 	fit,
 	U,
 	V,
-	time_point,
 	plot_type,
 	show_arrows,
 	title,

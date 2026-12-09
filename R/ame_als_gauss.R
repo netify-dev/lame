@@ -43,25 +43,14 @@
 
 # expected working problem for cells with predictor N(m, v): z = y, weight 1 / ve, expected log
 # likelihood and ee, the expected noise second moment for the EM image of ve (zero off the observed cells)
+# (compiled kernel ae_gauss_cells_cpp)
 .ae_gauss_cells <- function(y, m, v, ve) {
-	obs <- is.finite(y) & is.finite(m)
-	ix <- which(obs)
-	vv <- pmax(rep_len(v, length(y))[ix], 0)
-	r2 <- (y[ix] - m[ix])^2
-	z <- w <- ell <- ee <- array(0, .ae_dims(y))
-	z[ix] <- y[ix]
-	w[ix] <- 1 / ve
-	ell[ix] <- -0.5 * log(2 * pi * ve) - 0.5 * (r2 + vv) / ve
-	ee[ix] <- r2 + vv
-	list(z = z, w = w, ell = ell, ee = ee)
+	ae_gauss_cells_cpp(y, m, as.double(v), as.double(ve), integer(0), integer(0), .ae_threads())
 }
 
 # cavity information weight for the factor-row covariance (see .ae_mf_info_w): 1 / (ve + v)
 .ae_gauss_info_w <- function(y, m, v, ve) {
-	out <- array(0, .ae_dims(y))
-	ix <- which(is.finite(y) & is.finite(m))
-	out[ix] <- 1 / (ve + pmax(rep_len(v, length(y))[ix], 0))
-	out
+	ae_gauss_info_w_cpp(y, m, as.double(v), as.double(ve), integer(0), integer(0), .ae_threads())
 }
 
 
@@ -178,7 +167,7 @@
 }
 
 # the same statistic for a binary or count fit, weighting each observed cell by its Fisher weight
-.ae_glm_information <- function(cx, Pm, W, loadings, events) {
+.ae_glm_information <- function(Pm, W, loadings, events) {
 	if (is.null(Pm)) return(NULL)
 	P <- Pm - rowMeans(Pm) - rep(colMeans(Pm), each = nrow(Pm)) + mean(Pm)
 	Wa <- array(W, c(nrow(P), ncol(P), length(W) %/% length(P)))

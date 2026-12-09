@@ -131,9 +131,9 @@ simulate_posterior <- function(
 		# no stored draws to size against: default to 100
 		if (is.null(n_samples)) n_samples <- 100
 		if (component == "UV") {
-			simulate_UV_posterior(fit, n_samples)
+			simulate_UV_posterior()
 		} else if (component == "ab") {
-			simulate_ab_posterior(fit, n_samples)
+			simulate_ab_posterior()
 		} else if (component == "beta") {
 			return(simulate_beta_posterior(fit, n_samples))
 		} else if (component == "Y") {
@@ -159,11 +159,10 @@ sample_from_saved_UV <- function(fit, n_samples) {
 	for (i in 1:n_samples) {
 		Ui <- matrix(fit$U_samples[, , idx[i]], nrow = n_row)
 		Vi <- matrix(fit$V_samples[, , idx[i]], nrow = n_col)
-		UV_samples[, , i] <- if (has_G) {
-			Ui %*% fit$G_samples[, , idx[i]] %*% t(Vi)
-		} else {
-			Ui %*% t(Vi)
-		}
+		# the stored draw behind this position draw, for its intercept's average (fit$UV_MEAN)
+		s <- if (length(fit$uv_draw_index) >= idx[i]) fit$uv_draw_index[idx[i]] else idx[i]
+		UV_samples[, , i] <- (if (has_G) Ui %*% fit$G_samples[, , idx[i]] %*% t(Vi) else Ui %*% t(Vi)) -
+			.lame_uv_mean_at(fit, s, 1L)
 	}
 
 	return(UV_samples)
@@ -191,11 +190,14 @@ sample_from_saved_UV_dynamic <- function(fit, n_samples) {
 	UV <- array(NA_real_, dim = c(n_row, n_col, TT, n_samples))
 	for (i in seq_len(n_samples)) {
 		Gi <- if (has_G) fit$G_samples[, , idx[i]] else NULL
+		# the stored draw behind this position draw, for the average its reported intercept carries
+		s <- if (length(fit$uv_draw_index) >= idx[i]) fit$uv_draw_index[idx[i]] else idx[i]
 		for (t in seq_len(TT)) {
 			# matrix() keeps the rank dimension when R == 1
 			Ut <- matrix(fit$U_draws[, , t, idx[i]], nrow = n_row)
 			Vt <- matrix(fit$V_draws[, , t, idx[i]], nrow = n_col)
-			UV[, , t, i] <- if (has_G) Ut %*% Gi %*% t(Vt) else Ut %*% t(Vt)
+			# the reported term, less that average (fit$UV_MEAN)
+			UV[, , t, i] <- (if (has_G) Ut %*% Gi %*% t(Vt) else Ut %*% t(Vt)) - .lame_uv_mean_at(fit, s, t)
 		}
 	}
 	UV
@@ -203,7 +205,7 @@ sample_from_saved_UV_dynamic <- function(fit, n_samples) {
 
 #' Simulate U/V from posterior -- requires saved MCMC samples
 #' @noRd
-simulate_UV_posterior <- function(fit, n_samples) {
+simulate_UV_posterior <- function() {
 
 	cli::cli_abort(c(
 		"Cannot simulate UV posterior without saved MCMC samples.",
@@ -236,7 +238,7 @@ sample_from_saved_ab <- function(fit, n_samples) {
 
 #' Simulate a/b from posterior -- requires saved MCMC samples
 #' @noRd
-simulate_ab_posterior <- function(fit, n_samples) {
+simulate_ab_posterior <- function() {
 
 	cli::cli_abort(c(
 		"Cannot simulate ab posterior without saved MCMC samples.",
@@ -318,7 +320,8 @@ simulate_Y_posterior <- function(fit, n_samples) {
 #'   \code{b} equals \code{a}.
 #' @param probs Numeric vector of probabilities for quantiles
 #'
-#' @return Matrix or array of posterior quantiles
+#' @return Matrix or array of posterior quantiles; for "UV" an array of rows x
+#'   columns (x periods for moving positions) x \code{probs}
 #'
 #' @examples
 #' set.seed(1)
@@ -361,23 +364,17 @@ posterior_quantiles <- function(
 			))
 		}
 
-		UV_samples <- simulate_posterior(fit, "UV", n_samples = 1000)
-		n <- dim(UV_samples)[1]
-		m <- dim(UV_samples)[2]
-
-		UV_quantiles <- array(NA, dim = c(n, m, length(probs)))
-
-		for (i in 1:n) {
-			for (j in 1:m) {
-				UV_quantiles[i, j, ] <- quantile(
-					UV_samples[i, j, ],
-					probs = probs,
-					na.rm = TRUE
-				)
-			}
-		}
-
-		dimnames(UV_quantiles)[[3]] <- paste0("q", probs * 100)
+		# every stored draw, quietly
+		UV_samples <- suppressMessages(simulate_posterior(fit, "UV", n_samples = NULL))
+		# the draws run along the last dimension: rows x columns (x periods for moving positions) x draws
+		lead <- dim(UV_samples)[-length(dim(UV_samples))]
+		q <- apply(UV_samples, seq_along(lead), quantile, probs = probs, na.rm = TRUE)
+		q <- array(q, c(length(probs), lead))
+		UV_quantiles <- aperm(q, c(seq_along(lead) + 1L, 1L))
+		# the actor (and period) names of UVPM
+		dn0 <- dimnames(fit$UVPM)
+		dn <- lapply(seq_along(lead), function(k) if (length(dn0) == length(lead) && length(dn0[[k]]) == lead[k]) dn0[[k]])
+		dimnames(UV_quantiles) <- c(dn, list(paste0("q", probs * 100)))
 
 		return(UV_quantiles)
 

@@ -120,26 +120,18 @@ get_design_rep <- function(
 
 	# design array transformations for the beta update
 	Xlist <- lapply(1:N, function(t) { array(X[, , , t], dim = dim(X)[1:3], dimnames = dimnames(X)[1:3]) })
-	XrLong <- apply(X, c(1, 3, 4), sum)
-	XcLong <- apply(X, c(2, 3, 4), sum)
 	mXLong <- apply(X, c(3, 4), c)
-	mXtLong <- apply(aperm(X, c(2, 1, 3, 4)), c(3, 4), c)
 	if ((pr + pc + pd + keep_int) > 0) {
 		xxLong <- array(apply(mXLong, 3, function(x) { t(x) %*% x }), dim = c(dim(X)[3], dim(X)[3], N))
-		xxTLong <- array(unlist(lapply(1:N, function(t) { t(mXLong[, , t]) %*% mXtLong[, , t] })), dim = dim(xxLong))
-	} else { xxLong <- NULL ; xxTLong <- NULL }
+	} else xxLong <- NULL
 
 	return(
 		list(
 			Y = Y,
 			X = X,
 			Xlist = Xlist,
-			XrLong = XrLong,
-			XcLong = XcLong,
 			mXLong = mXLong,
-			mXtLong = mXtLong,
 			xxLong = xxLong,
-			xxTLong = xxTLong,
 			intercept = keep_int
 		)
 	)

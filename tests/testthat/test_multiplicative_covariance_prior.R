@@ -1,5 +1,4 @@
-# covariance prior of the multiplicative effects: rSuv_fc multiplies prior$Suv0 by kappa0 itself, so a scale
-# divided by kappa0 beforehand collapses U and V towards zero on these sparse binary seeds
+# covariance prior of the multiplicative effects: the sampler multiplies prior$Suv0 by kappa0
 
 test_that("binary R=1 latent factors do not collapse across seeds", {
 	skip_on_cran()
@@ -35,32 +34,3 @@ test_that("binary R=1 latent factors do not collapse across seeds", {
 	}
 })
 
-test_that("rUV_rep_fc fallback draws Suv at the same df and scale as the C++ path", {
-	skip_on_cran()
-	set.seed(8)
-	n = 50; R = 1
-	U = matrix(rnorm(n * R), n, R)
-	V = matrix(rnorm(n * R), n, R)
-	UV = cbind(U, V)
-	# the shared prior of R/uv_prior.R: df = 2R + 2 and the scale matrix psi I, psi = df
-	df = lame:::.lame_uv_prior_df(R); psi = df
-	# reference: the amen / rUV_rep_fc_cpp draw, IW(psi I + UV'UV, n + df)
-	ref = replicate(
-		2000,
-		solve(lame::rwish(solve(psi * diag(2 * R) + t(UV) %*% UV), n + df))[1, 1]
-	)
-	# the fallback's call: scale kappa0 * Suv0 = psi I, df n + kappa0 = n + df
-	fb = replicate(
-		2000,
-		rSuv_fc(U, V, Suv0 = diag(2 * R) * psi / df, kappa0 = df)[1, 1]
-	)
-	expect_lt(abs(mean(fb) / mean(ref) - 1), 0.1)
-})
-
-test_that("rUV_rep_fc passes the intended kappa0 to rSuv_fc", {
-	# rSuv_fc adds nrow(U) to kappa0 itself, so the fallback passes the prior degrees of freedom
-	src = gsub("\\s+", " ", paste(deparse(body(rUV_rep_fc)), collapse = " "))
-	expect_true(grepl("prior_df <- .lame_uv_prior_df(R)", gsub(" = ", " <- ", src, fixed = TRUE), fixed = TRUE))
-	expect_true(grepl("kappa0 = prior_df", src, fixed = TRUE))
-	expect_false(grepl("kappa0 = n + R + 2", src, fixed = TRUE))
-})

@@ -75,17 +75,19 @@ test_that("the h = 1 multiplicative term is rho_uv^2 times the posterior-mean pr
 	rho = 0.6
 	frozen = .freeze_dynamics(fit, rho_uv = rho)
 	fc = suppressWarnings(predict(frozen, h = 1L, type = "link"))[[1L]]
-	# all but the multiplicative term match the period-T linear predictor, isolating the uv contribution
+	# all but the multiplicative term match the period-T linear predictor
+	# the product as drawn: UVPM plus the average of the reported intercept (fit$UV_MEAN)
+	P = fit$UVPM[, , TT] + mean(fit$UV_MEAN[, TT])
 	expect_equal(
 		.offdiag(fc) - .offdiag(fit$EZ[[TT]]),
-		.offdiag((rho^2 - 1) * fit$UVPM[, , TT]),
+		.offdiag((rho^2 - 1) * P),
 		tolerance = 1e-10
 	)
 	# at h = 2 the decay is rho^4
 	fc2 = suppressWarnings(predict(frozen, h = 2L, type = "link"))[[2L]]
 	expect_equal(
 		.offdiag(fc2) - .offdiag(fit$EZ[[TT]]),
-		.offdiag((rho^4 - 1) * fit$UVPM[, , TT]),
+		.offdiag((rho^4 - 1) * P),
 		tolerance = 1e-10
 	)
 })
@@ -153,9 +155,11 @@ test_that("bipartite forecasts carry U G V' at its posterior mean", {
 	} else {
 		colMeans(fit$BETA)
 	}
+	# the reported intercept carries the last period's term average; decay acts on the term as drawn
+	cbar = mean(fit$UV_MEAN[, d$TT])
 	expected = bm[["intercept"]] + bm[["x1_dyad"]] * d$X[[d$TT]][, , 1L] +
 		outer(fit$a_dynamic[, d$TT], fit$b_dynamic[, d$TT], "+") +
-		rho^2 * fit$UVPM[, , d$TT]
+		rho^2 * (fit$UVPM[, , d$TT] + cbar) - cbar
 	expect_equal(fc, expected, tolerance = 1e-10, ignore_attr = TRUE)
 })
 

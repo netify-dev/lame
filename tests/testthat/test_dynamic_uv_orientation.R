@@ -95,12 +95,9 @@ test_that("orientation updates retain prior cross-period moments", {
 	}
 })
 
-test_that("bypassed and extreme-concentration moves do not consume randomness", {
-	UV = list(U = array(1, c(2, 2, 2)), V = array(2, c(2, 2, 2)))
+test_that("extreme-concentration moves do not consume randomness", {
 	set.seed(97516)
 	before = .Random.seed
-	expect_identical(lame:::.lame_uv_orientation_ar1(UV, 0.5, 1, enabled = FALSE), UV)
-	expect_identical(.Random.seed, before)
 	M = matrix(c(1e9, 2e9, -3e9, 4e9), 2)
 	expect_identical(lame:::.lame_uv_o2(M), diag(2))
 	expect_identical(.Random.seed, before)

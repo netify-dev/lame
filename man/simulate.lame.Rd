@@ -99,6 +99,11 @@ has coefficients for its fitted periods alone, so a longer \code{n_time} is
 the same error. In the approximation, \code{newdata$Xdyad}
 must be a list with one array per period; any other shape is an error (class
 \code{lame_simulate_xlist}).
+In the approximation, moving positions and the deviations of moving
+effects step from period to period as the fit's did: over the gaps of
+\code{time_index} where the fit took them (positions of kinds ar1, t and snap,
+moving effects; the last fitted gap past the fitted periods), one step per
+period otherwise.
 Ordinal fits with explicit cutpoints use the corresponding saved cutpoint
 draw. Data-induced ordinal fits match the observed category frequencies, so
 these replications assess dependence conditional on those frequencies.

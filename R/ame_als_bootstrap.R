@@ -108,7 +108,6 @@
 	W_row,
 	W_col,
 	mode,
-	symmetric,
 	row_names,
 	col_names,
 	time_names
@@ -419,7 +418,6 @@ ame_als_refit <- function(
 		object$W_row,
 		object$W_col,
 		object$mode,
-		object$symmetric,
 		object$row_names,
 		object$col_names,
 		object$time_names
@@ -522,7 +520,7 @@ ame_als_refit <- function(
 
 # draw on the stated response scale, with independent cells in bipartite networks even when the
 # two actor sets have equal size
-.ae_boot_draw_response <- function(object, ez, rho, s2, working = FALSE) {
+.ae_boot_draw_response <- function(object, ez, rho, s2) {
 	nr <- nrow(ez)
 	nc <- ncol(ez)
 	draw_normal <- function(eta, variance) {
@@ -530,7 +528,7 @@ ame_als_refit <- function(
 			eta + matrix(stats::rnorm(nr * nc, sd = sqrt(variance)), nr, nc)
 		} else simZ(eta, rho, variance)
 	}
-	if (working || identical(object$family, "normal")) {
+	if (identical(object$family, "normal")) {
 		return(draw_normal(ez, s2))
 	}
 	if (identical(object$family, "poisson")) {
@@ -717,7 +715,6 @@ ame_als_refit <- function(
 	max_fail,
 	first_failed,
 	max_iter,
-	attempts,
 	b
 ) {
 	n_fail <- sum(nzchar(fail_reason))
@@ -931,7 +928,8 @@ ame_als_refit <- function(
 		}
 		if (!inherits(object, "lame_als") || any(kinds == "node")) {
 			add(
-				"intercept", "coefficient",
+				"intercept",
+				"coefficient",
 				if (inherits(object, "lame_als")) {
 					"the intercept refers to the uncentred node covariates, so it carries the node-covariate coefficients, whose sampling variability is that over actors"
 				} else {
@@ -1037,13 +1035,21 @@ ame_als_refit <- function(
 	src <- list()
 	put <- function(parameter, kind, reason) {
 		if (length(parameter)) {
-			src[[length(src) + 1L]] <<- data.frame(parameter = parameter, kind = kind,
-				source = "analytic", reason = reason, stringsAsFactors = FALSE)
+			src[[length(src) + 1L]] <<- data.frame(
+				parameter = parameter,
+				kind = kind,
+				source = "analytic",
+				reason = reason,
+				stringsAsFactors = FALSE
+			)
 		}
 	}
-	why <- function(parameter, kind, default) {
+	why <- function(parameter, default) {
 		w <- out$withheld
-		r <- if (!is.null(w) && nrow(w)) w$reason[match(parameter, w$parameter)] else rep(NA_character_, length(parameter))
+		r <- if (!is.null(w) && nrow(w)) w$reason[match(parameter, w$parameter)] else rep(
+			NA_character_,
+			length(parameter)
+		)
 		r[is.na(r)] <- default
 		r
 	}
@@ -1054,8 +1060,14 @@ ame_als_refit <- function(
 		out$se[f] <- se_an[f]
 		out$ci_lo[f] <- out$point_est[f] - zq * se_an[f]
 		out$ci_hi[f] <- out$point_est[f] + zq * se_an[f]
-		put(out$param_names[f], "coefficient", why(out$param_names[f], "coefficient",
-			"the point estimate lies outside the interval of its replicates"))
+		put(
+			out$param_names[f],
+			"coefficient",
+			why(
+				out$param_names[f],
+				"the point estimate lies outside the interval of its replicates"
+			)
+		)
 	}
 	if (!is.null(out$vc_se) && !is.null(an$vc_se) && !is.null(an$vc_ci)) {
 		k <- names(out$vc_se)
@@ -1065,7 +1077,7 @@ ame_als_refit <- function(
 			out$vc_se[f] <- sv[f]
 			out$vc_ci_lo[f] <- an$vc_ci[k[f], 1L]
 			out$vc_ci_hi[f] <- an$vc_ci[k[f], 2L]
-			put(k[f], "vc", why(k[f], "vc", "the estimate lies outside the interval of its replicates"))
+			put(k[f], "vc", why(k[f], "the estimate lies outside the interval of its replicates"))
 		}
 	}
 	for (e in c("a", "b", "U", "V", "L")) {
@@ -1078,7 +1090,11 @@ ame_als_refit <- function(
 		if (any(f)) {
 			out[[nm]][f] <- s[f]
 			if (e %in% c("U", "V") && length(out[[paste0(nm, "_raw")]]) == length(s)) out[[paste0(nm, "_raw")]][f] <- s[f]
-			put(e, "effects", why(e, "effects", "the columns of the replicate positions are not separated, or too few replicates resolve them"))
+			put(
+				e,
+				"effects",
+				why(e, "the columns of the replicate positions are not separated, or too few replicates resolve them")
+			)
 		}
 	}
 	out$se_source <- if (length(src)) do.call(rbind, src)
@@ -1297,7 +1313,10 @@ ame_als_refit <- function(
 #'   or \code{\link{lame_als}}.
 #' @param R integer number of bootstrap replicates (default 200); at least 10.
 #'   A block bootstrap reads the ends of its interval from the tails of the
-#'   replicates, so use 200 or more.
+#'   replicates, so use 200 or more. The replicates run on forked workers on
+#'   Unix, as many as the cores left free up to 8 (up to \code{k} with
+#'   \code{options(lame.cores = k)}); the results do not depend on their number, and each
+#'   worker holds the working memory of one fit.
 #' @param type \code{"parametric"} (default) or \code{"block"}; see Description.
 #' @param block_length block length for the block bootstrap: \code{1} (default)
 #'   resamples time slices independently; an integer \code{> 1} draws contiguous
@@ -1499,11 +1518,14 @@ ame_als_bootstrap <- function(
 	min_blocks <- .ae_min_boot_blocks
 	n_blocks <- if (identical(type, "block")) as.integer(ceiling(Tt / blk)) else NA_integer_
 	if (identical(type, "block") && n_blocks < min_blocks) {
-		cli::cli_inform(c(
-			"A block bootstrap needs at least {.val {min_blocks}} resampling blocks; this fit gives {n_blocks}.",
-			"i" = "{Tt} time slice{?s} at {.arg block_length} = {blk} {cli::qty(Tt)}{?is/are} too few: the ends of the interval would be the extreme replicates.",
-			"i" = "Using {.code type = \"parametric\"}; {.code fit$requested_type} records what was asked for."
-		), class = "lame_als_bootstrap_block_short")
+		cli::cli_inform(
+			c(
+				"A block bootstrap needs at least {.val {min_blocks}} resampling blocks; this fit gives {n_blocks}.",
+				"i" = "{Tt} time slice{?s} at {.arg block_length} = {blk} {cli::qty(Tt)}{?is/are} too few: the ends of the interval would be the extreme replicates.",
+				"i" = "Using {.code type = \"parametric\"}; {.code fit$requested_type} records what was asked for."
+			),
+			class = "lame_als_bootstrap_block_short"
+		)
 		type <- "parametric"
 	}
 
@@ -1529,8 +1551,9 @@ ame_als_bootstrap <- function(
 	a_coefs <- matrix(NA_real_, R, nr)
 	b_coefs <- matrix(NA_real_, R, nc)
 	boot_converged <- logical(R) # did the warm-start refit converge
-	# the replicates need no marginal likelihood (see .ae_mf_refit)
-	op_evidence <- options(lame.refit_evidence = FALSE)
+	# the replicates need no marginal likelihood (see .ae_mf_refit) and no uncertainty terms of their
+	# standard errors (.ae_mf_finish): no summary reads them
+	op_evidence <- options(lame.refit_evidence = FALSE, lame.eb_scale_uncertainty = FALSE)
 	on.exit(options(op_evidence), add = TRUE)
 	boot_refit_iterations <- integer(R)
 	boot_refit_attempts <- integer(R)
@@ -1556,9 +1579,8 @@ ame_als_bootstrap <- function(
 		cli::cli_text("Network: {nr} x {nc}, {Tt} time slice{?s}, R = {Rlat}")
 	}
 
-	for (b in seq_len(R)) {
-		if (verbose && b %% 25 == 0) cli::cli_inform("Bootstrap {.val {b}}/{.val {R}}")
-
+	# the resample of one replicate: time slices of a block resample, or outcomes simulated from the fit
+	draw_one <- function() {
 		Y_b <- NULL; X_b <- object[["X"]]
 
 		if (type == "block") {
@@ -1598,11 +1620,14 @@ ame_als_bootstrap <- function(
 				Y_b[, , t] <- yt
 			}
 		}
+		list(Y = Y_b, X = X_b)
+	}
 
-		# refit from the warm start (and the original fit's start, see .ae_boot_refit); per-replicate
-		# warnings are suppressed since the original fit already raised them
+	# refit from the warm start (and the original fit's start, see .ae_boot_refit), keeping what the
+	# summaries read; per-replicate warnings are suppressed as the original fit raised them
+	refit_one <- function(dr) {
 		res <- tryCatch(
-			.ae_boot_refit(object, Y_b, X_b, max_iter, tol),
+			.ae_boot_refit(object, dr$Y, dr$X, max_iter, tol),
 			error = function(e) list(
 				fit = NULL,
 				attempts = 0L,
@@ -1612,50 +1637,76 @@ ame_als_bootstrap <- function(
 				last_fit = NULL
 			)
 		)
-		boot_refit_attempts[b] <- res$attempts
-		boot_refit_iterations[b] <- res$iterations
+		out <- list(attempts = res$attempts, iterations = res$iterations, has_fit = FALSE, reason = "")
 		fit_b <- res$fit
-		reason <- ""
 		if (is.null(fit_b)) {
-			reason <- if (!is.null(res$error)) "error" else "nonconverged"
+			out$reason <- if (!is.null(res$error)) "error" else "nonconverged"
 		} else {
-			boot_refit_start[b] <- res$start
+			out$has_fit <- TRUE
+			out$start <- res$start
 			cf <- fit_b$coefficients
 			eff_b <- .ae_boot_effects(fit_b, object)
 			if (all(is.finite(cf)) && eff_b$ok) {
-				boot_coefs[b, ] <- cf
-				vc_coefs[b, ] <- fit_b$VC
-				a_coefs[b, ] <- eff_b$a
-				b_coefs[b, ] <- eff_b$b
-				boot_converged[b] <- isTRUE(fit_b$converged)
+				out$coef <- cf
+				out$vc <- fit_b$VC
+				out$a <- eff_b$a
+				out$b <- eff_b$b
+				out$converged <- isTRUE(fit_b$converged)
 				if (uv_track && is.matrix(fit_b$U) && is.matrix(fit_b[["V"]]) &&
 						all(is.finite(fit_b$U)) && all(is.finite(fit_b[["V"]]))) {
-					U_raw[b, ] <- c(fit_b$U)
-					V_raw[b, ] <- c(fit_b[["V"]])
 					# Procrustes-align the replicate U, V to the original fit
 					src <- rbind(fit_b$U, fit_b[["V"]])
 					tgt <- rbind(reported$U, reported[["V"]])
 					Rrot <- .ae_procrustes(src, tgt)
-					U_aln[b, ] <- c(fit_b$U %*% Rrot)
-					V_aln[b, ] <- c(fit_b[["V"]] %*% Rrot)
-					sv_boot[b, ] <- .ae_boot_sv(fit_b)
-					if (object$symmetric && !is.null(fit_b$L)) {
-						L_coefs[b, ] <- fit_b$L
-					}
-					uv_ok[b] <- TRUE
+					out$uv <- list(
+						U_raw = c(fit_b$U),
+						V_raw = c(fit_b[["V"]]),
+						U_aln = c(fit_b$U %*% Rrot),
+						V_aln = c(fit_b[["V"]] %*% Rrot),
+						sv = .ae_boot_sv(fit_b),
+						L = if (object$symmetric && !is.null(fit_b$L)) fit_b$L
+					)
 				}
 			} else {
-				reason <- "nonfinite"
+				out$reason <- "nonfinite"
 			}
 		}
-		if (nzchar(reason)) {
-			fail_reason[b] <- reason
-			if (is.null(first_failed)) first_failed <- list(
+		if (nzchar(out$reason)) {
+			out$last_fit <- res$last_fit
+			out$error <- res$error
+		}
+		out
+	}
+
+	# store replicate b, and stop once the dropped share exceeds the cap, since later replicates cannot
+	# bring it back
+	keep_one <- function(b, rec) {
+		boot_refit_attempts[b] <<- rec$attempts
+		boot_refit_iterations[b] <<- rec$iterations
+		if (rec$has_fit) boot_refit_start[b] <<- rec$start
+		if (!is.null(rec$coef)) {
+			boot_coefs[b, ] <<- rec$coef
+			vc_coefs[b, ] <<- rec$vc
+			a_coefs[b, ] <<- rec$a
+			b_coefs[b, ] <<- rec$b
+			boot_converged[b] <<- rec$converged
+			if (!is.null(rec$uv)) {
+				U_raw[b, ] <<- rec$uv$U_raw
+				V_raw[b, ] <<- rec$uv$V_raw
+				U_aln[b, ] <<- rec$uv$U_aln
+				V_aln[b, ] <<- rec$uv$V_aln
+				sv_boot[b, ] <<- rec$uv$sv
+				if (!is.null(rec$uv$L)) L_coefs[b, ] <<- rec$uv$L
+				uv_ok[b] <<- TRUE
+			}
+		}
+		if (nzchar(rec$reason)) {
+			fail_reason[b] <<- rec$reason
+			if (is.null(first_failed)) first_failed <<- list(
 				replicate = b,
-				fit = res$last_fit,
-				error = res$error
+				fit = rec$last_fit,
+				error = rec$error
 			)
-			# stop once the dropped share exceeds the cap, since later replicates cannot bring it back
 			if (sum(nzchar(fail_reason)) > max_fail) {
 				.ae_boot_abort_failed(
 					fail_reason,
@@ -1663,10 +1714,45 @@ ame_als_bootstrap <- function(
 					max_fail,
 					first_failed,
 					max_iter,
-					boot_refit_attempts[b],
 					b
 				)
 			}
+		}
+		invisible(NULL)
+	}
+
+	workers <- .ame_core_workers(R)
+	if (workers <= 1L) {
+		for (b in seq_len(R)) {
+			if (verbose && b %% 25 == 0) cli::cli_inform("Bootstrap {.val {b}}/{.val {R}}")
+			keep_one(b, refit_one(draw_one()))
+		}
+	} else {
+		# the resamples are drawn here in replicate order; a worker redraws each of its replicates from
+		# the generator state its draw started at, so the replicates do not depend on the workers
+		states <- vector("list", R)
+		drawn <- vector("list", R)
+		for (b in seq_len(R)) {
+			if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
+				states[[b]] <- get(".Random.seed", envir = globalenv())
+				draw_one()
+			} else {
+				drawn[[b]] <- draw_one()
+			}
+		}
+		after <- get(".Random.seed", envir = globalenv())
+		one <- function(b) {
+			if (is.null(states[[b]])) return(refit_one(drawn[[b]]))
+			assign(".Random.seed", states[[b]], envir = globalenv())
+			refit_one(draw_one())
+		}
+		recs <- .ae_fork_map(R, one, workers)
+		for (b in seq_len(R)) {
+			if (verbose && b %% 25 == 0) cli::cli_inform("Bootstrap {.val {b}}/{.val {R}}")
+			rec <- .ae_fork_take(recs[[b]], one, b)
+			# the generator as it stood after the draw of replicate b, for a bootstrap that stops at b
+			assign(".Random.seed", if (b < R) states[[b + 1L]] else after, envir = globalenv())
+			keep_one(b, rec)
 		}
 	}
 
@@ -1800,7 +1886,9 @@ ame_als_bootstrap <- function(
 	if (length(empty) && !is.null(out$se_U)) {
 		Rf <- object$eb$retirement$fitted_rank
 		keep <- setdiff(seq_len(Rf), empty)
-		cols <- function(x, n) if (is.null(x) || length(x) != n * Rf) x else as.vector(matrix(x, n, Rf)[, keep, drop = FALSE])
+		cols <- function(x, n) if (is.null(x) || length(x) != n * Rf) x else as.vector(
+			matrix(x, n, Rf)[, keep, drop = FALSE]
+		)
 		out$se_U <- cols(out$se_U, nr); out$se_U_raw <- cols(out$se_U_raw, nr)
 		out$se_V <- cols(out$se_V, nc); out$se_V_raw <- cols(out$se_V_raw, nc)
 		for (k in c("point_U", "point_V")) if (is.matrix(out[[k]])) out[[k]] <- out[[k]][, keep, drop = FALSE]
@@ -1946,7 +2034,9 @@ print.summary.boot_ame <- function(x, ...) {
 				signif(un$hi, 4),
 				")"
 			)
-			lead <- if (any(un$component %in% object$se_source$parameter)) "Analytic standard error and interval for" else "No interval for"
+			lead <- if (any(
+				un$component %in% object$se_source$parameter
+			)) "Analytic standard error and interval for" else "No interval for"
 			cli::cli_text("{lead} {paste(items, collapse = '; ')}: the replicates are not centred on the estimate, which a percentile interval cannot describe.")
 		}
 
@@ -2133,7 +2223,14 @@ confint.boot_ame <- function(
 			c(object$vc_uncentred$component, .ae_boot_withheld_names(object, "vc")),
 			rownames(vc)
 		), ] <- NA_real_
-		parts$vc <- .ae_boot_fill_ci(vc, object, "vc", object$vc_point_est[rownames(vc)], object$vc_se[rownames(vc)], level)
+		parts$vc <- .ae_boot_fill_ci(
+			vc,
+			object,
+			"vc",
+			object$vc_point_est[rownames(vc)],
+			object$vc_se[rownames(vc)],
+			level
+		)
 	}
 	if (which %in% c("all", "a") && !is.null(object$a_coefs)) {
 		nm_a <- if (!is.null(object$dims$row_names)) object$dims$row_names
@@ -2171,7 +2268,7 @@ confint.boot_ame <- function(
 		))
 	}
 	# columns not separated from a neighbour get no column-wise interval (see sv_separation)
-	.na_unresolved <- function(ci, n, Rlat) {
+	.na_unresolved <- function(ci, n) {
 		res <- object$sv_separation$resolved
 		if (is.null(res)) return(ci)
 		for (k in which(!res)) ci[(k - 1L) * n + seq_len(n), ] <- NA_real_
@@ -2189,8 +2286,7 @@ confint.boot_ame <- function(
 				as.vector(object$point_U),
 				.uv_names(actors, Rlat, "U")
 			),
-			nr,
-			Rlat
+			nr
 		)
 		if ("U" %in% .ae_boot_withheld_names(object, "effects")) parts$U[] <- NA_real_
 		parts$U <- .ae_boot_fill_ci(parts$U, object, "effects", as.vector(object$point_U), object$se_U, level)
@@ -2208,8 +2304,7 @@ confint.boot_ame <- function(
 				as.vector(object$point_V),
 				.uv_names(actors, Rlat, "V")
 			),
-			nc,
-			Rlat
+			nc
 		)
 		if ("V" %in% .ae_boot_withheld_names(object, "effects")) parts[["V"]][] <- NA_real_
 		parts[["V"]] <- .ae_boot_fill_ci(parts[["V"]], object, "effects", as.vector(object$point_V), object$se_V, level)
@@ -2256,7 +2351,10 @@ vcov.boot_ame <- function(object, ...) {
 	V <- stats::cov(object$coefs[valid, , drop = FALSE])
 	dimnames(V) <- list(object$param_names, object$param_names)
 	# parameters without a bootstrap standard error take the block of the analytic covariance
-	w <- intersect(c(.ae_boot_withheld_names(object, "coefficient"), object$coef_uncentred$parameter), object$param_names)
+	w <- intersect(
+		c(.ae_boot_withheld_names(object, "coefficient"), object$coef_uncentred$parameter),
+		object$param_names
+	)
 	V[w, ] <- NA_real_
 	V[, w] <- NA_real_
 	Va <- object$analytic$coef_vcov

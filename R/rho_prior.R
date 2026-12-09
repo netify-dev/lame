@@ -13,11 +13,6 @@
 	"{.code dcor = FALSE} fits a model without reciprocal residual dependence."
 )
 
-# one draw from the prior
-.lame_rho_prior_draw <- function(power = .lame_rho_prior_power()) {
-	2 * stats::rbeta(1L, power + 1, power + 1) - 1
-}
-
 # the log density of the prior, up to a constant
 .lame_rho_prior_log <- function(rho, power = .lame_rho_prior_power()) {
 	power * (log1p(rho) + log1p(-rho))

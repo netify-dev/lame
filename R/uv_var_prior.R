@@ -1,13 +1,9 @@
-# prior of the innovation variance sigma_uv^2 of the dynamic latent positions (?lame, prior).
-# the default is an inverse gamma on the stationary variance w = sigma_uv^2 / (1 - rho_uv^2) of a
-# coordinate path, independent of rho_uv, so that the persistence keeps its own prior at every w.
-# given rho_uv it is the inverse gamma IG(a, b (1 - rho_uv^2)) on sigma_uv^2, which the updates at a
-# fixed persistence read through .lame_uv_ig_scale(); the updates that move rho_uv take `stationary`.
-# a prior that sets sigma_uv_shape or sigma_uv_scale is the inverse gamma on sigma_uv^2 itself
+# prior of the innovation variance sigma_uv^2 of dynamic positions: by default an inverse gamma on
+# the stationary variance sigma_uv^2 / (1 - rho_uv^2), else on sigma_uv^2 itself
 
 # resolve the prior entries; `scale_default` is the unit of the positions (.lame_sigma_uv_scale_default).
 # every kind takes the stationary prior unless sigma_uv_shape or sigma_uv_scale is set
-.lame_uv_var_prior_resolve <- function(prior, scale_default, kind = "ar1") {
+.lame_uv_var_prior_resolve <- function(prior, scale_default) {
 	innovation <- !is.null(prior$sigma_uv_shape) || !is.null(prior$sigma_uv_scale)
 	stationary <- !is.null(prior$uv_var_shape) || !is.null(prior$uv_var_scale)
 	if (innovation && stationary) {
@@ -44,11 +40,6 @@
 # shape of the inverse gamma on sigma_uv^2 given rho_uv
 .lame_uv_ig_shape <- function(prior) {
 	if (.lame_uv_var_stationary(prior)) prior$uv_var_shape else prior$sigma_uv_shape
-}
-
-# scale of the inverse gamma on sigma_uv^2 given rho_uv
-.lame_uv_ig_scale <- function(prior, rho) {
-	if (.lame_uv_var_stationary(prior)) prior$uv_var_scale * (1 - rho * rho) else prior$sigma_uv_scale
 }
 
 # scale of the prior itself: on w when stationary, on sigma_uv^2 otherwise

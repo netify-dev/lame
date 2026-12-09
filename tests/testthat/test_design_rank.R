@@ -266,3 +266,13 @@ test_that("a constant covariate is aliased with the intercept where the intercep
 	)))
 	expect_false("intercept" %in% colnames(fit$BETA))
 })
+
+test_that("more columns than observed cells is refused with the aliased columns named", {
+	check = lame:::.lame_check_design_rank
+	set.seed(4); n = 5L; p = 25L
+	x = array(rnorm(n * n * p), c(n, n, p), dimnames = list(NULL, NULL, sprintf("x%02d", seq_len(p))))
+	y = matrix(rnorm(n * n), n, n); diag(y) = NA
+	e = expect_error(check(x, y), class = "lame_design_rank")
+	expect_match(conditionMessage(e), "exactly")
+	expect_match(conditionMessage(e), "x25")
+})

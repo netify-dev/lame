@@ -1,3 +1,9 @@
+// no floating-point contraction in this file: the draws do not depend on the compiler's default
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
 // The position sweep of the dynamic empirical-Bayes estimator for binary panels
 // (R/lame_dynamic_als_eb_pos.R): the update of the mean-field Gaussian posterior of
 // the moving latent positions of a directed or bipartite network, one side given the

@@ -66,6 +66,9 @@
 #' and Poisson; symmetric networks score each unordered dyad once.
 #' Refits retain the original covariate roles, selected dynamic coefficients
 #' and user priors, recomputing empirical defaults on training data only.
+#' With \code{time_index}, a refit moves its coefficients, effects and
+#' positions over the gap into the held-out period, as \code{predict(h = 1)}
+#' does over a fitted gap.
 #'
 #' @param fit A fitted \code{lame} object.
 #' @param periods Integer vector of leave-out periods to evaluate.
@@ -191,13 +194,16 @@ lfo <- function(fit, periods = NULL, refit = TRUE, ...) {
 			refit_obj <- fit
 		}
 
-		# the held-out design supplies nodal and dyadic covariates; the forecaster maps named actors
+		# the held-out design supplies covariates and the forecaster maps named actors; a refit steps
+		# its paths over the gap of time_index into the held-out period
+		ti_full <- fit$refit_options$time_index
 		eta_draws <- muffle_unit_root(.forecast_lame(
 			refit_obj,
 			h = 1L,
 			type = "link",
 			newdesign = list(X_test),
-			by_draw = TRUE
+			by_draw = TRUE,
+			future_gaps = if (isTRUE(refit) && length(ti_full) >= t_out) ti_full[t_out] - ti_full[t_out - 1L]
 		))
 
 		draw_index <- attr(eta_draws, "draw_index")

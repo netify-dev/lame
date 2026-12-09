@@ -1,3 +1,9 @@
+// no floating-point contraction in this file: the draws do not depend on the compiler's default
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
 // The expected pair problem of the dynamic empirical-Bayes estimator under a wide predictor noise
 // (R/lame_dynamic_als_eb_pair.R).
 //
@@ -66,30 +72,61 @@ inline int out_col(int c, int v) {
 	return info[c] >= 0 ? info[c] : kInfoCols + kObsCols * v + obs[c];
 }
 
-// log Phi(t) and Phi(t) together
-inline void lphi(double t, double& lp, double& p) {
+// log Phi(t), Phi(t), log Phi(-t) and Phi(-t), each tail probability formed once
+inline void lphi_both(double t, double& lp, double& p, double& lm, double& m) {
+	const double pt = pnorm(t), pm = pnorm(-t);
 	if (t > -30.0) {
-		p = pnorm(t);
-		lp = t > 0.0 ? std::log1p(-pnorm(-t)) : std::log(p);
+		p = pt;
+		lp = t > 0.0 ? std::log1p(-pm) : std::log(pt);
 	} else {
 		lp = log_pnorm(t);
 		p = std::exp(lp);
 	}
+	if (-t > -30.0) {
+		m = pm;
+		lm = -t > 0.0 ? std::log1p(-pt) : std::log(pm);
+	} else {
+		lm = log_pnorm(-t);
+		m = std::exp(lm);
+	}
 }
 
-// the table values at the node (a, b) for the correlation r: out[0..11] the information functions, out[12 + 7 v + ..] the
-// observed-outcome functions of the outcomes in `vmask` (the others are left as they are)
-inline void table_node(double a, double b, double r, PlanCache& cache, int vmask, double* out) {
-	const PairPlan& pp = cache.get(r);
+// what a node needs of one predictor value alone, formed once per value and shared by its nodes
+struct NodeSide {
+	double x, l, f, p, ref;
+};
+
+inline void node_side(double x, bool kind0, NodeSide& s) {
+	s.x = x;
+	s.l = dnorm_log(x);
+	s.f = std::exp(s.l);
+	s.p = pnorm(x);
+	s.ref = kind0 ? phid_ref(x) : 0.0;
+}
+
+// log Phi2(a, b; r) as log_phi2_plan(), with both marginals of the plan's rule given
+inline double log_phi2_sides(const NodeSide& A, const NodeSide& B, const PairPlan& pp) {
+	const double a = A.x, b = B.x;
+	const double p = bvu_plan(-a, -b, pp.bv, A.ref, B.ref);
+	if (!std::isfinite(p) || p < 1e-6) return a <= b ? log_phi2_tail(a, b, pp.r, pp.kap) : log_phi2_tail(b, a, pp.r, pp.kap);
+	return std::log(std::max(p, 1e-300));
+}
+
+// the table values at the node (a, b) for the plan pp of correlation r: out[0..11] the information,
+// out[12 + 7 v + ..] the functions of the outcomes in `vmask`; the flags leave out what is not
+// read, and the values formed do not depend on them
+inline void table_node(const NodeSide& A, const NodeSide& B, const PairPlan& pp, PlanCache& cache, int vmask, bool deriv,
+                       bool rho_deriv, double* out) {
+	const double a = A.x, b = B.x, r = pp.r;
 	const double kap = pp.kap, omr = pp.omr;
 	const double ta = (a - r * b) / kap, tb = (b - r * a) / kap;
-	const double la = dnorm_log(a), lb = dnorm_log(b);
-	const double fa = std::exp(la), fb = std::exp(lb);
-	const double pa = pnorm(a), pb = pnorm(b);
+	const double la = A.l, lb = B.l;
+	const double fa = A.f, fb = B.f;
+	const double pa = A.p, pb = B.p;
 	// the four outcome probabilities and their logs: one bivariate normal probability and the margins, and a
 	// probability below 1e-5 recomputed directly (the subtraction cannot give it)
 	double LP[4], P[4];
-	LP[0] = log_phi2_plan(a, b, pp);
+	LP[0] = log_phi2_sides(A, B, pp);
 	P[0] = std::exp(LP[0]);
 	P[1] = pa - P[0];
 	P[2] = pb - P[0];
@@ -113,56 +150,61 @@ inline void table_node(double a, double b, double r, PlanCache& cache, int vmask
 	for (int j = 0; j < 4; ++j) Pc[j] = std::max(P[j], 1e-150);
 	// A_j = Phi(s2 tb), B_j = Phi(s1 ta)
 	double lPta, lMta, lPtb, lMtb, pta, nta, ptb, ntb;
-	lphi(ta, lPta, pta);
-	lphi(-ta, lMta, nta);
-	lphi(tb, lPtb, ptb);
-	lphi(-tb, lMtb, ntb);
-	const double A[4] = {ptb, ntb, ptb, ntb};
-	const double B[4] = {pta, pta, nta, nta};
-	const double ft = dnorm(tb), fta = dnorm(ta);
-	const double kap3 = kap * kap * kap;
-	const double phi2 = fa * ft / kap;
+	lphi_both(ta, lPta, pta, lMta, nta);
+	lphi_both(tb, lPtb, ptb, lMtb, ntb);
+	const double A4[4] = {ptb, ntb, ptb, ntb};
+	const double B4[4] = {pta, pta, nta, nta};
 	double F11 = 0.0, F22 = 0.0, F12 = 0.0;
-	double F11a = 0.0, F11b = 0.0, F22a = 0.0, F22b = 0.0, F12a = 0.0, F12b = 0.0;
-	double I11r = 0.0, I22r = 0.0, I12r = 0.0;
 	for (int j = 0; j < 4; ++j) {
-		const double s1 = kSg1[j], s2 = kSg2[j], ss = s1 * s2;
-		const double Aa = (-r / kap * ft) * s2;
-		const double Ab = (ft / kap) * s2;
-		const double Ba = (fta / kap) * s1;
-		const double Bb = (-r / kap * fta) * s1;
-		const double Pa = (fa * s1) * A[j];
-		const double Pb = (fb * s2) * B[j];
-		const double P2 = Pc[j] * Pc[j];
-		F11 += A[j] * A[j] / Pc[j];
-		F22 += B[j] * B[j] / Pc[j];
-		F12 += ss * A[j] * B[j] / Pc[j];
-		F11a += 2.0 * A[j] * Aa / Pc[j] - A[j] * A[j] * Pa / P2;
-		F11b += 2.0 * A[j] * Ab / Pc[j] - A[j] * A[j] * Pb / P2;
-		F22a += 2.0 * B[j] * Ba / Pc[j] - B[j] * B[j] * Pa / P2;
-		F22b += 2.0 * B[j] * Bb / Pc[j] - B[j] * B[j] * Pb / P2;
-		F12a += ss * ((Aa * B[j] + A[j] * Ba) / Pc[j] - A[j] * B[j] * Pa / P2);
-		F12b += ss * ((Ab * B[j] + A[j] * Bb) / Pc[j] - A[j] * B[j] * Pb / P2);
-		const double Pr = ss * phi2;
-		const double Par = ss * (fa * ft * (r * b - a) / kap3);
-		const double Pbr = ss * (fb * fta * (r * a - b) / kap3);
-		I11r += 2.0 * Pa * Par / Pc[j] - Pa * Pa * Pr / P2;
-		I22r += 2.0 * Pb * Pbr / Pc[j] - Pb * Pb * Pr / P2;
-		I12r += (Par * Pb + Pa * Pbr) / Pc[j] - Pa * Pb * Pr / P2;
+		const double ss = kSg1[j] * kSg2[j];
+		F11 += A4[j] * A4[j] / Pc[j];
+		F22 += B4[j] * B4[j] / Pc[j];
+		F12 += ss * A4[j] * B4[j] / Pc[j];
 	}
-	const double I11 = fa * fa * F11, I22 = fb * fb * F22, I12 = fa * fb * F12;
-	out[0] = I11;
-	out[1] = I22;
-	out[2] = I12;
-	out[3] = -2.0 * a * fa * fa * F11 + fa * fa * F11a;
-	out[4] = fa * fa * F11b;
-	out[5] = fb * fb * F22a;
-	out[6] = -2.0 * b * fb * fb * F22 + fb * fb * F22b;
-	out[7] = -a * fa * fb * F12 + fa * fb * F12a;
-	out[8] = -b * fa * fb * F12 + fa * fb * F12b;
-	out[9] = I11r;
-	out[10] = I22r;
-	out[11] = I12r;
+	out[0] = fa * fa * F11;
+	out[1] = fb * fb * F22;
+	out[2] = fa * fb * F12;
+	if (deriv) {
+		const double ft = dnorm(tb), fta = dnorm(ta);
+		const double kap3 = kap * kap * kap;
+		const double phi2 = fa * ft / kap;
+		double F11a = 0.0, F11b = 0.0, F22a = 0.0, F22b = 0.0, F12a = 0.0, F12b = 0.0;
+		double I11r = 0.0, I22r = 0.0, I12r = 0.0;
+		for (int j = 0; j < 4; ++j) {
+			const double s1 = kSg1[j], s2 = kSg2[j], ss = s1 * s2;
+			const double Aa = (-r / kap * ft) * s2;
+			const double Ab = (ft / kap) * s2;
+			const double Ba = (fta / kap) * s1;
+			const double Bb = (-r / kap * fta) * s1;
+			const double Pa = (fa * s1) * A4[j];
+			const double Pb = (fb * s2) * B4[j];
+			const double P2 = Pc[j] * Pc[j];
+			F11a += 2.0 * A4[j] * Aa / Pc[j] - A4[j] * A4[j] * Pa / P2;
+			F11b += 2.0 * A4[j] * Ab / Pc[j] - A4[j] * A4[j] * Pb / P2;
+			F22a += 2.0 * B4[j] * Ba / Pc[j] - B4[j] * B4[j] * Pa / P2;
+			F22b += 2.0 * B4[j] * Bb / Pc[j] - B4[j] * B4[j] * Pb / P2;
+			F12a += ss * ((Aa * B4[j] + A4[j] * Ba) / Pc[j] - A4[j] * B4[j] * Pa / P2);
+			F12b += ss * ((Ab * B4[j] + A4[j] * Bb) / Pc[j] - A4[j] * B4[j] * Pb / P2);
+			if (!rho_deriv) continue;
+			const double Pr = ss * phi2;
+			const double Par = ss * (fa * ft * (r * b - a) / kap3);
+			const double Pbr = ss * (fb * fta * (r * a - b) / kap3);
+			I11r += 2.0 * Pa * Par / Pc[j] - Pa * Pa * Pr / P2;
+			I22r += 2.0 * Pb * Pbr / Pc[j] - Pb * Pb * Pr / P2;
+			I12r += (Par * Pb + Pa * Pbr) / Pc[j] - Pa * Pb * Pr / P2;
+		}
+		out[3] = -2.0 * a * fa * fa * F11 + fa * fa * F11a;
+		out[4] = fa * fa * F11b;
+		out[5] = fb * fb * F22a;
+		out[6] = -2.0 * b * fb * fb * F22 + fb * fb * F22b;
+		out[7] = -a * fa * fb * F12 + fa * fb * F12a;
+		out[8] = -b * fa * fb * F12 + fa * fb * F12b;
+		if (rho_deriv) {
+			out[9] = I11r;
+			out[10] = I22r;
+			out[11] = I12r;
+		}
+	}
 	// a pair so far in the tail that a probability is below the floor has information below 1e-40 and derivatives of the
 	// terms of such an outcome that are not numbers: they carry no weight
 	for (int c = 0; c < kInfoCols; ++c) {
@@ -180,16 +222,18 @@ inline void table_node(double a, double b, double r, PlanCache& cache, int vmask
 		const double lna = s1 > 0.0 ? lPta : lMta;
 		const double ga = std::exp(la + lnb - lP);
 		const double gb = std::exp(lb + lna - lP);
-		const double hab = std::exp(la + ld_tb - lkap - lP);
-		const double dl2 = ss * (r * omr + a * b * omr - r * nn) / (omr * omr);
 		double* o = out + kInfoCols + kObsCols * j;
 		o[0] = lP;
 		o[1] = s1 * ga;
 		o[2] = s2 * gb;
-		o[3] = ss * hab;
-		o[4] = hab * dl2 - hab * hab;
-		o[5] = ss * hab * (r * b - a) / omr - s2 * ga * hab;
-		o[6] = ss * hab * (r * a - b) / omr - s1 * gb * hab;
+		if (rho_deriv) {
+			const double hab = std::exp(la + ld_tb - lkap - lP);
+			const double dl2 = ss * (r * omr + a * b * omr - r * nn) / (omr * omr);
+			o[3] = ss * hab;
+			o[4] = hab * dl2 - hab * hab;
+			o[5] = ss * hab * (r * b - a) / omr - s2 * ga * hab;
+			o[6] = ss * hab * (r * a - b) / omr - s1 * gb * hab;
+		}
 		for (int c = 0; c < kObsCols; ++c) {
 			if (!std::isfinite(o[c])) o[c] = 0.0;
 		}
@@ -269,13 +313,16 @@ List lde_pair_table_cpp(double rho, double cc, double du, int klo, int khi, int 
 	{
 		PlanCache cache;
 		double buf[kTabCols];
+		const PairPlan& pp = cache.get(rho);
+		std::vector<NodeSide> side(N);
+		for (int i = 0; i < N; ++i) node_side(x[i], pp.bv.kind == 0, side[i]);
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic, 2)
 #endif
 		for (int i = 0; i < N; ++i) {
 			for (int j = 0; j < N; ++j) {
 				for (int c = 0; c < kTabCols; ++c) buf[c] = 0.0;
-				table_node(x[i], x[j], rho, cache, vmask, buf);
+				table_node(side[i], side[j], pp, cache, vmask, true, true, buf);
 				const std::size_t at = (std::size_t) i * (std::size_t) N + (std::size_t) j;
 				for (int c = 0; c < kTabCols; ++c) tp[(std::size_t) c * NN + at] = buf[c];
 			}
@@ -512,7 +559,10 @@ List lde_pair_direct_cpp(const NumericVector& m1, const NumericVector& m2, const
 	{
 		PlanCache cache;
 		std::vector<double> x1, x2, w1, w2;
+		std::vector<NodeSide> side1, side2;
 		double buf[kTabCols];
+		const PairPlan& pp = cache.get(rho);
+		const bool kind0 = pp.bv.kind == 0;
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic, 4)
 #endif
@@ -556,11 +606,15 @@ List lde_pair_direct_cpp(const NumericVector& m1, const NumericVector& m2, const
 			double acc[19];
 			for (int c = 0; c < nout; ++c) acc[c] = 0.0;
 			const int n1 = (int) x1.size(), n2 = (int) x2.size();
+			side1.resize(n1);
+			side2.resize(n2);
+			for (int i = 0; i < n1; ++i) node_side(x1[i], kind0, side1[i]);
+			for (int j = 0; j < n2; ++j) node_side(x2[j], kind0, side2[j]);
 			for (int i = 0; i < n1; ++i) {
 				for (int j = 0; j < n2; ++j) {
 					const double wt = w1[i] * w2[j];
 					for (int c = 0; c < kTabCols; ++c) buf[c] = 0.0;
-					table_node(x1[i], x2[j], rho, cache, 1 << v, buf);
+					table_node(side1[i], side2[j], pp, cache, 1 << v, deriv, rho_deriv, buf);
 					for (int c = 0; c < nout; ++c) acc[c] += wt * buf[out_col(order[c], v)];
 				}
 			}

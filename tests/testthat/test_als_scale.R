@@ -78,7 +78,7 @@ sc_engine = function(d, R = 1, ...) {
 		multistart = "none"
 	)))
 	st = lame:::.ae_eb_state(f)
-	res = lame:::.ae_mf_fit(st$prep, st$fit, st$ab, st$R, d$kind == "symmetric", "probit", st$w, ...)
+	res = lame:::.ae_mf_fit(st$prep, st$fit, st$ab, st$R, "probit", st$w, ...)
 	res$prep = st$prep; res$ab = st$ab
 	res
 }
@@ -183,7 +183,6 @@ test_that("the directed scale is the variational update from the rows' second mo
 		NULL,
 		res$ab,
 		2L,
-		FALSE,
 		"probit",
 		NULL,
 		max_iter = 400L,

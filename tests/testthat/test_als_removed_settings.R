@@ -44,7 +44,13 @@ test_that("a fit saved with a removed setting stops with a classed error where i
 test_that("a bootstrap reports the analytic error where it gives none, with the source", {
 	skip_on_cran()
 	d = retired_net("binary", n = 25)
-	f = ame_als(d$y, Xdyad = d$x, Xrow = d$w, R = 2, family = "binary", verbose = FALSE)
+	# the network has no latent product: the fit retires both columns
+	expect_warning(
+		{
+			f = ame_als(d$y, Xdyad = d$x, Xrow = d$w, R = 2, family = "binary", verbose = FALSE)
+		},
+		class = "lame_als_retirement"
+	)
 	b = ame_als_bootstrap(f, R = 20, seed = 2, verbose = FALSE)
 	expect_true(finite_pos(b$se))
 	expect_true(finite_pos(b$se_a))
@@ -110,4 +116,10 @@ test_that("a bootstrap asked of a dynamic fit, or one that cannot run, leaves th
 	expect_null(g1$bootstrap)
 	expect_match(g1$meta$bootstrap_not_run, "too few valid replicates")
 	expect_equal(vcov(g1), vcov(g0), tolerance = 1e-12)
+})
+
+test_that("lame() has one argument for the number of starts", {
+	expect_false("als_multistart" %in% names(formals(lame)))
+	expect_true("multistart" %in% names(formals(lame)))
+	expect_error(lame(array(0, c(4, 4, 2)), method = "als", als_multistart = "cheap"), "unused argument")
 })

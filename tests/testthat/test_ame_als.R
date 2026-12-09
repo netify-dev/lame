@@ -159,7 +159,13 @@ test_that("ame_als runs for binary and poisson families", {
 	Yp = matrix(rpois(625, 2), 25, 25); diag(Yp) = NA
 	for (fam in c("binary", "poisson")) {
 		Y = switch(fam, binary = Yb, poisson = Yp)
-		fit = ame_als(Y, R = 1, family = fam, verbose = FALSE)
+		# the networks have no latent product: the fit retires its column
+		expect_warning(
+			{
+				fit = ame_als(Y, R = 1, family = fam, verbose = FALSE)
+			},
+			class = "lame_als_retirement"
+		)
 		expect_s3_class(fit, "ame_als")
 		expect_true(all(is.finite(coef(fit))))
 		# both are empirical-Bayes variational fits
@@ -1067,7 +1073,13 @@ test_that("the moving-block bootstrap draws contiguous blocks", {
 	Yl = lapply(seq_len(Tt), function(t) {
 		m = matrix(rnorm(n * n), n, n); diag(m) = NA; m
 	})
-	fit = lame_als(Yl, R = 1, family = "normal", verbose = FALSE)
+	# noise has no latent product: the fit retires its column
+	expect_warning(
+		{
+			fit = lame_als(Yl, R = 1, family = "normal", verbose = FALSE)
+		},
+		class = "lame_als_retirement"
+	)
 	b1 = ame_als_bootstrap(
 		fit,
 		R = 40,

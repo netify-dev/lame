@@ -137,7 +137,7 @@
 # G = B' H^-1 f. for a Gaussian response the profile mode z* = -S^-1 g shifts
 # the predictor constant by delta(z) (c d directed, signed c^2 undirected),
 # which the intercept absorbs. returns NULL without AR(1) positions
-.lde_pos_collapse <- function(ctx, ev, st, cs_list, rz_list, force = TRUE, details = FALSE) {
+.lde_pos_collapse <- function(ctx, ev, st, cs_list, rz_list) {
 	pos <- st$pos
 	if (is.null(pos) || !identical(ctx$fmode, "dynamic") || !identical(ctx$uv_kind, "ar1") || is.null(ev$fac) || is.null(ev$wk$w)) return(NULL)
 	Tt <- ctx$Tt; q <- ctx$q; nu <- ctx$nu; sym <- isTRUE(ctx$sym)
@@ -243,7 +243,7 @@
 	}
 	# the force of the variance of the other side on the means (a Gaussian response), and the profile mode of the shifts
 	gp <- numeric(Kp)
-	if (isTRUE(force) && isTRUE(ctx$nrm)) {
+	if (isTRUE(ctx$nrm)) {
 		for (k in seq_len(Kp)) {
 			t <- coords$t[k]; r <- coords$r[k]
 			if (sym) {
@@ -297,7 +297,5 @@
 		grad[, j] <- -Gj - Reduce(`+`, Map(function(h, gd) h * gd, hj, gdl))
 		shift[j] <- -sum(Gj * zstar) - sum(hj * e_delta)
 	}
-	out <- list(extra = crossprod(grad, Sinv %*% grad), shift = shift, zstar = zstar, e_delta = e_delta)
-	if (isTRUE(details)) out <- c(out, list(S = S, Sinv = Sinv, coords = zc, g = g, D = D, BHB = BHB))
-	out
+	list(extra = crossprod(grad, Sinv %*% grad), shift = shift, zstar = zstar, e_delta = e_delta)
 }

@@ -19,7 +19,7 @@ ame_unipartite <- function(
 	nvar = TRUE,
 	R = 0,
 	family = "normal",
-	intercept = !(family == "ordinal"),
+	intercept = !(family %in% c("ordinal", "ord")),
 	symmetric = FALSE,
 	prior = list(),
 	g = NA,
@@ -89,8 +89,6 @@ ame_unipartite <- function(
 		}
 		prior <- list()
 	}
-	vscale <- 1
-	vdfmlt <- 1
 	if (!(family %in% c("binary", "ordinal"))) {
 		# scale the additive and multiplicative effects priors to the data, as the binary path does
 		if (is.null(prior$Sab0)) {
@@ -128,11 +126,13 @@ ame_unipartite <- function(
 		Y <- .ame_propagate_cov_na(Y, Xrow, Xcol, Xdyad, symmetric = symmetric)
 		.lame_inform_cov_na(sum(is.na(Y)) - n_na_before)
 	}
-	# multiplicative-effects prior shared with lame() (R/uv_prior.R), read off the observed cells
-	if (R > 0) {
-		uv_default <- .lame_uv_prior(Y, family, R, directed = !symmetric)
-		if (is.null(prior$Suv0)) prior$Suv0 <- uv_default$Suv0
-		if (is.null(prior$kappa0)) prior$kappa0 <- uv_default$kappa0
+	# multiplicative-effects prior shared with lame() (R/uv_prior.R), from the observed cells;
+	# a symmetric fit has its own position prior
+	if (R > 0 && !isTRUE(symmetric)) {
+		# a user's kappa0 / Suv0 replace the default (checked there)
+		uv_default <- .lame_uv_prior_user(.lame_uv_prior(Y, family, R), prior, R)
+		prior$Suv0 <- uv_default$Suv0
+		prior$kappa0 <- uv_default$kappa0
 	}
 
 	s2_prior_scale <- .lame_residual_prior_scale(Y, family, prior$s20)
@@ -141,19 +141,14 @@ ame_unipartite <- function(
 	unit_var <- .lame_unit_var(Y, family)
 	unit_sd <- sqrt(unit_var)
 	X <- design_array(Xrow, Xcol, Xdyad, intercept, n, warn = FALSE)
+	# a constant supplied covariate takes the place of the intercept (design_array);
+	# coefficient labels and the identified intercept follow the design as built
+	intercept <- isTRUE(intercept) && identical(dimnames(X)[[3L]][1L], "intercept")
 	.lame_check_covariate_scale(X)
 	.lame_check_design_rank(X, Y)
 	.ame_check_normal_g(g, family, dim(X)[3L])
 	normal_rho_certificate <- .ame_check_normal_reciprocity(Y, X, rvar, cvar, dcor, symmetric, R, family)
 
-	Xnames <- dimnames(X)[[3]]
-	if (is.null(Xnames) || length(Xnames) == 0) {
-		if (dim(X)[3] > 0) {
-			Xnames <- paste0("X", 1:dim(X)[3])
-		} else {
-			Xnames <- character(0)
-		}
-	}
 
 	if (family == "ordinal" && identical(ordinal_cutpoints, "data_induced") &&
 			isTRUE(any(apply(X, 3, function(x) {var(c(x))}) == 0))) {
@@ -185,7 +180,6 @@ ame_unipartite <- function(
 
 	# count in-loop sampler failures, reported as fit$tryErrorChecks
 	tryErrorChecks <- list(beta = 0L, Sab = 0L, s2 = 0L, rho = 0L, UV = 0L)
-	.lame_fallback_reset()
 	if (!is.null(start_vals)) {
 		# the state is plain numeric: an ALS start carries actor labels (see .start_vals_plain)
 		start_vals <- .start_vals_plain(start_vals)
@@ -221,15 +215,6 @@ ame_unipartite <- function(
 
 		s2 <- unit_var
 
-		# ordinal has no intercept: a fit without covariates takes the same
-		# data-scaled additive-effects prior as one with covariates (and as lame())
-		if (dim(X)[3] == 0 && family %in% "ordinal") {
-			sc <- .lame_probit_ab_scale(Y, family)
-			if (is.null(prior$Sab0)) {
-				prior$Sab0 <- diag(2) * sc$vscale
-			}
-			if (is.null(prior$eta0)) prior$eta0 <- round(4 * sc$vdfmlt)
-		}
 		if (dim(X)[3] > 0) {
 			E_tmp <- Z - Xbeta(X, beta)
 			a <- rowMeans(E_tmp, na.rm = TRUE) * rvar
@@ -237,27 +222,6 @@ ame_unipartite <- function(
 			a[is.na(a)] <- 0
 			b[is.na(b)] <- 0
 
-			if (family %in% c("binary", "ordinal")) {
-				if (family == "binary") {
-					# the probit moments the factor prior reads too (R/uv_prior.R)
-					sc <- .lame_binary_probit_scale(Y)
-					vscale <- sc$vscale
-					vdfmlt <- sc$vdfmlt
-				} else {
-					# ordinal: the probit-moment scale, since the rank-normal start values attenuate
-					# the actor effects
-					sc <- .lame_probit_ab_scale(Y, family)
-					vscale <- sc$vscale
-					vdfmlt <- sc$vdfmlt
-				}
-
-				if (is.null(prior$Sab0)) {
-					prior$Sab0 <- diag(2) * vscale
-				}
-				if (is.null(prior$eta0)) {
-					prior$eta0 <- round(4 * vdfmlt)
-				}
-			}
 		}
 
 		E_init <- Z - Xbeta(X, beta) - mu - outer(a, b, "+")
@@ -311,6 +275,13 @@ ame_unipartite <- function(
 				})
 			}
 		}
+	}
+	# data-scaled effects prior of binary and ordinal fits (probit moments of Y), equal in every block;
+	# ordinal has no intercept, so a fit without covariates takes it too
+	if ((identical(family, "binary") && dim(X)[3] > 0) || identical(family, "ordinal")) {
+		sc <- if (identical(family, "binary")) .lame_binary_probit_scale(Y) else .lame_probit_ab_scale(Y)
+		if (is.null(prior$Sab0)) prior$Sab0 <- diag(2) * sc$vscale
+		if (is.null(prior$eta0)) prior$eta0 <- round(4 * sc$vdfmlt)
 	}
 
 	if (!exists("Sab") || is.null(Sab)) {
@@ -478,16 +449,6 @@ ame_unipartite <- function(
 	)
 
 
-	save_points <- (burn:(nscan + burn))[(burn:(nscan + burn)) %% odens == 0]
-	save_points <- save_points[
-		round(quantile(
-			1:length(save_points),
-			probs = seq(save_interval, 1, save_interval)
-		))]
-
-	beta_running_mean <- rep(0, dim(X)[3] - pr * symmetric)
-	vc_running_mean <- rep(0, 5 - 3 * symmetric)
-
 	# explicit-cutpoint state (ordinal_cutpoints = "explicit"): the explicit-alpha Z sampler
 	# plus a Cowles (1996) MH update of alpha after each Z sweep
 	ordinal_cutpoints <- match.arg(ordinal_cutpoints)
@@ -514,9 +475,6 @@ ame_unipartite <- function(
 		# a continued chain keeps the cutpoints and proposal scale it stopped with
 		if (is.list(start_vals) && is.numeric(start_vals[["alpha"]]) && length(start_vals[["alpha"]]) == length(alpha)) alpha <- start_vals[["alpha"]]
 		if (is.list(start_vals) && is.numeric(start_vals[["tau_prop"]]) && length(start_vals[["tau_prop"]]) == 1L) tau_prop <- start_vals[["tau_prop"]]
-		tau_target <- 0.30
-		alpha_accept_n <- 0L
-		alpha_accept_total <- 0L
 		ALPHA <- if (K_ord >= 3L) {
 			matrix(
 				NA_real_,
@@ -533,47 +491,6 @@ ame_unipartite <- function(
 		ALPHA <- NULL
 	}
 
-	# symmetric ordinal draws Z on the upper triangle and mirrors it (R/rZ_ord_sym_fc.R)
-	# explicit cutpoints are handled inline in the MCMC loop
-	update_Z_fn <- switch(
-		family,
-		normal = rZ_nrm_fc,
-		# symmetric fits carry one latent per unordered pair (the *_sym_fc samplers)
-		binary = if (symmetric) function(Z, EZ, rho, Y) rZ_bin_sym_fc(Z, EZ, Y, rho) else function(Z, EZ, rho, Y) {
-			# compiled kernel (same full conditional and sweep order as rZ_bin_fc); the R sampler
-			# draws the same conditional when it fails, counted as an exact fallback
-			z_new <- tryCatch(
-				rZ_bin_fused_cpp(Z, EZ, rho, Y),
-				error = function(e) NULL
-			)
-			if (is.null(z_new)) {
-				.lame_fallback_note("Z_compiled")
-				return(rZ_bin_fc(Z, EZ, rho, Y))
-			}
-			dimnames(z_new) <- dimnames(Z)
-			z_new
-		},
-		ordinal = if (symmetric) function(Z, EZ, rho, Y) rZ_ord_sym_fc(Z, EZ, Y, rho) else rZ_ord_fc,
-		# a symmetric fit carries one latent per unordered pair
-		poisson = if (symmetric) function(Z, EZ, rho, s2, Y) rZ_pois_sym_fc(Z, EZ, s2, Y, rho = rho) else rZ_pois_fc,
-		cli::cli_abort(paste("Unknown family:", family))
-	)
-
-	simulate_Y_fn <- switch(
-		family,
-		normal = function(EZ, rho, s2) simY_nrm(EZ, rho, s2),
-		binary = function(EZ, rho, s2) simY_bin(EZ, rho),
-		ordinal = function(EZ, rho, s2) {
-			if (use_explicit_cutpoints) .simY_ord_explicit(EZ, rho, alpha, ord_lvls, symmetric)
-			else simY_ord(EZ, rho, Y)
-		},
-		# posterior-predictive draws include the latent layer: y ~ Pois(exp(z)), z ~ N(EZ, s2 Sigma_rho)
-		poisson = function(EZ, rho, s2) simY_pois(simZ(EZ, rho, s2)),
-		cli::cli_abort(paste("Unknown family:", family))
-	)
-
-	needs_s2 <- family %in% c("normal", "poisson")
-
 	Xbeta_cache <- if (dim(X)[3] > 0) Xbeta(X, beta) else matrix(0, n, n)
 	ab_outer_cache <- outer(a, b, "+")
 	UV_cache <- U %*% t(V)
@@ -585,19 +502,6 @@ ame_unipartite <- function(
 		cli::cli_text("R = {.val {R}}, symmetric = {.val {symmetric}}")
 		cli::cli_text("Settings: Burn-in = {.val {burn}}, MCMC = {.val {nscan}}, Thin = {.val {odens}}")
 
-		if (gof) {
-			n_gof_stats <- 5
-			if (!is.null(custom_gof)) {
-				if (is.function(custom_gof)) {
-					tryCatch({
-						n_gof_stats <- n_gof_stats + length(custom_gof(Y))
-					}, error = function(e) .record_custom_gof_err(.cg_tracker, e))
-				} else if (is.list(custom_gof)) {
-					n_gof_stats <- n_gof_stats + length(custom_gof)
-				}
-			}
-		}
-
 		start_time <- Sys.time()
 
 		if (burn > 0) {
@@ -605,930 +509,176 @@ ame_unipartite <- function(
 		}
 	}
 
-	# collapse the binary auxiliary variables before proposing reciprocity (prior in R/rho_prior.R)
-	rho_collapsed_enabled <- identical(family, "binary") && isTRUE(dcor) && !symmetric
-	rho_collapsed_attempts <- rho_collapsed_accepts <- 0L
-	rho_collapsed_context <- if (rho_collapsed_enabled)
-		.lame_binary_dynamic_collapsed_rho_context(array(Y, c(n, n, 1L))) else NULL
-	if (rho_collapsed_enabled) tryErrorChecks$rho_collapsed <- 0L
-
-	# symmetric binary and ordinal fits count each dyad once, with unit latent variance
-	sym_gaussian_context <- if (family %in% c("binary", "ordinal") && isTRUE(symmetric)) {
-		q <- if (dim(X)[3L]) .beta_prior_precision(
-			attributes(X_precomp)$XX,
-			attributes(X_precomp)$mX,
-			g
-		) else matrix(0, 0L, 0L)
-		.lame_symmetric_gaussian_context(list(X), q, actor = isTRUE(nvar), center = FALSE)
-	} else NULL
-
-	# collapsed per-actor update (R/binary_actor_collapsed_move.R): exact elliptical slice draws of
-	# each actor's level and static position with the latent array integrated out, for actors with few events
-	# prior$actor_move = FALSE switches it off, prior$actor_move_every sets the sweeps between visits (default 10)
-	am_lev <- if (symmetric) rep(isTRUE(nvar), 2L) else c(isTRUE(rvar), isTRUE(cvar))
-	actor_move <- identical(family, "binary") && n >= 3L && (any(am_lev) || R > 0L)
-	if (!is.null(prior[["actor_move"]])) actor_move <- actor_move && isTRUE(prior[["actor_move"]])
-	actor_move_stats <- c(
-		visits = 0, level_calls = 0, level_evals = 0,
-		uv_calls = 0, uv_evals = 0, stuck = 0
-	)
-	if (actor_move) {
-		am_cx <- if (symmetric) .lame_actor_move_context_sym(array(Y, c(n, n, 1L)))
-		else .lame_actor_move_context(array(Y, c(n, n, 1L)))
-		am_every <- max(1L, as.integer(prior[["actor_move_every"]] %||% 10L))
-		# factor prior of rSuv_fc: inverse Wishart with kappa0 + n df and scale kappa0 Suv0 + W'W
-		am_uv_prior <- if (!symmetric && R > 0L) {
-			list(df = prior$kappa0, scale = prior$kappa0 * prior$Suv0)
-		}
-	}
-
-	# exact scale draws of the whole state and of the rank-likelihood latent array (R/ordinal_scale_move.R)
-	# prior$ordinal_scale_move = FALSE switches them off
-	osm_on <- identical(family, "ordinal") && !identical(prior[["ordinal_scale_move"]], FALSE)
-	if (osm_on) {
-		osm_mode <- if (symmetric) "sym" else "dir"
-		osm_iV0 <- if (dim(X)[3L]) .beta_prior_precision(
-			attributes(X_precomp)$XX,
-			attributes(X_precomp)$mX,
-			g
-		) else matrix(0, 0L, 0L)
-		osm_stats <- c(visits = 0, orbit_moved = 0)
-	}
-
-	# exact draw of the scale of a binary probit predictor with Z integrated out (R/binary_scale_orbit.R)
-	# prior$binary_scale_move = FALSE switches it off, prior$binary_scale_every sets the sweeps between visits
-	bso_on <- identical(family, "binary") && !identical(prior[["binary_scale_move"]], FALSE)
-	if (bso_on) {
-		bso_every <- max(1L, as.integer(prior[["binary_scale_every"]] %||% 5L))
-		bso_cx <- .lame_bso_context(array(Y, c(n, n, 1L)), if (symmetric) "sym" else "dir")
-		bso_iV0 <- if (dim(X)[3L]) .beta_prior_precision(
-			attributes(X_precomp)$XX,
-			attributes(X_precomp)$mX,
-			g
-		) else matrix(0, 0L, 0L)
-		bso_stats <- c(visits = 0, evals = 0, moved = 0)
-	}
-
-	# translations of the additive levels with their latent rows and columns for Poisson and ordinal
-	# fits (R/latent_translation_move.R); Poisson also moves the coefficients, dyadic variance and
-	# correlation, ordinal draws the location of the latent array
-	# prior$actor_move = FALSE switches these off, prior$actor_move_every sets the sweeps between visits (default 10)
-	ltm_on <- family %in% c("poisson", "ordinal") && n >= 3L && !identical(prior[["actor_move"]], FALSE) &&
-		(identical(family, "poisson") || any(am_lev))
+	# records of the moves the core carries: position gauge, binary and ordinal scale moves
 	uv_split_stats <- c(visits = 0, moved = 0)
-	# positions of directed ordinal fits move with the latent rows and columns they bound
-	# (R/sparse_position_move.R); prior$sparse_position_move = FALSE omits it
-	spm_on <- family %in% "ordinal" && !symmetric && R > 0L && n >= 3L &&
-		!identical(prior[["sparse_position_move"]], FALSE)
-	spm_stats <- c(visits = 0, spm_calls = 0, spm_evals = 0, spm_stuck = 0)
-	spm_every <- max(1L, as.integer(prior[["sparse_position_every"]] %||% 1L))
-	# ridge of a row or column covariate with the additive effects of its margin
-	# (R/covariate_ridge_move.R); prior$cov_ridge_move = FALSE omits it
-	cr_on <- !symmetric && isTRUE(rvar) && isTRUE(cvar) && dim(X)[3L] > 0L && !identical(
-		prior[["cov_ridge_move"]],
-		FALSE
-	)
-	cr_stats <- c(visits = 0, ridge_calls = 0, ridge_moved = 0)
-	if (cr_on) cr_P0 <- .beta_prior_precision(XX, mX, g)
-	if (spm_on) {
-		spm_ctx <- .lame_spm_context(
-			array(Y, c(n, n, 1L)),
-			family,
-			Y_int = if (use_explicit_cutpoints) array(Y_int, c(n, n, 1L)) else NULL
-		)
-		spm_on <- isTRUE(spm_ctx$ok)
-		spm_uv_prior <- list(df = prior$kappa0, scale = prior$kappa0 * prior$Suv0)
-	}
-	ltm_stats <- c(
-		visits = 0, level_calls = 0, level_evals = 0, stuck = 0, skipped = 0, location_calls = 0,
-		coef_calls = 0, coef_evals = 0, coef_stuck = 0, scale_attempts = 0, scale_accepts = 0, rho_attempts = 0, rho_accepts = 0
-	)
-	if (ltm_on) {
-		ltm_cx <- .lame_ltm_context(
-			array(Y, c(n, n, 1L)),
-			family,
-			if (symmetric) "sym" else "dir",
-			Y_int = if (use_explicit_cutpoints) Y_int else NULL
-		)
-		ltm_on <- isTRUE(ltm_cx$ok)
-	}
-	if (ltm_on) {
-		# Poisson visits every 2nd sweep by default (as in lame()), other families every 10th
-		ltm_every <- max(
-			1L,
-			as.integer(prior[["actor_move_every"]] %||% (if (identical(family, "poisson")) 2L else 10L))
-		)
-		ltm_loc <- identical(family, "ordinal")
-		ltm_coef <- identical(family, "poisson") && dim(X)[3L] > 0L && dim(X)[3L] == length(beta) && all(is.finite(X))
-		if (ltm_coef) {
-			ltm_Xk <- lapply(seq_len(dim(X)[3L]), function(k) array(X[, , k], c(n, n, 1L)))
-			ltm_Xz <- if (symmetric) lapply(ltm_Xk, .lame_ppm_sym_array) else ltm_Xk
-			ltm_iV0 <- .beta_prior_precision(XX, mX, g)
-		}
-		ltm_scale <- identical(family, "poisson")
-		# Poisson: static positions move with the latent array too, under the rSuv_fc factor prior
-		ltm_uv <- identical(family, "poisson") && R > 0L
-		if (ltm_uv && !symmetric) {
-			ltm_uv_prior <- list(df = prior$kappa0, scale = prior$kappa0 * prior$Suv0)
-		}
-		ltm_stats <- c(ltm_stats, uv_calls = 0, uv_evals = 0, uv_stuck = 0)
-	}
-	# Poisson dyadic variance and correlation move with the latent residuals along their
-	# conditional law every sweep (R/poisson_period_move.R)
-	ppm_scale_on <- identical(family, "poisson")
-	ppm_stats <- c(visits = 0, scale_attempts = 0, scale_accepts = 0, scale_rho_attempts = 0, scale_rho_accepts = 0)
-	# the context also serves the coefficient translations
-	if (ppm_scale_on || (ltm_on && ltm_coef)) {
-		ppm_cx <- .lame_ppm_context(
-			array(Y, c(n, n, 1L)),
-			if (symmetric) "sym" else "dir",
-			ltm = if (ltm_on) ltm_cx else NULL
-		)
-	}
-	if (ppm_scale_on && ltm_on) ltm_scale <- FALSE
+	bso_stats <- osm_stats <- NULL
 
 	.lame_explicit_ordinal_support(family, ordinal_cutpoints, FALSE, symmetric, dcor, rho)
-	# MCMC loop
 	.chain_acc <- NULL
-	for (s in 1:(nscan + burn)) {
-
-		EZ <- EZ_cache
-		rho_eff <- rho
-		Z <- if (use_explicit_cutpoints) {
-			# explicit-cutpoint ordinal: rZ_ord_(sym_)explicit_fc ignores rho (unit-variance latent)
-			if (symmetric) {
-				rZ_ord_sym_explicit_fc(Z, EZ, Y_int, alpha)
-			} else {
-				rZ_ord_explicit_fc(Z, EZ, Y_int, alpha, rho = if (dcor) rho_eff else 0)
-			}
-		} else if (family %in% c("normal", "poisson")) {
-			update_Z_fn(Z, EZ, rho_eff, s2, Y)
-		} else {
-			update_Z_fn(Z, EZ, rho_eff, Y)
+	# exactly equal reciprocal pairs (normal): one exact draw of coefficients and effects
+	# from the starting state moves the chain off the degenerate start
+	if (!is.null(normal_rho_certificate)) {
+		initial_draw <- .ame_normal_reciprocity_initial_draw(
+			Z,
+			EZ_cache,
+			Sab,
+			rho,
+			X_precomp,
+			s2,
+			UV_cache,
+			g,
+			normal_rho_certificate,
+			rvar,
+			cvar
+		)
+		if (!is.null(initial_draw)) {
+			beta <- initial_draw$beta
+			a <- initial_draw$a * rvar
+			b <- initial_draw$b * cvar
 		}
-
-		# directed correlated models draw alpha given Z under the flat prior; independent and symmetric
-		# models use the marginalised Cowles move, with Robbins-Monro tuning of tau_prop in burn-in only
-		if (use_explicit_cutpoints) {
-			alpha_step <- if (!symmetric && dcor) .sample_alpha_given_z(alpha, Y_int, Z)
-			else sample_alpha_cowles(
-				alpha = alpha,
-				Y_int = Y_int,
-				EZ = EZ,
-				tau_prop = tau_prop,
-				symmetric = symmetric
-			)
-			alpha <- alpha_step$alpha
-			alpha_accept_total <- alpha_accept_total + isTRUE(alpha_step$accept)
-			alpha_accept_n <- alpha_accept_n + 1L
-			if ((symmetric || !dcor) && s <= burn && alpha_accept_n >= 25L) {
-				acc_rate <- alpha_accept_total / alpha_accept_n
-				log_tau <- log(tau_prop) + (acc_rate - tau_target) / sqrt(s)
-				tau_prop <- min(max(exp(log_tau), 0.01), 2.0)
-				alpha_accept_n <- 0L
-				alpha_accept_total <- 0L
-			}
-			# refresh the latent array at the updated cutpoints
-			Z <- if (symmetric) rZ_ord_sym_explicit_fc(Z, EZ, Y_int, alpha)
-			else rZ_ord_explicit_fc(Z, EZ, Y_int, alpha, rho = if (dcor) rho_eff else 0)
-		}
-
-		if (needs_s2) {
-			if (symmetric) {
-				# symmetric path: e_ij = e_ji, so rs2_fc whitening would double-count the degrees of freedom
-				# draw s2 from the upper-triangle residuals instead
-				resid <- Z - EZ
-				ut <- upper.tri(resid)
-				e <- resid[ut]; e <- e[is.finite(e)]
-				n_e <- length(e)
-				if (n_e > 1) {
-					ssr <- sum(e^2)
-					nu0 <- 1
-					s2 <- 1 / rgamma(
-						1,
-						shape = (n_e + nu0) / 2,
-						rate = (ssr + nu0 * s2_prior_scale) / 2
-					)
-				}
-			} else {
-				s2 <- rs2_fc(Z, rho_eff, offset = EZ, s20 = s2_prior_scale)
-			}
-		}
-
-		if (s == 1L && !is.null(normal_rho_certificate)) {
-			initial_draw <- .ame_normal_reciprocity_initial_draw(
-				Z,
-				EZ,
-				Sab,
-				rho,
-				X_precomp,
-				s2,
-				UV_cache,
-				g,
-				normal_rho_certificate,
-				rvar,
-				cvar
-			)
-			if (!is.null(initial_draw)) {
-				beta <- initial_draw$beta
-				a <- initial_draw$a * rvar
-				b <- initial_draw$b * cvar
-				Xbeta_cache <- if (dim(X)[3L] > 0L) Xbeta(X, beta) else matrix(0, n, n)
-				ab_outer_cache <- outer(a, b, "+")
-				EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-				EZ <- EZ_cache
-			}
-		}
-		if (dcor) {
-			# rho mixes slowest (random-walk MH), so its kernel runs several times per scan
-			for (k_rho in 1:4) {
-				rho <- rrho_mh(Z, rho, s2, offset = EZ)
-			}
-		}
-
-		if (rho_collapsed_enabled && s %% 25L == 0L) {
-			step <- tryCatch({
-				z <- .ame_binary_collapsed_rho_mh(rho, EZ, rho_collapsed_context)
-				z$Z <- if (z$rho != rho)
-					.lame_binary_dynamic_collapsed_rho_z(EZ, Y, z$rho, rho_collapsed_context) else Z
-				z
-			}, error = function(e) {
-				tryErrorChecks$rho_collapsed <<- tryErrorChecks$rho_collapsed + 1L
-				NULL
-			})
-			if (!is.null(step)) {
-				rho <- step$rho; Z <- step$Z
-				rho_collapsed_attempts <- rho_collapsed_attempts + step$attempts
-				rho_collapsed_accepts <- rho_collapsed_accepts + step$accepts
-			}
-		}
-
-		if (symmetric) { rho <- min(.9999, 1 - 1 / sqrt(s)) }
-		if (dcor || symmetric) {
-			Z <- .lame_refresh_diagonal(Z, diag(EZ), rho, s2)
-		}
-
-		# a symmetric fit has one effect per actor: a rank-one covariance ties the row and column
-		# effects so the shared effect keeps the reported prior variance (see .lame_sab_gls)
-		tmp <- if (!is.null(sym_gaussian_context))
-			.lame_symmetric_gaussian_draw(
-				array(Z - UV_cache, c(n, n, 1L)),
-				Sab[1L, 1L],
-				sym_gaussian_context
-			)
-		else {
-			Sab_active <- .lame_sab_gls(Sab, symmetric)
-			if (!isTRUE(rvar)) Sab_active[1L, ] <- Sab_active[, 1L] <- 0
-			if (!isTRUE(cvar)) Sab_active[2L, ] <- Sab_active[, 2L] <- 0
-			rbeta_ab_fc(Z, Sab_active, rho, X_precomp, s2, offset = UV_cache, g = g)
-		}
-		beta_new <- tmp$beta
-		a_new <- tmp$a * rvar
-		b_new <- tmp$b * cvar
-
-		if (symmetric) { a_new <- b_new <- (a_new + b_new) / 2 }
-
-		if (dim(X)[3] > 0 && !isTRUE(all.equal(beta, beta_new))) {
-			Xbeta_cache <- Xbeta(X, beta_new)
-		}
-		if (!isTRUE(all.equal(a, a_new)) || !isTRUE(all.equal(b, b_new))) {
-			ab_outer_cache <- outer(a_new, b_new, "+")
-		}
-
-		beta <- beta_new
-		a <- a_new
-		b <- b_new
-
-		EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-
-		if (R > 0) {
-			shrink <- (s > .5 * burn)
-			offset <- Xbeta_cache + ab_outer_cache
-
-			if (symmetric) {
-				E <- Z - offset ; E <- .5 * (E + t(E))
-				UV <- rUV_sym_fc(E, U, V, s2, shrink, l_var = unit_var)
-			}
-			if (!symmetric) {
-				E <- Z - offset
-
-				# rSuv_fc scales Suv0 by kappa0 internally
-				Suv <- rSuv_fc(U, V, Suv0 = prior$Suv0, kappa0 = prior$kappa0)
-
-				UV <- rUV_fc(E, U, V, Suv, rho, s2, offset = 0)
-			}
-
-			U <- UV$U ; V <- UV[["V"]]
-			# scale split of the factors, with the covariance integrated out (R/uv_scale_split.R)
-			if (!symmetric && !identical(prior[["uv_split_move"]], FALSE)) {
-				uv_sp <- .lame_uv_split_draw(U, V, prior$kappa0, prior$kappa0 * prior$Suv0)
-				U[] <- uv_sp$U; V[] <- uv_sp$V
-				uv_split_stats <- uv_split_stats + c(1, uv_sp$c != 1)
-				# column scales and shears, the rest of the gauge U A, V A^-T
-				uv_sp <- .lame_uv_gauge_draw(U, V, prior$kappa0, prior$kappa0 * prior$Suv0)
-				U[] <- uv_sp$U; V[] <- uv_sp$V
-				rm(uv_sp)
-			}
-			# a symmetric fit splits each column against its eigen-weight
-			if (symmetric && !identical(prior[["uv_split_move"]], FALSE)) {
-				uv_sp <- .lame_uv_sym_split_draw(U, V, unit_var, hier = shrink)
-				U[] <- uv_sp$U; V[] <- uv_sp$V
-				uv_split_stats <- uv_split_stats + c(1, uv_sp$moved > 0)
-				rm(uv_sp)
-			}
-			UV_cache <- U %*% t(V)
-			EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-		}
-
-		# normal / ordinal / poisson draw Sab by rSab_fc every scan; binary uses the joint
-		# raSab_bin_fc update when rvar, cvar and directed, and rSab_fc alone otherwise
-		if (is.element(family, c("normal", "ordinal", "poisson"))) {
-			Sab <- rSab_fc(
-				a,
-				b,
-				Sab0 = prior$Sab0,
-				eta0 = prior$eta0,
-				tiny = 1e-8 * unit_var,
-				rvar = rvar,
-				cvar = cvar,
-				symmetric = symmetric
-			)
-		}
-
-		if (family == "binary") {
-			if (rvar & cvar & !symmetric) {
-				Sab <- rSab_fc(a, b, Sab0 = prior$Sab0, eta0 = prior$eta0, tiny = 1e-8 * unit_var)
-				tmp <- raSab_bin_fc(Z, Y, a, b, Sab, Sab0 = prior$Sab0, eta0 = prior$eta0)
-				Z <- tmp$Z;Sab <- tmp$Sab;a <- tmp$a
-				ab_outer_cache <- outer(a, b, "+")
-				EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-			} else {
-				Sab <- rSab_fc(
-					a,
-					b,
-					Sab0 = prior$Sab0,
-					eta0 = prior$eta0,
-					tiny = 1e-8 * unit_var,
-					rvar = rvar,
-					cvar = cvar,
-					symmetric = symmetric
-				)
-			}
-		}
-
-		# ridge of a row or column covariate with the additive effects of its margin (R/covariate_ridge_move.R)
-		if (cr_on) {
-			cr_o <- .lame_cov_ridge_visit(
-				list(X),
-				as.numeric(beta),
-				cr_P0,
-				a,
-				b,
-				NULL,
-				NULL,
-				Sab,
-				NA_real_,
-				NA_real_,
-				TRUE,
-				TRUE,
-				center = FALSE
-			)
-			beta[] <- cr_o$beta
-			a <- cr_o$a_lev; b <- cr_o$b_lev
-			Xbeta_cache <- Xbeta(X, beta)
-			ab_outer_cache <- outer(a, b, "+")
-			EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-			cr_stats[c("visits", names(cr_o$stats))] <- cr_stats[c("visits", names(cr_o$stats))] + c(1, cr_o$stats)
-			rm(cr_o)
-		}
-		# positions with the latent rows and columns of the actors they bound (R/sparse_position_move.R)
-		if (spm_on && (s %% spm_every == 0L)) {
-			spm_o <- .lame_spm_visit(
-				spm_ctx,
-				array(Z, c(n, n, 1L)),
-				U,
-				V,
-				shrink = TRUE,
-				uv_prior = spm_uv_prior,
-				alpha = if (use_explicit_cutpoints) alpha else NULL
-			)
-			Z[] <- spm_o$Z
-			U <- spm_o$U; V <- spm_o$V
-			UV_cache <- U %*% t(V)
-			EZ_cache <- EZ_cache + matrix(spm_o$shift, n, n)
-			spm_stats[c("visits", names(spm_o$stats))] <- spm_stats[c("visits", names(spm_o$stats))] + c(1, spm_o$stats)
-			rm(spm_o)
-		}
-
-		# collapsed per-actor update with the latent array integrated out
-		# (a symmetric fit draws its positions only after the first half of burn-in)
-		if (actor_move && (s %% am_every == 0L) && (any(am_lev) || !symmetric || s > .5 * burn)) {
-			Z3 <- array(Z, c(n, n, 1L))
-			EZ3 <- array(EZ_cache, c(n, n, 1L))
-			if (symmetric) {
-				# symmetric positions are V = U diag(L); a state not of that form leaves the positions to the sampler
-				am_Ld <- NULL
-				if (R > 0L) {
-					am_Ld <- vapply(seq_len(R), function(r) {
-						pv <- which.max(abs(U[, r]))
-						if (U[pv, r] == 0) 1 else V[pv, r] / U[pv, r]
-					}, numeric(1))
-					if (!all(is.finite(am_Ld)) ||
-							max(abs(V - U %*% diag(am_Ld, R))) > 1e-8 * max(1, max(abs(V))))
-						am_Ld <- NULL
-				}
-				am_out <- .lame_actor_move_visit_sym(
-					Z3,
-					EZ3,
-					array(Y, c(n, n, 1L)),
-					rho,
-					beta,
-					a,
-					NULL,
-					if (is.null(am_Ld)) NULL else U,
-					am_Ld,
-					Sab[1L, 1L],
-					NULL,
-					(s > .5 * burn),
-					am_cx,
-					centred = FALSE,
-					lev = am_lev[1L]
-				)
-				a <- am_out$la; b <- a
-				if (!is.null(am_Ld)) { U <- am_out$U; V <- U %*% diag(am_Ld, R) }
-			} else {
-				am_out <- .lame_actor_move_visit(
-					Z3,
-					EZ3,
-					rho,
-					beta,
-					a,
-					b,
-					NULL,
-					NULL,
-					if (R > 0L) U else NULL,
-					if (R > 0L) V else NULL,
-					Sab,
-					NULL,
-					TRUE,
-					am_cx,
-					centred = FALSE,
-					uv_prior = am_uv_prior,
-					lev = am_lev
-				)
-				a <- am_out$la; b <- am_out$lb
-				if (R > 0L) { U <- am_out$U; V <- am_out$V }
-			}
-			Z[] <- am_out$Z
-			actor_move_stats[c("visits", names(am_out$stats))] <-
-				actor_move_stats[c("visits", names(am_out$stats))] + c(1, am_out$stats)
-			ab_outer_cache <- outer(a, b, "+")
-			UV_cache <- U %*% t(V)
-			EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-			rm(am_out, Z3, EZ3)
-		}
-
-		# translations of the levels with their latent rows and columns (Poisson, ordinal)
-		if (ltm_on && (s %% ltm_every == 0L)) {
-			ltm_st <- .lame_ltm_visit(
-				ltm_cx,
-				array(Z, c(n, n, 1L)),
-				array(EZ_cache, c(n, n, 1L)),
-				a,
-				b,
-				NULL,
-				NULL,
-				as.numeric(beta),
-				Sab,
-				NULL,
-				centred = FALSE,
-				lev = am_lev,
-				alpha = if (use_explicit_cutpoints) alpha else NULL
-			)
-			ltm_stats[c("visits", names(ltm_st$stats))] <- ltm_stats[c("visits", names(ltm_st$stats))] + c(1, ltm_st$stats)
-			if (ltm_loc) {
-				ltm_st <- .lame_ltm_location(
-					ltm_cx,
-					ltm_st$Z,
-					ltm_st$EZ,
-					ltm_st$la,
-					ltm_st$lb,
-					NULL,
-					NULL,
-					ltm_st$beta,
-					Sab,
-					NULL,
-					centred = FALSE,
-					lev = am_lev,
-					alpha = if (use_explicit_cutpoints) alpha else NULL
-				)
-				ltm_stats["location_calls"] <- ltm_stats["location_calls"] + 1
-			}
-			ltm_Z <- ltm_st$Z
-			ltm_EZ <- ltm_st$EZ
-			ltm_beta <- ltm_st$beta
-			if (ltm_coef) {
-				ltm_cf <- .lame_ppm_static(ppm_cx, ltm_Z, ltm_EZ, ltm_beta, ltm_Xk, ltm_iV0, Xz = ltm_Xz)
-				ltm_Z <- ltm_cf$Z; ltm_EZ <- ltm_cf$EZ; ltm_beta <- ltm_cf$beta
-				ltm_stats[names(ltm_cf$stats)] <- ltm_stats[names(ltm_cf$stats)] + ltm_cf$stats
-				rm(ltm_cf)
-			}
-			if (ltm_uv) {
-				ltm_uo <- NULL
-				if (symmetric) {
-					# symmetric positions are V = U diag(L); a state not of that form leaves the positions to the sampler
-					ltm_Ld <- vapply(seq_len(R), function(r) {
-						pv <- which.max(abs(U[, r]))
-						if (U[pv, r] == 0) 1 else V[pv, r] / U[pv, r]
-					}, numeric(1))
-					if (all(is.finite(ltm_Ld)) && max(
-						abs(V - U %*% diag(ltm_Ld, R))
-					) <= 1e-8 * max(1, max(abs(V))) && s > .5 * burn) {
-						ltm_uo <- .lame_ltm_uv_visit(
-							ltm_cx,
-							array(ltm_Z, c(n, n, 1L)),
-							array(ltm_EZ, c(n, n, 1L)),
-							U,
-							NULL,
-							NULL,
-							ltm_Ld,
-							shrink = TRUE
-						)
-						U <- ltm_uo$U; V <- U %*% diag(ltm_Ld, R)
-					}
-				} else {
-					ltm_uo <- .lame_ltm_uv_visit(
-						ltm_cx,
-						array(ltm_Z, c(n, n, 1L)),
-						array(ltm_EZ, c(n, n, 1L)),
-						U,
-						V,
-						uv_prior = ltm_uv_prior
-					)
-					U <- ltm_uo$U; V <- ltm_uo$V
-				}
-				if (!is.null(ltm_uo)) {
-					ltm_Z <- ltm_uo$Z; ltm_EZ <- ltm_uo$EZ
-					ltm_stats[names(ltm_uo$stats)] <- ltm_stats[names(ltm_uo$stats)] + ltm_uo$stats
-				}
-				rm(ltm_uo)
-			}
-			if (ltm_scale) {
-				# priors of the Poisson scale move: rrho_mh()'s default rho prior and the one-observation
-				# inverse gamma of s2, counting the diagonal unless symmetric
-				ltm_two <- !symmetric && isTRUE(dcor)
-				ltm_sc <- .lame_ltm_scale(
-					ltm_cx,
-					ltm_Z,
-					ltm_EZ,
-					s2,
-					if (ltm_two) rho else 0,
-					c(shape0 = 1 / 2, rate0 = s2_prior_scale / 2),
-					two = ltm_two,
-					rho_logprior = .lame_rho_prior_log,
-					diag_in_target = !symmetric
-				)
-				ltm_Z <- ltm_sc$Z; s2 <- ltm_sc$s2
-				if (ltm_two) rho <- ltm_sc$rho
-				ltm_stats[names(ltm_sc$stats)] <- ltm_stats[names(ltm_sc$stats)] + ltm_sc$stats
-				rm(ltm_sc)
-			}
-			Z[] <- ltm_Z
-			a <- ltm_st$la
-			b <- if (symmetric) a else ltm_st$lb
-			if (ltm_coef) {
-				beta[] <- ltm_beta
-				Xbeta_cache <- Xbeta(X, beta)
-			}
-			ab_outer_cache <- outer(a, b, "+")
-			if (ltm_uv) UV_cache <- U %*% t(V)
-			EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-			rm(ltm_st, ltm_Z, ltm_EZ, ltm_beta)
-		}
-
-		# Poisson dyadic variance and correlation with the latent residuals along their conditional law
-		if (ppm_scale_on) {
-			ppm_two <- !symmetric && isTRUE(dcor)
-			ppm_sc <- .lame_ppm_scale(
-				ppm_cx,
-				array(Z, c(n, n, 1L)),
-				array(EZ_cache, c(n, n, 1L)),
-				s2,
-				if (ppm_two) rho else 0,
-				c(shape0 = 1 / 2, rate0 = s2_prior_scale / 2),
-				ppm_two,
-				.lame_rho_prior_log,
-				diag_in_target = !symmetric
-			)
-			Z[] <- ppm_sc$Z
-			s2 <- ppm_sc$s2
-			if (ppm_two) rho <- ppm_sc$rho
-			ppm_stats <- ppm_stats + c(1, ppm_sc$stats)
-			# the record of the translations is the work of the scale move that ran
-			if (ltm_on) {
-				ltm_stats[c("scale_attempts", "scale_accepts", "rho_attempts", "rho_accepts")] <-
-					ltm_stats[c("scale_attempts", "scale_accepts", "rho_attempts", "rho_accepts")] +
-					ppm_sc$stats[c("scale_attempts", "scale_accepts", "scale_rho_attempts", "scale_rho_accepts")]
-			}
-			rm(ppm_sc)
-		}
-
-		# scale of the whole state and the shift and scale of the rank-likelihood latent array
-		if (osm_on) {
-			osm_ab <- .lame_osm_prior_ab(
-				a,
-				b,
-				Sab,
-				if (symmetric) nvar else rvar,
-				if (symmetric) nvar else cvar,
-				symmetric = symmetric
-			)
-			osm_o <- .lame_osm_visit(
-				array(Z, c(n, n, 1L)),
-				array(EZ_cache, c(n, n, 1L)),
-				if (R > 0L) array(UV_cache, c(n, n, 1L)) else NULL,
-				osm_mode,
-				rho,
-				s2,
-				A_pri = if (is.null(osm_ab)) 0 else drop(crossprod(beta, osm_iV0 %*% beta)) + osm_ab[1L],
-				B_pri = 0,
-				d_th = if (is.null(osm_ab)) 0 else length(beta) + osm_ab[2L] + (if (use_explicit_cutpoints) length(alpha) - 1L else 0L),
-				affine = !use_explicit_cutpoints,
-				orbit = !is.null(osm_ab)
-			)
-			# explicit cutpoints scale with the state (the first stays at zero)
-			if (use_explicit_cutpoints && osm_o$c != 1) {
-				osm_alpha <- c(alpha[1L], osm_o$c * alpha[-1L])
-				if (.lame_osm_ex_ok(osm_o$Z[, , 1L], Y_int, osm_alpha)) alpha <- osm_alpha else osm_o$c <- 1
-			}
-			if (osm_o$c != 1 || !use_explicit_cutpoints) Z[] <- osm_o$Z
-			osm_stats <- osm_stats + c(1, osm_o$c != 1)
-			if (osm_o$c != 1) {
-				beta[] <- osm_o$c * beta
-				a <- osm_o$c * a
-				b <- if (symmetric) a else osm_o$c * b
-				Xbeta_cache <- osm_o$c * Xbeta_cache
-				ab_outer_cache <- osm_o$c * ab_outer_cache
-				EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-			}
-			rm(osm_o, osm_ab)
-		}
-
-		# scale of a binary predictor, with the latent array integrated out
-		if (bso_on && (s %% bso_every == 0L)) {
-			bso_ab <- .lame_osm_prior_ab(
-				a,
-				b,
-				Sab,
-				if (symmetric) nvar else rvar,
-				if (symmetric) nvar else cvar,
-				symmetric = symmetric
-			)
-			if (!is.null(bso_ab)) {
-				bso_o <- .lame_bso_visit(
-					array(Z, c(n, n, 1L)),
-					array(EZ_cache, c(n, n, 1L)),
-					if (R > 0L) array(UV_cache, c(n, n, 1L)) else NULL,
-					bso_cx,
-					rho,
-					A_pri = drop(crossprod(beta, bso_iV0 %*% beta)) + bso_ab[1L],
-					B_pri = 0,
-					d_th = length(beta) + bso_ab[2L]
-				)
-				bso_stats <- bso_stats + c(1, bso_o$evals, bso_o$c != 1)
-				if (bso_o$c != 1) {
-					Z[] <- bso_o$Z
-					beta[] <- bso_o$c * beta
-					a <- bso_o$c * a
-					b <- if (symmetric) a else bso_o$c * b
-					Xbeta_cache <- bso_o$c * Xbeta_cache
-					ab_outer_cache <- bso_o$c * ab_outer_cache
-					EZ_cache <- Xbeta_cache + ab_outer_cache + UV_cache
-				}
-				rm(bso_o)
-			}
-			rm(bso_ab)
-		}
-
-
-		if (verbose) {
-			if (s <= burn) {
-				cli::cli_progress_update(id = NULL)
-				if (s == burn) {
-					cli::cli_progress_done()
-					cli::cli_progress_bar("Sampling", total = nscan, clear = TRUE)
-				}
-			} else if (s > burn) {
-				cli::cli_progress_update(id = NULL)
-			}
-		}
-
-		if (s %% odens == 0 & s > burn) {
-			sample_idx <- sample_idx + 1
-
-			# store the draw in its identified form: positions centred over actors, with the removed row,
-			# column and grand means added to a, b and the intercept (as in lame()); the sampler state is unchanged
-			# disabled margins keep raw factor coordinates since they cannot absorb the offsets
-			beta_rep <- beta ; a_rep <- a ; b_rep <- b
-			U_rep <- U ; V_rep <- V ; UV_rep <- UV_cache
-			if (isTRUE(rvar) && isTRUE(cvar) && R > 0 &&
-					!is.null(U) && !is.null(V) && NCOL(U) > 0L &&
-					all(is.finite(U)) && all(is.finite(V))) {
-				cen_rep <- .lame_center_uv_period(U, V, diag(1, ncol(U)))
-				if (!is.null(cen_rep)) {
-					a_row <- cen_rep$a_row ; b_col <- cen_rep$b_col
-					cst <- cen_rep$const
-					if (symmetric) {
-						# one effect per actor: under V = U L the row and column halves agree, and averaging keeps that under rounding
-						a_row <- (a_row + b_col) / 2 ; b_col <- a_row
-					}
-					if (isTRUE(intercept) && length(beta_rep) > 0L &&
-							is.finite(beta_rep[1L])) {
-						beta_rep[1L] <- beta_rep[1L] + cst
-					} else if (symmetric) {
-						# a shared actor effect appears twice in each predictor
-						a_row <- a_row + cst / 2
-						b_col <- b_col + cst / 2
-					} else {
-						a_row <- a_row + cst
-					}
-					a_rep <- a_rep + a_row ; b_rep <- b_rep + b_col
-					U_rep <- cen_rep$U ; V_rep <- cen_rep[["V"]]
-					UV_rep <- U_rep %*% t(V_rep)
-				}
-			}
-
-			# summaries the chain policy compares across the run
-			.chain_acc <- .lame_chain_acc_update(
-				.chain_acc,
-				sample_idx,
-				floor(nscan / odens),
-				a_rep,
-				b_rep,
-				if (R > 0) U_rep else NULL,
-				if (R > 0) V_rep else NULL,
-				NULL,
-				symmetric = symmetric,
-				actors = list(rownames(Y), colnames(Y))
-			)
-
-			if (symmetric) {
-				br <- beta_rep[rb] ; bc <- beta_rep[cb] ; bn <- (br + bc) / 2
-				# same `-c(0, integer(0))` guard as in the colnames(beta) build
-				excl_idx <- c(if (intercept) 1L else integer(0), rb, cb)
-				bint <- if (intercept) beta_rep[1L] else numeric(0)
-				bdyad <- if (length(excl_idx) > 0L) beta_rep[-excl_idx] else beta_rep
-				sbeta <- c(bint, bn, bdyad)
-				BETA[sample_idx, ] <- sbeta
-
-				VC[sample_idx, ] <- c(Sab[1, 1], s2)
-
-				beta_running_mean <- beta_running_mean + (sbeta - beta_running_mean) / sample_idx
-				vc_running_mean <- vc_running_mean + (c(Sab[1, 1], s2) - vc_running_mean) / sample_idx
-			}
-
-			if (!symmetric) {
-				BETA[sample_idx, ] <- beta_rep
-				VC[sample_idx, ] <- c(Sab[upper.tri(Sab, diag = TRUE)], rho, s2)
-
-				beta_running_mean <- beta_running_mean + (beta_rep - beta_running_mean) / sample_idx
-				vc_running_mean <- vc_running_mean + (c(
-					Sab[upper.tri(Sab, diag = TRUE)],
-					rho,
-					s2
-				) - vc_running_mean) / sample_idx
-			}
-
-			# explicit cutpoints alpha_2..alpha_{k-1} (alpha_1 = 0 is the anchor); none to store when k = 2
-			if (use_explicit_cutpoints && !is.null(ALPHA)) {
-				ALPHA[sample_idx, ] <- alpha[-1L]
-			}
-
-			if (!is.null(posterior_opts)) {
-				if (posterior_opts$save_UV && R > 0) {
-					if (sample_idx %% posterior_opts$thin_UV == 0) {
-						UV_sample_idx <- UV_sample_idx + 1
-						if (UV_sample_idx <= dim(U_samples)[3]) {
-							U_samples[, , UV_sample_idx] <- U_rep
-							if (!is.null(V_samples)) {
-								V_samples[, , UV_sample_idx] <- V_rep
-							}
-						}
-					}
-				}
-
-				if (posterior_opts$save_ab) {
-					if (sample_idx %% posterior_opts$thin_ab == 0) {
-						ab_sample_idx <- ab_sample_idx + 1
-						if (rvar && !is.null(a_samples) && ab_sample_idx <= ncol(a_samples)) {
-							a_samples[, ab_sample_idx] <- a_rep
-						}
-						if (cvar && !is.null(b_samples) && ab_sample_idx <= ncol(b_samples)) {
-							b_samples[, ab_sample_idx] <- b_rep
-						}
-					}
-				}
-			}
-
-			running_sample_count <- sample_idx
-
-			UVPS <- UVPS + UV_rep
-			APS <- APS + a_rep
-			BPS <- BPS + b_rep
-			APS2 <- APS2 + a_rep^2
-			BPS2 <- BPS2 + b_rep^2
-
-			EZ <- EZ_cache
-			if (symmetric) { EZ <- (EZ + t(EZ)) / 2 }
-
-			rho_eff <- rho
-			draw_ys <- function() {
-				y_rep <- simulate_Y_fn(EZ, rho_eff, s2)
-				if (symmetric) { y_rep[lower.tri(y_rep)] <- 0 ; y_rep <- y_rep + t(y_rep) }
-				y_rep
-			}
-			Ys <- draw_ys()
-
-			# the running sum takes the replicate's mean given this draw where it has a closed form,
-			# otherwise the average of ten replicates
-			YPS <- YPS + .predictive_mean_term(
-				Ys,
-				EZ,
-				family,
-				alpha = if (use_explicit_cutpoints) alpha else NULL,
-				levels = if (use_explicit_cutpoints) ord_lvls else NULL,
-				symmetric = symmetric,
-				draw = draw_ys,
-				seed = seed,
-				index = sample_idx
-			)
-
-			if (gof) {
-				Ys[is.na(Y)] <- NA
-				gof_idx <- gof_idx + 1
-				GOF[gof_idx, 1:5] <- gof_stats(Ys, mode = "unipartite")
-
-				if (!is.null(custom_gof)) {
-					if (is.function(custom_gof)) {
-						tryCatch({
-							custom_vals <- custom_gof(Ys)
-							GOF[gof_idx, (6):(5 + length(custom_vals))] <- custom_vals
-						}, error = function(e) .record_custom_gof_err(.cg_tracker, e))
-					} else if (is.list(custom_gof)) {
-						for (i in seq_along(custom_gof)) {
-							if (is.function(custom_gof[[i]])) {
-								tryCatch({
-									GOF[gof_idx, 5 + i] <- custom_gof[[i]](Ys)
-								}, error = function(e) .record_custom_gof_err(.cg_tracker, e))
-							}
-						}
-					}
-				}
-			}
-
-		}
-
-		if (periodic_save & s %in% save_points & !is.null(out_file)) {
-			start_vals <- list(Z = Z, beta = beta, a = a, b = b, U = U, V = V, rho = rho, s2 = s2, Sab = Sab)
-
-			fit <- list(
-				APM = APS / (sum(s > burn & s %% odens == 0)),
-				BPM = BPS / (sum(s > burn & s %% odens == 0)),
-				BETA = BETA,
-				VC = VC,
-				GOF = GOF,
-				X = X,
-				Y = Y,
-				start_vals = start_vals,
-				symmetric = symmetric,
-				model.name = model.name
-			)
-			save(fit, file = out_file)
-			rm(list = c('fit', 'start_vals'))
-		}
-
-	} # end mcmc
+	}
+	core_out <- .ame_core_unipartite(
+		Y,
+		X,
+		XX,
+		mX,
+		g,
+		prior,
+		family,
+		rvar,
+		cvar,
+		dcor,
+		R,
+		intercept,
+		Z,
+		beta,
+		a,
+		b,
+		rho,
+		s2,
+		Sab,
+		U,
+		V,
+		unit_var,
+		s2_prior_scale,
+		burn,
+		nscan,
+		odens,
+		gof,
+		posterior_opts,
+		environment(),
+		verbose,
+		custom = if (gof) .ame_core_custom_gof(custom_gof, n_custom_stats, .cg_tracker, Y),
+		ctl_extra = if (isTRUE(periodic_save)) .ame_core_save(
+			out_file,
+			burn,
+			nscan,
+			odens,
+			save_interval,
+			BETA,
+			VC,
+			if (gof) GOF,
+			X,
+			Y,
+			symmetric,
+			model.name,
+			sym_keep = if (symmetric) .ame_core_sym_keep(dim(X)[3L], pr, intercept)
+		),
+		symmetric = symmetric,
+		pr_node = pr,
+		explicit = if (use_explicit_cutpoints) list(alpha = alpha, tau_prop = tau_prop, levels = ord_lvls)
+	)
+	s <- core_out$sweeps
+	sample_idx <- core_out$n_stored
+	# average of the product each draw's reported intercept carries (a margin off)
+	uv_mean_draws <- core_out$UV_MEAN
+	if (use_explicit_cutpoints) {
+		# the free cutpoints of each draw (alpha_1 = 0 not stored), the last cutpoints and proposal scale
+		if (!is.null(ALPHA)) ALPHA[seq_len(sample_idx), ] <- core_out$ALPHA[, -1L, drop = FALSE]
+		alpha <- as.numeric(core_out$final$alpha)
+		tau_prop <- as.numeric(core_out$final$tau_prop)
+	}
+	if (symmetric) {
+		# one coefficient per node covariate (row and column stored tied) and the variances (va, ve)
+		beta_nm <- colnames(BETA)
+		BETA <- matrix(
+			core_out$BETA,
+			sample_idx,
+			dim(X)[3L]
+		)[, .ame_core_sym_keep(dim(X)[3L], pr, intercept), drop = FALSE]
+		dimnames(BETA) <- list(NULL, beta_nm)
+		VC <- matrix(core_out$VC, sample_idx, 5L)[, c(1L, 5L), drop = FALSE]
+		dimnames(VC) <- list(NULL, c("va", "ve"))
+	} else {
+		BETA <- matrix(core_out$BETA, sample_idx, dim(X)[3L], dimnames = list(NULL, colnames(BETA)))
+		VC <- matrix(core_out$VC, sample_idx, 5L, dimnames = list(NULL, colnames(VC)))
+	}
+	if (gof) {
+		GOF[1L + seq_len(sample_idx), 1:5] <- core_out$GOF
+		if (!is.null(core_out$GOF_custom)) GOF[1L + seq_len(sample_idx), 5L + seq_len(ncol(core_out$GOF_custom))] <- core_out$GOF_custom
+		gof_idx <- 1L + sample_idx
+	}
+	APS[] <- core_out$APS
+	BPS[] <- core_out$BPS
+	APS2[] <- core_out$APS2
+	BPS2[] <- core_out$BPS2
+	UVPS[] <- core_out$UVPS
+	YPS[] <- core_out$YPS
+	YPS[is.nan(YPS)] <- NA
+	if (!is.null(core_out$U_samples)) {
+		U_samples <- core_out$U_samples
+		V_samples <- core_out$V_samples
+		UV_sample_idx <- dim(U_samples)[3L]
+	}
+	if (!is.null(core_out$a_samples)) a_samples <- core_out$a_samples
+	if (!is.null(core_out$b_samples)) b_samples <- core_out$b_samples
+	ab_sample_idx <- max(ncol(a_samples) %||% 0L, ncol(b_samples) %||% 0L)
+	.chain_acc <- .ame_core_chain_acc(core_out$chain, floor(nscan / odens), TRUE, TRUE, R > 0)
+	# the last state, to continue the chain
+	Z[] <- core_out$final$Z
+	beta <- as.numeric(core_out$final$beta)
+	a <- as.numeric(core_out$final$a)
+	b <- as.numeric(core_out$final$b)
+	U[] <- core_out$final$U
+	V[] <- core_out$final$V
+	rho <- core_out$final$rho
+	s2 <- core_out$final$s2
+	Sab <- core_out$final$Sab
+	# names on the last state (symmetric: none on binary latent values and positions)
+	if (symmetric) {
+		if (identical(family, "binary")) dimnames(Z) <- NULL
+		U <- unname(U)
+		V <- unname(V)
+	} else {
+		if (identical(family, "binary")) dimnames(Z) <- dimnames(Y)
+		if (identical(family, "poisson")) dimnames(Z) <- NULL
+	}
+	if (isTRUE(rvar) && isTRUE(cvar) && !symmetric) {
+		sab_nm <- if (identical(family, "binary")) c("a", "b") else c("a_inf", "b_inf")
+		dimnames(Sab) <- list(sab_nm, sab_nm)
+	}
+	mv <- core_out$moves
+	if (!is.null(mv[["split_visits"]])) uv_split_stats[] <- c(mv[["split_visits"]], mv[["split_moved"]])
+	if (mv[["scale_visits"]] > 0)
+		bso_stats <- c(visits = mv[["scale_visits"]], evals = mv[["scale_evals"]], moved = mv[["scale_moved"]])
+	if (mv[["ord_visits"]] > 0) osm_stats <- c(visits = mv[["ord_visits"]], orbit_moved = mv[["ord_moved"]])
+	rm(core_out)
 
 	# output assembly
 	if (verbose) {
 		cli::cli_progress_done()
 
-		if (exists("start_time")) {
-			end_time <- Sys.time()
-			elapsed <- difftime(end_time, start_time, units = "secs")
-			cli::cli_alert_success("MCMC complete in {.val {round(elapsed, 1)}} seconds")
-		}
+		end_time <- Sys.time()
+		elapsed <- difftime(end_time, start_time, units = "secs")
+		cli::cli_alert_success("MCMC complete in {.val {round(elapsed, 1)}} seconds")
 	}
 
 	# trim matrices to the actual sample size
-	if (exists("sample_idx") && sample_idx > 0) {
+	if (sample_idx > 0) {
 		BETA <- BETA[1:sample_idx, , drop = FALSE]
 		VC <- VC[1:sample_idx, , drop = FALSE]
 		if (use_explicit_cutpoints && !is.null(ALPHA)) {
 			ALPHA <- ALPHA[1:sample_idx, , drop = FALSE]
-		}
-		if (gof && exists("gof_idx")) {
-			GOF <- GOF[1:gof_idx, , drop = FALSE]
 		}
 	}
 
@@ -1553,9 +703,15 @@ ame_unipartite <- function(
 	if (!symmetric) {
 		# the chain's final state, to continue it (start_vals of ame())
 		start_vals_final <- list(
-			Z = Z, beta = beta, a = a, b = b,
-			U = if (R > 0) U else NULL, V = if (R > 0) V else NULL,
-			rho = rho, s2 = s2, Sab = Sab
+			Z = Z,
+			beta = beta,
+			a = a,
+			b = b,
+			U = if (R > 0) U else NULL,
+			V = if (R > 0) V else NULL,
+			rho = rho,
+			s2 = s2,
+			Sab = Sab
 		)
 		if (use_explicit_cutpoints) start_vals_final <- c(start_vals_final, list(alpha = alpha, tau_prop = tau_prop))
 		# resolved g and prior (with sampler defaults filled in), for prior_summary()
@@ -1625,9 +781,15 @@ ame_unipartite <- function(
 		YPM <- .5 * (YPM + t(YPM))
 		# the chain's final state, to continue it (start_vals of ame())
 		start_vals_final <- list(
-			Z = Z, beta = beta, a = a, b = b,
-			U = if (R > 0) U else NULL, V = if (R > 0) V else NULL,
-			rho = rho, s2 = s2, Sab = Sab
+			Z = Z,
+			beta = beta,
+			a = a,
+			b = b,
+			U = if (R > 0) U else NULL,
+			V = if (R > 0) V else NULL,
+			rho = rho,
+			s2 = s2,
+			Sab = Sab
 		)
 		if (use_explicit_cutpoints) start_vals_final <- c(start_vals_final, list(alpha = alpha, tau_prop = tau_prop))
 		fit <- list(
@@ -1713,6 +875,7 @@ ame_unipartite <- function(
 		.maybe_warn_custom_gof(.cg_tracker, where = "GOF")
 
 	if (!is.null(s2_prior_scale)) fit$s2_prior_scale <- s2_prior_scale
+	if (!is.null(uv_mean_draws)) fit$UV_MEAN <- matrix(as.numeric(uv_mean_draws)[seq_len(nrow(fit$BETA))], ncol = 1L)
 	class(fit) <- "ame"
 	# reported positions: the factors of the posterior mean product, with posterior sds from the saved draws
 	fit <- .lame_static_positions(fit)
@@ -1728,26 +891,13 @@ ame_unipartite <- function(
 		fit <- compact_ame(fit, use_sparse_matrices = use_sparse_matrices)
 	}
 
-	if (rho_collapsed_enabled) fit$rho_collapsed_move <- c(
-		attempts = rho_collapsed_attempts,
-		accepts = rho_collapsed_accepts,
-		rate = if (rho_collapsed_attempts) rho_collapsed_accepts / rho_collapsed_attempts else NA_real_
-	)
-	# collapsed per-actor update record: visits and slice likelihood evaluations
-	if (actor_move && actor_move_stats["visits"] > 0) fit$actor_move <- actor_move_stats
-	if (ltm_on && ltm_stats["visits"] > 0) fit$actor_move <- ltm_stats
 	if (uv_split_stats[["visits"]] > 0) fit$uv_split_move <- uv_split_stats
-	if (spm_on && spm_stats[["visits"]] > 0) fit$sparse_position_move <- spm_stats
-	if (cr_on && cr_stats[["ridge_moved"]] > 0) fit$cov_ridge_move <- cr_stats
 	# rank-likelihood scale record: visits and visits at which the whole-state scale moved
-	if (osm_on && osm_stats[["visits"]] > 0) fit$ordinal_scale_move <- osm_stats
-	if (bso_on && bso_stats[["visits"]] > 0) fit$binary_scale_move <- bso_stats
-	if (ppm_scale_on && ppm_stats[["visits"]] > 0) fit$poisson_period_move <- ppm_stats
+	if (!is.null(osm_stats)) fit$ordinal_scale_move <- osm_stats
+	if (!is.null(bso_stats)) fit$binary_scale_move <- bso_stats
 	fit$sampler_health <- .lame_sampler_health(tryErrorChecks)
 	fit$sampler_health_iterations <- s
-	fit$exact_fallbacks <- .lame_fallback_take()
 	.lame_report_sampler_health(fit$sampler_health, fit$sampler_health_iterations)
-	.lame_report_fallbacks(fit$exact_fallbacks, fit$sampler_health_iterations)
 	.lame_separation_check(fit)
 	fit
 }
@@ -1784,7 +934,10 @@ ame_unipartite <- function(
 		rng <- get(".Random.seed", envir = globalenv(), inherits = FALSE)
 		on.exit(assign(".Random.seed", rng, envir = globalenv()), add = TRUE)
 	} else {
-		on.exit(if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) rm(".Random.seed", envir = globalenv()), add = TRUE)
+		on.exit(
+			if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) rm(".Random.seed", envir = globalenv()),
+			add = TRUE
+		)
 	}
 	notes_top <- .ae_notes_open()
 	if (notes_top) on.exit(.ae_notes_close(), add = TRUE)
@@ -1794,15 +947,33 @@ ame_unipartite <- function(
 	on.exit(options(op), add = TRUE)
 	fit <- tryCatch(
 		suppressWarnings(suppressMessages(.ae_run(
-			Y, Xdyad, Xrow, Xcol, R, "poisson", if (bip) "bipartite" else "unipartite", sym, 200, 1e-6, FALSE, 6886,
-			longitudinal = longitudinal, call = quote(ame_als()), dcor = .ae_check_dcor(!sym),
-			dcor_given = FALSE, prior = .ae_check_prior(NULL, "poisson")
+			Y,
+			Xdyad,
+			Xrow,
+			Xcol,
+			R,
+			"poisson",
+			if (bip) "bipartite" else "unipartite",
+			sym,
+			200,
+			1e-6,
+			FALSE,
+			6886,
+			longitudinal = longitudinal,
+			call = quote(ame_als()),
+			dcor = .ae_check_dcor(!sym),
+			dcor_given = FALSE,
+			prior = .ae_check_prior(NULL, "poisson")
 		))),
 		error = function(e) NULL
 	)
-	vc <- if (is.list(fit) && !is.null(fit$VC)) suppressWarnings(as.numeric(fit$VC[c("va", "cab", "vb")])) else rep(NA_real_, 3L)
+	vc <- if (is.list(fit) && !is.null(fit$VC)) suppressWarnings(
+		as.numeric(fit$VC[c("va", "cab", "vb")])
+	) else rep(NA_real_, 3L)
 	S0 <- if (sym) diag(2) * vc[1L] else if (bip) diag(vc[c(1L, 3L)]) else matrix(vc[c(1L, 2L, 2L, 3L)], 2L)
-	ok <- all(is.finite(S0)) && isTRUE(tryCatch(all(eigen(S0, symmetric = TRUE, only.values = TRUE)$values > 0), error = function(e) FALSE))
+	ok <- all(is.finite(S0)) && isTRUE(
+		tryCatch(all(eigen(S0, symmetric = TRUE, only.values = TRUE)$values > 0), error = function(e) FALSE)
+	)
 	if (!ok) {
 		yl <- if (is.list(Y) && !is.data.frame(Y)) simplify2array(lapply(Y, function(y) as.matrix(y))) else Y
 		vs <- tryCatch(.ame_pois_effect_scale(yl), error = function(e) 1)

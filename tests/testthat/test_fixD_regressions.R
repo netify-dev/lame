@@ -1,23 +1,4 @@
-# MCMC correctness checks: unit variance in the symmetric ordinal Z kernel, single counting of dyads in
-# symmetric lame(), single storage of posterior_opts draws in ame(), and Sab sampling for poisson; direct
-# conditional laws plus short recovery fits against simulated parameters
-
-test_that("#1 symmetric ordinal latent draws have unit variance", {
-	set.seed(33501)
-	n = 60L
-	eta = matrix(rnorm(n * n), n, n)
-	y = matrix(1, n, n)
-	diag(y) = NA
-	z = matrix(0, n, n)
-	draw = rZ_ord_sym_fc(z, eta, y)
-	upper = upper.tri(draw)
-	residual = draw[upper] - ((eta + t(eta)) / 2)[upper]
-	m = length(residual)
-	# one rank class has no truncation bounds, so the unordered dyads are independent unit normals
-	expect_lt(abs(mean(residual)), 5 / sqrt(m))
-	expect_lt(abs(var(residual) - 1), 5 * sqrt(2 / (m - 1)))
-	expect_equal(draw, t(draw))
-})
+# MCMC correctness checks: symmetric ordinal scale, dyad counting, posterior_opts storage, Sab
 
 test_that("symmetric ordinal recovers a known unit-scale dyadic coefficient", {
 	skip_on_cran()

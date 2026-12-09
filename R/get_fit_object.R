@@ -151,16 +151,6 @@ get_fit_object <- function(
 		}
 	}
 	pd_labs <- dimnames(YPS)[[3]]
-	# supplied positions also carry the rank of a static temporary fit
-	if (!is.null(U)) {
-		if (length(dim(U)) == 3) {
-			R <- dim(U)[2]
-		} else {
-			R <- ncol(U)
-		}
-	} else {
-		R <- ncol(start_vals$U)
-	}
 	N <- dim(YPS)[3]
 
 	# additive effect means
@@ -561,8 +551,9 @@ get_fit_object <- function(
 	}
 	if (!is.null(Xlist)) fit$Xlist <- Xlist
 	# Poisson fitted count is e_t exp(EZ + s2 / 2) at the posterior means, not the
-	# average of the replicated counts (see .poisson_fitted_mean)
-	if (identical(family, "poisson") && !is.null(fit$EZ) && is.matrix(VC) && "ve" %in% colnames(VC)) {
+	# average of the replicated counts (see .poisson_fitted_mean); a run that stored no draw has none
+	if (identical(family, "poisson") && !is.null(fit$EZ) && is.matrix(VC) && "ve" %in% colnames(VC) &&
+			any(is.finite(VC[, "ve"]))) {
 		fit$YPM <- .poisson_fitted_from_fit(fit, EZ = fit$EZ, exposure = period_exposure)
 	}
 	# static positions: the factors of the posterior mean product at the rank of the sampler's state

@@ -1,3 +1,9 @@
+// no floating-point contraction in this file: the draws do not depend on the compiler's default
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
 // Compiled kernels of the empirical-Bayes Poisson estimator (ame_als(), lame_als() with
 // family = "poisson"): the Poisson-lognormal cell of ae_pln.h over vectors of cells, its expectation over
 // a Gaussian predictor (the cell quadrature of the variational stage) and the cavity weights. The R
@@ -6,7 +12,6 @@
 // each takes whole vectors, allocates its outputs before the loop, calls no R API inside it and writes each
 // output element once, so the result does not depend on the number of threads.
 
-#define USE_FC_LEN_T
 #include <Rcpp.h>
 #include <algorithm>
 #include <cmath>

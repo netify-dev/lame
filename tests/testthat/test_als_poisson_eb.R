@@ -502,6 +502,8 @@ test_that("a pair stage that fails is reported and the fit keeps independent cel
 })
 
 test_that("the replicates of a bootstrap form the pair stage, so that their correlation is the one of the fit", {
+	# the test counts the refits in this process
+	withr::local_options(lame.cores = 1L)
 	skip_on_cran()
 	d = sim_pln_net(24, seed = 14)
 	f = suppressWarnings(ame_als(d$Y, Xdyad = d$X, family = "poisson", R = 0, verbose = FALSE))
@@ -655,8 +657,8 @@ test_that("the scale of the prior of the noise variance is the sampler's prior$s
 		)
 	)
 	expect_equal(g$eb$ve_prior[["s20"]], 4)
-	# the keys the estimator does not read, and a scale for a family without a noise variance, are reported
-	expect_warning(
+	# unread keys and a scale for a family without a noise variance are refused
+	expect_error(
 		ame_als(
 			d$Y,
 			Xdyad = d$X,
@@ -666,11 +668,11 @@ test_that("the scale of the prior of the noise variance is the sampler's prior$s
 			verbose = FALSE,
 			prior = list(Sab0 = diag(2))
 		),
-		"no counterpart"
+		class = "lame_prior_unused"
 	)
-	expect_warning(
+	expect_error(
 		ame_als(1 * (d$Y > 0), family = "binary", R = 0, dcor = FALSE, verbose = FALSE, prior = list(s20 = 2)),
-		"Poisson and normal estimators only"
+		class = "lame_prior_unused"
 	)
 	expect_error(ame_als(d$Y, family = "poisson", R = 0, verbose = FALSE, prior = list(s20 = -1)), "positive scalar")
 })

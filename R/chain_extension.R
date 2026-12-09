@@ -9,8 +9,8 @@
 .lame_chain_n_batch <- 10L
 .lame_chain_default_extensions <- 3L
 
-# scalar series the check monitors: intercept (or first coefficient), va, vb, ve, rho and the dynamic
-# hyperparameters, leaving out quantities the fit reports as not estimated
+# scalar series the check monitors: intercept, va, vb, ve, rho, free ordinal cutpoints and the
+# dynamic hyperparameters, leaving out quantities the fit reports as not estimated
 .lame_chain_series <- function(fit) {
 	reason <- .lame_ab_var_unident_reason(fit)
 	hidden <- character(0)
@@ -31,6 +31,12 @@
 	}
 	if (!is.null(fit$VC) && !is.null(colnames(fit$VC))) {
 		for (v in setdiff(intersect(colnames(fit$VC), c("va", "vb", "ve", "rho")), hidden)) series[[v]] <- fit$VC[, v]
+	}
+	# the free cutpoints of an explicit ordinal fit
+	A <- fit$ALPHA
+	if (is.matrix(A) && ncol(A) > 0L) {
+		nm_a <- colnames(A) %||% paste0("alpha_", seq_len(ncol(A)) + 1L)
+		for (j in seq_len(ncol(A))) series[[nm_a[j]]] <- A[, j]
 	}
 	for (v in setdiff(c("rho_ab", "sigma_ab", "rho_uv", "sigma_uv", "pi_snap"), hidden)) {
 		if (is.numeric(fit[[v]]) && length(fit[[v]]) > 1L) series[[v]] <- as.numeric(fit[[v]])
@@ -158,13 +164,20 @@
 
 # chain policy for lame()
 
+# a do.call(lame, args) call holds the function itself as its head; it becomes `pkg::fun`,
+# so the fit does not carry the function
+.lame_call_head <- function(mc, fun) {
+	if (is.function(mc[[1L]])) mc[[1L]] <- call("::", as.name("lame"), as.name(fun))
+	mc
+}
+
 # captured at the top of lame(): either a continuation block of an extension, or the user's call
 # with the evaluated arguments a continuation reruns
 .lame_chain_enter <- function(env, mc, caller) {
 	prior <- get("prior", envir = env, inherits = FALSE)
 	blk <- attr(prior, "lame_chain_block", exact = TRUE)
 	if (!is.null(blk)) return(
-		list(block = TRUE, mc = blk$mc, record = isTRUE(blk$record), nopolicy = isTRUE(blk$nopolicy))
+		list(block = TRUE, mc = blk$mc, record = isTRUE(blk$record), nopolicy = isTRUE(blk$nopolicy), lean = isTRUE(blk$lean))
 	)
 	supplied <- setdiff(names(mc)[-1L], "resume_from")
 	nin <- get0("netify_input", envir = env, inherits = FALSE)
@@ -200,7 +213,7 @@
 	input_prior <- get(".lame_input_prior", envir = env, inherits = FALSE)
 	verbose <- isTRUE(get("verbose", envir = env, inherits = FALSE))
 	max_seconds <- get("max_seconds", envir = env, inherits = FALSE)
-	elapsed <- as.numeric(difftime(Sys.time(), get(".lame_start_time", envir = env, inherits = FALSE), units = "secs"))
+	elapsed <- .lame_monotonic_seconds() - get(".lame_start_time", envir = env, inherits = FALSE)
 	call_args <- ctx$args
 	call_args$verbose <- verbose
 	meta <- fit[intersect(c("call", "refit_options", "refit_data", "als_start"), names(fit))]
@@ -220,7 +233,7 @@
 		sampler = "lame",
 		max_seconds = max_seconds,
 		elapsed = elapsed,
-		t0 = Sys.time()
+		t0 = .lame_monotonic_seconds()
 	)
 	if (K == 0L || !isTRUE(ctx$ok)) {
 		return(list(done = TRUE, fit = .lame_chain_unsettled(patch(fit), spec, list(moving$text), moving$text, 0L)))
@@ -259,7 +272,7 @@
 		if (is.finite(spec$max_seconds)) {
 			remaining <- max(
 				1e-9,
-				spec$max_seconds - (spec$elapsed + as.numeric(difftime(Sys.time(), spec$t0, units = "secs")))
+				spec$max_seconds - (spec$elapsed + .lame_monotonic_seconds() - spec$t0)
 			)
 		}
 		seed_k <- spec$seed + spec$burn + k * spec$nscan
@@ -384,9 +397,17 @@
 	.lame_chain_extend(prev, list(first_moving), spec, run_block, patch)
 }
 
+# fit$auto_extend$moving of a multi-chain run stopped at max_seconds before the chain comparison
+.lame_chain_stopped_text <- "the run stopped at max_seconds before the chains were compared"
+
 # one line for print() and summary() of a fit whose chain had not settled
 .lame_chain_unsettled_line <- function(rec) {
 	if (!is.list(rec) || !isFALSE(rec$settled)) return(NULL)
+	mv <- rec$moving
+	if (length(mv) && all(mv == .lame_chain_stopped_text))
+		return("Not compared: the run stopped at max_seconds before the chains were compared; continue them with lame_resume(fit, nscan = ).")
+	if (length(mv) && all(grepl("needed to compare the chains", mv, fixed = TRUE)))
+		return("Not compared: the chains hold too few effective draws on some quantities (fit$auto_extend$moving); continue them with lame_resume(fit, nscan = ).")
 	"Not settled: the chain was still moving when the run ended; inspect the traces (fit$auto_extend$moving lists the quantities) or run longer."
 }
 
@@ -480,11 +501,10 @@
 	.lame_chain_extend(prev, list(first_moving), spec, run_block, patch)
 }
 
-# global summaries recorded at every stored draw for the between-chain gate: rms of a and b (per
-# period when dynamic), rms of U G V', norm of G (bipartite), log U/V scale split and the
-# largest absolute actor effect; fit$chain_summary holds the draws-by-summaries matrix
+# global summaries per stored draw for the between-chain gate (fit$chain_summary); `uv_shift`,
+# the per-period average the reported intercept carries, is removed from U_t G V_t' first
 
-.lame_chain_draw <- function(a, b, U = NULL, V = NULL, G = NULL, symmetric = FALSE) {
+.lame_chain_draw <- function(a, b, U = NULL, V = NULL, G = NULL, uv_shift = NULL) {
 	rms <- function(x) sqrt(mean(x^2))
 	per <- function(x) if (is.matrix(x)) x else matrix(x, ncol = 1L)
 	A <- if (is.null(a)) NULL else per(a)
@@ -514,6 +534,11 @@
 			Vt <- if (dyn) matrix(V[, , t], nrow = dim(V)[1L]) else as.matrix(V)
 			M <- if (is.null(G)) Ut else Ut %*% G
 			uv[t] <- sqrt(sum(crossprod(M) * crossprod(Vt)) / (nrow(Ut) * nrow(Vt)))
+			if (!is.null(uv_shift)) {
+				# mean square of the product less c: mean(P^2) - 2 c mean(P) + c^2, mean(P) = ubar' G vbar
+				c_t <- uv_shift[t]
+				uv[t] <- sqrt(max(uv[t]^2 - 2 * c_t * sum(colMeans(M) * colMeans(Vt)) + c_t^2, 0))
+			}
 			split[t] <- log(sqrt(sum(Ut^2)) / sqrt(sum(Vt^2)))
 		}
 		out <- c(out, stats::setNames(uv, nm("uv_rms", Tu)))
@@ -534,11 +559,10 @@
 	U = NULL,
 	V = NULL,
 	G = NULL,
-	symmetric = FALSE,
-	actors = NULL
+	uv_shift = NULL
 ) {
 	if (n_draws < 1L) return(acc)
-	v <- tryCatch(.lame_chain_draw(a, b, U, V, G, symmetric), error = function(e) NULL)
+	v <- tryCatch(.lame_chain_draw(a, b, U, V, G, uv_shift), error = function(e) NULL)
 	if (is.null(v)) return(acc)
 	if (is.null(acc)) {
 		acc <- new.env(parent = emptyenv())

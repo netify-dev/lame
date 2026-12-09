@@ -44,9 +44,10 @@ test_that("directed dynamic positions reproduce the product and its scale", {
 		plot = FALSE
 	)
 	off = row(d$truth) != col(d$truth)
+	# the positions factor the term as drawn: UVPM plus the average the intercept carries
 	for (t in 1:3) {
 		P = fit$U[, , t] %*% t(fit[["V"]][, , t])
-		expect_lt(rel_diff(P, rank_part(fit$UVPM[, , t], 2)), 1e-8)
+		expect_lt(rel_diff(P, rank_part(fit$UVPM[, , t] + mean(fit$UV_MEAN[, t]), 2)), 1e-8)
 		slope = unname(coef(lm(P[off] ~ d$truth[off]))[2])
 		expect_gt(slope, 0.8)
 	}
@@ -78,7 +79,7 @@ test_that("symmetric dynamic positions keep U L U' and its signs", {
 	off = row(d$truth) != col(d$truth)
 	for (t in 1:3) {
 		P = fit$U[, , t] %*% diag(fit$L) %*% t(fit$U[, , t])
-		expect_lt(rel_diff(P, fit$ULUPM[, , t]), 0.05)
+		expect_lt(rel_diff(P, fit$ULUPM[, , t] + mean(fit$UV_MEAN[, t])), 0.05)
 		expect_gt(cor(P[off], d$truth[off]), 0.9)
 	}
 	aligned = procrustes_align(fit)
@@ -115,10 +116,12 @@ test_that("bipartite dynamic positions reproduce U G V' with a fixed diagonal G"
 	)
 	expect_equal(fit$G[1, 2], 0)
 	expect_equal(fit$G[2, 1], 0)
+	# the positions factor the term as drawn: UVPM plus the average the reported intercept carries
 	for (t in 1:3) {
 		P = fit$U[, , t] %*% fit$G %*% t(fit[["V"]][, , t])
-		expect_lt(rel_diff(P, rank_part(fit$UVPM[, , t], 2)), 1e-8)
-		expect_gt(cor(c(P), c(truth)), cor(c(fit$UVPM[, , t]), c(truth)) - 0.02)
+		P_drawn = fit$UVPM[, , t] + mean(fit$UV_MEAN[, t])
+		expect_lt(rel_diff(P, rank_part(P_drawn, 2)), 1e-8)
+		expect_gt(cor(c(P), c(truth)), cor(c(P_drawn), c(truth)) - 0.02)
 	}
 	expect_equal(dim(fit$V_sd), dim(fit[["V"]]))
 })
@@ -167,7 +170,7 @@ test_that("pooled chains refactor the pooled product", {
 	pooled = suppressWarnings(suppressMessages(combine_ame_chains(fits, diagnostics = FALSE)))
 	for (t in 1:3) {
 		P = pooled$U[, , t] %*% t(pooled[["V"]][, , t])
-		expect_lt(rel_diff(P, rank_part(pooled$UVPM[, , t], 2)), 1e-8)
+		expect_lt(rel_diff(P, rank_part(pooled$UVPM[, , t] + mean(pooled$UV_MEAN[, t]), 2)), 1e-8)
 	}
 	expect_equal(dim(pooled$U_sd), dim(pooled$U))
 })

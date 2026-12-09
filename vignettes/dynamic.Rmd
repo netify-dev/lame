@@ -29,13 +29,16 @@ knitr::opts_chunk$set(
 
 A panel of networks is a named list with one matrix per period, and `lame()` takes this list as `Y`. Actors can enter and leave the panel. Each matrix holds the actors present in that period, and `lame()` matches them across periods by name.
 
-The `cosponsorship` data follow the United States Senate through four Congresses, from 1997 to 2004. The rows are senators and the columns are 171 policy areas. A cell is 1 when the senator sponsored or cosponsored at least one bill in that area during that Congress. The last line of the chunk prints the number of senators and policy areas in each Congress.
+The `cosponsorship` data follow the United States Senate through four Congresses, from 1997 to 2004. The rows are senators and the columns are 171 policy areas. A cell is 1 when the senator sponsored or cosponsored at least one bill in that area during that Congress. To keep the vignette quick, the chunk keeps the 50 policy areas with the most sponsorships over the four Congresses. Its last line prints the number of senators and policy areas in each Congress.
 
 ```{r data}
 library(lame)
 library(ggplot2)
 data(cosponsorship)
 Y <- cosponsorship$Y
+active <- Reduce(`+`, lapply(Y, colSums))
+keep <- names(sort(active, decreasing = TRUE))[1:50]
+Y <- lapply(Y, function(y) y[, keep])
 sapply(Y, dim)
 ```
 
@@ -43,18 +46,29 @@ sapply(Y, dim)
 
 The model gives each senator an effect for how many areas they are active in, and each policy area an effect for how many senators it draws. Two latent dimensions on each side (`R_row = 2`, `R_col = 2`) then place the senators and the policy areas in a plane. A senator is more likely to put their name on bills in the areas that lie in the same direction as their own position, so senators who stand close together work on the same areas.
 
-With `dynamic_uv = TRUE` each senator has a position in every Congress. The positions follow an AR(1) process: a senator stays near their last position unless their cosponsorships pull them elsewhere. `method = "als"` selects the fast route. The panel has about 65,000 cells and a position for every senator in every Congress, and the fit takes about two and a half minutes.
+With `dynamic_uv = TRUE` each senator has a position in every Congress. The positions follow an AR(1) process: a senator stays near their last position unless their cosponsorships pull them elsewhere. `lame()` runs two chains of 4,000 sweeps after a burn-in of 500, keeps every tenth draw, and returns once the two chains agree. The fit takes about twenty seconds.
 
-```{r fit}
+```{r fit, message = FALSE}
 fit <- lame(
-	Y, family = "binary", mode = "bipartite",
-	R_row = 2, R_col = 2, dynamic_uv = TRUE,
-	method = "als", seed = 6886, verbose = FALSE
+	Y,
+	family = "binary",
+	mode = "bipartite",
+	R_row = 2,
+	R_col = 2,
+	dynamic_uv = TRUE,
+	burn = 500,
+	nscan = 4000,
+	odens = 10,
+	seed = 6886,
+	verbose = FALSE
 )
+```
+
+```{r summary}
 summary(fit)
 ```
 
-The coefficient table gives the intercept on the probit scale. `va` and `vb` are the variances of the senator effects and the policy-area effects. The notes under the tables report the persistence of the positions from one Congress to the next and confirm that the panel carries enough signal to estimate it.
+The coefficient table gives the intercept on the probit scale. `va` and `vb` are the variances of the senator effects and the policy-area effects. The model section reports `rho_uv`, the persistence of the positions from one Congress to the next, and the last line confirms that the two chains agree.
 
 ## Where the senators stand
 
@@ -71,21 +85,22 @@ pos <- do.call(rbind, lapply(names(Y), function(t) {
 	)
 }))
 pos <- merge(pos, cosponsorship$senators)
-two <- pos[pos$name %in% c("Jeffords, James M. [VT]", "Miller, Zell [GA]"), ]
-two$label <- sub(",.*", "", two$name)
+jeffords <- pos[pos$name == "Jeffords, James M. [VT]", ]
 ```
 
-```{r positions-plot, fig.width = 7, fig.height = 6.5, fig.alt = "Positions of senators in the two latent dimensions, one panel per Congress, with Democrats as open circles and Republicans as filled circles. Jeffords and Miller are labelled in each panel."}
+```{r positions-plot, fig.width = 7, fig.height = 6.5, fig.alt = "Positions of senators in the two latent dimensions, one panel per Congress, with Democrats as open circles and Republicans as filled circles. Jeffords is labelled in each panel."}
 ggplot(pos, aes(d1, d2)) +
 	geom_point(aes(shape = party), colour = "grey55", size = 2) +
-	geom_point(data = two, size = 3) +
-	geom_text(data = two, aes(label = label), vjust = -0.9, hjust = "inward", fontface = "bold") +
+	geom_point(data = jeffords, size = 3) +
+	geom_text(data = jeffords, label = "Jeffords", vjust = -0.9, hjust = "inward", fontface = "bold") +
 	scale_shape_manual(values = c(Democrat = 1, Republican = 16)) +
 	facet_wrap(~congress) +
 	labs(x = "Dimension 1", y = "Dimension 2", shape = NULL) +
 	theme_bw() +
 	theme(
 		panel.border = element_blank(),
+		axis.line = element_blank(),
+		axis.ticks = element_blank(),
 		legend.position = "top",
 		strip.background = element_rect(fill = "black", colour = "black"),
 		strip.text = element_text(colour = "white", hjust = 0)
@@ -94,13 +109,13 @@ ggplot(pos, aes(d1, d2)) +
 
 The model was given no party labels, and the second dimension separates the two parties in every Congress.
 
-Two senators are labelled. James Jeffords of Vermont was elected as a Republican, left the party in 2001 during the 107th Congress, and sided with the Democrats from then on. In the 105th Congress his position is between the two parties, and by the 108th it is among the Democrats. Zell Miller of Georgia, a Democrat who joined the Senate in 2000, endorsed the Republican president for re-election in 2004. In the 106th Congress, his first, his position is between the parties, and by the 108th it is among the Republicans.
+One senator is labelled. James Jeffords of Vermont was elected as a Republican, left the party in 2001 during the 107th Congress, and sided with the Democrats from then on. His cosponsorships place him on the Democratic side in every Congress, already in the 105th, four years before he left the party.
 
 ## Checking against hidden cells
 
 Hide a tenth of the cells, fit without them, and score the fitted probabilities on the hidden cells by the mean log probability of what was observed. Higher is better. The first model gives each senator one position for all four Congresses, and the second lets the positions move.
 
-```{r heldout}
+```{r heldout, message = FALSE}
 set.seed(1)
 hide <- lapply(Y, function(y) array(runif(length(y)) < 0.1, dim(y)))
 Y_train <- Map(function(y, h) replace(y, h, NA), Y, hide)
@@ -113,9 +128,14 @@ log_score <- function(f) {
 		mean(dbinom(y[hide[[t]]], 1, p[hide[[t]]], log = TRUE))
 	})
 }
+scores <- rbind(
+	`Shared positions` = log_score(fit_shared),
+	`Moving positions` = log_score(fit_moving)
+)
 knitr::kable(
-	rbind(`Shared positions` = log_score(fit_shared), `Moving positions` = log_score(fit_moving)),
-	col.names = paste0(105:108, "th"), digits = 3, align = "c"
+	format(round(scores, 3), nsmall = 3),
+	col.names = paste0(105:108, "th"),
+	align = "c"
 )
 ```
 
@@ -123,4 +143,4 @@ The moving positions predict the hidden cosponsorships better in every Congress.
 
 ## Where next
 
-`dynamic_ab = TRUE` lets the sender and receiver effects move in the same way. Without `method = "als"`, `lame()` runs the sampler with the same arguments. `vignette("lame")` introduces the model, and `vignette("fast_estimation")` covers the fast route.
+`dynamic_ab = TRUE` lets the sender and receiver effects move in the same way. `method = "als"` fits the same model without draws, by the fast route of `vignette("fast_estimation")`. `vignette("lame")` introduces the model.

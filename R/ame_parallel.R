@@ -150,6 +150,10 @@ lame_parallel <- function(
 #'   chain are not presented as pooled values. If a chain from an earlier release lacks the
 #'   numerical/bound decomposition, the combined \code{sampler_health}
 #'   is \code{NULL}; its available per-chain records remain accessible.
+#'   The stored position draws (\code{U_samples}, \code{V_samples},
+#'   \code{G_samples}, \code{U_draws}, \code{V_draws}) of every chain are
+#'   rotated or reflected onto the first chain's orientation, one transform
+#'   per chain, which leaves every product of positions unchanged.
 #'
 #' @examples
 #' \donttest{
@@ -250,7 +254,7 @@ combine_ame_chains <- function(chain_list, diagnostics = TRUE) {
 	}
 	for (nm in c(
 		"RHO", "RHO_BETA", "SIGMA_BETA", "MU_BETA", "RHO_ACTOR", "SIGMA_ACTOR",
-		"snap_draws", "snap_draws_v", "THETA_ACTOR", "ALPHA", "log_lik"
+		"snap_draws", "snap_draws_v", "THETA_ACTOR", "ALPHA", "log_lik", "UV_MEAN"
 	)) {
 		xs <- lapply(chain_list, `[[`, nm)
 		combined[[nm]] <- if (any(vapply(xs, is.null, logical(1)))) NULL else
@@ -427,8 +431,133 @@ combine_ame_chains <- function(chain_list, diagnostics = TRUE) {
 		combined$snap_draws_meta$n_draws <- dim(combined$snap_draws)[1L]
 	combined$n_chains <- n_chains
 	combined$is_combined <- TRUE
+	# every chain's stored position draws in the first chain's orientation, after the summaries
+	combined <- .lame_pool_orient(combined, chain_list)
 
 	return(combined)
+}
+
+# rotate each chain's stored position draws to the first chain's orientation (Procrustes on the
+# mean positions; signed permutation for symmetric fits), leaving U V', U G V' and U L U' unchanged
+.lame_pool_orient <- function(pooled, chain_list) {
+	k <- length(chain_list)
+	if (k < 2L) return(pooled)
+	pair <- if (!is.null(pooled[["U_draws"]]) && !is.null(pooled[["V_draws"]])) {
+		c("U_draws", "V_draws")
+	} else if (!is.null(pooled[["U_samples"]]) && !is.null(pooled[["V_samples"]])) {
+		c("U_samples", "V_samples")
+	} else return(pooled)
+	bip <- identical(pooled[["mode"]], "bipartite")
+	sym <- !bip && isTRUE(pooled[["symmetric"]])
+	G <- if (bip) pooled[["G_samples"]]
+	sizes <- vapply(chain_list, function(f) {
+		A <- f[[pair[1L]]]
+		if (is.null(A)) NA_integer_ else as.integer(utils::tail(dim(A), 1L))
+	}, integer(1))
+	U <- pooled[[pair[1L]]]
+	V <- pooled[[pair[2L]]]
+	nd <- length(dim(U))
+	if (anyNA(sizes) || sum(sizes) != dim(U)[nd] || dim(V)[nd] != dim(U)[nd]) return(pooled)
+	if (bip && !is.null(G) && dim(G)[3L] != dim(U)[nd]) return(pooled)
+	R_u <- dim(U)[2L]
+	R_v <- dim(V)[2L]
+	if (R_u == 0L || R_v == 0L) return(pooled)
+	# the draws idx along the last margin
+	block <- function(A, idx) if (length(dim(A)) == 4L) A[, , , idx, drop = FALSE] else A[, , idx, drop = FALSE]
+	block_col <- function(A, j) if (length(dim(A)) == 4L) A[, j, , ] else A[, j, ]
+	# the chain's mean positions, the periods of a moving fit stacked as rows
+	mean_rows <- function(A) {
+		d <- dim(A)
+		m <- rowMeans(A, dims = length(d) - 1L, na.rm = TRUE)
+		if (length(d) == 4L) m <- matrix(aperm(m, c(1L, 3L, 2L)), d[1L] * d[3L], d[2L])
+		matrix(m, ncol = d[2L])
+	}
+	# sign of each column's eigen-weight in a symmetric chain: V = U L
+	weight_sign <- function(Ub, Vb) {
+		w <- vapply(seq_len(R_u), function(j) sum(block_col(Ub, j) * block_col(Vb, j), na.rm = TRUE), numeric(1))
+		ifelse(w < 0, -1, 1)
+	}
+	ends <- cumsum(sizes)
+	idx1 <- seq_len(sizes[1L])
+	U1 <- mean_rows(block(U, idx1))
+	V1 <- mean_rows(block(V, idx1))
+	s1 <- if (sym) weight_sign(block(U, idx1), block(V, idx1))
+	for (j in seq_len(k)[-1L]) {
+		if (sizes[j] == 0L || sizes[1L] == 0L) next
+		idx <- ends[j] - sizes[j] + seq_len(sizes[j])
+		Uj <- mean_rows(block(U, idx))
+		Vj <- mean_rows(block(V, idx))
+		if (sym) {
+			Q_u <- Q_v <- .lame_orient_signed_perm(Uj, U1, weight_sign(block(U, idx), block(V, idx)), s1)
+		} else if (bip && !is.null(G)) {
+			Q_u <- .lame_orient_procrustes(Uj, U1)
+			Q_v <- .lame_orient_procrustes(Vj, V1)
+		} else if (R_u == R_v) {
+			Q_u <- Q_v <- .lame_orient_procrustes(rbind(Uj, Vj), rbind(U1, V1))
+		} else next
+		if (isTRUE(all(Q_u == diag(R_u))) && isTRUE(all(Q_v == diag(R_v)))) next
+		U <- .lame_orient_set(U, idx, .lame_orient_right(block(U, idx), Q_u))
+		V <- .lame_orient_set(V, idx, .lame_orient_right(block(V, idx), Q_v))
+		if (bip && !is.null(G)) {
+			Gj <- block(G, idx)
+			left <- array(crossprod(Q_u, matrix(Gj, R_u)), dim(Gj), dimnames(Gj))
+			G <- .lame_orient_set(G, idx, .lame_orient_right(left, Q_v))
+		}
+	}
+	pooled[[pair[1L]]] <- U
+	pooled[[pair[2L]]] <- V
+	if (bip && !is.null(G)) pooled[["G_samples"]] <- G
+	pooled
+}
+
+# orthogonal Procrustes rotation Q minimising ||X Q - Y|| over rows finite in both, else identity
+.lame_orient_procrustes <- function(X, Y) {
+	ok <- rowSums(!is.finite(X)) == 0L & rowSums(!is.finite(Y)) == 0L
+	M <- crossprod(X[ok, , drop = FALSE], Y[ok, , drop = FALSE])
+	if (!all(is.finite(M)) || max(abs(M)) == 0) return(diag(ncol(X)))
+	s <- svd(M)
+	s$u %*% t(s$v)
+}
+
+# signed permutation matching the columns of X to those of Y by agreement, a column going only
+# to one whose eigen-weight has the same sign
+.lame_orient_signed_perm <- function(X, Y, sx, sy) {
+	R <- ncol(X)
+	ok <- rowSums(!is.finite(X)) == 0L & rowSums(!is.finite(Y)) == 0L
+	agree <- crossprod(X[ok, , drop = FALSE], Y[ok, , drop = FALSE])
+	agree[!is.finite(agree)] <- 0
+	score <- ifelse(outer(sx, sy, "=="), abs(agree), -Inf)
+	Q <- matrix(0, R, R)
+	free_a <- free_b <- rep(TRUE, R)
+	while (any(is.finite(score))) {
+		best <- which(score == max(score), arr.ind = TRUE)[1L, ]
+		Q[best[1L], best[2L]] <- if (agree[best[1L], best[2L]] < 0) -1 else 1
+		free_a[best[1L]] <- FALSE
+		free_b[best[2L]] <- FALSE
+		score[best[1L], ] <- -Inf
+		score[, best[2L]] <- -Inf
+	}
+	Q[cbind(which(free_a), which(free_b))] <- 1
+	Q
+}
+
+# A (positions along its second margin) times Q on the right, for every other index
+.lame_orient_right <- function(A, Q) {
+	d <- dim(A)
+	perm <- c(2L, seq_along(d)[-2L])
+	p <- aperm(A, perm)
+	out <- aperm(array(crossprod(Q, matrix(p, d[2L])), dim(p)), order(perm))
+	# cells missing in the draws (an actor absent from a period) stay as stored
+	na <- is.na(A)
+	out[na] <- A[na]
+	dimnames(out) <- dimnames(A)
+	out
+}
+
+# A with its draws idx (last margin) set to B
+.lame_orient_set <- function(A, idx, B) {
+	if (length(dim(A)) == 4L) A[, , , idx] <- B else A[, , idx] <- B
+	A
 }
 
 #' Compute MCMC convergence diagnostics for multiple chains
@@ -451,7 +580,8 @@ combine_ame_chains <- function(chain_list, diagnostics = TRUE) {
 #'   \code{ess} and \code{ess_chain} columns of \code{fit$rhat} count effective draws
 #'   per split chain instead),
 #'   \code{rhat_threshold}, \code{informative}, \code{param_names} (over
-#'   \code{BETA} and \code{VC}), \code{n_chains} and \code{n_samples}. For robust fits, additionally returns \code{ess_bulk},
+#'   \code{BETA} and \code{VC}; a fit without coefficients has its variance
+#'   components alone), \code{n_chains} and \code{n_samples}. For robust fits, additionally returns \code{ess_bulk},
 #'   \code{ess_tail}, a full \code{diagnostics} data frame, and \code{pass}.
 #'
 #' @details
@@ -537,11 +667,11 @@ compute_mcmc_diagnostics <- function(chain_list) {
 		return(NULL)
 	}
 	# chains run with the same seed have zero between-chain variance, so R-hat would falsely signal
-	# convergence
-	b1 <- chain_list[[1]]$BETA
+	# convergence; compared on the stored BETA and VC draws
+	d1 <- list(chain_list[[1]]$BETA, chain_list[[1]]$VC)
 	chains_identical <- all(vapply(
 		chain_list[-1],
-		function(x) identical(x$BETA, b1),
+		function(x) identical(list(x$BETA, x$VC), d1),
 		logical(1)
 	))
 	if (chains_identical) {
@@ -560,7 +690,8 @@ compute_mcmc_diagnostics <- function(chain_list) {
 		p <- ncol(mats[[1]])
 		ns <- vapply(mats, nrow, integer(1))
 		nm <- colnames(mats[[1]])
-		if (is.null(nm)) nm <- paste0("p", seq_len(p))
+		# a fit without coefficients stores a BETA with no columns
+		if (is.null(nm)) nm <- if (p > 0L) paste0("p", seq_len(p)) else character(0)
 		rh <- rc <- es <- stats::setNames(numeric(p), nm)
 		parts <- matrix(NA_real_, 5L, p, dimnames = list(c("rhat", "ess", "ess_chain", "n", "chains"), nm))
 		for (j in seq_len(p)) {
@@ -631,7 +762,9 @@ compute_mcmc_diagnostics <- function(chain_list) {
 	cli::cli_h3("MCMC convergence diagnostics")
 	cli::cli_text("Number of chains: {.val {n_chains}}")
 	cli::cli_text("Samples per chain: {.val {paste(n_samples, collapse = ', ')}}")
-	cli::cli_text("Diagnostics cover regression coefficients and variance components.")
+	if (length(bd$rhat) > 0L) {
+		cli::cli_text("Diagnostics cover regression coefficients and variance components.")
+	} else cli::cli_text("Diagnostics cover variance components (the fit has no regression coefficients).")
 
 	bad <- .lame_gate_flagged(gate)
 	if (chains_identical) {

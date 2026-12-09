@@ -30,7 +30,9 @@ test_that("a full multistart compares the starts at their modes and refines only
 	bump = function() cnt$n = cnt$n + 1L
 	trace(".ae_mf_stage", tracer = bquote(.(bump)()), where = asNamespace("lame"), print = FALSE)
 	on.exit(untrace(".ae_mf_stage", where = asNamespace("lame")), add = TRUE)
-	fit = suppressWarnings(ame_als(d$Y, Xdyad = d$Xdyad, family = "binary", R = 1, multistart = "full", verbose = FALSE, seed = 11))
+	fit = suppressWarnings(
+		ame_als(d$Y, Xdyad = d$Xdyad, family = "binary", R = 1, multistart = "full", verbose = FALSE, seed = 11)
+	)
 	expect_true(fit$converged)
 	expect_identical(cnt$n, 1L)
 	# the kept start has the best criterion among the converged modes and reports the fit's coefficients;
@@ -93,8 +95,17 @@ test_that("8-actor binary networks keep a proper effect covariance and fit", {
 test_that("a covariate block without a tie gives finite coefficients under the coefficient prior", {
 	for (R in c(0, 2)) {
 		d = repair_net(n = 30, seed = 8, mu = -1.5, empty_ff = TRUE)
-		fit = suppressWarnings(ame_als(d$Y, Xdyad = d$Xdyad, Xrow = d$Xrow, Xcol = d$Xcol, family = "binary", R = R,
-			multistart = if (R > 0) "full" else "none", verbose = FALSE, seed = 7886))
+		fit = suppressWarnings(ame_als(
+			d$Y,
+			Xdyad = d$Xdyad,
+			Xrow = d$Xrow,
+			Xcol = d$Xcol,
+			family = "binary",
+			R = R,
+			multistart = if (R > 0) "full" else "none",
+			verbose = FALSE,
+			seed = 7886
+		))
 		expect_true(fit$converged)
 		expect_true(all(is.finite(coef(fit))))
 		expect_true(all(is.finite(sqrt(diag(vcov(fit))))))
@@ -123,16 +134,26 @@ test_that("a coefficient held finite only by the prior is reported as separated,
 	Xd = matrix(rnorm(900), 30, 30)
 	Y = 1 * (Xd > 0); diag(Y) = NA
 	w = NULL
-	fit = withCallingHandlers(ame_als(Y, Xdyad = Xd, R = 0, family = "binary", link = "logit", verbose = FALSE),
-		lame_als_separation = function(e) { w <<- e; invokeRestart("muffleWarning") }, warning = function(e) invokeRestart("muffleWarning"))
+	fit = withCallingHandlers(
+		ame_als(Y, Xdyad = Xd, R = 0, family = "binary", link = "logit", verbose = FALSE),
+		lame_als_separation = function(e) { w <<- e; invokeRestart("muffleWarning") },
+		warning = function(e) invokeRestart("muffleWarning")
+	)
 	expect_s3_class(w, "lame_als_separation")
 	expect_match(conditionMessage(w), "Xd_dyad")
 	expect_true(fit$eb$coef_separation$separated)
 	expect_lt(fit$eb$coef_separation$cells, 1)
 	# a well-identified slope carries many cells of information and does not warn
 	d = repair_net(n = 40, seed = 2, mu = -0.3)
-	expect_no_warning(fit2 <- withCallingHandlers(ame_als(d$Y, Xdyad = d$Xdyad, family = "binary", R = 0, verbose = FALSE),
-		lame_fast_binary_density = function(e) invokeRestart("muffleWarning")), class = "lame_als_separation")
+	expect_no_warning(
+		{
+			fit2 = withCallingHandlers(
+				ame_als(d$Y, Xdyad = d$Xdyad, family = "binary", R = 0, verbose = FALSE),
+				lame_fast_binary_density = function(e) invokeRestart("muffleWarning")
+			)
+		},
+		class = "lame_als_separation"
+	)
 	expect_false(fit2$eb$coef_separation$separated)
 	expect_gt(fit2$eb$coef_separation$cells, 1)
 })
@@ -156,7 +177,9 @@ test_that("a panel whose dyadic correlation cycles near the bound converges once
 	expect_gt(v$iterations, 400L)
 	expect_true(is.finite(fit$VC[["rho"]]) && abs(fit$VC[["rho"]]) < 0.98)
 	# the relaxed phase reaches the same fixed point with the budget doubled
-	fit2 = suppressWarnings(lame_als(Y = Y, Xdyad = fx$Xdyad, family = "binary", R = 0, verbose = FALSE, max_iter = 400))
+	fit2 = suppressWarnings(
+		lame_als(Y = Y, Xdyad = fx$Xdyad, family = "binary", R = 0, verbose = FALSE, max_iter = 400)
+	)
 	expect_lt(max(abs(coef(fit2) - coef(fit)) / sqrt(diag(vcov(fit)))), 0.01)
 })
 
@@ -165,9 +188,16 @@ test_that("the variance-component term is J Sigma J' from finite differences of 
 	set.seed(3); n = 20
 	a = rnorm(n, 0, 0.6); b = rnorm(n, 0, 0.4); x = matrix(rnorm(n * n), n, n)
 	Y = 1 * (outer(a, b, "+") - 0.8 + 0.5 * x + matrix(rnorm(n * n), n, n) > 0); diag(Y) = NA
-	nm = paste0("v", sprintf("%02d", 1:n)); dimnames(Y) = list(nm, nm); X = array(x, c(n, n, 1), dimnames = list(nm, nm, "x"))
+	nm = paste0("v", sprintf("%02d", 1:n)); dimnames(Y) = list(nm, nm); X = array(
+		x,
+		c(n, n, 1),
+		dimnames = list(nm, nm, "x")
+	)
 	ns = asNamespace("lame"); orig = get(".ae_mf_vc_term", ns); cap = new.env()
-	local_mocked_bindings(.ae_mf_vc_term = function(...) { cap$args = list(...); cap$out = orig(...); cap$out }, .package = "lame")
+	local_mocked_bindings(
+		.ae_mf_vc_term = function(...) { cap$args = list(...); cap$out = orig(...); cap$out },
+		.package = "lame"
+	)
 	f1 = suppressWarnings(ame_als(Y, Xdyad = X, family = "binary", R = 0, verbose = FALSE, seed = 1))
 	withr::local_options(lame.eb_scale_uncertainty = FALSE)
 	f0 = suppressWarnings(ame_als(Y, Xdyad = X, family = "binary", R = 0, verbose = FALSE, seed = 1))
@@ -183,10 +213,14 @@ test_that("the variance-component term is J Sigma J' from finite differences of 
 		get(".ae_mf_elbo", ns)(cx, S1, ev)$elbo + lp + get(".lame_rho_prior_log", ns)(S1$rho, get(".ae_rho_prior_power", ns)())
 	}
 	put = function(S1, k, d) { if (k == 4) S1$rho = S1$rho + d else if (k == 2) S1$sab[1, 2] = S1$sab[2, 1] = S1$sab[1, 2] + d else S1$sab[k / 3 + 1, k / 3 + 1] = S1$sab[k / 3 + 1, k / 3 + 1] + d; S1 }
-	score = function(S1) vapply(1:4, function(k) { e = 1e-4 * (if (k == 4) 1 else sqrt(S$sab[1, 1] * S$sab[2, 2])); (bound(put(S1, k, e)) - bound(put(S1, k, -e))) / (2 * e) }, 0)
+	score = function(S1) vapply(
+		1:4,
+		function(k) { e = 1e-4 * (if (k == 4) 1 else sqrt(S$sab[1, 1] * S$sab[2, 2])); (bound(put(S1, k, e)) - bound(put(S1, k, -e))) / (2 * e) },
+		0
+	)
 	r_ab = S$sab[1, 2] / sqrt(S$sab[1, 1] * S$sab[2, 2]); h = 0.05
 	d = c(h * S$sab[1, 1], h * sqrt(S$sab[1, 1] * S$sab[2, 2]) * (1 - r_ab^2), h * S$sab[2, 2], h * (1 - S$rho^2))
-	refit = function(S1) get(".ae_mf_fit", ns)(prep, NULL, ab, 0L, FALSE, g[[5]], NULL, max_iter = 200L, tol = 1e-6, start = S1, scale = "fixed",
+	refit = function(S1) get(".ae_mf_fit", ns)(prep, NULL, ab, 0L, g[[5]], NULL, max_iter = 200L, tol = 1e-6, start = S1, scale = "fixed",
 		pair = list(rho = S1$rho, quad = cx$pair_quad, update = FALSE), sab_fixed = TRUE)
 	J = matrix(0, 2, 4); Q = matrix(0, 4, 4)
 	for (k in 1:4) { up = refit(put(S, k, d[k])); dn = refit(put(S, k, -d[k])); expect_true(up$converged && dn$converged)
@@ -212,8 +246,10 @@ retry_fit = function(fn, fail, R, d) {
 	}
 	args = list(mock); names(args) = fn
 	do.call(local_mocked_bindings, c(args, list(.package = "lame", .env = environment())))
-	fit = withCallingHandlers(ame_als(d$Y, Xdyad = d$Xdyad, family = "binary", R = R, verbose = FALSE, seed = 1),
-		warning = function(x) { w <<- c(w, class(x)); invokeRestart("muffleWarning") })
+	fit = withCallingHandlers(
+		ame_als(d$Y, Xdyad = d$Xdyad, family = "binary", R = R, verbose = FALSE, seed = 1),
+		warning = function(x) { w <<- c(w, class(x)); invokeRestart("muffleWarning") }
+	)
 	list(fit = fit, calls = cap$calls, warnings = w)
 }
 
@@ -225,8 +261,10 @@ test_that("a refit term whose first refits fail is kept from the retry, and drop
 	nm = paste0("v", sprintf("%02d", 1:n)); dimnames(Y) = list(nm, nm)
 	d0 = list(Y = Y, Xdyad = array(x, c(n, n, 1), dimnames = list(nm, nm, "x")))
 	d1 = repair_net(n = 24, seed = 3, mu = -0.6, R = 1)
-	for (cs in list(list(fn = ".ae_mf_vc_term", term = "components", site = "mf_vc_uncertainty", R = 0, d = d0),
-			list(fn = ".ae_mf_scale_uncertainty", term = "scale", site = "mf_scale_uncertainty", R = 1, d = d1))) {
+	for (cs in list(
+		list(fn = ".ae_mf_vc_term", term = "components", site = "mf_vc_uncertainty", R = 0, d = d0),
+		list(fn = ".ae_mf_scale_uncertainty", term = "scale", site = "mf_scale_uncertainty", R = 1, d = d1)
+	)) {
 		ok = retry_fit(cs$fn, "none", cs$R, cs$d)
 		expect_identical(unname(ok$fit$eb$variational$uncertainty_terms[cs$term]), "first try")
 		expect_length(ok$calls, 1L)
@@ -259,7 +297,9 @@ test_that("an unsettled binary fit whose factors alone fit cells with certainty 
 	# the tie (b, a) is certain only through the product; (c, a) and (b, c) are certain without it
 	expect_identical(lame:::.ae_separated_cells(list(Y = y, EZ = z, UVPM = uv), "probit"), 1L)
 	expect_identical(lame:::.ae_separated_cells(list(Y = y, EZ = z, UVPM = NULL), "probit"), 0L)
-	un = list(rank = 2L, stage = "variational refinement", termination = "no improving step", iterations = 262L, elbo_lower = -200, separated = 1L)
+	un = list(
+		rank = 2L, stage = "variational refinement", termination = "no improving step", iterations = 262L, elbo_lower = -200, separated = 1L
+	)
 	expect_match(lame:::.ae_unsettled_text(un), "latent factors separate ties from non-ties")
 	w = tryCatch(lame:::.ae_warn_unsettled(un, FALSE), warning = function(x) x)
 	expect_s3_class(w, "lame_als_unsettled")

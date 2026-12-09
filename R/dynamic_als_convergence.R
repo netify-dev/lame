@@ -63,7 +63,8 @@
 				nt,
 				s$lambda_beta * .lda_beta_ms(s$beta_dyn, k),
 				s$dynamic_beta_kind,
-				.lda_beta_rho(s$beta_dyn, k, s$rho_beta)
+				.lda_beta_rho(s$beta_dyn, k, s$rho_beta),
+				prep$beta_gaps
 			)
 			add(paste0("beta", k), bg[k, ] + pen %*% v$coef_path[k, ], bi[k, ] + diag(pen))
 		} else add(paste0("beta", k), sum(bg[k, ]), sum(bi[k, ]))
@@ -89,7 +90,8 @@
 					nt,
 					s$lambda_ab,
 					if (is.null(tw)) NULL else tw[i, ],
-					s$rho_ab
+					s$rho_ab,
+					prep$ab_gaps
 				) + diag(s$level_prec_ab, nt)
 				g[i, ] <- g[i, ] + pen %*% x[i, ]
 				h[i, ] <- h[i, ] + diag(pen)
@@ -169,7 +171,8 @@
 						nt,
 						s$lambda_uv,
 						if (is.null(tw)) NULL else tw[i, ],
-						s$rho_uv
+						s$rho_uv,
+						prep$uv_gaps
 					) + diag(s$level_prec_uv, nt)
 					if (s$symmetric) pen <- 2 * pen
 					for (k in seq_len(dim(cube)[2L])) {
@@ -180,8 +183,8 @@
 			} else {
 				# the symmetric eigenmodel uses one factor on both sides, so its ridge is doubled
 				m <- if (s$symmetric) 2 else 1
-				g <- apply(g, c(1, 2), sum) + m * s$level_prec_uv * cube
-				h <- apply(h, c(1, 2), sum) + m * s$level_prec_uv
+				g <- rowSums(g, dims = 2L) + m * s$level_prec_uv * cube
+				h <- rowSums(h, dims = 2L) + m * s$level_prec_uv
 			}
 			add(side, g, h)
 		}

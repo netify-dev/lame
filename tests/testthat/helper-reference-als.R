@@ -5,7 +5,7 @@
 # the evidence of a fitted object (the value stored in fit$eb$log_marginal)
 .ae_eb_evidence = function(object) {
 	if (identical(object$eb$estimator, "variational")) return(object$eb$laplace)
-	lp = .ae_eb_laplace_state(object, inverse = FALSE)
+	lp = .ae_eb_laplace_state(object)
 	jp = lp$jp; ctx = jp$ctx
 	Hf = .ae_jb_dense(jp$sys)
 	H0 = .ae_eb_dense_H(ctx, jp$sys$Lam)

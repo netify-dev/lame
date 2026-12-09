@@ -11,6 +11,28 @@
 	sum(C[obs_dyad] * (Rbar[obs_dyad] - O[obs_dyad])^2)
 }
 
+# the R eigenpairs of a symmetric matrix largest in absolute value, in the order of
+# eigen() sorted by absolute value, each vector with its largest entry positive: block iteration
+# from the columns of `start`, else both ends of the tridiagonal form, else the full
+# decomposition. `basis` is the next call's start, and FALSE where the block iteration did not
+# settle the last call of the same sweeps
+.ae_sym_lead <- function(A, R, start = NULL) {
+	if (!isFALSE(start)) {
+		out <- ae_sym_block_cpp(A, R, start)
+		if (!is.null(out)) return(out)
+	}
+	out <- ae_sym_lead_cpp(A, R)
+	if (is.null(out)) {
+		eg <- eigen(A, symmetric = TRUE)
+		idx <- order(abs(eg$values), decreasing = TRUE)[seq_len(R)]
+		out <- list(values = eg$values[idx], vectors = eg$vectors[, idx, drop = FALSE])
+	}
+	for (k in seq_len(ncol(out$vectors))) {
+		if (out$vectors[which.max(abs(out$vectors[, k])), k] < 0) out$vectors[, k] <- -out$vectors[, k]
+	}
+	out
+}
+
 # weighted majorize-minimize update. a cell's step is its weight over the
 # largest weight, floored at `cfloor`: binary and count weights are at most one,
 # while a normal cell weighs 1 / ve, so the normal fit passes cfloor = 0 and the
@@ -29,17 +51,17 @@
 	cmax <- max(C); if (cmax < cfloor) cmax <- cfloor
 	cmax <- max(cmax, .Machine$double.xmin)
 	w_obs <- C[obs_dyad] / cmax
-	U <- V <- L <- NULL
+	U <- V <- L <- block <- NULL
 	for (mm in seq_len(maxit)) {
 		A <- Omat
 		A[obs_dyad] <- Omat[obs_dyad] +
 			w_obs * (Rbar[obs_dyad] - Omat[obs_dyad])
 		if (symmetric) {
 			A <- (A + t(A)) / 2
-			eg <- eigen(A, symmetric = TRUE)
-			idx <- order(abs(eg$values), decreasing = TRUE)[seq_len(R)]
-			U <- eg$vectors[, idx, drop = FALSE]
-			L <- eg$values[idx]
+			eg <- .ae_sym_lead(A, R, block)
+			block <- if (is.null(eg$basis)) FALSE else eg$basis
+			U <- eg$vectors
+			L <- eg$values
 			V <- U
 			Omat_new <- U %*% (L * t(U))
 		} else {
@@ -81,7 +103,6 @@
 	Rbar,
 	C,
 	obs_dyad,
-	R,
 	U_init,
 	V_init,
 	maxit = 25L,
@@ -141,7 +162,7 @@
 	}
 	# zero factors are a fixed point of ALS, so seed it with one MM step
 	seed <- .ae_lowrank_mm(Omat, Rbar, C, obs_dyad, R, symmetric, maxit = 1L, rel = rel)
-	als <- .ae_lowrank_als(Rbar, C, obs_dyad, R, seed$U, seed[["V"]], rel = rel)
+	als <- .ae_lowrank_als(Rbar, C, obs_dyad, seed$U, seed[["V"]], rel = rel)
 	if (method == "als") return(als)
 	# hybrid: also run the full MM and keep the lower objective
 	mm <- .ae_lowrank_mm(Omat, Rbar, C, obs_dyad, R, symmetric, rel = rel)
@@ -167,7 +188,6 @@
 	Rbar,
 	C,
 	obs_dyad,
-	R,
 	U,
 	V,
 	sig2_u,
@@ -274,7 +294,7 @@
 #   sig2 = (suv0 + ||F||^2 + tr) / (nr R + kappa0),
 # where F = U |L|^{1/2} and `tr` comes from .ae_sym_trace at `sig2_in`; this
 # keeps L = 0 from being absorbing and is used by the empirical-Bayes fit
-# (ame_als_eb.R)
+# (ame_als_eb.R). `start` holds the caller's factors, the start of the eigen-solves
 .ae_lowrank_em_mm <- function(
 	Omat,
 	Rbar,
@@ -287,29 +307,27 @@
 	cold_start = TRUE,
 	second_moment = FALSE,
 	sig2_in = NULL,
-	cfloor = 1
+	cfloor = 1,
+	start = NULL
 ) {
 	nr <- nrow(Rbar)
 	cmax <- max(C); if (cmax < cfloor) cmax <- cfloor
 	cmax <- max(cmax, .Machine$double.xmin)
 	w_obs <- C[obs_dyad] / cmax
+	cells <- which(obs_dyad)
 
 	# E-step: sig2 from the incoming factors before shrinking; the incoming Omat
 	# carries the previous BCD iteration's shrunk estimate, and a cold start uses
 	# the unpenalized surrogate's spectrum
 	if (isTRUE(cold_start) && max(abs(Omat)) < 1e-10) {
-		A0 <- Omat
-		A0[obs_dyad] <- Omat[obs_dyad] +
-			w_obs * (Rbar[obs_dyad] - Omat[obs_dyad])
-		A0 <- (A0 + t(A0)) / 2
-		eg0 <- eigen(A0, symmetric = TRUE)
+		eg0 <- .ae_sym_lead(ae_mm_target_cpp(Omat, Rbar, w_obs, cells), R, start)
 	} else {
-		eg0 <- eigen((Omat + t(Omat)) / 2, symmetric = TRUE)
+		eg0 <- .ae_sym_lead((Omat + t(Omat)) / 2, R, start)
 	}
-	idx0 <- order(abs(eg0$values), decreasing = TRUE)[seq_len(R)]
-	lref <- eg0$values[idx0]
+	block <- if (is.null(eg0$basis)) eg0$vectors else eg0$basis
+	lref <- eg0$values
 	if (second_moment) {
-		fref <- sweep(eg0$vectors[, idx0, drop = FALSE], 2L, sqrt(abs(lref)), "*")
+		fref <- sweep(eg0$vectors, 2L, sqrt(abs(lref)), "*")
 		tr_cond <- .ae_sym_trace(fref, C, if (is.null(sig2_in)) suv0 else sig2_in)
 		sig2 <- (suv0 + sum(abs(lref)) + tr_cond) / (nr * R + kappa0)
 	} else {
@@ -320,19 +338,19 @@
 	# M-step: soft-thresholded MM sweeps at the fixed sig2
 	U <- L <- NULL
 	for (mm in seq_len(maxit)) {
-		A <- Omat
-		A[obs_dyad] <- Omat[obs_dyad] +
-			w_obs * (Rbar[obs_dyad] - Omat[obs_dyad])
-		A <- (A + t(A)) / 2
-		eg <- eigen(A, symmetric = TRUE)
-		idx <- order(abs(eg$values), decreasing = TRUE)[seq_len(R)]
-		lraw <- eg$values[idx]
+		eg <- .ae_sym_lead(ae_mm_target_cpp(Omat, Rbar, w_obs, cells), R, block)
+		block <- if (is.null(eg$basis)) FALSE else eg$basis
+		lraw <- eg$values
 		lsh <- sign(lraw) * pmax(abs(lraw) - lam / cmax, 0)
-		U <- eg$vectors[, idx, drop = FALSE]
+		U <- eg$vectors
 		L <- lsh
-		Omat_new <- U %*% (lsh * t(U))
-		delta <- max(abs(Omat_new - Omat))
-		Omat <- Omat_new
+		pr <- ae_mm_product_cpp(U, lsh, Omat, .ae_threads())
+		if (is.null(pr)) {
+			Omat_new <- U %*% (lsh * t(U))
+			pr <- list(product = Omat_new, delta = max(abs(Omat_new - Omat)))
+		}
+		delta <- pr$delta
+		Omat <- pr$product
 		if (delta < 1e-8) break
 	}
 	list(
@@ -381,7 +399,8 @@
 			cold_start = is.null(sig2_u),
 			second_moment = second_moment,
 			sig2_in = if (is.null(sig2_u)) NULL else sig2_u[1L],
-			cfloor = cfloor
+			cfloor = cfloor,
+			start = U
 		))
 	}
 	if (is.null(U) || is.null(V)) {
@@ -401,7 +420,6 @@
 		Rbar,
 		C,
 		obs_dyad,
-		R,
 		U,
 		V,
 		sig2_u,

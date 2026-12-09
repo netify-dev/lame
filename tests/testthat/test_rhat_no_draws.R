@@ -132,7 +132,8 @@ test_that("a lame() fit stopped before its first stored draw has empty draw arra
 			chains = 1,
 			max_seconds = 1e-12
 		)),
-		"before any draw was stored"
+		"before any draw was stored",
+		class = "lame_no_draws"
 	)
 	expect_true(f$terminated_early)
 	expect_true(f$no_draws_stored)
@@ -149,6 +150,7 @@ test_that("a lame() fit stopped before its first stored draw has empty draw arra
 	}
 	expect_error(simulate(f, nsim = 1), class = "lame_no_draws")
 	expect_error(trace_plot(f), class = "lame_no_draws")
+	expect_error(plot(f), class = "lame_no_draws")
 	out = paste(capture.output(print(f)), collapse = " ")
 	expect_match(out, "No posterior draw was stored")
 	# the start values are kept, so the fit continues once the time limit is lifted
@@ -187,8 +189,14 @@ test_that("the dynamic draw arrays of a fit with no stored draw are empty along 
 
 test_that("two chains stopped before their first stored draw pool to an empty fit", {
 	p = rnd_panel()
-	f = quiet_rh(
-		lame(p$Y, R = 0, burn = 10, nscan = 1000, odens = 5, seed = 3, verbose = FALSE, chains = 2, max_seconds = 1e-12)
+	expect_warning(
+		{
+			f = suppressMessages(
+				lame(p$Y, R = 0, burn = 10, nscan = 1000, odens = 5, seed = 3, verbose = FALSE, chains = 2, max_seconds = 1e-12)
+			)
+		},
+		"before any draw was stored",
+		class = "lame_no_draws"
 	)
 	expect_identical(f$chains, 2L)
 	expect_true(f$no_draws_stored)
@@ -196,7 +204,7 @@ test_that("two chains stopped before their first stored draw pool to an empty fi
 	expect_identical(colnames(f$BETA), "intercept")
 	expect_length(f$chain_indicator, 0L)
 	expect_equal(nrow(f$rhat), 0L)
-	expect_error(coef(f), class = "lame_no_draws")
+	for (m in list(coef, summary, predict, plot)) expect_error(m(f), class = "lame_no_draws")
 	expect_match(paste(capture.output(print(f)), collapse = " "), "No posterior draw was stored")
 	r = quiet_rh(lame_resume(f, nscan_more = 50, max_seconds = Inf))
 	expect_identical(r$chains, 2L)

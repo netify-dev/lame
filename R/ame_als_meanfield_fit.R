@@ -31,7 +31,6 @@
 		ir$fit,
 		ab,
 		R,
-		symmetric,
 		link,
 		ir$W,
 		max_iter = .ae_mf_budget(max_iter, scale),
@@ -59,7 +58,6 @@
 			NULL,
 			ab,
 			R,
-			symmetric,
 			link,
 			NULL,
 			max_iter = .ae_mf_budget(max_iter, scale),
@@ -131,7 +129,7 @@
 	events <- cx$nu * (if (cx$pln) sum(cx$y > 0, na.rm = TRUE) else sum(cx$y == 1, na.rm = TRUE))
 	record <- list(
 		mode_converged = mode_converged,
-		information = if (R > 0L && !cx$gauss) .ae_glm_information(cx, res$ev$Pm, W, loadings, events) else
+		information = if (R > 0L && !cx$gauss) .ae_glm_information(res$ev$Pm, W, loadings, events) else
 		if (R > 0L) .ae_gauss_information(cx, res$ev$Pm, S$ve, loadings),
 		converged = res$converged,
 		termination = res$termination,
@@ -265,11 +263,17 @@
 		f$eb_mf$cross <- cross
 	}
 	vb_cov <- list(S = si$S, elbo = elbo, evidence = mode_evidence, cross = cross)
+	f_in <- .ae_mf_vcov_key(f)
 	f$eb_vcov <- tryCatch(
-		.ae_eb_vcov(prep, f, Winfo, ab, R, eta = eta, link = link, vb = vb_cov, extra = extra),
+		.ae_eb_vcov(prep, f, Winfo, ab, R, eta = eta, link = link, vb = vb_cov, extra = extra, keep_inverse = !is.null(pending)),
 		error = function(e) structure(list(), message = conditionMessage(e))
 	)
-	if (!is.null(pending)) pending$vcov <- list(W = Winfo, eta = eta, vb = vb_cov)
+	# the finish forms the covariance again from the same information: it takes these inverses when
+	# the fit it is handed is the one they were formed at
+	if (!is.null(pending)) {
+		pending$vcov <- list(W = Winfo, eta = eta, vb = vb_cov, inverse = f$eb_vcov$inverse, fit = f_in)
+	}
+	f$eb_vcov$inverse <- NULL
 	list(
 		fit = f,
 		W = W,
@@ -313,12 +317,22 @@
 	cur
 }
 
+# the fit the inverses of .ae_eb_vcov() are formed from: all but its covariance, its convergence
+# flag and the record of its iteration, which the finish and the evidence of a normal fit write
+.ae_mf_vcov_key <- function(f) {
+	f$eb_vcov <- NULL
+	f$converged <- NULL
+	if (!is.null(f$eb_mf)) f$eb_mf$record <- NULL
+	f
+}
+
 # add the scale uncertainty a refinement with `defer_uncertainty` left out to the
 # reported fit `ir` (the same computation and state as in .ae_mf_refine)
 .ae_mf_finish <- function(ir, separated = 0L) {
 	pd <- ir$mf_pending
 	ir$mf_pending <- NULL
 	if (is.null(pd) || !.ae_mf_uncertainty_on()) return(ir)
+	f_in <- .ae_mf_vcov_key(ir$fit)
 	# latent factors that fit observed cells with probability 1 leave the objective without a finite
 	# optimum, where the refits at a shifted scale or shifted components cannot converge: they are not run
 	# which path gave each term (.ae_mf_term_retry), in the record of the variational iteration
@@ -354,6 +368,7 @@
 	if (length(paths)) ir$fit$eb_mf$record$uncertainty_terms <- paths
 	if (is.null(su) && is.null(vt) && is.null(vct)) return(ir)
 	f <- ir$fit
+	inv <- if (identical(f_in, pd$vcov$fit)) pd$vcov$inverse
 	# a covariance that could not be formed stays as it is
 	if (!is.null(f$eb_vcov$vcov)) {
 		vc <- tryCatch(
@@ -367,7 +382,8 @@
 				link = pd$link,
 				vb = pd$vcov$vb,
 				extra = c(if (!is.null(su)) list(list(J = su$J, var = su$sd_log^2, J_fold = su$J_fold)), if (!is.null(vt)) list(vt), vct),
-				report = FALSE
+				report = FALSE,
+				inverse = inv
 			),
 			error = function(e) {
 				.ae_note_failure("mf_scale_uncertainty", "the uncertainty of the factor-prior scale in the standard errors", e)
@@ -469,7 +485,6 @@
 			NULL,
 			ab,
 			R,
-			symmetric,
 			link,
 			NULL,
 			max_iter = max_iter,
@@ -571,7 +586,6 @@
 			NULL,
 			ab,
 			R,
-			symmetric,
 			link,
 			NULL,
 			max_iter = max_iter,
@@ -671,7 +685,6 @@
 			NULL,
 			ab,
 			R,
-			symmetric,
 			link,
 			NULL,
 			max_iter = max_iter,

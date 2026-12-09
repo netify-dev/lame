@@ -43,20 +43,37 @@ X <- lazegalaw$X
 dimnames(Y) <- list(lawyers, lawyers)
 rownames(X) <- lawyers
 
-xdyad <- array(NA, c(71, 71, 2), dimnames = list(lawyers, lawyers,
-	c("same_office", "same_practice")))
+xdyad <- array(
+	NA,
+	c(71, 71, 2),
+	dimnames = list(
+		lawyers,
+		lawyers,
+		c("same_office", "same_practice")
+	)
+)
 xdyad[, , 1] <- outer(X[, "office"], X[, "office"], "==")
 xdyad[, , 2] <- outer(X[, "practice"], X[, "practice"], "==")
 ```
 
 ## The fit
 
-The call below fits a binary model with sender and receiver effects, reciprocity, two dyadic covariates, and two latent dimensions. It runs two chains of 40,000 iterations each, which takes about four and a half minutes.
+The call below fits a binary model with sender and receiver effects, reciprocity, two dyadic covariates, and two latent dimensions. It runs two chains of 40,000 iterations each, which takes about twenty seconds.
 
 ```{r fit}
-fit <- ame(Y, Xdyad = xdyad, family = "binary", R = 2,
-	gof = TRUE, burn = 1000, nscan = 40000, odens = 40, seed = 6886,
-	chains = 2, verbose = FALSE)
+fit <- ame(
+	Y,
+	Xdyad = xdyad,
+	family = "binary",
+	R = 2,
+	gof = TRUE,
+	burn = 1000,
+	nscan = 40000,
+	odens = 40,
+	seed = 6886,
+	chains = 2,
+	verbose = FALSE
+)
 ```
 
 ## The coefficients
@@ -93,11 +110,16 @@ pos <- data.frame(
 	status = ifelse(X[rownames(fit$U), "status"] == 1, "Partner", "Associate")
 )
 ggplot(pos, aes(d1, d2, shape = status)) +
-	geom_point(colour = "grey30", size = 2.5) +
+	geom_point(size = 2.5) +
 	scale_shape_manual(values = c(Associate = 1, Partner = 16)) +
 	labs(x = "Dimension 1", y = "Dimension 2", shape = NULL) +
 	theme_bw() +
-	theme(panel.border = element_blank(), legend.position = "top")
+	theme(
+		panel.border = element_blank(),
+		axis.line = element_blank(),
+		axis.ticks = element_blank(),
+		legend.position = "top"
+	)
 ```
 
 The model was not told who is a partner, and the second dimension separates most partners from most associates. `latent_positions(fit)` returns the positions of senders and receivers as a data frame, and `uv_plot(fit)` draws both together.

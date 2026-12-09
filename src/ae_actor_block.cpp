@@ -1,3 +1,9 @@
+// no floating-point contraction in this file: the draws do not depend on the compiler's default
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
 // Natural-order Cholesky pivots of a diagonal matrix plus a low-rank term, for the structured actor
 // block of the empirical-bayes ALS estimator (R/ame_als_actor_block.R): the row and column blocks of the
 // penalised information of the actor effects are diagonal, so the pivots of a block that follows them

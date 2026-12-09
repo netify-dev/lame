@@ -21,7 +21,10 @@ or \code{\link{lame_als}}.}
 
 \item{R}{integer number of bootstrap replicates (default 200); at least 10.
 A block bootstrap reads the ends of its interval from the tails of the
-replicates, so use 200 or more.}
+replicates, so use 200 or more. The replicates run on forked workers on
+Unix, as many as the cores left free up to 8 (up to \code{k} with
+\code{options(lame.cores = k)}); the results do not depend on their number, and each
+worker holds the working memory of one fit.}
 
 \item{type}{\code{"parametric"} (default) or \code{"block"}; see Description.}
 

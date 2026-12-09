@@ -235,7 +235,7 @@ test_that("the dynamic samplers of lame() are equivariant too: moving effects, c
 	}
 })
 
-test_that("the bipartite interaction no longer collapses at a large unit and the symmetric weights follow the unit", {
+test_that("the bipartite interaction no longer collapses at a large unit", {
 	d = eq_net("bip", R = 2, n = 14, nB = 10)
 	# at sd(y) of order 1e3 the interaction prior variance is in the unit of the response, so it is not shrunk to zero
 	f = eq_fit(d, 1e4, "ame", nscan = 60, burn = 20)
@@ -244,15 +244,6 @@ test_that("the bipartite interaction no longer collapses at a large unit and the
 	expect_equal(mean(abs(f$start_vals$G)) / 1e4, mean(abs(g$start_vals$G)), tolerance = 1e-8)
 	expect_gt(mean(abs(f$start_vals$G)), 1e3)
 	expect_equal(abs(f$U) / 1e2, abs(g$U), tolerance = 1e-6)
-	# symmetric kernel: the prior variance of an eigen-weight enters its conditional precision
-	set.seed(1); n = 8
-	U = matrix(rnorm(n * 2), n); E = U %*% diag(c(2, -1)) %*% t(U); E = (E + t(E)) / 2
-	ids = as.integer(rep(sample(n), 4) - 1L)
-	set.seed(5); a = lame:::rUV_sym_fc_cpp(E * 50, U, U %*% diag(c(50, -50)), 2500, TRUE, ids, 2500)
-	set.seed(5); b = lame:::rUV_sym_fc_cpp(E, U, U %*% diag(c(1, -1)), 1, TRUE, ids, 1)
-	expect_equal(a$U, b$U, tolerance = 1e-9)
-	expect_equal(a[["V"]], 50 * b[["V"]], tolerance = 1e-9)
-	expect_error(lame:::rUV_sym_fc_cpp(E, U, U, 1, TRUE, ids, -1), "positive")
 })
 
 test_that("lame_robust() fits c * y as y: same-seed draws of the coefficients and the residual variance scale exactly", {

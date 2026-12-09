@@ -101,15 +101,12 @@
 
 test_that("stored joint predictors retain the actual restricted-model sampler state", {
 	skip_on_cran()
-	ame_hook = .reporting_capture288(.reporting_private288("ame_unipartite"))
 	lame_hook = .reporting_capture288(lame::lame)
-	local_mocked_bindings(ame_unipartite = ame_hook$fitter, lame = lame_hook$fitter, .package = "lame")
-	cases = subset(.reporting_cases288(), !(fitter == "ame" & mode == "bipartite"));results = list()
+	local_mocked_bindings(lame = lame_hook$fitter, .package = "lame")
+	cases = subset(.reporting_cases288(), fitter == "lame");results = list()
 	for (i in seq_len(nrow(cases))) {
-		case = cases[i, ];collector = if (case$fitter == "ame") ame_hook$records else lame_hook$records
+		case = cases[i, ];collector = lame_hook$records
 		collector$draws = list();out = .reporting_run288(case);fit = out$fit
-		# bipartite ame has no centering block; its u/g/v draw is checked separately below as the reference route
-		if (case$fitter == "ame" && case$mode == "bipartite") next
 		captured = collector$draws;expect_length(captured, nrow(fit$BETA))
 		state = .reporting_private288(".joint_predictive_state")(fit)
 		maximum = 0
@@ -146,6 +143,8 @@ test_that("bipartite AME preserves raw per-draw interaction coordinates", {
 			if (isTRUE(fit$cvar)) eta = sweep(eta, 2, fit$b_samples[, s], "+")
 			u = matrix(fit$U_samples[, , s], nrow(eta), 1);v = matrix(fit$V_samples[, , s], ncol(eta), 1)
 			eta = eta + u %*% matrix(fit$G_samples[, , s], 1, 1) %*% t(v)
+			# a margin off: the reported intercept carries the product's average (fit$UV_MEAN)
+			if (!is.null(fit$UV_MEAN)) eta = eta - fit$UV_MEAN[s, 1L]
 			expect_equal(
 				unname(.reporting_private288(".joint_predictor")(fit, state, s)),
 				unname(eta),

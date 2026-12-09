@@ -559,10 +559,12 @@ test_that("a count fit agrees with the long run of the sampler on a small panel"
 		gof = FALSE,
 		plot = FALSE
 	)))
-	B = m$BETA
+	# the periods share the slopes; the intercept has a draw per period
+	expect_equal(m$BETA[, -1, 1], m$BETA[, -1, 4])
+	B = m$BETA[, -1, 1]
 	bm = colMeans(B)
 	bs = apply(B, 2, sd)
-	expect_lt(max(abs((f$coefficients[-1] - bm[-1]) / bs[-1])), 0.5)
+	expect_lt(max(abs((f$coefficients[-1] - bm) / bs)), 0.5)
 	expect_equal(f$VC[["ve"]], mean(m$VC[, "ve"]), tolerance = 0.25)
 	# the reported linear predictor is the posterior mean of the sampler's to a fraction of the cells' posterior sd
 	dz = unlist(f$EZ) - unlist(m$EZ)

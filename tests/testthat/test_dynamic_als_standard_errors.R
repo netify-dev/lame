@@ -231,7 +231,7 @@ test_that("the innovation scale of a moving coefficient has a standard error whe
 		betaprior = list(shape = 2, scale = 0.04, rho_mean = 0.8, rho_sd = 0.15),
 		pool = list(sigma = FALSE)
 	)
-	se_at = function(rho) lame:::.lde_hyper_se(ctx, list(hyp = list(beta = list(s2 = 0.0225, rho = rho))), NULL, NULL)
+	se_at = function(rho) lame:::.lde_hyper_se(ctx, list(hyp = list(beta = list(s2 = 0.0225, rho = rho))), NULL)
 	edge = se_at(1 - 1e-9)
 	expect_named(edge, "sigma_beta.dyad")
 	expect_true(is.finite(edge) && edge > 0)

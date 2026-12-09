@@ -16,6 +16,9 @@ utils::globalVariables(c(
 	".data" # aes pronoun, supplied by the ggplot2 data mask
 ))
 
+# running sums of moving effects, assigned by the core_replay that lame() evaluates in its frame
+utils::globalVariables(c("APS_dyn", "BPS_dyn", "A_LEV_SUM", "B_LEV_SUM", "ab_dyn_n", "a_dyn_m2", "b_dyn_m2"))
+
 # make a covariate-slice name end in `_dyad`, `_row` or `_col` exactly once
 # (a `.<sfx>` ending becomes `_<sfx>`), so repeated calls are harmless
 .lame_apply_suffix <- function(nms, sfx) {

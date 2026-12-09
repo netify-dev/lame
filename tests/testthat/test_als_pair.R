@@ -59,6 +59,7 @@ test_that("the log bivariate normal cdf is accurate where pbivnorm is not", {
 	}, 0)
 	expect_equal(lg, ref, tolerance = 1e-7)
 	# and agrees with pbivnorm where that is accurate
+	skip_if_not_installed("pbivnorm")
 	a = c(-1, 0.5, 1.5); b = c(0.2, -0.7, 1); r = c(0.5, -0.3, 0.9)
 	expect_equal(lame:::.ae_pair_logphi2(a, b, r), log(pbivnorm::pbivnorm(a, b, r)), tolerance = 1e-8)
 })
@@ -269,7 +270,6 @@ test_that("the coarse stage of the quadrature reaches the fixed point of the rul
 		ir$fit,
 		ab,
 		1L,
-		FALSE,
 		"probit",
 		ir$W,
 		max_iter = 1000L,
@@ -310,14 +310,3 @@ test_that("ame() and lame() with method = 'als' pass dcor to the fast estimator"
 	expect_null(m$eb$pair)
 })
 
-test_that("the pair quadrature in blocks of pairs is the quadrature of the whole vector", {
-	set.seed(7)
-	n = 12000
-	m1 = rnorm(n, -2, 0.8); m2 = rnorm(n, -2, 0.8); v1 = runif(n, 0.05, 0.5); v2 = runif(n, 0.05, 0.5)
-	cv = runif(n, -0.1, 0.2) * sqrt(v1 * v2)
-	s1 = sample(c(-1, 1), n, TRUE, prob = c(0.8, 0.2)); s2 = sample(c(-1, 1), n, TRUE, prob = c(0.8, 0.2))
-	a = lame:::.ae_pair_quad(m1, m2, v1, v2, cv, s1, s2, 0.4, K = 3L, chunk = 5000L)
-	b = lame:::.ae_pair_quad(m1, m2, v1, v2, cv, s1, s2, 0.4, K = 3L, chunk = 1e9)
-	expect_identical(a, b)
-	expect_length(a$ell, n)
-})

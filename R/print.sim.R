@@ -4,8 +4,6 @@
 #' @param ... additional arguments (not used)
 #' @return the simulation object invisibly
 #' @author Shahryar Minhas
-#' @importFrom cli cli_h1 cli_h2 cli_text cli_ul cli_li cli_end cli_alert_info
-#' @importFrom cli cli_alert_success col_blue col_green col_red style_bold
 #' @method print ame.sim
 #' @export
 print.ame.sim <- function(x, ...) {
@@ -100,7 +98,6 @@ print.lame.sim <- function(x, ...) {
 #' @param object simulation object of class "ame.sim"
 #' @param ... additional arguments (not used)
 #' @return summary statistics invisibly
-#' @importFrom cli cli_h2 cli_alert_info format_inline
 #' @importFrom stats quantile
 #' @method summary ame.sim
 #' @export

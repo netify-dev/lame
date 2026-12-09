@@ -33,6 +33,10 @@
 			U = last(object$U_draws %||% object$U_samples, !is.null(object$U_draws)),
 			V = last(object$V_draws %||% object$V_samples, !is.null(object$V_draws)),
 			G = object$G_samples,
+			theta = if (length(dim(object$THETA_ACTOR)) == 3L) {
+				th <- object$THETA_ACTOR
+				t(matrix(th[, , dim(th)[3L]], dim(th)[1L], dim(th)[2L]))
+			},
 			draw_index = object$ab_draw_index %||% seq_len(S)
 		)
 		# longitudinal latent storage is aligned with beta, while effects may be thinned
@@ -45,6 +49,10 @@
 			}
 			state[[nm]] <- state[[nm]][, , state$draw_index, drop = FALSE]
 		}
+		if (!is.null(state$theta)) {
+			if (ncol(state$theta) != S) state$theta <- NULL
+			else state$theta <- state$theta[, state$draw_index, drop = FALSE]
+		}
 	}
 	needed <- c("a", "b")
 	if (isTRUE(object$dynamic_ab)) needed <- c(needed, "a_level", "b_level")
@@ -52,6 +60,7 @@
 		needed <- c(needed, "U", "V")
 		if (identical(object$mode, "bipartite")) needed <- c(needed, "G")
 	}
+	if (!is.null(object$dynamic_beta_per_actor)) needed <- c(needed, "theta")
 	idx <- state$draw_index
 	valid_index <- is.numeric(idx) && length(idx) > 0L && all(is.finite(idx)) &&
 		all(idx == as.integer(idx) & idx >= 1L & idx <= S) && !anyDuplicated(idx)
@@ -72,7 +81,8 @@
 	state
 }
 
-# one prior transition per actor; heavy-tailed scales are shared across dimensions
+# one prior transition per actor over a gap d (rho, sigma: coefficient and innovation sd over it);
+# snap: a reset with probability 1 - (1 - pi)^d lands on N(0, kappa^2), kappa set or stationary
 .lame_forecast_uv_step <- function(
 	state,
 	rho,
@@ -80,7 +90,8 @@
 	kind = "ar1",
 	pi = NULL,
 	kappa = NULL,
-	nu = 4
+	nu = 4,
+	d = 1
 ) {
 	n <- nrow(state)
 	mu <- rho * state
@@ -92,7 +103,8 @@
 				class = "lame_forecast_draws"
 			)
 		}
-		reset <- stats::rbinom(n, 1L, pi) == 1L
+		p_reset <- if (d == 1) pi else -expm1(d * log1p(-pi))
+		reset <- stats::rbinom(n, 1L, p_reset) == 1L
 		mu[reset, ] <- 0
 		sd[reset] <- .lame_snap_kappa(kappa, rho, sigma)
 	} else if (identical(kind, "t")) {
@@ -151,13 +163,9 @@
 	out
 }
 
-# forecast law of rw2 and matern32 coefficient paths: the Gaussian conditional of the h future periods
-# given the fitted ones under the prior of the path (its level plus its change since the first period),
-# on the fitted time positions extended by the common gap. the change has precision K / (sigma^2 lam),
-# so the conditional mean A beta does not depend on the scale and the conditional covariance is
-# sigma^2 lam C. returns, per kind present, A (h x T), the lower Cholesky factor L of C and the
-# coefficients that follow the kind
-.lame_beta_smooth_forecast_map <- function(object, h) {
+# forecast law of rw2 and matern32 coefficient paths: Gaussian conditional of h future periods given
+# the fitted ones (mean A beta, covariance sigma^2 lam C); returns A and the Cholesky L of C
+.lame_beta_smooth_forecast_map <- function(object, h, gaps = NULL) {
 	B <- object$BETA
 	nt <- dim(B)[3L]
 	names_beta <- dimnames(B)[[2L]]
@@ -171,7 +179,9 @@
 	ti <- object$time_index
 	tpos <- if (is.null(ti)) seq_len(nt) else as.numeric(ti)
 	gap <- if (nt > 1L) tpos[nt] - tpos[nt - 1L] else 1
-	all_pos <- c(tpos, tpos[nt] + gap * seq_len(h))
+	gaps <- rep_len(gaps %||% gap, h)
+	# equal future gaps keep the product form of the positions
+	all_pos <- c(tpos, tpos[nt] + if (all(gaps == gaps[1L])) gaps[1L] * seq_len(h) else cumsum(gaps))
 	past <- seq_len(nt)
 	fut <- nt + seq_len(h)
 	# the length scale of the fit: the prior's, or the default of the fitted periods

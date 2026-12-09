@@ -55,10 +55,7 @@ In addition to the slots listed below, any of the dynamic
 hyperparameter scalars \code{rho_uv}, \code{sigma_uv}, \code{rho_ab},
 and \code{sigma_ab} present in \code{start_vals} (for example from
 \code{\link{als_start_vals}}) are passed through so a dynamic MCMC run
-can warm-start them, as are the adapted step sizes
-\code{level_move_sd} and \code{dev_move_sd} of the binary scale move, so
-that a run continued with \code{\link{lame_resume}} keeps the step it
-had tuned rather than re-adapting from the default.
+can warm-start them.
 }
 \author{
 Shahryar Minhas

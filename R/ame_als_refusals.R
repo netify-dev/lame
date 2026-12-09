@@ -16,6 +16,8 @@
 
 .ae_notes_close <- function() {
 	.ae_notes$open <- FALSE
+	# the response scales kept for the call (.lame_data_memo)
+	rm(list = ls(.lame_data_memo_env, all.names = TRUE), envir = .lame_data_memo_env)
 	invisible(NULL)
 }
 
@@ -76,4 +78,23 @@
 		.ae_notes$fallbacks <- saved$fallbacks
 	})
 	expr
+}
+
+# a prior entry the fast route does not read is refused, not ignored. `read`: the
+# entries this route and this model's structure read
+.ae_refuse_unused_prior <- function(prior, read, route) {
+	given <- setdiff(names(prior), c("", read))
+	if (!length(given)) return(invisible(NULL))
+	read_txt <- if (length(read)) {
+		paste0("It reads ", paste(read, collapse = ", "), ".")
+	} else "It reads no prior entry."
+	cli::cli_abort(
+		c(
+			"{.field {given}} of {.arg prior} {?is/are} not read by the {route}.",
+			"i" = read_txt,
+			"i" = "Remove {.field {given}} from {.arg prior}, or use {.code method = \"mcmc\"}."
+		),
+		class = "lame_prior_unused",
+		given = given
+	)
 }

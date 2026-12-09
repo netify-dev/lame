@@ -41,7 +41,8 @@
 # the operating system, as a function so tests can stand in for Windows
 .lame_chains_os <- function() .Platform$OS.type
 
-# the number of cores for the chains: the argument, else options(lame.cores), else all but one
+# the number of cores for the chains: the argument, else options(lame.cores), else all but one,
+# within .ame_core_cores_cap(); one on windows and in a forked process outside the package's chains
 .lame_chains_cores <- function(cores, chains) {
 	if (is.null(cores)) cores <- getOption("lame.cores", NULL)
 	if (is.null(cores)) cores <- max(1L, parallel::detectCores(logical = TRUE) - 1L)
@@ -49,18 +50,26 @@
 		cli::cli_abort("{.arg cores} must be a whole number of at least 1.", class = "lame_chains_arg")
 	}
 	if (identical(.lame_chains_os(), "windows")) return(1L)
-	as.integer(min(chains, cores))
+	if (ae_forked_child_cpp() && max(1L, as.integer(.ame_core_env$chains_running)) == 1L) return(1L)
+	as.integer(min(chains, cores, .ame_core_cores_cap()))
 }
 
 # run `fn(j)` for j in seq_len(n) on `cores` forked workers (sequentially for one)
 .lame_chains_map <- function(n, fn, cores) {
 	if (cores > 1L && n > 1L) {
+		# the chains running at once share the cores with the threads of each chain's sweep
+		was <- .ame_core_env$chains_running
+		.ame_core_env$chains_running <- as.integer(min(n, cores))
+		on.exit(.ame_core_env$chains_running <- was, add = TRUE)
 		out <- parallel::mclapply(seq_len(n), fn, mc.cores = cores, mc.preschedule = FALSE, mc.set.seed = FALSE)
 		bad <- vapply(out, inherits, logical(1), "try-error")
 		if (any(bad)) cli::cli_abort(
 			c("A chain worker stopped.", "i" = "{as.character(out[[which(bad)[1L]]])}"),
 			class = "lame_chains_worker"
 		)
+		# a chain whose worker did not deliver its result runs here
+		.ame_core_env$chains_running <- was
+		for (j in which(vapply(out, is.null, logical(1)))) out[j] <- list(fn(j))
 		out
 	} else lapply(seq_len(n), fn)
 }
@@ -70,11 +79,25 @@
 .lame_chain_worker <- function(fun, args) {
 	conds <- list()
 	res <- withCallingHandlers(
-		tryCatch(do.call(fun, args), error = function(e) e),
-		warning = function(w) { conds[[length(conds) + 1L]] <<- w; invokeRestart("muffleWarning") },
-		message = function(m) { conds[[length(conds) + 1L]] <<- m; invokeRestart("muffleMessage") }
+		tryCatch(do.call(fun, args), error = function(e) .lame_condition_text(e)),
+		warning = function(w) {
+			conds[[length(conds) + 1L]] <<- .lame_condition_text(w)
+			invokeRestart("muffleWarning")
+		},
+		message = function(m) {
+			conds[[length(conds) + 1L]] <<- .lame_condition_text(m)
+			invokeRestart("muffleMessage")
+		}
 	)
 	list(res = res, conds = conds)
+}
+
+# a condition whose message holds its whole text, read where it is caught, so another process
+# reads the same text whatever namespaces it has loaded
+.lame_condition_text <- function(cnd) {
+	cnd$message <- conditionMessage(cnd)
+	cnd[intersect(names(cnd), c("body", "footer", "parent", "use_cli_format"))] <- NULL
+	cnd
 }
 
 # re-signal the warnings and messages of the chains, each distinct one once
@@ -83,9 +106,21 @@
 		key <- paste(class(cnd)[1L], conditionMessage(cnd))
 		if (key %in% seen$keys) next
 		seen$keys <- c(seen$keys, key)
-		if (inherits(cnd, "warning")) warning(cnd) else message(cnd)
+		if (inherits(cnd, "warning")) warning(cnd) else .lame_message_resignal(cnd)
 	}
 	invisible(seen)
+}
+
+# signal a kept message and show it with a closing line break
+.lame_message_resignal <- function(cnd) {
+	withRestarts(
+		{
+			signalCondition(cnd)
+			cli::cat_line(sub("\n$", "", conditionMessage(cnd)), file = stderr())
+		},
+		muffleMessage = function() NULL
+	)
+	invisible(NULL)
 }
 
 # the monitored series of one chain, a matrix of stored draws by series
@@ -116,6 +151,12 @@
 			intersect(colnames(fit$VC), c("va", "vb", "cab", "ve", "rho")),
 			hidden
 		)) cols[[v]] <- fit$VC[, v]
+	}
+	# the free cutpoints of an explicit ordinal fit
+	A <- fit$ALPHA
+	if (is.matrix(A) && ncol(A) > 0L) {
+		nm_a <- colnames(A) %||% paste0("alpha_", seq_len(ncol(A)) + 1L)
+		for (j in seq_len(ncol(A))) cols[[nm_a[j]]] <- A[, j]
 	}
 	for (v in setdiff(c("rho_ab", "sigma_ab", "rho_uv", "sigma_uv", "pi_snap"), hidden)) {
 		if (is.numeric(fit[[v]]) && length(fit[[v]]) > 1L) cols[[v]] <- as.numeric(fit[[v]])
@@ -385,6 +426,25 @@
 	if (!is.null(fit$tempered_checkpoint)) fit["tempered_checkpoint"] else fit$start_vals
 }
 
+# lean-first ladder: a several-chain binary dynamic_uv lame() call starts with a lean pilot block;
+# the first block runs lean when the scaled pilot passes the gate, else on the full schedule
+.lame_lean_class <- function(args, fn) {
+	f <- formals(fn)
+	arg <- function(nm) if (!is.null(args[[nm]])) args[[nm]] else eval(f[[nm]])[1L]
+	if (!identical(arg("family"), "binary") || !isTRUE(arg("dynamic_uv")) || isTRUE(arg("symmetric"))) return(FALSE)
+	if (!identical(arg("mode")[1L], "unipartite") || !(arg("dynamic_uv_kind")[1L] %in% c("ar1", "t"))) return(FALSE)
+	R <- arg("R")
+	Y <- args$Y
+	y1 <- if (is.list(Y)) Y[[1L]] else Y
+	nt <- if (is.list(Y)) length(Y) else if (length(dim(Y)) == 3L) dim(Y)[3L] else 1L
+	is.numeric(R) && R[1L] >= 1 && nt >= 2L && length(dim(y1)) >= 2L && nrow(y1) == ncol(y1)
+}
+.lame_pilot_pass <- function(fits, scale) {
+	gate <- .lame_gate_table(fits)
+	ok <- is.finite(gate$ess) & is.finite(gate$ess_needed)
+	any(ok) && all(gate$ess[ok] * scale >= gate$ess_needed[ok])
+}
+
 # run `chains` chains of `fun` ("ame" or "lame") on the evaluated `args`; returns the pooled
 # fit, or the chain list when `as_list`; `start_list` holds per-chain start values
 .lame_chains_run <- function(
@@ -413,6 +473,14 @@
 	if (is.null(start_list)) start_list <- vector("list", chains)
 	if (!is.null(start_list[[1L]])) burn <- 0L
 	if (is.null(input_prior)) input_prior <- prior
+	# lean-first ladder: the pilot's length, and the schedule and burn-in of the next round
+	nscan_p <- odens * max(.lame_chain_gate_min_draws, ceiling(nscan / (4 * odens)))
+	pilot <- identical(fun, "lame") && K > 0L && chains > 1L && all(vapply(start_list, is.null, logical(1))) &&
+		2 * nscan_p <= nscan && !identical(args$method, "als") &&
+		isTRUE(tryCatch(.lame_lean_class(args, fn), error = function(e) FALSE))
+	p0 <- as.integer(pilot)
+	lean_next <- pilot
+	burn_next <- 0L
 	# chunked likelihood storage: one directory per chain, rewritten by each extension
 	ll_base <- if (identical(fun, "lame") && identical(args$save_log_lik, "chunked")) {
 		sub("[/\\\\]+$", "", args$log_lik_path %||% tempfile(pattern = "lame_loglik_"))
@@ -423,7 +491,7 @@
 		a$chains <- 1L
 		a$cores <- NULL
 		a$seed <- seeds[j] + (if (r > 0L) burn + offset else 0)
-		if (r > 0L) a$nscan <- nscan_r
+		a$nscan <- nscan_r
 		a$verbose <- FALSE
 		a$plot <- FALSE
 		for (nm in c("out_file", "checkpoint_path")) if (!is.null(a[[nm]])) a[[nm]] <- .lame_chain_path(a[[nm]], j)
@@ -431,14 +499,21 @@
 		cont <- r > 0L || !is.null(start_list[[j]])
 		use_resolved <- cont && identical(fun, "lame") && !is.null(resolved)
 		pr <- if (use_resolved) resolved else prior
-		attr(pr, "lame_chain_block") <- list(mc = call, k = r, record = TRUE, nopolicy = TRUE)
+		attr(pr, "lame_chain_block") <- list(mc = call, k = r, record = TRUE, nopolicy = TRUE, lean = lean_next)
 		if (use_resolved) attr(pr, "lame_checkpoint_input_prior") <- input_prior
 		a$prior <- pr
-		if (r > 0L) { a$start_vals <- prev[[j]]; a$burn <- 0L }
+		if (r > 0L) { a$start_vals <- prev[[j]]; a$burn <- burn_next }
 		else if (!is.null(start_list[[j]])) { a$start_vals <- start_list[[j]]; a$burn <- 0L }
 		a
 	}
 	run_round <- function(r, prev) {
+		# forked chains of the first round take their shared start-up values from the parent
+		a1 <- if (r == 0L && fun %in% c("lame", "ame") && chains > 1L && cores > 1L) chain_args(1L, r, prev)
+		if (!is.null(a1) && is.null(a1$start_vals) &&
+				(identical(a1$family, "poisson") || isTRUE(a1$dynamic_uv)) && !identical(a1$method, "als")) {
+			on.exit(.ame_core_env$startup <- NULL, add = TRUE)
+			.lame_startup_record(fn, a1)
+		}
 		rs <- .lame_chains_map(chains, function(j) .lame_chain_worker(fn, chain_args(j, r, prev)), cores)
 		.lame_chains_resignal(rs, seen)
 		res <- lapply(rs, `[[`, "res")
@@ -446,11 +521,11 @@
 		if (length(errs) > 0L) stop(errs[[1L]])
 		res
 	}
-	say <- function(r, res) {
+	say <- function(r) {
 		if (!isTRUE(verbose)) return(invisible())
 		for (j in seq_len(chains)) cli::cli_inform(
 			c(
-				"i" = "Chain {j} of {chains} (seed {seeds[j] + (if (r > 0L) burn + offset else 0)}): {if (r == 0L) 'run' else paste0('extension ', r)} complete."
+				"i" = "Chain {j} of {chains} (seed {seeds[j] + (if (r > 0L) burn + offset else 0)}): {if (r < p0) 'pilot' else if (r == p0) 'run' else paste0('extension ', r - p0)} complete."
 			)
 		)
 	}
@@ -458,13 +533,23 @@
 	r <- 0L
 	# sweeps of the discarded blocks, and the length of the current one
 	offset <- 0
-	nscan_r <- nscan
+	nscan_r <- if (pilot) nscan_p else nscan
 	prev <- NULL
 	unsettled <- NULL
+	# returned unsettled without the lame_chain_unsettled warning (chains too short, or max_seconds);
+	# the record keeps the arguments so lame_resume() continues every chain
+	quiet <- FALSE
 	res <- run_round(0L, NULL)
-	say(0L, res)
+	say(0L)
 	repeat {
 		fits <- res
+		# a block on the lean schedule says nothing of the full schedule's draws, so the next one keeps
+		# its length
+		lean <- FALSE
+		for (j in seq_along(fits)) if (is.list(fits[[j]]) && isTRUE(fits[[j]]$lean_block)) {
+			lean <- TRUE
+			fits[[j]]$lean_block <- NULL
+		}
 		if (identical(fun, "lame") && is.null(resolved)) {
 			resolved <- fits[[1L]]$prior
 			if (!is.null(fits[[1L]]$refit_options$prior)) input_prior <- fits[[1L]]$refit_options$prior
@@ -473,6 +558,23 @@
 		early <- any(vapply(fits, function(f) isTRUE(f$terminated_early), logical(1)))
 		moving <- lapply(fits, function(f) if (early) NULL else .lame_chain_moving(f, n_chains = length(fits)))
 		gate <- if (early) .lame_gate_table(list()) else .lame_gate_table(fits)
+		if (early) {
+			unsettled <- .lame_chain_stopped_text
+			quiet <- TRUE
+			break
+		}
+		if (r < p0) {
+			lean_next <- lean && .lame_pilot_pass(fits, nscan / nscan_p)
+			burn_next <- if (lean_next) 0L else as.integer(burn)
+			offset <- offset + nscan_r
+			nscan_r <- nscan
+			prev <- lapply(fits, .lame_chain_state)
+			rm(fits, res)
+			r <- r + 1L
+			res <- run_round(r, prev)
+			say(r)
+			next
+		}
 		bad <- .lame_gate_flagged(gate)
 		drift_txt <- unlist(
 			lapply(
@@ -489,54 +591,58 @@
 		short <- .lame_gate_short(bad)
 		if (length(drift_txt) == 0L && length(rhat_txt) == 0L) break
 		if (isTRUE(verbose)) cli::cli_inform(
-			c("i" = "The chains are not settled ({paste(c(drift_txt, rhat_txt), collapse = ', ')}); round {r} of {K}.")
+			c("i" = "The chains are not settled ({paste(c(drift_txt, rhat_txt), collapse = ', ')}); round {r - p0} of {K}.")
 		)
 		# chains that do not disagree but are still too short to compare are returned, not refused
-		if (r >= K && length(drift_txt) == 0L && all(short)) {
+		if (r - p0 >= K && length(drift_txt) == 0L && all(short)) {
 			cli::cli_warn(
 				c(
-					"The chains hold too few effective draws to be compared on {rhat_txt}, after {r} extension{?s}.",
+					"The chains hold too few effective draws to be compared on {rhat_txt}, after {r - p0} extension{?s}.",
 					"i" = "Continue them with {.code lame_resume(fit, nscan = {(.lame_gate_nscan(bad, nscan_r, odens))})}."
 				),
 				class = "lame_chain_not_compared"
 			)
+			unsettled <- rhat_txt
+			quiet <- TRUE
 			break
 		}
-		if (r >= K) {
+		if (r - p0 >= K) {
 			unsettled <- c(drift_txt, rhat_txt)
 			break
 		}
 		triggers[[length(triggers) + 1L]] <- c(drift_txt, rhat_txt)
 		offset <- offset + nscan_r
 		# series short of effective draws get a block long enough to hold them
-		if (any(short)) nscan_r <- min(max(nscan_r, .lame_gate_nscan(bad[short, , drop = FALSE], nscan_r, odens)), .lame_chain_nscan_max * nscan)
+		if (any(short) && !lean) nscan_r <- min(max(nscan_r, .lame_gate_nscan(bad[short, , drop = FALSE], nscan_r, odens)), .lame_chain_nscan_max * nscan)
+		# a full block after a lean one repeats the call's burn-in
+		burn_next <- if (lean) as.integer(burn) else 0L
+		lean_next <- FALSE
 		prev <- lapply(fits, .lame_chain_state)
 		rm(fits, res)
 		r <- r + 1L
 		res <- run_round(r, prev)
-		say(r, res)
+		say(r)
 	}
 	pooled <- .lame_chains_pool(
 		fits,
 		seeds,
 		burn,
 		nscan_r,
-		r,
+		r - p0,
 		triggers,
 		call,
 		args,
 		gate,
-		input_prior,
 		as_list = as_list,
 		unsettled = unsettled,
 		discarded = offset
 	)
-	if (!is.null(unsettled)) {
+	if (!is.null(unsettled) && !quiet) {
 		cli::cli_warn(
-			.lame_chain_unsettled_text(unsettled, r, nscan_r, K, "moving", what = "chains"),
+			.lame_chain_unsettled_text(unsettled, r - p0, nscan_r, K, "moving", what = "chains"),
 			class = "lame_chain_unsettled",
 			moving = unsettled,
-			extensions = as.integer(r),
+			extensions = as.integer(r - p0),
 			call = caller
 		)
 	}
@@ -554,7 +660,6 @@
 	call,
 	args,
 	gate,
-	input_prior,
 	as_list = FALSE,
 	unsettled = NULL,
 	discarded = extensions * nscan
@@ -637,6 +742,10 @@
 	args$chains <- NULL
 	cores <- get("cores", envir = env, inherits = FALSE)
 	args$cores <- NULL
+	# max_seconds counts from this call: its chains (and their start-up record) inherit its start time
+	was <- .ame_core_env$call_start
+	.ame_core_env$call_start <- get(".lame_start_time", envir = env, inherits = FALSE)
+	on.exit(.ame_core_env$call_start <- was, add = TRUE)
 	.lame_chains_entry("lame", args, chains, ctx$mc, cores, ctx$caller)
 }
 
@@ -662,4 +771,45 @@
 	)
 	if (plot && !as_list) try(plot(out), silent = TRUE)
 	out
+}
+
+# start-up values that every chain computes alike whatever its seed: the parent records them
+# once before forking, and each chain replays the value whose inputs match its own
+.lame_startup_value <- function(tag, key, compute) {
+	st <- .ame_core_env$startup
+	if (is.null(st)) return(compute())
+	if (identical(st$mode, "replay")) {
+		hit <- st$items[[tag]]
+		if (!is.null(hit) && identical(hit$key, key)) {
+			if (!is.null(hit$rng)) assign(".Random.seed", hit$rng, envir = globalenv())
+			return(hit$value)
+		}
+		return(compute())
+	}
+	rng0 <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
+	value <- compute()
+	rng1 <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
+	# a computation that sets its own seed: the chains take its end state of the generator
+	.ame_core_env$startup$items[[tag]] <- list(key = key, value = value, rng = if (!identical(rng0, rng1)) rng1)
+	value
+}
+
+# the end of the start-up in a recording run
+.lame_startup_done <- function() {
+	if (identical(.ame_core_env$startup$mode, "record")) {
+		stop(structure(class = c("lame_startup_recorded", "condition"), list(message = "start-up recorded", call = NULL)))
+	}
+	invisible(NULL)
+}
+
+# record the start-up values of chain call `a` of `fn` in the parent, before the chains are forked
+.lame_startup_record <- function(fn, a) {
+	.ame_core_env$startup <- list(mode = "record", items = list())
+	tryCatch(
+		suppressWarnings(suppressMessages(do.call(fn, a))),
+		lame_startup_recorded = function(e) NULL,
+		error = function(e) NULL
+	)
+	.ame_core_env$startup$mode <- "replay"
+	invisible(NULL)
 }

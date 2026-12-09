@@ -23,8 +23,9 @@ two endpoints of an edge and, optionally, a weight in a third column
 }
 \examples{
 
-Y<-matrix(rpois(10*10,.5),10,10) ; diag(Y)<-NA
-E<-sm2el(Y)
+Y <- matrix(rpois(10 * 10, .5), 10, 10) ; diag(Y) <- NA
+E <- which(!is.na(Y) & Y != 0, arr.ind = TRUE)
+E <- cbind(E, Y[E])
 el2sm(E) - Y
 
 }

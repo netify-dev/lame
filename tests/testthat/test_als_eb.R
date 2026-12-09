@@ -302,7 +302,7 @@ test_that("the conditional trace of the factor rows is the trace of the diagonal
 		d = eb_panel(n = 10, seed = 72, mu = -0.6, R = 2, sym = sym, sd_uv = 0.8)
 		# the fit's state: the variational means (a weak product is withheld from the report)
 		fit = lame:::.ae_product_restore(eb_fit(d, R = 2, symmetric = sym))
-		lp = lame:::.ae_eb_laplace_state(fit, inverse = FALSE)
+		lp = lame:::.ae_eb_laplace_state(fit)
 		Hf = lame:::.ae_jb_dense(lp$jp$sys); lay = lp$jp$lay; wsum = lp$jp$wsum
 		rows = function(i, side) vapply(1:2, function(r) if (side == "u") lay$iu(r)[i] else lay$iv(r)[i], 0L)
 		if (sym) {
@@ -391,7 +391,7 @@ test_that("the displacement of the integrated parameters is the gradient of half
 		obj
 	}
 	half_ld = function(obj) {
-		lp = lame:::.ae_eb_laplace_state(obj, inverse = FALSE)
+		lp = lame:::.ae_eb_laplace_state(obj)
 		ctx = lp$jp$ctx
 		Hf = lame:::.ae_jb_dense(lp$jp$sys)
 		iz = setdiff(seq_len(nrow(Hf)), c(ctx$i_th, ctx$i_g))
@@ -634,16 +634,18 @@ test_that("sparse panels with a latent factor reach the full certificate", {
 		dimnames(y) = list(nm, nm)
 		list(Y = y, X = array(x, c(n, n, 1), dimnames = list(nm, nm, "x_dyad")))
 	}
+	# the last entry of a case is the rank the fit keeps: below what the fast route keeps a product
+	# on, the factor column is retired with a warning
 	for (case in list(
-		c(30, -1, 7003058),
-		c(50, -2.2, 7019029),
-		c(50, -2.2, 7019044),
-		c(50, -2.2, 7019062),
-		c(50, -2.2, 7019064)
+		c(30, -1, 7003058, 0),
+		c(50, -2.2, 7019029, 1),
+		c(50, -2.2, 7019044, 0),
+		c(50, -2.2, 7019062, 0),
+		c(50, -2.2, 7019064, 0)
 	)) {
 		d = sim(case[1], case[2], case[3])
 		# the sparse panels give the fast route's density warning
-		fit = suppressWarnings(
+		fit_case = function() suppressWarnings(
 			suppressMessages(ame_als(
 				d$Y,
 				Xdyad = d$X,
@@ -653,6 +655,15 @@ test_that("sparse panels with a latent factor reach the full certificate", {
 			)),
 			classes = "lame_fast_binary_density"
 		)
+		if (case[4] == 0) {
+			expect_warning(
+				{
+					fit = fit_case()
+				},
+				class = "lame_als_retirement"
+			)
+		} else fit = fit_case()
+		expect_equal(fit$R, case[4])
 		expect_true(fit$converged)
 		expect_identical(fit$irls_diagnostics$termination, "converged")
 		expect_lte(fit$irls_diagnostics$max_score, fit$irls_diagnostics$threshold)

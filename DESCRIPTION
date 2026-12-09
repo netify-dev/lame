@@ -21,7 +21,6 @@ LinkingTo:
     RcppArmadillo
 Imports:
     Rcpp,
-    pbivnorm,
     ggplot2,
     ggrepel,
     ggforce,
@@ -49,15 +48,13 @@ Suggests:
     loo,
     digest,
     tibble,
-    broom,
     generics,
     pROC,
     precrec,
-    statmod,
-    dplyr,
     modelsummary,
     callr,
-    amen
+    amen,
+    pbivnorm
 VignetteBuilder: knitr
 Config/testthat/edition: 3
 SystemRequirements: C++17

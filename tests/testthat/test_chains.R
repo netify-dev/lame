@@ -15,7 +15,9 @@ cross_section = function(n = 12L, seed = 42) {
 }
 quiet = function(expr) suppressMessages(suppressWarnings(expr))
 fit_ame = function(Y, ...) quiet(ame(Y, R = 1, burn = 20, nscan = 100, odens = 5, seed = 7, verbose = FALSE, ...))
-fit_ame_unsettled = function(Y, ...) catch_unsettled(suppressMessages(ame(Y, R = 1, burn = 20, nscan = 100, odens = 5, seed = 7, verbose = FALSE, ...)))
+fit_ame_unsettled = function(Y, ...) catch_unsettled(
+	suppressMessages(ame(Y, R = 1, burn = 20, nscan = 100, odens = 5, seed = 7, verbose = FALSE, ...))
+)
 
 test_that("the default is two chains and chains = 1 is the single-chain fit", {
 	Y = cross_section()
@@ -80,6 +82,8 @@ test_that("the results do not depend on the number of cores", {
 })
 
 test_that("Windows runs the chains one after the other", {
+	# the unix count without a core limit of R CMD check or OMP_THREAD_LIMIT
+	withr::local_envvar(c("_R_CHECK_LIMIT_CORES_" = NA, "_R_CHECK_PACKAGE_NAME_" = NA, OMP_THREAD_LIMIT = NA))
 	Y = cross_section()
 	local_mocked_bindings(.lame_chains_os = function() "windows", .package = "lame")
 	expect_identical(lame:::.lame_chains_cores(8L, 4L), 1L)
@@ -211,7 +215,103 @@ test_that("chains too short to compare get a longer block and are returned, not 
 	expect_s3_class(g, "ame")
 	expect_identical(g$auto_extend$extensions, 3L)
 	expect_identical(g$auto_extend$block_nscan, 400L)
-	expect_true(g$auto_extend$settled)
+	# not compared is not settled: the record keeps the evaluated arguments, and print says so
+	expect_false(g$auto_extend$settled)
+	expect_false(is.null(g$auto_extend$call_args))
+	expect_match(lame:::.lame_chain_unsettled_line(g$auto_extend), "Not compared", fixed = TRUE)
+	# the recommended lame_resume() call continues every chain from a frame that does not hold the data
+	local_mocked_bindings(
+		.lame_gate_table = function(fits) data.frame(parameter = character(0), rhat = numeric(0)),
+		.package = "lame"
+	)
+	resume_elsewhere = function(fit) lame_resume(fit, nscan = 50)
+	environment(resume_elsewhere) = globalenv()
+	r = quiet(resume_elsewhere(g))
+	expect_s3_class(r, "ame")
+	expect_identical(r$chains, 2L)
+	expect_equal(nrow(r$BETA), 20L)
+	expect_identical(r$chain_seeds, g$auto_extend$next_seeds)
+	expect_true(r$auto_extend$settled)
+})
+
+test_that("a lame() fit whose chains were not compared warns once, is not settled, and resumes", {
+	skip_on_cran()
+	P = chains_panel()
+	short = data.frame(
+		parameter = "va",
+		rhat = 1.01,
+		ess = 10,
+		ess_chain = 10,
+		threshold = 1.2,
+		informative = FALSE,
+		ess_needed = 35,
+		stringsAsFactors = FALSE
+	)
+	local_mocked_bindings(.lame_gate_table = function(fits) short, .package = "lame")
+	seen = character(0)
+	f = withCallingHandlers(
+		suppressMessages(lame(
+			P$Y,
+			P$X,
+			family = "normal",
+			R = 0,
+			burn = 20,
+			nscan = 100,
+			odens = 5,
+			seed = 7,
+			verbose = FALSE,
+			chains = 2,
+			prior = list(chain_extensions = 0)
+		)),
+		warning = function(w) { seen <<- c(seen, class(w)); invokeRestart("muffleWarning") }
+	)
+	expect_true("lame_chain_not_compared" %in% seen)
+	expect_false("lame_chain_unsettled" %in% seen)
+	expect_false(f$auto_extend$settled)
+	expect_false(is.null(f$auto_extend$call_args))
+	local_mocked_bindings(
+		.lame_gate_table = function(fits) data.frame(parameter = character(0), rhat = numeric(0)),
+		.package = "lame"
+	)
+	r = quiet(lame_resume(f, nscan = 50))
+	expect_s3_class(r, "lame")
+	expect_equal(nrow(r$BETA), 20L)
+})
+
+test_that("a run stopped after its first block and resumed equals the run extended once", {
+	P = chains_panel()
+	bad = data.frame(parameter = "intercept", rhat = 1.4, stringsAsFactors = FALSE)
+	none = data.frame(parameter = character(0), rhat = numeric(0))
+	gate = new.env()
+	gate$n = 0L
+	# the gate flags the first block of a run once
+	local_mocked_bindings(.lame_gate_table = function(fits) {
+		gate$n = gate$n + 1L
+		if (gate$n == 1L) bad else none
+	}, .package = "lame")
+	run = function(ext) quiet(lame(
+		P$Y,
+		P$X,
+		family = "normal",
+		R = 0,
+		burn = 20,
+		nscan = 100,
+		odens = 5,
+		seed = 7,
+		verbose = FALSE,
+		chains = 2,
+		prior = list(chain_extensions = ext)
+	))
+	a = run(1L)
+	expect_identical(a$auto_extend$extensions, 1L)
+	expect_true(a$auto_extend$settled)
+	gate$n = 0L
+	b = run(0L)
+	expect_false(b$auto_extend$settled)
+	r = quiet(lame_resume(b, nscan = a$auto_extend$block_nscan))
+	expect_identical(r$BETA, a$BETA)
+	expect_identical(r$VC, a$VC)
+	expect_identical(r$start_vals, a$start_vals)
 })
 
 test_that("chains that disagree are extended together and then returned unsettled", {
@@ -289,6 +389,9 @@ test_that("a resumed two-chain lame() fit holds nscan_more / odens draws per cha
 		)
 	)
 	expect_true(cut$terminated_early)
+	# a run stopped at max_seconds is not settled: its chains were not compared
+	expect_false(cut$auto_extend$settled)
+	expect_match(lame:::.lame_chain_unsettled_line(cut$auto_extend), "max_seconds", fixed = TRUE)
 	# the resume inherits the time limit, so more scans than fit in it force the stop
 	again = quiet(lame_resume(cut, nscan_more = 100000))
 	expect_true(again$terminated_early)
@@ -338,13 +441,29 @@ test_that("chunked likelihood storage keeps a directory per chain and reads back
 	d = chains_panel()
 	ll_dir = withr::local_tempdir()
 	args = list(
-		Y = d$Y, Xdyad = d$X, R = 1, dcor = FALSE, burn = 50, nscan = 400, odens = 5, seed = 7,
-		verbose = FALSE, chains = 2
+		Y = d$Y,
+		Xdyad = d$X,
+		R = 1,
+		dcor = FALSE,
+		burn = 50,
+		nscan = 400,
+		odens = 5,
+		seed = 7,
+		verbose = FALSE,
+		chains = 2
 	)
 	mem = quiet(do.call(lame, c(args, list(save_log_lik = TRUE))))
-	chunk = quiet(do.call(lame, c(args, list(
-		save_log_lik = "chunked", log_lik_path = file.path(ll_dir, "ll"), log_lik_chunk_size = 100L
-	))))
+	chunk = quiet(do.call(
+		lame,
+		c(
+			args,
+			list(
+				save_log_lik = "chunked",
+				log_lik_path = file.path(ll_dir, "ll"),
+				log_lik_chunk_size = 100L
+			)
+		)
+	))
 	expect_setequal(list.files(ll_dir), c("ll_chain1", "ll_chain2"))
 	expect_null(chunk$log_lik)
 	expect_identical(chunk$BETA, mem$BETA)
@@ -361,8 +480,17 @@ test_that("chunked likelihood storage keeps a directory per chain and reads back
 	expect_identical(unname(read_log_lik(chunk)), unname(mem$log_lik))
 	# chains pooled by hand, with either storage
 	one = function(seed, ...) quiet(lame(
-		d$Y, Xdyad = d$X, R = 1, dcor = FALSE, burn = 20, nscan = 100, odens = 5, seed = seed,
-		verbose = FALSE, chains = 1, ...
+		d$Y,
+		Xdyad = d$X,
+		R = 1,
+		dcor = FALSE,
+		burn = 20,
+		nscan = 100,
+		odens = 5,
+		seed = seed,
+		verbose = FALSE,
+		chains = 1,
+		...
 	))
 	ref = rbind(one(7, save_log_lik = TRUE)$log_lik, one(1007, save_log_lik = TRUE)$log_lik)
 	both = quiet(combine_ame_chains(list(one(7, save_log_lik = "chunked"), one(1007, save_log_lik = "chunked"))))
@@ -374,8 +502,18 @@ test_that("chunked likelihood storage keeps a directory per chain and reads back
 test_that("a time limit leaves chunked likelihood storage with the draws that were kept", {
 	d = chains_panel()
 	stopped = quiet(lame(
-		d$Y, Xdyad = d$X, R = 1, dcor = FALSE, burn = 20, nscan = 50000, odens = 5, seed = 7,
-		verbose = FALSE, chains = 1, save_log_lik = "chunked", max_seconds = 4
+		d$Y,
+		Xdyad = d$X,
+		R = 1,
+		dcor = FALSE,
+		burn = 20,
+		nscan = 50000,
+		odens = 5,
+		seed = 7,
+		verbose = FALSE,
+		chains = 1,
+		save_log_lik = "chunked",
+		max_seconds = 4
 	))
 	ll = read_log_lik(stopped)
 	expect_equal(stopped$log_lik_chunks$n_stored, nrow(stopped$BETA))
@@ -392,4 +530,22 @@ test_that("a 2-d dyadic covariate is named after its argument on every route", {
 	expect_identical(names(coef(fit_ame(Y, Xdyad = Xd, chains = 1))), nm)
 	expect_identical(names(coef(quiet(ame(Y, Xdyad = Xd, method = "als", verbose = FALSE)))), nm)
 	expect_identical(names(coef(quiet(ame_als(Y, Xdyad = Xd, verbose = FALSE)))), nm)
+})
+
+test_that("a note kept from a chain is shown with a closing line break", {
+	note = tryCatch(cli::cli_inform(c("First line.", "i" = "Last line.")), message = function(m) m)
+	kept = list(list(conds = list(note)))
+	shown = tempfile()
+	con = file(shown, open = "wt")
+	sink(con, type = "message")
+	tryCatch(
+		lame:::.lame_chains_resignal(kept, new.env()),
+		finally = {
+			sink(type = "message")
+			close(con)
+		}
+	)
+	expect_match(readChar(shown, file.size(shown)), "Last line[.]\n$")
+	expect_message(lame:::.lame_chains_resignal(kept, new.env()), "Last line")
+	expect_silent(suppressMessages(lame:::.lame_chains_resignal(kept, new.env())))
 })

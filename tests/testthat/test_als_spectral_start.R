@@ -120,7 +120,7 @@ test_that("the statement of a fit that kept fewer dimensions has the weak-struct
 	ret = list(requested_rank = 2L, effective_rank = 1L, fitted_rank = 2L, steps = list(list(reason = "no product", column = 2L, rank = 2L)))
 	b = lame:::.ae_retirement_statement(ret, "binary")
 	expect_identical(b$head, "Rank 2 was requested; the fit kept 1 multiplicative dimension.")
-	expect_match(b$why[1L], "^1 of its factor column retained no product")
+	expect_match(b$why[1L], "^One of its factor columns retained no product")
 	expect_match(b$binary, "too weak for the fast route to resolve may remain; the standard errors do not account for it")
 	for (fam in c("normal", "poisson")) {
 		s = lame:::.ae_retirement_statement(ret, fam)

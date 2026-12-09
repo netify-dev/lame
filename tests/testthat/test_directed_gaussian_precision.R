@@ -6,7 +6,8 @@ test_that("directed effects use the exact joint Gaussian under near reciprocal d
 	Z = matrix(seq_len(n * n) / (n * n), n)
 	# cell design in physical beta, sender and receiver coordinates
 	D = cbind(1, kronecker(matrix(1, n, 1), diag(n)), kronecker(diag(n), matrix(1, n, 1)))
-	W = mhalf(solve(matrix(c(1, rho, rho, 1), 2)))
+	ew = eigen(solve(matrix(c(1, rho, rho, 1), 2)), symmetric = TRUE)
+	W = ew$vectors %*% diag(sqrt(ew$values)) %*% t(ew$vectors)
 	perm = as.vector(t(matrix(seq_len(n * n), n)))
 	Dw = W[1, 1] * D + W[1, 2] * D[perm, ]
 	zw = W[1, 1] * as.vector(Z) + W[1, 2] * as.vector(t(Z))

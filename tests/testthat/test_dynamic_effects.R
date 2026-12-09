@@ -10,7 +10,10 @@ library(testthat)
 # the only mixing gate of the bipartite binary G product (2 x 44000 sweeps): run with LAME_SLOW_TESTS set
 test_that("bipartite binary dynamic_ab plus dynamic_uv stays finite", {
 	skip_on_cran()
-	skip_if(identical(Sys.getenv("LAME_SLOW_TESTS"), ""), "the bipartite G-product mixing gate is run with LAME_SLOW_TESTS set")
+	skip_if(
+		identical(Sys.getenv("LAME_SLOW_TESTS"), ""),
+		"the bipartite G-product mixing gate is run with LAME_SLOW_TESTS set"
+	)
 
 	set.seed(123)
 	n_users = 15
@@ -71,7 +74,7 @@ test_that("bipartite binary dynamic_ab plus dynamic_uv stays finite", {
 	chains = lapply(fits, function(f) {
 		ns = nrow(f$BETA)
 		m = cbind(
-			f$BETA,
+			matrix(f$BETA, nrow = ns),
 			f$VC,
 			rho_ab = f$rho_ab,
 			sigma_ab = f$sigma_ab,
@@ -184,6 +187,9 @@ test_that("bipartite dynamic draws retain their sampled scales and aligned produ
 			fit$U_draws[, , t, j] %*% fit$G_samples[, , j] %*% t(fit$V_draws[, , t, j]) / nd
 	}
 	reported = if (is.list(fit$UVPM)) array(unlist(fit$UVPM), dim(product_mean)) else fit$UVPM
+	# with an intercept the reported product has the intercept's average taken off (fit$UV_MEAN)
+	uv_mean = colMeans(fit$UV_MEAN)
+	for (t in seq_len(TT)) product_mean[, , t] = product_mean[, , t] - uv_mean[t]
 	expect_equal(unname(reported), unname(product_mean), tolerance = 1e-9)
 	rms_u = apply(fit$U_draws, 4, function(x) sqrt(mean(x^2)))
 	rms_v = apply(fit$V_draws, 4, function(x) sqrt(mean(x^2)))
@@ -441,24 +447,28 @@ test_that("an early exit under max_seconds leaves every per-draw store at the co
 			sprintf("a%02d", 1:n)
 		); m }
 	)
-	# the budget follows the machine: a short timed fit sets it so that burn-in and a few hundred sweeps
-	# complete under any load, while the 40000 requested sweeps still cannot
-	t0 = proc.time()[["elapsed"]]
-	suppressWarnings(suppressMessages(lame(
-		Y,
-		family = "binary",
-		R = 2,
-		dynamic_ab = TRUE,
-		dynamic_uv = TRUE,
-		gof = TRUE,
-		burn = 20,
-		nscan = 40,
-		odens = 4,
-		seed = 3,
-		verbose = FALSE,
-		plot = FALSE
-	)))
-	budget = max(6, ceiling(10 * (proc.time()[["elapsed"]] - t0)))
+	# the budget follows the machine: two short timed fits set the number of sweeps allowed
+	fit_seconds = function(nscan) {
+		t0 = proc.time()[["elapsed"]]
+		suppressWarnings(suppressMessages(lame(
+			Y,
+			family = "binary",
+			R = 2,
+			dynamic_ab = TRUE,
+			dynamic_uv = TRUE,
+			gof = TRUE,
+			burn = 20,
+			nscan = nscan,
+			odens = 4,
+			seed = 3,
+			verbose = FALSE,
+			plot = FALSE
+		)))
+		proc.time()[["elapsed"]] - t0
+	}
+	t_short = fit_seconds(40)
+	per_sweep = max((fit_seconds(2040) - t_short) / 2000, 1e-5)
+	budget = t_short + 0.25 * 40000 * per_sweep
 	f = suppressWarnings(suppressMessages(lame(
 		Y,
 		family = "binary",

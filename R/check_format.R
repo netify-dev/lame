@@ -334,7 +334,7 @@ check_format <- function(Y, Xdyad = NULL, Xrow = NULL, Xcol = NULL) {
 
 # note for a directed fit whose observed dyads are all exactly symmetric
 # (symmetric = TRUE fits the undirected model)
-.lame_inform_symmetric_y <- function(dcor, panel = FALSE, family = "binary") {
+.lame_inform_symmetric_y <- function(dcor, panel = FALSE) {
 	property <- if (isTRUE(dcor)) {
 		paste0(
 			"The residuals of reciprocal cells are equal, so the posterior of the dyadic correlation {.code rho} ",

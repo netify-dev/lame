@@ -331,7 +331,14 @@ test_that("the starts of a variational fit end at one optimum", {
 	expect_true(all(ok))
 	expect_lt(max(fit$multistart_distance), 1e-2)
 	expect_false("lame_als_multistart" %in% warns)
-	one = suppressMessages(ame_als(d$Y, d$X, R = 2, family = "binary", verbose = FALSE))
+	# 30 actors are below what the fast route keeps a binary product on: both columns are retired
+	expect_warning(
+		{
+			one = suppressMessages(ame_als(d$Y, d$X, R = 2, family = "binary", verbose = FALSE))
+		},
+		class = "lame_als_retirement"
+	)
+	expect_identical(one$R, 0L)
 	expect_equal(unname(coef(fit)), unname(coef(one)), tolerance = 1e-4)
 })
 

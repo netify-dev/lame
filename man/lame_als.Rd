@@ -210,7 +210,8 @@ inverse-gamma prior of the variance of the noise of a Poisson or a normal fit (o
 by default a normal response has the variance of the observed responses, the prior \code{\link{ame}} and
 \code{\link{lame}} draw it under, and a count has no scale on the variance (zero degrees of freedom,
 so no value pulls it). The other keys of the
-samplers' prior list have no counterpart in the estimators; they are reported and ignored. The prior of the
+samplers' prior list have no counterpart in the estimators: any of them, and \code{s20} on a binary fit, is an
+error of class \code{"lame_prior_unused"}. The prior of the
 multiplicative effects of a directed network is the samplers' default (\code{\link{ame}}, \code{Suv0}
 and \code{kappa0}).}
 }

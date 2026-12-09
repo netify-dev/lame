@@ -42,7 +42,7 @@ Each reference path has the same number of periods as the fitted path,
 starts from the first state of the matched posterior draw, and follows that
 draw's persistence and innovation scale: it is the largest jump a path that
 begins where the fitted path begins makes by chance. The design-based
-innovation scale and the averaging of symmetric node coefficients are retained.
+innovation scale is retained (for a symmetric node coefficient, that of its one path on x_i + x_j).
 This is a posterior-conditioned transition reference, not an unconditional
 prior predictive check or a marginal-likelihood Bayes factor.
 }

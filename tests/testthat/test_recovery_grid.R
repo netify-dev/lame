@@ -1,7 +1,7 @@
 skip_on_cran()
 
 # fast slice of the recovery grid (helper_recovery_grid.R): one cell per estimator and family group at a short chain
-# (the full grid is described in inst/recovery/README.md)
+# (the full grid is described in helper_recovery_grid.R)
 
 quick = function(cell) {
 	cell$nscan = 150L

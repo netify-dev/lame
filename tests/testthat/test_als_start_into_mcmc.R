@@ -1,5 +1,5 @@
 # ALS start values passed to the MCMC samplers: an ALS fit labels its effects and positions by actor (and period),
-# while the sampler state is plain numeric, so the labels stay out of the translation moves that index it by actor
+# while the sampler state is plain numeric, so the labels are taken off before the sampler starts
 
 skip_on_cran()
 
@@ -25,8 +25,7 @@ asm_panel = function(mode, family, n = 8L, nb = 6L, N = 3L, seed = 11L) {
 	list(Y = Y, X = X, mode = mode, family = family)
 }
 
-# the ALS fit of the panel and the MCMC fit that starts from it (every move visits at every sweep, so that the
-# translations see the start values as they are)
+# the ALS fit of the panel and the MCMC fit that starts from it
 asm_args = function(p, dab, duv, R = 1L) {
 	a = list(p$Y, Xdyad = p$X, family = p$family, R = R, dynamic_ab = dab, dynamic_uv = duv)
 	if (identical(p$mode, 'bipartite')) a$mode = 'bipartite'
@@ -39,7 +38,7 @@ asm_als = function(p, dab, duv, penalised = FALSE) {
 	if (penalised) a$prior = structure(list(), lame_als_estimator = 'none')
 	suppressWarnings(suppressMessages(do.call(lame, a)))
 }
-asm_mcmc = function(p, dab, duv, sv, every = 1L, seed = 1L) {
+asm_mcmc = function(p, dab, duv, sv, seed = 1L) {
 	a = c(
 		asm_args(p, dab, duv),
 		list(
@@ -50,7 +49,6 @@ asm_mcmc = function(p, dab, duv, sv, every = 1L, seed = 1L) {
 			gof = FALSE,
 			plot = FALSE,
 			seed = seed,
-			prior = list(actor_move_every = every),
 			start_vals = sv
 		)
 	)
@@ -68,7 +66,7 @@ test_that('a bipartite dynamic_ab fit starts from its ALS fit', {
 	# the start carries actor labels, as the fit it comes from
 	expect_equal(dim(sv$a), c(8L, 3L))
 	expect_false(is.null(dimnames(sv$a)))
-	m = asm_mcmc(p, TRUE, FALSE, sv, every = 2L)
+	m = asm_mcmc(p, TRUE, FALSE, sv)
 	expect_equal(dim(m$BETA)[1L], 6L)
 	expect_true(all(is.finite(m$BETA)))
 	expect_true(all(is.finite(m$VC)))
@@ -85,31 +83,10 @@ test_that('a start with one margin missing runs in every mode', {
 		for (drop in c('a', 'b', 'ab')) {
 			s = sv
 			for (d in strsplit(drop, '')[[1L]]) s[[d]] = NULL
-			m = asm_mcmc(p, TRUE, FALSE, s, every = 2L)
+			m = asm_mcmc(p, TRUE, FALSE, s)
 			expect_true(all(is.finite(m$BETA)), info = paste(mode, drop))
 		}
 	}
-})
-
-test_that('the level prior of a translation does not carry the names of the levels', {
-	nm = c(a = .3, b = -.1, c = .5, d = -.7)
-	iV = matrix(.5, 1, 1)
-	pr = .lame_actor_move_level_prior_bip(2L, nm, .8, iV, 0, TRUE)
-	expect_identical(names(pr), c('a1', 'a2'))
-	expect_equal(unname(pr), unname(.lame_actor_move_level_prior_bip(2L, unname(nm), .8, iV, 0, TRUE)))
-	pr = .lame_actor_move_level_prior_bip(2L, nm, .8, iV, 0, FALSE)
-	expect_identical(names(pr), c('a1', 'a2'))
-	iS = solve(matrix(c(1, .3, .3, 1.2), 2))
-	for (row in c(TRUE, FALSE)) {
-		pr = .lame_actor_move_level_prior(3L, row, nm, rev(nm), iS, iV, 0, 4L, TRUE)
-		expect_identical(names(pr), c('a1', 'a2'))
-		expect_equal(
-			unname(pr),
-			unname(.lame_actor_move_level_prior(3L, row, unname(nm), unname(rev(nm)), iS, iV, 0, 4L, TRUE))
-		)
-	}
-	pr = .lame_actor_move_level_prior_sym(3L, nm, .9, iV, 0, 4L, TRUE)
-	expect_identical(names(pr), c('a1', 'a2'))
 })
 
 test_that('start values enter the samplers with plain coefficients and effects', {
@@ -142,8 +119,8 @@ test_that('the chain from named start values is the chain from plain ones', {
 	for (mode in c('bipartite', 'directed')) {
 		p = asm_panel(mode, 'poisson')
 		sv = als_start_vals(asm_als(p, TRUE, FALSE, penalised = TRUE))
-		m1 = asm_mcmc(p, TRUE, FALSE, sv, every = 1L)
-		m2 = asm_mcmc(p, TRUE, FALSE, asm_plain(sv), every = 1L)
+		m1 = asm_mcmc(p, TRUE, FALSE, sv)
+		m2 = asm_mcmc(p, TRUE, FALSE, asm_plain(sv))
 		for (nm in c('BETA', 'VC', 'APM', 'BPM')) expect_identical(m1[[nm]], m2[[nm]])
 	}
 })
@@ -201,7 +178,6 @@ test_that('an ALS start also enters a fit with changing coefficients', {
 				gof = FALSE,
 				plot = FALSE,
 				seed = 1,
-				prior = list(actor_move_every = 1),
 				start_vals = sv
 			)
 		)
@@ -244,7 +220,6 @@ test_that('ame() starts a bipartite fit from an ALS fit in every family', {
 			gof = FALSE,
 			plot = FALSE,
 			seed = 1,
-			prior = list(actor_move_every = 1),
 			start_vals = sv
 		)))
 		expect_true(all(is.finite(m$BETA)), info = family)

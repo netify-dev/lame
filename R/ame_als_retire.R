@@ -48,7 +48,7 @@
 }
 
 # what stopped the iteration, in words, for the record of a retirement
-.ae_ir_stop <- function(ir, vb_follows) {
+.ae_ir_stop <- function(ir) {
 	if (!isTRUE(ir$stationarity$pass)) {
 		return(list(stage = "posterior mode", termination = ir$stationarity$termination %||% "not converged"))
 	}
@@ -110,7 +110,7 @@
 		strength <- .ae_column_strength(ir$fit, symmetric)
 		if (length(strength) != Rr || !all(is.finite(strength))) break
 		weakest <- which.min(strength)
-		stop_now <- .ae_ir_stop(ir, vb_follows)
+		stop_now <- .ae_ir_stop(ir)
 		if (!budget_ok && identical(stop_now$termination, "iteration limit")) break
 		keep <- setdiff(seq_len(Rr), weakest)
 		lower_init <- .ae_init_keep(keep_init, keep)
@@ -232,7 +232,7 @@
 	if (!length(refits)) {
 		return(list(
 			head = paste0(
-				"Rank ", req, " was requested; ", req - eff, " of its factor column", if (req - eff == 1L) "" else "s",
+				"Rank ", req, " was requested; ", if (req - eff == 1L) "one" else req - eff, " of its factor columns",
 				" retained no product, so the fit reports rank ", eff, none, "."
 			),
 			why = zero_why,

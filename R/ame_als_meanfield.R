@@ -34,14 +34,18 @@
 	out
 }
 
-# quadrature kernels are compiled (src/ae_kernels.cpp); options(lame.als_threads = k) sets their OpenMP
-# threads without changing the result
+# OpenMP threads of the kernels, which leave the results unchanged: options(lame.als_threads) within
+# .ame_core_cores_cap(), else the free cores, at most 8 outside the chains (.ame_core_threads_free)
 .ae_threads <- function() {
-	opt <- getOption("lame.als_threads", 1L)
+	opt <- getOption("lame.als_threads")
+	if (is.null(opt)) {
+		busy <- max(1L, as.integer(.ame_core_env$chains_running)) > 1L
+		return(.ame_core_threads_free(if (busy) .ame_core_threads_max else .ame_core_fast_max))
+	}
 	if (!is.numeric(opt) || length(opt) != 1L || !is.finite(opt) || opt < 1) {
 		cli::cli_abort("{.code options(lame.als_threads)} must be a positive whole number.")
 	}
-	as.integer(opt)
+	as.integer(min(opt, .ame_core_cores_cap()))
 }
 
 # expected working problem of the observed cells of `y` with predictor N(m, v): response z = m + E psi / w,
@@ -369,6 +373,130 @@
 }
 
 
+# an undirected or directed effect block K whose n x n blocks are each A[k, l] I + B[k, l] 11'
+# (equal weights on every cell off the diagonal, none missing there): K^-1 = P (x) I + Q (x) 11'
+# with P = A^-1 and Q = -(A + n B)^-1 B A^-1, and the eigenvalues of K are those of A (n - 1
+# times) and of A + n B. the blocks are read from the upper triangle, as chol() reads K. NULL for
+# any other block
+.ae_mf_kron <- function(K) {
+	if (!(K$kind %in% c("directed", "symmetric"))) return(NULL)
+	n <- K$nr
+	m <- if (identical(K$kind, "directed")) 2L else 1L
+	if (n < 3L) return(NULL)
+	Kd <- .ae_ak_dense(K)
+	A <- Bm <- matrix(0, m, m)
+	for (k in seq_len(m)) for (l in k:m) {
+		blk <- Kd[(k - 1L) * n + seq_len(n), (l - 1L) * n + seq_len(n)]
+		off <- blk[2L, 1L]
+		dg <- blk[1L, 1L]
+		if (!all(diag(blk) == dg)) return(NULL)
+		diag(blk) <- off
+		if (!all(blk == off)) return(NULL)
+		A[k, l] <- A[l, k] <- dg - off
+		Bm[k, l] <- Bm[l, k] <- off
+	}
+	AnB <- A + n * Bm
+	ev <- c(eigen(A, symmetric = TRUE, only.values = TRUE)$values, eigen(AnB, symmetric = TRUE, only.values = TRUE)$values)
+	if (!all(is.finite(ev)) || !all(ev > 0)) return(NULL)
+	P <- solve(A)
+	Q <- -solve(AnB, Bm %*% P)
+	list(n = n, m = m, P = (P + t(P)) / 2, Q = (Q + t(Q)) / 2, ev = ev)
+}
+
+# the matrix P (x) I + Q (x) 11' of .ae_mf_kron()
+.ae_mf_kron_full <- function(kr) {
+	kronecker(kr$Q, matrix(1, kr$n, kr$n)) + kronecker(kr$P, diag(kr$n))
+}
+
+# log determinant of P (x) I + Q (x) 11' (eigenvalues those of P, n - 1 times, and of P + n Q),
+# NA unless both are positive definite
+.ae_mf_kron_logdet <- function(kr) {
+	ld <- function(M) {
+		ch <- tryCatch(chol(M), error = function(e) NULL)
+		if (is.null(ch)) NA_real_ else 2 * sum(log(diag(ch)))
+	}
+	(kr$n - 1L) * ld(kr$P) + ld(kr$P + kr$n * kr$Q)
+}
+
+# the effect covariance `Sc` with the closed form of its precision `K` when K has one
+# (.ae_mf_kron())
+.ae_mf_acov_kron <- function(Sc, K) {
+	kr <- .ae_mf_kron(K)
+	if (!is.null(kr)) Sc$kron <- kr
+	Sc
+}
+
+# the effect covariances `A` and `B` mixed a fraction `rho` of the way (.ae_acov_mix()) with the log
+# determinant; two covariances in closed form mix their factors P and Q, which keeps the form
+.ae_mf_acov_mix <- function(A, B, rho) {
+	ka <- A$kron
+	kb <- B$kron
+	if (!is.null(ka) && !is.null(kb) && ka$n == kb$n && ka$m == kb$m) {
+		mix <- function(x, y) x + rho * (y - x)
+		kr <- list(n = ka$n, m = ka$m, P = mix(ka$P, kb$P), Q = mix(ka$Q, kb$Q))
+		ld <- .ae_mf_kron_logdet(kr)
+		if (is.finite(ld)) {
+			out <- .ae_acov_dense(.ae_mf_kron_full(kr), A)
+			out$kron <- kr
+			out$ld <- ld
+			return(out)
+		}
+	}
+	.ae_acov_keep_logdet(.ae_acov_mix(A, B, rho))
+}
+
+# the inverse of the penalised information of (mu, beta | effects | gamma) in the form of
+# .ae_eb_system_inverse() with `schur`, for an effect block in closed form (.ae_mf_kron()): the
+# algebra of .ae_eb_inverse_pair() with K^-1 from that form. NULL where the block has no closed
+# form or where the pivots of the matrix could fail the dense routine's test (they lie within the
+# range of its eigenvalues), so that routine takes the system as it does today
+.ae_mf_system_kron <- function(ctx, Lam) {
+	K <- .ae_ak_build(ctx, Lam)
+	kr <- .ae_mf_kron(K)
+	if (is.null(kr)) return(NULL)
+	pa <- ctx$pa
+	pg <- ctx$pg
+	Dinv <- .ae_mf_kron_full(kr)
+	LM <- if (pg > 0L) .ae_prec_mult(Lam, ctx$M)
+	B <- rbind(t(ctx$C), if (pg > 0L) -t(LM))
+	Hrr <- matrix(0, pa + pg, pa + pg)
+	Hrr[seq_len(pa), seq_len(pa)] <- ctx$Hth
+	if (pg > 0L) Hrr[pa + seq_len(pg), pa + seq_len(pg)] <- crossprod(ctx$M, LM) + (if (!is.null(ctx$Pg)) ctx$Pg else 0)
+	BD <- B %*% Dinv
+	Sg <- Hrr - tcrossprod(BD, B)
+	chS <- tryCatch(chol((Sg + t(Sg)) / 2), error = function(e) NULL)
+	if (is.null(chS)) return(NULL)
+	pv <- c(range(kr$ev), diag(chS)^2)
+	if (!(min(pv) > 1e-12 * max(pv))) return(NULL)
+	Srr <- chol2inv(chS)
+	s <- ctx$i_s
+	r <- c(ctx$i_th, ctx$i_g)
+	# the covariance of alpha: K^-1 + Gm Srr Gm', Gm the effects' loadings on (mu, beta, gamma)
+	Gm <- t(BD)
+	if (pg > 0L) Gm[, pa + seq_len(pg)] <- Gm[, pa + seq_len(pg)] + ctx$M
+	GS <- Gm %*% Srr
+	n <- kr$n
+	ia <- seq_len(n)
+	ib <- n + ia
+	Sc <- .ae_acov_dense(Dinv, ctx)
+	Sc$kron <- kr
+	list(
+		solve = function(rhs) {
+			xr <- as.vector(Srr %*% (rhs[r] - BD %*% rhs[s]))
+			x <- numeric(length(rhs))
+			x[r] <- xr
+			x[s] <- as.vector(Dinv %*% rhs[s]) - as.vector(crossprod(BD, xr))
+			x
+		},
+		css = list(
+			dg = diag(Dinv) + rowSums(GS * Gm),
+			pair = if (identical(ctx$kind, "directed")) Dinv[cbind(ia, ib)] + rowSums(GS[ia, , drop = FALSE] * Gm[ib, , drop = FALSE])
+		),
+		Sc = Sc
+	)
+}
+
+
 # penalised solve of (mu, beta, actor effects, gamma) at the expected weights and working response, with
 # the conditional covariance `Sc` of the effects; no Laplace correction, since q's variance is in the weights
 .ae_mf_actor_step <- function(ctx, ab, Omat, st, sab, cross = NULL) {
@@ -390,7 +518,9 @@
 	}
 	rhs <- c(nu * g0, if (sym) nu * (rs + cs) else c(rs, cs), numeric(pg))
 	s <- ctx$i_s
-	inv <- .ae_eb_system_inverse(ctx, Lam)
+	# an effect block in closed form is not factorised (.ae_mf_system_kron())
+	inv <- .ae_mf_system_kron(ctx, Lam)
+	if (is.null(inv)) inv <- .ae_eb_system_inverse(ctx, Lam)
 	x <- inv$solve(rhs)
 	gam <- x[ctx$i_g]
 	alpha <- x[s] - if (pg > 0L) as.vector(ctx$M %*% gam) else 0
@@ -538,7 +668,8 @@
 	alpha <- c(S$a, S$b)
 	if (!is.null(cx$M)) alpha <- alpha - as.vector(cx$M %*% S$gamma)
 	S$sab <- .ae_eb_update_sab(ab, alpha, list(dg = S$Sc$dg, pair = if (identical(ab$kind, "directed")) diag(S$Sc$cross)))
-	S$Sc <- .ae_ak_inverse(.ae_ak_build(.ae_ak_ctx(C0, ab), .ae_eb_precision(S$sab, ab)))
+	K0 <- .ae_ak_build(.ae_ak_ctx(C0, ab), .ae_eb_precision(S$sab, ab))
+	S$Sc <- .ae_mf_acov_kron(.ae_ak_inverse(K0), K0)
 	S$vact <- .ae_mf_vact(S$Sc, ab)
 	S
 }
@@ -558,7 +689,8 @@
 	)
 	# noise variance of a count or normal cell, a hyperparameter of the state
 	if (cx$has_ve) S$ve <- fit$ve
-	S$Sc <- .ae_ak_inverse(.ae_ak_build(.ae_ak_ctx(C0, ab), .ae_eb_precision(S$sab, ab)))
+	K0 <- .ae_ak_build(.ae_ak_ctx(C0, ab), .ae_eb_precision(S$sab, ab))
+	S$Sc <- .ae_mf_acov_kron(.ae_ak_inverse(K0), K0)
 	S$vact <- .ae_mf_vact(S$Sc, ab)
 	if (R == 0L) return(S)
 	if (cx$sym) {
@@ -687,7 +819,11 @@
 	# under a dyadic correlation the additive block solves the pair normal equations (vector G and the cross
 	# weights); the factor rows use the cell response, whose score is the exact pair score
 	pair <- ev$pair
-	Zst <- if (is.null(pair)) ev$wk$z else ifelse(Warr > 0, pair$G / Warr, 0)
+	Zst <- ev$wk$z
+	if (!is.null(pair)) {
+		Zst <- pair$G / Warr
+		Zst[!(Warr > 0)] <- 0
+	}
 	st <- ae_bcd_stats_cpp(Warr, Zst, cx$X, cx$nr, cx$nc, cx$Tt, cx$p, .ae_threads())
 	ctx <- .ae_eb_context(ab, st, wsum, cx$p)
 	cross <- NULL
@@ -730,7 +866,7 @@
 	B <- S
 	B$mu <- mix(S$mu, tg$theta[1L]); B$beta <- mix(S$beta, tg$theta[-1L])
 	B$a <- mix(S$a, tg$a); B$b <- mix(S$b, tg$b); B$gamma <- mix(S$gamma, tg$gamma)
-	B$Sc <- .ae_acov_mix(S$Sc, tg$Sc, rho)
+	B$Sc <- .ae_mf_acov_mix(S$Sc, tg$Sc, rho)
 	if (cx$has_ve) B$ve <- mix(S$ve, tg$ve)
 	B$vact <- .ae_mf_vact(B$Sc, cx$ab)
 	if (cx$R > 0L) {
@@ -1039,15 +1175,16 @@
 
 # one bounded step of a log scale x towards its plug-in value (residual res = log(target) - x): a Newton
 # step with the slope from the previous iterate when that is a contraction's, else the relaxed step. the
-# plug-in map converges slowly where the data are weak; the fixed point is unchanged
+# plug-in map converges slowly where the data are weak; the fixed point is unchanged. without `acc`
+# (a mixed iteration, .ae_mf_fit) the step is the relaxed one
 .ae_mf_scale_step <- function(x, res, acc, key, omega, smax) {
-	prev <- acc[[key]]
+	prev <- if (is.null(acc)) NULL else acc[[key]]
 	step <- omega * res
 	if (!is.null(prev) && abs(x - prev$x) > 1e-10) {
 		slope <- (res - prev$res) / (x - prev$x)
 		if (is.finite(slope) && slope < -1e-3 && slope > -2) step <- -res / slope
 	}
-	acc[[key]] <- list(x = x, res = res)
+	if (!is.null(acc)) acc[[key]] <- list(x = x, res = res)
 	max(min(step, 10 * smax), -10 * smax)
 }
 
@@ -1149,10 +1286,95 @@
 }
 
 
+# the part of the state a mixed iteration of .ae_mf_fit combines, as one unconstrained vector: means
+# in response units, logs of scales and variances, atanh of correlations; no covariances
+.ae_mf_state_vec <- function(cx, S, scale_on) {
+	u <- cx$ysd
+	sab <- S$sab
+	r_ab <- sab[1L, 2L] / sqrt(sab[1L, 1L] * sab[2L, 2L])
+	x <- c(c(S$mu, S$beta, S$a, S$b, S$gamma) / u, log(diag(sab)), atanh(r_ab))
+	if (cx$R > 0L) {
+		x <- c(x, if (cx$sym) S$F / sqrt(u) else c(S$U, S[["V"]]) / sqrt(u))
+		if (scale_on) {
+			pr <- S$prior
+			x <- c(x, switch(
+				pr$kind,
+				joint = c(log(pr$Suv[1L, 1L]), atanh(pr$Suv[1L, cx$R + 1L] / pr$Suv[1L, 1L])),
+				diag = log(pr$su),
+				log(pr$tau)
+			))
+		}
+	}
+	if (cx$has_ve && !cx$ve_fixed) x <- c(x, log(S$ve))
+	if (!is.null(cx$pair) && isTRUE(cx$pair_update)) x <- c(x, atanh(S$rho))
+	x
+}
+
+# the state S with the part .ae_mf_state_vec reads set from `x`
+.ae_mf_state_set <- function(cx, S, x, scale_on) {
+	u <- cx$ysd
+	k <- 0L
+	take <- function(n) {
+		out <- x[k + seq_len(n)]
+		k <<- k + n
+		out
+	}
+	S$mu <- take(1L) * u
+	S$beta <- take(length(S$beta)) * u
+	S$a <- take(length(S$a)) * u
+	S$b <- take(length(S$b)) * u
+	S$gamma <- take(length(S$gamma)) * u
+	v <- exp(take(2L))
+	r_ab <- tanh(take(1L))
+	S$sab[1L, 1L] <- v[1L]
+	S$sab[2L, 2L] <- v[2L]
+	S$sab[1L, 2L] <- S$sab[2L, 1L] <- r_ab * sqrt(v[1L] * v[2L])
+	if (cx$R > 0L) {
+		if (cx$sym) {
+			S$F[] <- take(length(S$F)) * sqrt(u)
+		} else {
+			S$U[] <- take(length(S$U)) * sqrt(u)
+			S[["V"]][] <- take(length(S[["V"]])) * sqrt(u)
+		}
+		if (scale_on) {
+			pr <- S$prior
+			if (identical(pr$kind, "joint")) {
+				h <- take(2L)
+				S$prior <- .ae_mf_prior_iso(pr, cx$R, exp(h[1L]), tanh(h[2L]))
+			} else if (identical(pr$kind, "diag")) {
+				S$prior$su <- exp(take(cx$R))
+			} else {
+				S$prior$tau <- exp(take(length(pr$tau)))
+			}
+		}
+	}
+	if (cx$has_ve && !cx$ve_fixed) S$ve <- exp(take(1L))
+	if (!is.null(cx$pair) && isTRUE(cx$pair_update)) S$rho <- tanh(take(1L))
+	S
+}
+
+# mixing of a normal fit (.ae_mf_fit): iterates combined, residual growth refusing a mixed state,
+# refusals in a row, iterations within which the residual must fall tenfold, else plain steps
+.ae_mf_mix_depth <- 3L
+.ae_mf_mix_grow <- 2
+.ae_mf_mix_refusals <- 3L
+.ae_mf_mix_window <- 30L
+
+# the stopping tolerance of a mixed iteration as a fraction of the caller's `tol`
+.ae_mf_mix_stop <- 0.3
+
+# plain iterations a normal fit takes first (its rate is measured over the last of them, less
+# the first two, falling at each), and the residual contraction per iteration above which it mixes
+.ae_mf_mix_probe <- 10L
+.ae_mf_mix_rate <- 0.9
+
 # refine a converged EB mode (`fit` from .ae_irls_run, `W0` its Fisher weights) to the variational
 # posterior of its factors; every parameter moves. each iteration steps a fraction of the way to the
 # conditional optimum of every block (.ae_mf_target), halving it until the objective does not fall; the fixed
-# point does not depend on the fraction. `pair` configures the dyadic correlation of a directed probit fit:
+# point does not depend on the fraction. a normal fit whose steps contract slowly mixes its iterates
+# (Anderson mixing over .ae_mf_state_vec, one evaluation an iteration), back to the plain steps
+# when that does not cut the residual; the fixed point is the same. `pair` configures the dyadic
+# correlation of a directed probit fit:
 # `rho` its start, `quad` nodes a side (5), `update` whether it is estimated, `coarse` whether to start with
 # three nodes. the prior of rho is the package prior (R/rho_prior.R)
 .ae_mf_fit <- function(
@@ -1160,7 +1382,6 @@
 	fit,
 	ab,
 	R,
-	symmetric,
 	link,
 	W0,
 	max_iter = 400L,
@@ -1258,9 +1479,30 @@
 	# (.ae_zero_columns); a column at .ae_mf_zero_patience is held at zero (cx$held)
 	zero_run <- integer(R)
 	cx$held <- integer(0)
+	# mixing of a normal fit: history (g iterates, f residuals), the plain iterate a mixed state comes
+	# from, refusals in a row, and the residuals of the mixed and the last plain iterations
+	mixing <- FALSE
+	mix_open <- cx$gauss && !coarse
+	plain_res <- numeric(0)
+	tol_mix <- tol * .ae_mf_mix_stop
+	scale_on <- cavity && identical(scale, "cavity")
+	mix_none <- list(g = list(), f = list(), back = NULL, norm = Inf)
+	mix <- mix_none
+	refused_run <- 0L
+	res_hist <- numeric(0)
 	repeat {
 		it <- it + 1L
 		if (it > limit) {
+			if (mixing) {
+				# a fit stops at a plain iterate
+				mixing <- FALSE
+				if (!is.null(mix$back)) {
+					S <- mix$back
+					ev <- .ae_mf_evaluate(cx, S)
+					ev_rho <- S$rho
+					merit <- merit_of(cx, S, ev, S$sab)
+				}
+			}
 			if (!rho_relax && !is.null(cx$pair) && isTRUE(cx$pair_update)) {
 				rho_relax <- TRUE
 				limit <- limit + max_iter
@@ -1269,9 +1511,144 @@
 				break
 			}
 		}
-		# a scale that moves between iterations changes the objective, so the state and its candidates
-		# are compared at the state's current prior
-		if (cavity || !is.null(cx$pair)) merit <- merit_of(cx, S, ev, S$sab)
+		if (mixing) {
+			tg <- .ae_mf_target(cx, S, ev, inner)
+			res_main <- max(abs(tg$theta - c(S$mu, S$beta)), abs(tg$a - S$a), abs(tg$b - S$b))
+			if (R > 0L) res_main <- max(res_main, abs(tg$Pm - ev$Pm)[cx$obs_dyad])
+			res_main <- res_main / cx$ysd
+			res <- res_main
+			dve <- if (cx$has_ve && !cx$ve_fixed) abs(log(tg$ve / S$ve)) else 0
+			# the plain iterate, not evaluated: a full step, hyperparameters updated at the evaluation of S
+			P <- .ae_mf_blend(cx, S, tg, step_max)
+			if (cavity) {
+				hy <- .ae_mf_hyper_cavity(
+					cx,
+					P,
+					tg,
+					step_max,
+					.ae_mf_info_sum(cx, ev),
+					update = identical(scale, "cavity"),
+					acc = NULL
+				)
+			} else {
+				hy <- .ae_mf_hyper(cx, .ae_mf_gauge(cx, P), tg, step_max)
+			}
+			P <- hy$S
+			hy$change <- max(hy$change, dve)
+			if (!is.null(cx$pair) && cx$pair_update) {
+				rho_new <- max(min(ev$pair$rho_next, 0.98), -0.98)
+				hy$change <- max(hy$change, abs(rho_new - P$rho))
+				P$rho <- rho_new
+			}
+			# the factors move too, along the balance of the two sides that the product does not show
+			fac_change <- if (R == 0L) {
+				0
+			} else if (cx$sym) {
+				max(abs(P$F - S$F))
+			} else {
+				max(abs(P$U - S$U), abs(P[["V"]] - S[["V"]]))
+			}
+			fac_change <- fac_change / sqrt(cx$ysd)
+			flat <- res_main < 100 * tol_mix && abs(gain) < 1e-8 * max(1, merit_size(merit))
+			conv_now <- (res_main < tol_mix || flat) && fac_change < tol_mix &&
+				hy$change < (if (cavity) 10 else 100) * tol_mix
+			zero_now <- FALSE
+			if (R > 0L && !cx$sym && identical(P$prior$kind, "diag")) {
+				z <- .ae_zero_columns(list(U = P$U, V = P[["V"]]), FALSE, cx$ysd)
+				zero_run <- ifelse(z, zero_run + 1L, 0L)
+				zero_now <- any(zero_run >= .ae_mf_zero_patience)
+			}
+			merit_old <- merit
+			formed <- FALSE
+			if (conv_now || zero_now) {
+				# converged, or a column without product, which the plain steps hold at zero
+				S <- P
+				mix$back <- NULL
+			} else {
+				g_out <- .ae_mf_state_vec(cx, P, scale_on)
+				f_out <- g_out - .ae_mf_state_vec(cx, S, scale_on)
+				f_norm <- sqrt(sum(f_out^2))
+				if (!is.null(mix$back) && !(is.finite(f_norm) && f_norm < .ae_mf_mix_grow * mix$norm)) {
+					# the step from a mixed state grew the residual: back to the plain iterate it was formed from
+					S <- mix$back
+					mix <- mix_none
+					refused_run <- refused_run + 1L
+				} else {
+					mix$norm <- f_norm
+					mix$g <- c(mix$g, list(g_out))
+					mix$f <- c(mix$f, list(f_out))
+					if (length(mix$g) > .ae_mf_mix_depth + 1L) {
+						mix$g <- mix$g[-1L]
+						mix$f <- mix$f[-1L]
+					}
+					tried <- NULL
+					if (length(mix$g) >= 2L) {
+						# the combination whose residuals cancel best: least squares on the residual differences
+						m <- length(mix$g) - 1L
+						dF <- vapply(seq_len(m), function(i) mix$f[[i + 1L]] - mix$f[[i]], f_out)
+						dG <- vapply(seq_len(m), function(i) mix$g[[i + 1L]] - mix$g[[i]], g_out)
+						# a mixed state that cannot be formed or evaluated is refused
+						tried <- tryCatch(
+							{
+								gam <- qr.coef(qr(dF), f_out)
+								gam[!is.finite(gam)] <- 0
+								Sm <- .ae_mf_state_set(cx, P, g_out - as.vector(dG %*% gam), scale_on)
+								evm <- .ae_mf_evaluate(cx, Sm)
+								list(S = Sm, ev = evm, merit = merit_of(cx, Sm, evm, Sm$sab))
+							},
+							error = function(e) list()
+						)
+					}
+					if (!is.null(tried$S) && is.finite(tried$merit)) {
+						mix$back <- P
+						S <- tried$S
+						ev <- tried$ev
+						ev_rho <- S$rho
+						merit <- tried$merit
+						formed <- TRUE
+						refused_run <- 0L
+					} else {
+						if (!is.null(tried)) {
+							refused_run <- refused_run + 1L
+						}
+						S <- P
+						mix$back <- NULL
+					}
+				}
+			}
+			if (!formed) {
+				ev <- .ae_mf_evaluate(cx, S)
+				ev_rho <- S$rho
+				# a fit that stops takes the correlation's scoring step at its last state, as the plain steps do
+				if (conv_now && !is.null(cx$pair) && cx$pair_update) {
+					S$rho <- max(min(ev$pair$rho_next, 0.98), -0.98)
+					ev <- .ae_mf_evaluate(cx, S, pr = ev$pr)
+					ev_rho <- S$rho
+				}
+				merit <- merit_of(cx, S, ev, S$sab)
+			}
+			gain <- merit - merit_old
+			trace <- c(trace, merit)
+			if (verbose && it %% 10L == 0L) {
+				cli::cli_text(
+					"variational iteration {it}: residual {signif(res_main, 3)}, objective {round(merit, 4)}"
+				)
+			}
+			if (conv_now) {
+				converged <- TRUE
+				termination <- "converged"
+				break
+			}
+			# plain steps from here when the mixing does not cut the residual tenfold over the window
+			res_hist <- c(res_hist, res_main)
+			nh <- length(res_hist)
+			stalled <- nh > .ae_mf_mix_window &&
+				min(res_hist[(nh - .ae_mf_mix_window + 1L):nh]) > res_hist[nh - .ae_mf_mix_window] / 10
+			if (zero_now || stalled || refused_run >= .ae_mf_mix_refusals) {
+				mixing <- FALSE
+			}
+			next
+		}
 		# when the correlation moved slightly, correct the merit by the quadratic model of its score and curvature
 		if (!is.null(cx$pair) && !identical(ev_rho, S$rho)) {
 			dl <- S$rho - ev_rho
@@ -1384,6 +1761,7 @@
 			}
 			hy$change <- max(hy$change, drho)
 		}
+		# objective at the current prior, which the next iteration's candidates are compared with
 		merit <- merit_of(cx, S, ev, S$sab)
 		trace <- c(trace, merit)
 		if (verbose && it %% 10L == 0L) {
@@ -1407,6 +1785,17 @@
 			converged <- TRUE
 			termination <- "converged"
 			break
+		}
+		# a normal fit whose plain steps contract slowly and steadily over the window mixes from here
+		if (mix_open) {
+			plain_res <- c(plain_res, res_main)
+			np <- length(plain_res)
+			if (np >= .ae_mf_mix_probe) {
+				lag <- .ae_mf_mix_probe - 2L
+				rate <- (plain_res[np] / plain_res[np - lag])^(1 / lag)
+				mixing <- is.finite(rate) && rate > .ae_mf_mix_rate && all(diff(plain_res[(np - lag):np]) <= 0)
+				if (mixing) mix_open <- FALSE else plain_res <- plain_res[-1L]
+			}
 		}
 	}
 	# the evaluation the fit reports is at the rule and the correlation of the state

@@ -96,7 +96,12 @@ test_that("symmetric panels use each distinct node covariate once", {
 	expect_length(predict(g), 2L)
 	# a column that matches Xrow in one period only is a different covariate
 	XC2 = list(d1$X, d1$Z); colnames(XC2[[2]]) = "x"
-	h = lame_als(list(d1$Y, d2$Y), Xrow = XR, Xcol = XC2, R = 0, symmetric = TRUE, verbose = FALSE)
+	expect_warning(
+		{
+			h = lame_als(list(d1$Y, d2$Y), Xrow = XR, Xcol = XC2, R = 0, symmetric = TRUE, verbose = FALSE)
+		},
+		"A col covariate varies within actor across time"
+	)
 	expect_setequal(names(coef(h)), c("intercept", "x_node", "x.1_node"))
 	k = lame(list(d1$Y, d2$Y), Xrow = XR, Xcol = XC, R = 0, symmetric = TRUE, dynamic_ab = TRUE,
 		method = "als", verbose = FALSE)

@@ -222,9 +222,8 @@
 # the columns of a table (the information functions and the functions of the four outcomes)
 .lde_pair_tab_cols <- 40L
 
-# the family of tables of a plan's grid at the Chebyshev-Lobatto nodes of
-# [rho - h, rho + h]; one exact table when the family is off, for |rho| > 0.9, or beyond
-# options(lame.pair_family_bytes)
+# tables of a plan's grid at the Chebyshev-Lobatto nodes of [rho - h, rho + h]; one exact table
+# when the family is off, for |rho| > 0.9, or when the family would exceed 3e8 bytes
 .lde_pair_family <- function(plan, rho, vmask, threads, tier) {
 	N <- plan$N
 	# a table of more than 2 GB needs predictors of order 1e6: a diverged state, which the reweighting
@@ -236,7 +235,7 @@
 		))
 	}
 	n <- if (!.lde_pair_family_on()) 1L else if (tier <= 1L) 4L else 6L
-	if (n > 1L && (abs(rho) > 0.9 || n * as.double(N)^2 * .lde_pair_tab_cols * 8 > getOption("lame.pair_family_bytes", 3e8))) n <- 1L
+	if (n > 1L && (abs(rho) > 0.9 || n * as.double(N)^2 * .lde_pair_tab_cols * 8 > 3e8)) n <- 1L
 	xmax <- plan$cc * sinh(max(abs(plan$klo), abs(plan$khi)) * plan$du)
 	h <- if (n > 1L) min(if (tier <= 1L) 0.012 else 0.015, 0.05 * (1 - abs(rho)), 2 / xmax) else 0
 	if (n > 1L) {

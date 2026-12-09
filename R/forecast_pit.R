@@ -177,6 +177,9 @@ if (getRversion() >= "2.15.1") {
 #'
 #' Workflow: fit on periods \code{1:(T - h)}, forecast \code{h} steps
 #' ahead, score against the held-out \code{T - h + 1 : T} observations.
+#' The forecasts are those of \code{predict(fit, h = )}: with
+#' \code{time_index}, moving coefficients, effects and positions move over
+#' the last fitted gap into every held-out period.
 #' Returns a numeric vector of PIT values (one per observed dyad in the
 #' held-out periods), plus a one-row summary with the Kolmogorov-Smirnov
 #' statistic against Uniform(0, 1) and a fraction-of-observed-dyads

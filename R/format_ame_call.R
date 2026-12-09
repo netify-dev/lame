@@ -69,6 +69,11 @@ format_ame_call <- function(fit) {
 		call_str <- paste0(call_str, paste(effects, collapse = " + "))
 	}
 
+	# a model with no term beyond its intercept, or none at all
+	if (length(covars) == 0L && length(effects) == 0L) {
+		call_str <- paste0(call_str, if ("intercept" %in% dimnames(fit$BETA)[[2L]]) "1" else "0")
+	}
+
 	if (!is.null(fit$family)) {
 		call_str <- paste0(call_str, ", family = '", fit$family, "'")
 	}

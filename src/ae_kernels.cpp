@@ -1,3 +1,9 @@
+// no floating-point contraction in this file: the draws do not depend on the compiler's default
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
 // Compiled kernels of the binary probit empirical-bayes estimator (ame_als(), lame_als()) and of the
 // dynamic estimator that shares them (lame_als()): the cell quadrature, the cavity weights, the
 // bivariate normal probability and the pair quadrature. The R references are the functions with the
@@ -661,7 +667,6 @@ List ae_pair_quad_cpp(const NumericVector& m1, const NumericVector& m2, const Nu
 //   Mk[[k]]   = sum_t x_k * cw_t                    (n x n)
 //   xx[k, l]  = sum_t sum_ij x_k,ij cw_t,ij x_l,ji   (pa x pa)
 // The covariates are an n x n x p x Tt array and the weights an n x n x Tt array.
-// [[Rcpp::export(rng = false)]]
 List ae_pair_cross_cpp(const NumericVector& cw, const NumericVector& X, int n, int Tt, int p) {
 	const int pa = p + 1;
 	const std::size_t nn = (std::size_t) n * (std::size_t) n;
@@ -791,4 +796,155 @@ List ae_row_solve_cpp(const NumericMatrix& Gflat, const NumericMatrix& L, const 
 	}
 	Sig.attr("dim") = IntegerVector::create(R, R, n);
 	return List::create(Named("x") = x, Named("Sig") = Sig, Named("bad") = bad);
+}
+
+// cell arrays when dyads are pairs (.ae_pair_cells): pair quadrature on 1-based cells `one`, `two`
+// with weights capped at a response increment of 30, single-cell arrays wz, ww, wl elsewhere
+// [[Rcpp::export(rng = false)]]
+List ae_pair_assemble_cpp(const NumericVector& y, const IntegerVector& one, const IntegerVector& two,
+                          const NumericVector& m1, const NumericVector& m2, const NumericVector& psi1,
+                          const NumericVector& psi2, const NumericVector& w11, const NumericVector& w22,
+                          const NumericVector& w12, const NumericVector& pell, const NumericVector& wz,
+                          const NumericVector& ww, const NumericVector& wl, int threads = 1) {
+	const std::size_t n = y.size();
+	const R_xlen_t np = one.size();
+	if ((std::size_t) wz.size() != n || (std::size_t) ww.size() != n || (std::size_t) wl.size() != n) {
+		stop("Incompatible lengths for the cell arrays.");
+	}
+	if (two.size() != np || m1.size() != np || m2.size() != np || psi1.size() != np || psi2.size() != np ||
+	    w11.size() != np || w22.size() != np || w12.size() != np || pell.size() != np) {
+		stop("Incompatible lengths for the pairs.");
+	}
+	NumericVector z(n), w(n), ell(n), cw(n), G(n);
+	SEXP d = Rf_getAttrib(y, R_DimSymbol);
+	if (!Rf_isNull(d)) {
+		z.attr("dim") = d;
+		w.attr("dim") = d;
+		ell.attr("dim") = d;
+		cw.attr("dim") = d;
+		G.attr("dim") = d;
+	}
+	std::vector<char> mask(n, 0);
+	for (R_xlen_t k = 0; k < np; ++k) {
+		mask[(std::size_t) one[k] - 1] = 1;
+		mask[(std::size_t) two[k] - 1] = 1;
+	}
+	const double* yp = y.begin();
+	double* zp = z.begin();
+	double* wp = w.begin();
+	double* lp = ell.begin();
+	double* cp = cw.begin();
+	double* gp = G.begin();
+	const int nt = resolve_threads(threads);
+	(void) nt;
+	const std::ptrdiff_t nn = (std::ptrdiff_t) n;
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
+#endif
+	for (std::ptrdiff_t i = 0; i < nn; ++i) {
+		if (mask[i] || !std::isfinite(yp[i])) continue;
+		zp[i] = wz[i];
+		wp[i] = ww[i];
+		lp[i] = wl[i];
+		gp[i] = ww[i] * wz[i];
+	}
+	// pmax(w, 1e-12) of one element, NaN kept
+	auto floor12 = [](double v) { return 1e-12 > v ? 1e-12 : v; };
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
+#endif
+	for (R_xlen_t p = 0; p < np; ++p) {
+		const std::size_t a = (std::size_t) one[p] - 1, b = (std::size_t) two[p] - 1;
+		double v1 = w11[p], v2 = w22[p];
+		if (std::fabs(psi1[p] / floor12(v1)) > 30.0) v1 = std::fabs(psi1[p]) / 30.0;
+		if (std::fabs(psi2[p] / floor12(v2)) > 30.0) v2 = std::fabs(psi2[p]) / 30.0;
+		zp[a] = m1[p] + psi1[p] / floor12(v1);
+		zp[b] = m2[p] + psi2[p] / floor12(v2);
+		wp[a] = v1;
+		wp[b] = v2;
+		lp[a] = pell[p];
+		cp[a] = w12[p];
+		cp[b] = w12[p];
+		gp[a] = v1 * m1[p] + w12[p] * m2[p] + psi1[p];
+		gp[b] = v2 * m2[p] + w12[p] * m1[p] + psi2[p];
+	}
+	return List::create(Named("z") = z, Named("w") = w, Named("ell") = ell, Named("cw") = cw, Named("G") = G);
+}
+
+// sums of the cross weights cw (non-finite as zero) for .ae_pair_cross: Csum, d, gmc, Mk, xx and
+// the margins of each Mk, period and margin sums in long double as in rowSums() and colSums()
+// [[Rcpp::export(rng = false)]]
+List ae_pair_cross_sums_cpp(const NumericVector& cw, const NumericVector& X, int n, int Tt, int p, int threads = 1) {
+	const int pa = p + 1;
+	const std::size_t nn = (std::size_t) n * (std::size_t) n;
+	if ((std::size_t) cw.size() != nn * (std::size_t) Tt || (std::size_t) X.size() != nn * (std::size_t) p * (std::size_t) Tt) {
+		stop("Incompatible dimensions for the cross sums.");
+	}
+	const double* c = cw.begin();
+	const double* x = X.begin();
+	NumericMatrix Csum(n, n);
+	NumericMatrix gmc((int) nn, pa);
+	double* cs = Csum.begin();
+	double* gp = gmc.begin();
+	const int nt = resolve_threads(threads);
+	(void) nt;
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
+#endif
+	for (int j = 0; j < n; ++j) {
+		for (int i = 0; i < n; ++i) {
+			const std::size_t dyad = (std::size_t) i + (std::size_t) n * j;
+			long double s_l = 0.0L;
+			double s_w = 0.0;
+			for (int t = 0; t < Tt; ++t) {
+				const double ct = c[dyad + nn * (std::size_t) t];
+				const double wc = std::isfinite(ct) ? ct : 0.0;
+				s_l += (long double) wc;
+				if (wc == 0.0) continue;
+				s_w += wc;
+				for (int k = 0; k < p; ++k) {
+					gp[dyad + nn * (std::size_t) (k + 1)] += wc * x[dyad + nn * ((std::size_t) k + (std::size_t) p * t)];
+				}
+			}
+			cs[dyad] = (double) s_l;
+			gp[dyad] = s_w;
+		}
+	}
+	List cr = ae_pair_cross_cpp(cw, X, n, Tt, p);
+	NumericVector mk = cr["Mk"];
+	const double* mp = mk.begin();
+	List Mk(pa);
+	NumericMatrix th_a(pa, n), th_b(pa, n);
+	std::vector<long double> rs(n);
+	for (int k = 0; k < pa; ++k) {
+		NumericMatrix M(n, n);
+		std::copy(mp + nn * (std::size_t) k, mp + nn * (std::size_t) (k + 1), M.begin());
+		std::fill(rs.begin(), rs.end(), 0.0L);
+		for (int j = 0; j < n; ++j) {
+			long double col = 0.0L;
+			const double* m = M.begin() + (std::size_t) n * j;
+			for (int i = 0; i < n; ++i) {
+				col += (long double) m[i];
+				rs[i] += (long double) m[i];
+			}
+			th_a(k, j) = (double) col;
+		}
+		for (int i = 0; i < n; ++i) th_b(k, i) = (double) rs[i];
+		Mk[k] = M;
+	}
+	NumericVector d(n);
+	std::fill(rs.begin(), rs.end(), 0.0L);
+	for (int j = 0; j < n; ++j) {
+		for (int i = 0; i < n; ++i) rs[i] += (long double) cs[i + (std::size_t) n * j];
+	}
+	for (int i = 0; i < n; ++i) d[i] = (double) rs[i];
+	return List::create(
+		Named("Csum") = Csum,
+		Named("gmc") = gmc,
+		Named("xx") = cr["xx"],
+		Named("Mk") = Mk,
+		Named("d") = d,
+		Named("th_a") = th_a,
+		Named("th_b") = th_b
+	);
 }

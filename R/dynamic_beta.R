@@ -1,6 +1,5 @@
-# dynamic regression coefficients for lame(): parse `dynamic_beta`, label the coefficient blocks
-# (intercept, dyad, row, col), set per-block AR(1) starting values and assemble per-period beta vectors.
-# the FFBS sampler is in src/dynamic_beta.cpp; none of this runs when dynamic_beta = FALSE
+# dynamic regression coefficients for lame(): parse `dynamic_beta`, label the coefficient blocks,
+# set per-block AR(1) starting values, assemble per-period beta; the compiled core draws the paths
 
 # block label of each coefficient (intercept, dyad, row, col) from the names lame() gives beta: a `_row` /
 # `_col` suffix (or `.row` / `.col`) or a matching Xrow / Xcol column name, else dyad. shared by the parser and
@@ -9,10 +8,8 @@
 	coef_names,
 	Xrow,
 	Xcol,
-	Xdyad,
 	intercept,
-	symmetric,
-	bipartite
+	symmetric
 ) {
 	if (is.null(coef_names) || length(coef_names) == 0L) return(character(0))
 	p <- length(coef_names)
@@ -47,9 +44,8 @@
 }
 
 # dynamic_ab centres the effects of every period, so the intercept joins the dynamic_beta set
-# (ordinal fits have no intercept)
-.lame_ab_dynamic_intercept <- function(dynamic_beta, dynamic_ab, intercept, family) {
-	if (!isTRUE(dynamic_ab) || !isTRUE(intercept) || identical(family, "ordinal")) {
+.lame_ab_dynamic_intercept <- function(dynamic_beta, dynamic_ab, intercept) {
+	if (!isTRUE(dynamic_ab) || !isTRUE(intercept)) {
 		return(dynamic_beta)
 	}
 	if (is.null(dynamic_beta) || isFALSE(dynamic_beta)) return("intercept")
@@ -64,18 +60,15 @@
 	dynamic_beta
 }
 
-# parse the `dynamic_beta` argument: FALSE / NULL (nothing dynamic), TRUE (everything), a character vector of
-# coefficient names or block shortcuts (intercept, dyad, row, col), 1-based indices, or a logical mask of length p.
-# each block with a dynamic coefficient gets its own rho_beta and sigma_beta. returns any, mask, static_idx,
-# dynamic_idx, groups ("" for static columns), group_names and n_groups
+# parse `dynamic_beta` (FALSE or NULL, TRUE, names or block shortcuts, indices, or a logical mask);
+# each moving block gets its own rho_beta and sigma_beta; intercept_rule: added by dynamic_ab
 parse_dynamic_beta <- function(
 	dynamic_beta,
 	coef_names,
 	coef_block,
-	intercept,
 	Tn,
 	family,
-	mode
+	intercept_rule = FALSE
 ) {
 	p <- length(coef_names)
 	stopifnot(length(coef_block) == p)
@@ -193,15 +186,9 @@ parse_dynamic_beta <- function(
 			n_groups = 0L
 		))
 	}
-	# ordinal has no identified intercept, so it cannot be dynamic (see ?lame)
-	if (family %in% c("ordinal")) {
-		if (any(mask & coef_block == "intercept")) {
-			cli::cli_abort(c(
-				"{.arg dynamic_beta} cannot include the intercept for family {.val {family}}.",
-				"i" = "An intercept is not identified for {.val {family}} (see ?lame).",
-				"i" = "Drop {.val intercept} from {.arg dynamic_beta}."
-			))
-		}
+	# an ordinal intercept moves only by the dynamic_ab rule; dynamic_beta cannot name it (see ?lame)
+	if (family %in% c("ordinal") && !isTRUE(intercept_rule)) {
+		if (any(mask & coef_block == "intercept")) .lame_ordinal_dynamic_intercept_abort(family)
 	}
 	groups <- ifelse(mask, coef_block, "")
 	group_names <- sort(unique(groups[groups != ""]))
@@ -268,69 +255,12 @@ build_beta_state_scales <- function(
 	out
 }
 
-# inverse of the diagonal innovation scale, with no condition-number cutoff across coefficient units
-.lame_beta_scale_precision <- function(Lambda) {
-	if (!is.matrix(Lambda) || !is.numeric(Lambda) || nrow(Lambda) != ncol(Lambda) ||
-			any(!is.finite(Lambda)) || any(Lambda[row(Lambda) != col(Lambda)] != 0) ||
-			any(diag(Lambda) <= 0)) {
-		stop("Coefficient innovation scale must be a finite positive diagonal matrix.")
-	}
-	precision <- 1 / diag(Lambda)
-	if (any(!is.finite(precision))) {
-		stop("Coefficient innovation precision is outside numerical range; rescale the covariates.")
-	}
-	diag(precision, nrow(Lambda))
-}
-
 # the p-length beta of one period from its dynamic and static parts, used in the MCMC loop and at fit assembly
 assemble_beta_path <- function(BETA_dyn_t, beta_static, dyn_idx, static_idx, p) {
 	out <- numeric(p)
 	if (length(dyn_idx) > 0L) out[dyn_idx] <- as.numeric(BETA_dyn_t)
 	if (length(static_idx) > 0L) out[static_idx] <- as.numeric(beta_static)
 	out
-}
-
-# sum-to-zero bases for the additive effects when the intercept is dynamic: a_i + intercept_t is unidentified
-# per period, so a = H_a alpha with H_a an orthonormal basis of the complement of 1_n, and b likewise unless
-# symmetric. returns H_a, H_b (NULL when not needed) and `active`
-build_a_b_constraint_bases <- function(
-	beta_dyn,
-	coef_block,
-	n_a,
-	n_b,
-	bipartite,
-	symmetric,
-	intercept = FALSE
-) {
-	need_constrain_a <- FALSE
-	need_constrain_b <- FALSE
-	if (beta_dyn$any && intercept) {
-		need_constrain_a <- TRUE
-		if (!symmetric) need_constrain_b <- TRUE
-	}
-	# a nodal coefficient without an intercept is identified by its proper prior and the actor prior, so it
-	# needs no constraint
-
-	make_contrast <- function(n) {
-		# columns of H span the orthogonal complement of 1_n
-		if (n < 2L) return(matrix(0, n, 0))
-		I_n <- diag(n)
-		ones <- matrix(1, n, n) / n
-		P <- I_n - ones
-		eg <- eigen(P, symmetric = TRUE)
-		# eigenvalue 1 with multiplicity n - 1, eigenvalue 0 once
-		keep <- order(eg$values, decreasing = TRUE)[seq_len(n - 1L)]
-		eg$vectors[, keep, drop = FALSE]
-	}
-	H_a <- if (need_constrain_a) make_contrast(n_a) else NULL
-	H_b <- if (need_constrain_b) make_contrast(n_b) else NULL
-	# a symmetric fit has a == b, so H_b is H_a
-	if (symmetric && !is.null(H_a)) H_b <- H_a
-	list(
-		H_a = H_a,
-		H_b = H_b,
-		active = !is.null(H_a) || !is.null(H_b)
-	)
 }
 
 # kind of each dynamic block, named as the columns of RHO_BETA; the fit-wide kind for every block when

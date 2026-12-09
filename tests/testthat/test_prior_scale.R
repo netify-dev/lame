@@ -8,7 +8,7 @@ test_that("the rank-family prior scale is the binary probit-moment scale", {
 	z = matrix(rnorm(n * n), n, n)
 	diag(z) = NA
 	yb = 1 * (z > 0.8)
-	sc = lame:::.lame_probit_ab_scale(yb, "ordinal")
+	sc = lame:::.lame_probit_ab_scale(yb)
 	ybar = mean(yb, na.rm = TRUE)
 	E = (yb - ybar) / dnorm(qnorm(ybar))
 	diag(E) = NA
@@ -28,7 +28,7 @@ test_that("the probit-moment scale tracks the latent effect variance", {
 	z = outer(a, b, "+") + matrix(rnorm(n * n), n, n)
 	diag(z) = NA
 	y = matrix(cut(z, c(-Inf, -0.8, 0, 0.9, Inf), labels = FALSE), n, n)
-	sc = lame:::.lame_probit_ab_scale(y, "ordinal")
+	sc = lame:::.lame_probit_ab_scale(y)
 	zs = array(lame:::zscores(y), dim(y))
 	rank_scale = mean(c(var(rowMeans(zs, na.rm = TRUE)), var(colMeans(zs, na.rm = TRUE))))
 	latent = mean(c(var(rowMeans(z, na.rm = TRUE)), var(colMeans(z, na.rm = TRUE))))
@@ -38,11 +38,11 @@ test_that("the probit-moment scale tracks the latent effect variance", {
 	# a 3-D array and a list of slices give the same scale
 	arr = array(c(y, y), c(n, n, 2))
 	expect_equal(
-		lame:::.lame_probit_ab_scale(arr, "ordinal")$vscale,
-		lame:::.lame_probit_ab_scale(list(y, y), "ordinal")$vscale
+		lame:::.lame_probit_ab_scale(arr)$vscale,
+		lame:::.lame_probit_ab_scale(list(y, y))$vscale
 	)
 	# degenerate input falls back to the unit scale
-	expect_equal(lame:::.lame_probit_ab_scale(matrix(1, 3, 3), "ordinal")$vscale, 1)
+	expect_equal(lame:::.lame_probit_ab_scale(matrix(1, 3, 3))$vscale, 1)
 })
 
 test_that("the ordinal prior scale is one pooled scale for both sides", {
@@ -63,7 +63,7 @@ test_that("the ordinal prior scale is one pooled scale for both sides", {
 		y
 	})
 	# ordinal keeps one pooled scale for both sides
-	so = lame:::.lame_probit_ab_scale(Y, "ordinal")
+	so = lame:::.lame_probit_ab_scale(Y)
 	expect_equal(so$vscale_row, so$vscale)
 	expect_equal(so$vscale_col, so$vscale)
 })

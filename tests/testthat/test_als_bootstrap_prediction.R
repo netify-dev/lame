@@ -25,6 +25,8 @@ test_that("bootstrap binary thresholds retain extreme link probabilities", {
 })
 
 test_that("all bootstrap draw routes preserve square bipartite observed cells", {
+	# the test counts the refits in this process
+	withr::local_options(lame.cores = 1L)
 	set.seed(782024L);y = lapply(1:2, function(t) matrix(rnorm(144), 12, 12))
 	y[[1]][2, 3] = NA_real_
 	f = lame_als(y, R = 0, mode = 'bipartite', family = 'normal', verbose = FALSE)

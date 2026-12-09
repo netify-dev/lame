@@ -9,7 +9,7 @@
 #' starts from the first state of the matched posterior draw, and follows that
 #' draw's persistence and innovation scale: it is the largest jump a path that
 #' begins where the fitted path begins makes by chance. The design-based
-#' innovation scale and the averaging of symmetric node coefficients are retained.
+#' innovation scale is retained (for a symmetric node coefficient, that of its one path on x_i + x_j).
 #' This is a posterior-conditioned transition reference, not an unconditional
 #' prior predictive check or a marginal-likelihood Bayes factor.
 #'
@@ -110,6 +110,14 @@ detect_change_point <- function(
 			!is.numeric(threshold_bf) || length(threshold_bf) != 1L ||
 			!is.finite(threshold_bf) || threshold_bf < 0) {
 		cli::cli_abort("Supply a positive integer n_prior_sims and a finite nonnegative threshold_bf.")
+	}
+	# the reference moves one step per period
+	ti <- fit$time_index
+	if (!is.null(ti) && length(unique(diff(as.numeric(ti)))) > 1L) {
+		cli::cli_abort(
+			"This diagnostic or forecast requires equally spaced coefficient periods.",
+			class = "lame_beta_transition"
+		)
 	}
 	geometry <- .lame_beta_transition_scale(fit)
 	B <- fit$BETA; S <- dim(B)[1L]; Tn <- dim(B)[3L]

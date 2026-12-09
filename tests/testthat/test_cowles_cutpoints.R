@@ -1,5 +1,4 @@
-# Cowles (1996) z-marginalised MH for explicit ordinal cutpoints: helper math, the default contract,
-# recovery from a probit-cutpoint dgp, symmetric and asymmetric paths, the lame() panel path and the bipartite fallback
+# explicit ordinal cutpoints: helper math, defaults, recovery, the lame() path, bipartite refusal
 
 test_that("log_phi_diff is numerically stable in both tails", {
 	# upper tail (hi, lo > ~7): log(pnorm(hi) - pnorm(lo)) cancels catastrophically,
@@ -34,16 +33,6 @@ test_that("log_phi_diff is numerically stable in both tails", {
 	)
 })
 
-test_that("alpha <-> delta reparameterisation roundtrip is exact", {
-	alpha = c(0, 0.4, 1.1, 2.3)
-	delta = lame:::.alpha_to_delta(alpha)
-	alpha2 = lame:::.delta_to_alpha(delta)
-	expect_equal(alpha, alpha2, tolerance = 1e-12)
-	# binary edge case
-	expect_equal(lame:::.alpha_to_delta(c(0)), numeric(0))
-	expect_equal(lame:::.delta_to_alpha(numeric(0)), 0)
-})
-
 test_that(".init_alpha_from_data anchors alpha_1 = 0 and is monotone", {
 	set.seed(42)
 	Y = matrix(sample(1:4, 100, replace = TRUE), 10, 10)
@@ -60,72 +49,6 @@ test_that(".init_alpha_from_data aborts on < 2 distinct categories", {
 		lame:::.init_alpha_from_data(Y),
 		"at least 2 distinct"
 	)
-})
-
-test_that("sample_alpha_cowles accepts/rejects sanely and preserves anchor", {
-	set.seed(7)
-	n = 20
-	K = 4
-	true_alpha = c(0, 0.6, 1.4)
-	EZ = matrix(rnorm(n * n) * 0.3, n, n); diag(EZ) = 0
-	Z = EZ + matrix(rnorm(n * n), n, n)
-	Y_int = matrix(findInterval(Z, c(-Inf, true_alpha, Inf)), n, n)
-	diag(Y_int) = NA
-	alpha = lame:::.init_alpha_from_data(Y_int)
-	# 200 sweeps from a reasonable rw proposal sd
-	out_alpha = matrix(NA, 200, length(alpha))
-	tau = 0.3
-	for (s in seq_len(200)) {
-		step = lame:::sample_alpha_cowles(alpha, Y_int, EZ, tau, symmetric = FALSE)
-		alpha = step$alpha
-		out_alpha[s, ] = alpha
-	}
-	# the anchor holds across all sweeps
-	expect_true(all(out_alpha[, 1L] == 0))
-	# monotonicity holds across all sweeps
-	expect_true(all(
-		apply(out_alpha[, -1L, drop = FALSE], 1, function(r) all(diff(r) > 0)) |
-			ncol(out_alpha) == 2L
-	))
-	# posterior mean is near the truth (loose tolerance, short chain)
-	pm = colMeans(out_alpha[100:200, , drop = FALSE])
-	expect_lt(abs(pm[2L] - true_alpha[2L]), 0.5)
-	expect_lt(abs(pm[3L] - true_alpha[3L]), 0.5)
-})
-
-test_that("rZ_ord_explicit_fc respects truncation bounds", {
-	set.seed(11)
-	n = 12
-	alpha = c(0, 0.8, 1.5)
-	af = c(-Inf, alpha, Inf)
-	EZ = matrix(rnorm(n * n) * 0.5, n, n); diag(EZ) = 0
-	Y_int = matrix(sample(1:4, n * n, replace = TRUE), n, n); diag(Y_int) = NA
-	Z = matrix(0, n, n)
-	Z = rZ_ord_explicit_fc(Z, EZ, Y_int, alpha)
-	# every cell with y_int = k has z in [af[k], af[k+1])
-	obs = which(!is.na(Y_int))
-	yi = Y_int[obs]
-	zi = Z[obs]
-	lo = af[yi]
-	hi = af[yi + 1L]
-	expect_true(all(zi > lo - 1e-8))
-	expect_true(all(zi < hi + 1e-8))
-})
-
-test_that("rZ_ord_sym_explicit_fc returns a symmetric Z", {
-	set.seed(13)
-	n = 10
-	alpha = c(0, 1.0)
-	EZ = matrix(rnorm(n * n) * 0.3, n, n)
-	EZ = (EZ + t(EZ)) / 2
-	Y_int = matrix(sample(1:3, n * n, replace = TRUE), n, n)
-	Y_int[lower.tri(Y_int)] = t(Y_int)[lower.tri(Y_int)]
-	diag(Y_int) = NA
-	Z = matrix(0, n, n)
-	Z = rZ_ord_sym_explicit_fc(Z, EZ, Y_int, alpha)
-	# off-diagonal symmetry to machine precision
-	off = upper.tri(Z)
-	expect_equal(Z[off], t(Z)[off], tolerance = 1e-10)
 })
 
 test_that("ordinal_cutpoints = 'data_induced' is byte-identical to default", {

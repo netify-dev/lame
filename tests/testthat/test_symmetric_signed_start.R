@@ -22,9 +22,7 @@ test_that('a static symmetric binary panel recovers a heterophilous dimension', 
 		e = matrix(rnorm(n * n), n, n); e[lower.tri(e)] = t(e)[lower.tri(e)]
 		y = 1 * (EZ + e > 0); diag(y) = NA; dimnames(y) = list(nm, nm); y
 	})
-	# the start values are under test, so the collapsed actor update is off (its recovery is checked in
-	# test_binary_actor_collapsed_move.R). With the exact gauge moves of the positions the chain no longer
-	# drifts, so it is not extended; seed 13 (recovery 0.88; seeds 12 to 16 give 0.83 to 0.88 on 1,000 sweeps)
+	# with the exact gauge moves of the positions the chain does not drift, so it is not extended
 	fit = suppressMessages(lame(
 		Y,
 		family = 'binary',
@@ -36,8 +34,7 @@ test_that('a static symmetric binary panel recovers a heterophilous dimension', 
 		seed = 13L,
 		verbose = FALSE,
 		plot = FALSE,
-		gof = FALSE,
-		prior = list(actor_move = FALSE)
+		gof = FALSE
 	))
 	expect_equal(sort(sign(diag(fit$L))), c(-1, 1))
 	truth = EZ[upper.tri(EZ)]

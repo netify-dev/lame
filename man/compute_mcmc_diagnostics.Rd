@@ -19,7 +19,8 @@ effective draws over all chains, the \code{ESS} column of \code{summary()}; the
 \code{ess} and \code{ess_chain} columns of \code{fit$rhat} count effective draws
 per split chain instead),
 \code{rhat_threshold}, \code{informative}, \code{param_names} (over
-\code{BETA} and \code{VC}), \code{n_chains} and \code{n_samples}. For robust fits, additionally returns \code{ess_bulk},
+\code{BETA} and \code{VC}; a fit without coefficients has its variance
+components alone), \code{n_chains} and \code{n_samples}. For robust fits, additionally returns \code{ess_bulk},
 \code{ess_tail}, a full \code{diagnostics} data frame, and \code{pass}.
 }
 \description{

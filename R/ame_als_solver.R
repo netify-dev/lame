@@ -11,9 +11,6 @@
 	X,
 	mask,
 	Warr,
-	nr,
-	nc,
-	Tt,
 	p,
 	XtX = NULL
 ) {
@@ -22,7 +19,7 @@
 	cells <- NULL
 	observed_cells <- function() {
 		if (is.null(cells)) {
-			obs_idx <- which(mask) # linear indices into nr x nc x Tt
+			obs_idx <- which(mask) # linear indices into the cell array
 			Xcols <- matrix(0, length(obs_idx), p)
 			if (p > 0) for (k in seq_len(p)) Xcols[, k] <- X[, , k, ][obs_idx]
 			cells <<- list(obs_idx = obs_idx, Wv = Warr[obs_idx], Xcols = Xcols)

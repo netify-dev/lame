@@ -1,3 +1,9 @@
+// no floating-point contraction in this file: the draws do not depend on the compiler's default
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
 // Compiled kernels of the dynamic empirical-Bayes Poisson estimator (lame_dynamic_als() with family = "poisson"):
 // the Poisson-lognormal cell of ae_pln.h with the fourth cumulant of the posterior of the noise, which gives the
 // second derivative of the information in the predictor, and the same cell expected over a Gaussian predictor with
@@ -13,7 +19,6 @@
 // once, so the result does not depend on the number of threads. The R reference is .lde_pln_node_r() in
 // tests/testthat/helper-reference-engines-dynamic-als.R, which these agree with to rounding.
 
-#define USE_FC_LEN_T
 #include <Rcpp.h>
 #include <algorithm>
 #include <cmath>

@@ -51,12 +51,13 @@ test_that("stored draws are centred and keep the predictor of the sampled state"
 
 test_that("a fit without one margin keeps the sampled coordinates", {
 	f = bi_fit(bi_net("normal", seed = 4), "normal", R = 2, cvar = FALSE)
-	# without a column margin to absorb them the draws keep their means, and so does the product
+	# without a column margin the draws keep their means and the intercept carries the average product
 	ns = dim(f$U_samples)[3]
 	expect_gt(max(abs(colMeans(matrix(f$U_samples[, , ns], nrow(f$U))))), 1e-6)
 	expect_gt(max(abs(colMeans(f$UVPM))), 1e-6)
-	# the reported positions factor that product; start_vals keeps the sampler's state
-	s = svd(f$UVPM, nu = 2, nv = 2)
+	expect_equal(dim(f$UV_MEAN), c(nrow(f$BETA), 1L))
+	# the reported positions factor the product as drawn; start_vals keeps the sampler's state
+	s = svd(f$UVPM + mean(f$UV_MEAN), nu = 2, nv = 2)
 	expect_equal(unname(f$U %*% f$G %*% t(f$V)), s$u %*% diag(s$d[1:2]) %*% t(s$v), tolerance = 1e-10)
 	expect_gt(max(abs(colMeans(f$start_vals$U))), 1e-6)
 })

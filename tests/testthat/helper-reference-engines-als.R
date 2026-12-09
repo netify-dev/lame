@@ -21,6 +21,7 @@
 # log of the bivariate normal cdf Phi2(a, b; r). pbivnorm is inaccurate below a probability of 1e-6, so small
 # probabilities are integrated in the log domain by Gauss-Legendre over (a - 14, a), a the smaller limit
 .ae_pair_logphi2_r = function(a, b, r) {
+	testthat::skip_if_not_installed("pbivnorm")
 	p = pbivnorm::pbivnorm(a, b, r)
 	lp = log(pmax(p, 1e-300))
 	bad = which(!is.finite(p) | p < 1e-6)
@@ -36,6 +37,20 @@
 		lp[bad] = mx + log(rowSums(exp(lf - mx)))
 	}
 	lp
+}
+
+# reference of the compiled log bivariate normal cdf: pbivnorm above 1e-10, else quadrature
+.ae_bvn_log_r = function(a, b, rho) {
+	rho = rep(rho, length.out = length(a))
+	stopifnot(all(is.finite(a)), all(is.finite(b)), all(abs(rho) < 1))
+	if (!length(a)) return(numeric())
+	testthat::skip_if_not_installed("pbivnorm")
+	p = pbivnorm::pbivnorm(a, b, rho)
+	ans = rep(NA_real_, length(p))
+	good = is.finite(p) & p > 1e-10 & p <= 1
+	ans[good] = log(p[good])
+	for (k in which(!good)) ans[k] = lame:::.lame_binary_dynamic_bvn_log_quad(a[k], b[k], rho[k])
+	ans
 }
 
 # log P, P = Phi2(a, b; r), and its derivatives: gradient (La, Lb), Hessian (Laa, Lbb, Lab),
@@ -695,8 +710,8 @@ local_als_r_engine = function(env = parent.frame()) {
 		},
 		.ae_pair_logphi2 = function(a, b, r) .ae_pair_logphi2_r(a, b, rep_len(r, length(a))),
 		.ae_pair_logp = function(a, b, r) .ae_pair_logp_r(a, b, rep_len(r, length(a))),
-		.ae_pair_quad = function(m1, m2, v1, v2, cv, s1, s2, rho, K = 7L, chunk = 8192L) {
-			.ae_pair_quad_r(m1, m2, v1, v2, cv, s1, s2, rho, K, chunk)
+		.ae_pair_quad = function(m1, m2, v1, v2, cv, s1, s2, rho, K = 7L) {
+			.ae_pair_quad_r(m1, m2, v1, v2, cv, s1, s2, rho, K)
 		},
 		.ae_pair_quad_fisher = function(m1, m2, v1, v2, cv, s1, s2, rho, K, deriv = FALSE, rho_deriv = FALSE) {
 			.ae_pair_quad_fisher_r(m1, m2, v1, v2, cv, s1, s2, rho, K, deriv, rho_deriv)
@@ -713,7 +728,7 @@ local_als_r_engine = function(env = parent.frame()) {
 		.ae_probit_terms = function(eta, one) .ae_probit_terms_r(eta, one),
 		ae_probit_hprime_cpp = function(eta, ld, lp1, lp0, threads = 1L) ae_probit_hprime_r(eta, ld, lp1, lp0),
 		.ae_eb_hprime_sums = function(hprime, X, nr, nc, Tt, p) .ae_eb_hprime_sums_r(hprime, X, nr, nc, Tt, p),
-		.ae_bvn_log = function(a, b, rho) .lame_binary_dynamic_bvn_log(a, b, rho),
+		.ae_bvn_log = function(a, b, rho) .ae_bvn_log_r(a, b, rho),
 		.lde_pln_terms = function(y, eta, ve, lgy = NULL, K = .lde_pln_kin(ve)) .lde_pln_terms_r(y, eta, ve, lgy, K),
 		.lde_pln_expect = function(y, m, v, ve, lgy = NULL) .lde_pln_expect_ref(y, m, v, ve, lgy),
 		.lde_pair_family_on = function() FALSE,

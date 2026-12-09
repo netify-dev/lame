@@ -14,7 +14,6 @@ test_that('observed binary dyad log probabilities remain accurate near reciproci
 		tolerance = 3e-11 + 8 * .Machine$double.eps * abs(reference)
 		value = .lame_binary_dynamic_bvn_log_quad(a, b, rho)
 		expect_lte(abs(value - reference), tolerance)
-		expect_lte(abs(.lame_binary_dynamic_bvn_log(a, b, rho) - reference), tolerance)
 		expect_lte(abs(.lame_binary_dynamic_bvn_log_quad(b, a, rho) - value), 2 * tolerance)
 	}
 })

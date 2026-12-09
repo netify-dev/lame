@@ -104,8 +104,20 @@
 	s$u %*% t(s$v)
 }
 
-# positions, fixed scale and posterior sds of a dynamic_uv fit (see the top of
-# this file); a fit without dynamic positions is returned unchanged
+# fits whose intercept is identified only with the per-period average of U_t G V_t': an intercept,
+# a positive rank, and moving positions or a margin off; never under a rank likelihood
+.lame_uv_mean_class <- function(intercept, has_rank, moving, rvar, cvar, rank_lik = FALSE) {
+	!isTRUE(rank_lik) && isTRUE(intercept) && isTRUE(has_rank) && (isTRUE(moving) || !(isTRUE(rvar) && isTRUE(cvar)))
+}
+
+# average of U_t G V_t' the reported intercept of draw s carries in period t (fit$UV_MEAN), else 0;
+# a period past the fitted ones takes the last fitted value
+.lame_uv_mean_at <- function(fit, s, t) {
+	M <- fit[["UV_MEAN", exact = TRUE]]
+	if (!is.matrix(M) || ncol(M) == 0L || s > nrow(M)) return(0)
+	M[s, min(t, ncol(M))]
+}
+
 .lame_dynamic_positions <- function(fit) {
 	U0 <- fit[["U"]]
 	if (!isTRUE(fit$dynamic_uv) || is.null(U0) || length(dim(U0)) != 3L || dim(U0)[2L] == 0L) {
@@ -115,6 +127,12 @@
 	sym <- !bip && isTRUE(fit$symmetric)
 	kind <- if (bip) "bipartite" else if (sym) "symmetric" else "directed"
 	P_all <- if (sym) fit$ULUPM %||% fit$UVPM else fit$UVPM
+	# the positions factor the product as drawn: UVPM plus the average the reported intercept carries
+	uv_mean <- fit[["UV_MEAN", exact = TRUE]]
+	if (is.matrix(uv_mean) && nrow(uv_mean) > 0L && length(dim(P_all)) == 3L && ncol(uv_mean) == dim(P_all)[3L]) {
+		cm <- colMeans(uv_mean)
+		for (t in seq_along(cm)) P_all[, , t] <- P_all[, , t] + cm[t]
+	}
 	V0 <- if (sym) U0 else fit[["V"]]
 	if (is.null(P_all) || length(dim(P_all)) != 3L || is.null(V0) || length(dim(V0)) != 3L) {
 		return(fit)
@@ -268,52 +286,28 @@
 	}
 	S <- length(keep)
 	if (S > 1L) {
-		U_sum <- U_sq <- array(0, dim(U_new))
-		V_sum <- V_sq <- array(0, dim(V_new))
-		for (s in keep) {
-			G_s <- if (bip) matrix(Gd[, , s], dim(Gd)[1L], dim(Gd)[2L]) else diag(R_u)
-			for (t in seq_len(Tn)) {
-				Us <- matrix(Ud[, , t, s], n_u, R_u)
-				Vs <- matrix(Vd[, , t, s], n_v, R_v)
-				ref_U <- slice(U_new, t)
-				ref_V <- slice(V_new, t)
-				ru <- rows_u[[t]]
-				cv <- cols_v[[t]]
-				pr <- .dyn_draw_pairs(Us, Vs, G_s, k, kind, n_pos)
-				if (kind == "directed") {
-					w <- sqrt(pmax(pr$d, 0))
-					Uc <- matrix(0, n_u, R_u)
-					Vc <- matrix(0, n_v, R_v)
-					Uc[, seq_along(w)] <- sweep(pr$u, 2L, w, "*")
-					Vc[, seq_along(w)] <- sweep(pr$v, 2L, w, "*")
-					Q <- .dyn_rotation(
-						rbind(Uc[ru, , drop = FALSE], Vc[cv, , drop = FALSE]),
-						rbind(ref_U[ru, , drop = FALSE], ref_V[cv, , drop = FALSE])
-					)
-					Uc <- Uc %*% Q
-					Vc <- Vc %*% Q
-				} else {
-					m <- .dyn_match(
-						pr,
-						ref_U[, seq_len(k), drop = FALSE],
-						ref_V[, seq_len(k), drop = FALSE],
-						ru,
-						cv,
-						kind,
-						col_sign
-					)
-					pl <- .dyn_place(pr, m, scale, n_u, n_v, side)
-					Uc <- matrix(0, n_u, R_u)
-					Vc <- matrix(0, n_v, R_v)
-					Uc[, seq_len(k)] <- pl$U
-					Vc[, seq_len(k)] <- pl$V
-				}
-				U_sum[, , t] <- U_sum[, , t] + Uc
-				U_sq[, , t] <- U_sq[, , t] + Uc^2
-				V_sum[, , t] <- V_sum[, , t] + Vc
-				V_sq[, , t] <- V_sq[, , t] + Vc^2
-			}
-		}
+		# each draw factored and matched as above, in compiled code (.dyn_draw_pairs,
+		# .dyn_rotation, .dyn_match, .dyn_place); sums and sums of squares come back
+		mom <- .dyn_pos_moments_cpp(
+			Ud,
+			Vd,
+			if (bip) Gd else numeric(0),
+			as.integer(keep),
+			array(as.numeric(U_new), dim(U_new)),
+			array(as.numeric(V_new), dim(V_new)),
+			lapply(rows_u, as.integer),
+			lapply(cols_v, as.integer),
+			match(kind, c("directed", "symmetric", "bipartite")) - 1L,
+			as.integer(k),
+			as.integer(n_pos),
+			if (is.null(scale)) numeric(0) else as.numeric(scale),
+			if (kind == "directed") 1 else side,
+			if (is.null(col_sign)) numeric(0) else as.numeric(col_sign)
+		)
+		U_sum <- mom$U_sum
+		U_sq <- mom$U_sq
+		V_sum <- mom$V_sum
+		V_sq <- mom$V_sq
 		U_sd <- sqrt(pmax((U_sq - U_sum^2 / S) / (S - 1L), 0))
 		V_sd <- sqrt(pmax((V_sq - V_sum^2 / S) / (S - 1L), 0))
 		U_sd[!is.finite(U_new)] <- NA_real_

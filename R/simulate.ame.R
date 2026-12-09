@@ -298,7 +298,11 @@ simulate.ame <- function(
 			EZ <- EZ + if (bip) {
 				U_s %*% matrix(fit$G_samples[, , uidx], ncol(U_s)) %*% t(V_s)
 			} else U_s %*% t(V_s)
+			# less the average that draw's reported intercept carries (fit$UV_MEAN)
+			EZ <- EZ - .lame_uv_mean_at(fit, if (length(fit$uv_draw_index) >= uidx) fit$uv_draw_index[uidx] else uidx, 1L)
 		} else if (!is.null(fit$U) && NCOL(fit$U) > 0L) {
+			# the posterior-mean factors carry UVPM plus the mean average the reported intercept carries
+			if (is.matrix(fit[["UV_MEAN", exact = TRUE]])) EZ <- EZ - mean(fit[["UV_MEAN", exact = TRUE]])
 			U_s <- fit$U
 			if (bip && !is.null(fit[["V"]]) && !is.null(fit[["G"]])) {
 				EZ <- EZ + U_s %*% fit[["G"]] %*% t(fit[["V"]])

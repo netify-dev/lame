@@ -68,6 +68,11 @@
 #' the same error. In the approximation, \code{newdata$Xdyad}
 #' must be a list with one array per period; any other shape is an error (class
 #' \code{lame_simulate_xlist}).
+#' In the approximation, moving positions and the deviations of moving
+#' effects step from period to period as the fit's did: over the gaps of
+#' \code{time_index} where the fit took them (positions of kinds ar1, t and snap,
+#' moving effects; the last fitted gap past the fitted periods), one step per
+#' period otherwise.
 #' Ordinal fits with explicit cutpoints use the corresponding saved cutpoint
 #' draw. Data-induced ordinal fits match the observed category frequencies, so
 #' these replications assess dependence conditional on those frequencies.
@@ -297,7 +302,11 @@ simulate.lame <- function(
 	a_level_fit <- if (!is.null(fit$a_level)) as.numeric(fit$a_level) else if (is.matrix(fit$a_dynamic)) rowMeans(fit$a_dynamic, na.rm = TRUE) else NULL
 	b_level_fit <- if (!is.null(fit$b_level)) as.numeric(fit$b_level) else if (is.matrix(fit$b_dynamic)) rowMeans(fit$b_dynamic, na.rm = TRUE) else NULL
 
-	# the dynamic_uv AR(1) keeps the stationary spread of the reported positions
+	# the dynamic_uv AR(1) keeps the stationary spread of the reported positions; transitions take the
+	# gaps of time_index where the fit's did (the last fitted gap past the fitted periods)
+	uv_gaps <- .lame_uv_period_gaps(fit, n_time)
+	# the moving effects' deviations likewise
+	ab_gaps <- .lame_ab_period_gaps(fit, n_time)
 	u_marginal_sd <- v_marginal_sd <- 0
 	if (dynamic_uv && !is.null(fit$U) && length(dim(fit$U)) == 3) {
 		u_marginal_sd <- stats::sd(as.vector(fit$U), na.rm = TRUE)
@@ -505,25 +514,30 @@ simulate.lame <- function(
 			# dynamic additive effects: AR(1) on the deviation from the level; without a
 			# stored innovation sd, the effect variance sets it through the stationary form
 			if (dynamic_ab && t > 1) {
-				innov_a <- if (is.finite(sigma_ab_s)) sigma_ab_s else sigma_a * sqrt(1 - rho_ab^2)
-				innov_b <- if (is.finite(sigma_ab_s)) sigma_ab_s else sigma_b * sqrt(1 - rho_ab^2)
+				# over the gap into period t as the fit's effects moved: coefficient rho_ab^d, innovation variance
+				# sigma_ab^2 (1 - rho_ab^(2 d)) / (1 - rho_ab^2)
+				ab_step <- .lame_uv_gap_step(rho_ab, ab_gaps[t - 1L])
+				f_ab <- ab_step$f
+				innov_a <- (if (is.finite(sigma_ab_s)) sigma_ab_s else sigma_a * sqrt(1 - rho_ab^2)) * sqrt(ab_step$q)
+				innov_b <- (if (is.finite(sigma_ab_s)) sigma_ab_s else sigma_b * sqrt(1 - rho_ab^2)) * sqrt(ab_step$q)
 				if (bip) {
-					a_t <- a_lev + rho_ab * (a_t - a_lev) + rnorm(nA, 0, innov_a)
-					b_t <- b_lev + rho_ab * (b_t - b_lev) + rnorm(nB, 0, innov_b)
+					a_t <- a_lev + f_ab * (a_t - a_lev) + rnorm(nA, 0, innov_a)
+					b_t <- b_lev + f_ab * (b_t - b_lev) + rnorm(nB, 0, innov_b)
 				} else {
-					a_t <- a_lev + rho_ab * (a_t - a_lev) + rnorm(n, 0, innov_a)
+					a_t <- a_lev + f_ab * (a_t - a_lev) + rnorm(n, 0, innov_a)
 					if (!symmetric) {
-						b_t <- b_lev + rho_ab * (b_t - b_lev) + rnorm(n, 0, innov_b)
+						b_t <- b_lev + f_ab * (b_t - b_lev) + rnorm(n, 0, innov_b)
 					} else {
 						b_t <- a_t
 					}
 				}
 			}
 
-			# dynamic multiplicative effects AR(1)
+			# dynamic multiplicative effects AR(1), over the gap into period t as the fit's positions moved
 			if (dynamic_uv && t > 1 && !is.null(U_t)) {
-				innov_scale <- sqrt(max(1 - rho_uv^2, 0))
-				U_t <- rho_uv * U_t + matrix(
+				uv_step <- .lame_uv_gap_step(rho_uv, uv_gaps[t - 1L])
+				innov_scale <- sqrt(max(1 - rho_uv^2, 0) * uv_step$q)
+				U_t <- uv_step$f * U_t + matrix(
 					rnorm(
 						prod(dim(U_t)),
 						0,
@@ -533,7 +547,7 @@ simulate.lame <- function(
 					ncol(U_t)
 				)
 				if (!symmetric) {
-					V_t <- rho_uv * V_t + matrix(
+					V_t <- uv_step$f * V_t + matrix(
 						rnorm(
 							prod(dim(V_t)),
 							0,
@@ -570,14 +584,16 @@ simulate.lame <- function(
 			# multiplicative effects; a symmetric fit's term is U L U', so V mirrors U and
 			# L has to be applied
 			if (!is.null(U_t) && !is.null(V_t)) {
+				# less the average the draw's reported intercept carries (fit$UV_MEAN)
+				uv_c <- .lame_uv_mean_at(fit, stored_index[s], t)
 				if (bip && !is.null(fit[["G"]])) {
-					EZ <- EZ + U_t %*% fit[["G"]] %*% t(V_t)
+					EZ <- EZ + (U_t %*% fit[["G"]] %*% t(V_t) - uv_c)
 				} else if (!bip && symmetric && !is.null(fit$L)) {
 					L_mat <- if (is.matrix(fit$L)) fit$L else
 						diag(fit$L, nrow = length(fit$L))
-					EZ <- EZ + U_t %*% L_mat %*% t(V_t)
+					EZ <- EZ + (U_t %*% L_mat %*% t(V_t) - uv_c)
 				} else if (!bip) {
-					EZ <- EZ + U_t %*% t(V_t)
+					EZ <- EZ + (U_t %*% t(V_t) - uv_c)
 				}
 			}
 

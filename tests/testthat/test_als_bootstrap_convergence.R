@@ -4,6 +4,8 @@
 }
 
 test_that("bootstrap retries the same data and returns only converged refits", {
+	# the test counts the refits in this process
+	withr::local_options(lame.cores = 1L)
 	f = .bootstrap_convergence_fixture();data = list();budgets = integer()
 	local_mocked_bindings(ame_als_refit = function(object, Y_new, max_iter, ...) {
 		data[[length(data) + 1L]] <<- Y_new;budgets <<- c(budgets, max_iter)
@@ -21,6 +23,8 @@ test_that("bootstrap retries the same data and returns only converged refits", {
 })
 
 test_that("a bootstrap cannot turn unfinished refits into intervals", {
+	# the test counts the refits in this process
+	withr::local_options(lame.cores = 1L)
 	f = .bootstrap_convergence_fixture();calls = 0L
 	local_mocked_bindings(ame_als_refit = function(object, ...) {
 		calls <<- calls + 1L;object$converged = FALSE;object
@@ -37,6 +41,8 @@ test_that("a bootstrap cannot turn unfinished refits into intervals", {
 })
 
 test_that("the bootstrap honors explicit refit controls", {
+	# the test counts the refits in this process
+	withr::local_options(lame.cores = 1L)
 	f = .bootstrap_convergence_fixture();budgets = integer();tolerances = numeric()
 	local_mocked_bindings(ame_als_refit = function(object, max_iter, tol, ...) {
 		budgets <<- c(budgets, max_iter);tolerances <<- c(tolerances, tol);object

@@ -84,7 +84,7 @@ test_that('coefficient reference refuses unsupported or mismatched states', {
 	expect_error(detect_change_point(f), 'finite paths')
 })
 
-test_that('symmetric collapsed node innovations retain the averaging variance', {
+test_that('symmetric node innovations: one path on the summed slices, for every family', {
 	f = transition_reference_fixture();f$symmetric = TRUE
 	dimnames(f$BETA)[[2]][2] = 'x_node'
 	f$Xlist = lapply(f$Xlist, function(x) {
@@ -95,14 +95,24 @@ test_that('symmetric collapsed node innovations retain the averaging variance', 
 		)
 		z
 	})
+	# a fit the core ran: one path on x_row + x_col (every cell 1, so lam = 1)
+	f$family = 'normal'
 	s = lame:::.lame_beta_transition_scale(f)
-	expect_equal(unname(s$sd), c(0, sqrt(2)))
+	expect_equal(unname(s$sd), c(0, 1))
+	# explicit ordinal cutpoints with moving effects and an intercept
+	f$family = 'ordinal';f$ordinal_cutpoints = 'explicit';f$dynamic_ab = TRUE;f$intercept = TRUE
+	s = lame:::.lame_beta_transition_scale(f)
+	expect_equal(unname(s$sd), c(0, 1))
 })
 
 test_that('saved-design innovation scales match the actual sampler geometry', {
 	original = lame:::build_beta_state_scales;captured = NULL
 	testthat::local_mocked_bindings(build_beta_state_scales = function(...) {
 		ans = original(...);captured <<- ans[[1L]];ans
+	}, .package = 'lame')
+	real_run = lame:::.ame_core_run;core_lam = NULL
+	testthat::local_mocked_bindings(.ame_core_run = function(dat, prior, init, ctl) {
+		core_lam <<- dat$lam;real_run(dat, prior, init, ctl)
 	}, .package = 'lame')
 	for (mode in c('directed', 'bipartite', 'symmetric_node')) {
 		set.seed(144);n = 5L;TT = 3L;rn = letters[1:n];cn = if (mode == 'bipartite') LETTERS[1:4] else rn
@@ -139,7 +149,8 @@ test_that('saved-design innovation scales match the actual sampler geometry', {
 		}
 		f = suppressWarnings(do.call(lame, args));actual = diag(captured)
 		recovered = lame:::.lame_beta_transition_scale(f)$sd[f$beta_dynamic_mask]^2
-		expected = if (mode == 'symmetric_node') sum(actual) / 4 else actual
+		# a symmetric node path on the core: innovation scale of x_i + x_j
+		expected = if (mode == 'symmetric_node') core_lam else actual
 		expect_equal(as.numeric(recovered), as.numeric(expected), tolerance = 1e-12, info = mode)
 	}
 })

@@ -12,7 +12,7 @@ compositions across time periods, allowing for networks with different sets
 of actors at each time point; (2) significant performance improvements through
 C++ implementations via Rcpp and RcppArmadillo; (3) specialized functions for
 temporal network dynamics. The package supports four data types:
-normal (nrm), binary (bin), ordinal (ord) and Poisson count (poisson). Based on the AME framework originally developed
+"normal", "binary", "ordinal" and "poisson" (the \code{family} values of \code{\link{ame}}). Based on the AME framework originally developed
 by Hoff (2009) and Hoff, Fosdick, Volfovsky and Stovel (2013).
 }
 \details{

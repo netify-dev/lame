@@ -256,6 +256,8 @@
 # w1 K1^-1 + w2 K2^-1 = K1^-1 (w1 K2 + w2 K1) K2^-1, whose middle factor is a block-form K again;
 # more terms take .ae_acov_logdet_sum(), and the terms are summed as matrices where a factor fails
 .ae_acov_logdet <- function(A) {
+	# a covariance carries its log determinant once .ae_acov_keep_logdet() has formed it
+	if (!is.null(A$ld)) return(A$ld)
 	if (!is.null(A$full)) return(.ae_mf_logdet(A$full))
 	tm <- A$terms
 	if (length(tm) == 1L) return(length(A$dg) * log(tm[[1L]]$w) - tm[[1L]]$f$ld)
@@ -274,6 +276,12 @@
 		if (is.finite(ld)) return(ld)
 	}
 	.ae_mf_logdet(.ae_acov_full(A))
+}
+
+# the covariance with its log determinant, for a state whose objective is evaluated more than once
+.ae_acov_keep_logdet <- function(A) {
+	A$ld <- .ae_acov_logdet(A)
+	A
 }
 
 # log |M| of M = sum_t w_t K_t^-1 for J terms. side 1 of every K_t^-1 is diag(1 / d1_t) + G_t S2_t^-1 G_t',
@@ -431,7 +439,7 @@
 	pK <- .ae_ak_pivots(f)
 	if (schur && !.ae_ak_well(pK)) return(dense())
 	pa <- ctx$pa; pg <- ctx$pg
-	th <- seq_len(pa); g <- pa + seq_len(pg)
+	g <- pa + seq_len(pg)
 	nr <- ctx$nr; nc <- ctx$nc
 	ia <- seq_len(nr); ib <- nr + seq_len(nc)
 	sp <- .ae_eb_system_parts(ctx, Lam, f)

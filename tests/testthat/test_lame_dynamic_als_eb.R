@@ -148,7 +148,7 @@ pair_state = function(n = 9, Tt = 3, seed = 9) {
 		node_time_policy = "quiet",
 		symmetric = FALSE
 	)
-	ctx = lame:::.lde_context(prep, FALSE, "probit", coef_prior = "flat", centre = FALSE, dcor = TRUE)
+	ctx = lame:::.lde_context(prep, FALSE, "probit", coef_prior = "flat", dcor = TRUE)
 	st = lame:::.lde_init(ctx)
 	set.seed(100 + seed)
 	st$x[] = rnorm(length(st$x), 0, 0.3)
@@ -221,8 +221,7 @@ test_that("the laplace correction is the derivative of the laplace-marginal obje
 			prep,
 			mode == "symmetric",
 			"logit",
-			coef_prior = "flat",
-			centre = FALSE
+			coef_prior = "flat"
 		)
 		hyp = list(sab = diag(c(0.5, 0.5)), s2 = 0.2, rho = 0.6)
 		st0 = lame:::.lde_init(ctx)
@@ -266,7 +265,7 @@ test_that("the laplace correction is the derivative of the laplace-marginal obje
 		sysm = lame:::.lde_system(ctx, st, wk)
 		facx = lame:::.lde_factor(sysm$A, sysm$b, lapply(sysm$cdiag, function(d) diag(d, length(d))), sysm$Hzz[sysm$iq, sysm$iq], ctx$q, ctx$q)
 		post = lame:::.lde_posterior(facx, cond = TRUE)
-		lap = lame:::.lde_laplace(ctx, facx, post$cond, wk, st)
+		lap = lame:::.lde_laplace(ctx, facx, post$cond, wk)
 		score = numeric(ctx$pall)
 		for (t in seq_len(ctx$Tt)) {
 			score = score + ctx$nu * as.vector(crossprod(ctx$Xc[[t]], as.vector(wk$score[, , t])))
@@ -1312,7 +1311,7 @@ test_that("the balance of the two sides keeps the product, minimises the kl dive
 		nu = cfg[1]; nv = cfg[2]; R = cfg[3]; Tt = cfg[4]
 		su = mkside(nu, R, Tt, 1.0); sv = mkside(nv, R, Tt, 0.3)
 		pos = list(qu = su$q, qv = sv$q)
-		g = lame:::.lde_pos_gauge(pos, hp, R, Tt)
+		g = lame:::.lde_pos_gauge(pos, hp, Tt)
 		# the product and its variance do not change
 		expect_equal(lame:::.lde_pos_product(g, Tt), lame:::.lde_pos_product(pos, Tt), tolerance = 1e-12)
 		expect_equal(lame:::.lde_pos_prodvar(g, R, Tt), lame:::.lde_pos_prodvar(pos, R, Tt), tolerance = 1e-12)
@@ -1333,7 +1332,7 @@ test_that("the balance of the two sides keeps the product, minimises the kl dive
 			expect_gt(dense_kl2(su, Bp %*% Bu) + dense_kl2(sv, t(solve(Bp)) %*% Bv), d1)
 		}
 		# idempotent
-		g2 = lame:::.lde_pos_gauge(g, hp, R, Tt)
+		g2 = lame:::.lde_pos_gauge(g, hp, Tt)
 		expect_equal(g2$qu$mean, g$qu$mean, tolerance = 1e-10)
 		expect_equal(g2$qv$sig, g$qv$sig, tolerance = 1e-10)
 	}
@@ -1682,7 +1681,7 @@ test_that("the balance of the two sides is the minimum of the kl divergence unde
 	}
 	su = mkside(7L, 1); sv = mkside(9L, 0.3)
 	pos = list(qu = su, qv = sv)
-	g = lame:::.lde_pos_gauge(pos, hp, R, Tt)
+	g = lame:::.lde_pos_gauge(pos, hp, Tt)
 	recover = function(q0, q1) {
 		n = dim(q0$mean)[1L]
 		X0 = matrix(aperm(q0$mean, c(1, 3, 2)), n * Tt, R); X1 = matrix(aperm(q1$mean, c(1, 3, 2)), n * Tt, R)
@@ -1962,16 +1961,10 @@ test_that("specifications the empirical-Bayes estimator cannot validate are refu
 	expect_error(
 		lame:::.lde_check_supported(
 			structure(list(bip = TRUE), class = "list"),
-			FALSE,
-			1L,
-			1L,
-			1L,
-			TRUE,
 			TRUE,
 			"t",
 			list(any = FALSE),
 			"ar1",
-			list(),
 			"probit"
 		),
 		class = "lame_dynamic_eb_unsupported"
@@ -2293,7 +2286,7 @@ test_that("the information of the pairs of cells carries the node covariates of 
 		node_time_policy = "quiet",
 		symmetric = FALSE
 	)
-	ctx = lame:::.lde_context(prep, FALSE, "probit", coef_prior = "flat", centre = FALSE, dcor = TRUE)
+	ctx = lame:::.lde_context(prep, FALSE, "probit", coef_prior = "flat", dcor = TRUE)
 	expect_gt(ctx$pall, 2L)
 	st = lame:::.lde_init(ctx)
 	set.seed(21)
@@ -2460,7 +2453,7 @@ test_that("the cross information of the pairs enters the factor blocks as the ex
 		node_time_policy = "quiet",
 		symmetric = FALSE
 	)
-	ctx = lame:::.lde_context(prep, FALSE, "probit", R = 2L, coef_prior = "flat", centre = FALSE, dcor = TRUE)
+	ctx = lame:::.lde_context(prep, FALSE, "probit", R = 2L, coef_prior = "flat", dcor = TRUE)
 	na = ctx$na; R = ctx$R; q = ctx$q
 	W = matrix(runif(na * na, 0.1, 0.5), na, na); diag(W) = 0
 	Ct = matrix(runif(na * na, -0.1, 0.1), na, na); Ct = Ct + t(Ct); diag(Ct) = 0

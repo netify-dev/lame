@@ -123,7 +123,7 @@
 	if (D$p) names(s$beta) <- colnames(D$X)
 	s
 }
-.lame_robust_step <- function(s, D, prior, kernel, update_hyper = TRUE) {
+.lame_robust_step <- function(s, D, prior, kernel) {
 	n <- D$n
 	tt <- D$tt
 	weight <- D$observed * array(rep(s$lambda, tt), dim(D$Y))
@@ -184,41 +184,39 @@
 		for (t in 1:tt) comp$uv[, , t] <- tcrossprod(matrix(s$U[, , t], n, D$rank), matrix(s$V[, , t], n, D$rank))
 		comp$eta <- comp$eta + comp$uv
 	}
-	if (update_hyper) {
-		s <- .lame_robust_variance_update(s, D$Y - comp$eta, D, prior)
-		x <- matrix(s$mu, 1, tt)
-		s$var_mu <- .lame_robust_ig(prior$ar_shape + tt / 2, prior$mu_rate + .lame_robust_ar_q(x, s$rho_mu) / 2)
-		s$rho_mu <- .lame_robust_rho_draw(s$rho_mu, x, s$var_mu, 1)
-		x <- rbind(s$A - s$a0, s$B - s$b0)
-		d <- 2 * (n - 1)
-		if (is.finite(prior$actor_df)) {
-			s$var_ab <- .lame_robust_ig(
-				prior$ar_shape + d * tt / 2,
-				prior$ab_rate + .lame_robust_actor_q(x, s$rho_ab, s$tau_ab) / 2
-			)
-			s$rho_ab <- .lame_robust_actor_rho_draw(s$rho_ab, x, s$var_ab, d, s$tau_ab)
-			ss <- .lame_robust_actor_ss(x, s$rho_ab)
-			s$tau_ab <- matrix(
-				rgamma(
-					2 * tt,
-					(prior$actor_df + n - 1) / 2,
-					(prior$actor_df + ss / s$var_ab) / 2
-				),
-				2,
-				tt
-			)
-		} else {
-			s$var_ab <- .lame_robust_ig(prior$ar_shape + d * tt / 2, prior$ab_rate + .lame_robust_ar_q(x, s$rho_ab) / 2)
-			s$rho_ab <- .lame_robust_rho_draw(s$rho_ab, x, s$var_ab, d)
-		}
-		lev <- cbind(s$a0, s$b0)
-		s$Sab <- solve(rWishart(1, prior$level_df + n - 1, solve(prior$level_scale + crossprod(lev)))[, , 1])
-		if (D$rank) {
-			x <- rbind(matrix(s$U, n * D$rank, tt), matrix(s$V, n * D$rank, tt))
-			d <- 2 * n * D$rank
-			s$var_uv <- .lame_robust_ig(prior$ar_shape + d * tt / 2, prior$uv_rate + .lame_robust_ar_q(x, s$rho_uv) / 2)
-			s$rho_uv <- .lame_robust_rho_draw(s$rho_uv, x, s$var_uv, d)
-		}
+	s <- .lame_robust_variance_update(s, D$Y - comp$eta, D, prior)
+	x <- matrix(s$mu, 1, tt)
+	s$var_mu <- .lame_robust_ig(prior$ar_shape + tt / 2, prior$mu_rate + .lame_robust_ar_q(x, s$rho_mu) / 2)
+	s$rho_mu <- .lame_robust_rho_draw(s$rho_mu, x, s$var_mu, 1)
+	x <- rbind(s$A - s$a0, s$B - s$b0)
+	d <- 2 * (n - 1)
+	if (is.finite(prior$actor_df)) {
+		s$var_ab <- .lame_robust_ig(
+			prior$ar_shape + d * tt / 2,
+			prior$ab_rate + .lame_robust_actor_q(x, s$rho_ab, s$tau_ab) / 2
+		)
+		s$rho_ab <- .lame_robust_actor_rho_draw(s$rho_ab, x, s$var_ab, d, s$tau_ab)
+		ss <- .lame_robust_actor_ss(x, s$rho_ab)
+		s$tau_ab <- matrix(
+			rgamma(
+				2 * tt,
+				(prior$actor_df + n - 1) / 2,
+				(prior$actor_df + ss / s$var_ab) / 2
+			),
+			2,
+			tt
+		)
+	} else {
+		s$var_ab <- .lame_robust_ig(prior$ar_shape + d * tt / 2, prior$ab_rate + .lame_robust_ar_q(x, s$rho_ab) / 2)
+		s$rho_ab <- .lame_robust_rho_draw(s$rho_ab, x, s$var_ab, d)
+	}
+	lev <- cbind(s$a0, s$b0)
+	s$Sab <- solve(rWishart(1, prior$level_df + n - 1, solve(prior$level_scale + crossprod(lev)))[, , 1])
+	if (D$rank) {
+		x <- rbind(matrix(s$U, n * D$rank, tt), matrix(s$V, n * D$rank, tt))
+		d <- 2 * n * D$rank
+		s$var_uv <- .lame_robust_ig(prior$ar_shape + d * tt / 2, prior$uv_rate + .lame_robust_ar_q(x, s$rho_uv) / 2)
+		s$rho_uv <- .lame_robust_rho_draw(s$rho_uv, x, s$var_uv, d)
 	}
 	s
 }
@@ -258,7 +256,6 @@
 	burn = 5000L,
 	nscan = 20000L,
 	thin = 20L,
-	checkpoint = NULL,
 	prior_override = list(),
 	verbose = FALSE
 ) {
@@ -336,18 +333,6 @@
 				cli::cli_text("Iteration {iter} of {n_total}")
 				utils::flush.console()
 			}
-			if (!is.null(checkpoint)) saveRDS(
-				list(
-					state = s,
-					iteration = iter,
-					rng = .Random.seed,
-					draws = draws,
-					data = D,
-					prior = prior,
-					seed = seed
-				),
-				checkpoint
-			)
 		}
 	}
 	list(

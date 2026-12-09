@@ -56,8 +56,7 @@
 	V,
 	G = NULL,
 	rank_active = TRUE,
-	offset = NULL,
-	symmetric = FALSE
+	offset = NULL
 ) {
 	nt <- length(Xlist); na <- nrow(a_path); nb <- nrow(b_path)
 	out <- array(0, c(na, nb, nt))
@@ -75,7 +74,6 @@
 			eta <- eta + if (is.null(g)) tcrossprod(u, v) else u %*% g %*% t(v)
 		}
 		if (!is.null(offset)) eta <- eta + offset[, , t]
-		if (symmetric) eta <- (eta + t(eta)) / 2
 		out[, , t] <- eta
 	}
 	if (any(!is.finite(out))) cli::cli_abort("The complete saved predictor is not finite.")

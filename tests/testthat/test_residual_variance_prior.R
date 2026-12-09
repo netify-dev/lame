@@ -15,46 +15,6 @@ test_that("residual prior scale is fixed in observed units and validates overrid
 	}
 })
 
-test_that("variance kernels match a fixed-prior dyadic joint-density oracle", {
-	set.seed(441)
-	E = array(rnorm(18), c(3, 3, 2))
-	rho = c(-0.4, 0.6)
-	s20 = 0.7
-	# likelihood quadratic recovered from independent bivariate Gaussian densities, with normalizers, each dyad once
-	loglik = function(v, rs) sum(vapply(1:2, function(t) {
-		S = v * matrix(c(1, rs[t], rs[t], 1), 2)
-		z = E[, , t]; i = which(upper.tri(z), arr.ind = TRUE)
-		sum(vapply(seq_len(nrow(i)), function(k) {
-			x = c(z[i[k, 1], i[k, 2]], z[i[k, 2], i[k, 1]])
-			-log(2 * pi) - log(det(S)) / 2 - drop(t(x) %*% solve(S, x)) / 2
-		}, numeric(1)))
-	}, numeric(1)))
-	count = 12
-	oracle = function(rs) {
-		v1 = 0.4; v2 = 1.3
-		Q = -2 * (loglik(v1, rs) - loglik(v2, rs) + count / 2 * log(v1 / v2)) /
-			(1 / v1 - 1 / v2)
-		set.seed(572)
-		1 / rgamma(20, (count + 1) / 2, (Q + s20) / 2)
-	}
-	truth = oracle(rep(rho[1], 2))
-	set.seed(572)
-	x = replicate(20, lame:::rs2_rep_fc_cpp(E, solve(matrix(c(1, rho[1], rho[1], 1), 2)), s20))
-	expect_equal(x, truth, tolerance = 1e-12)
-	set.seed(572)
-	expect_equal(replicate(20, rs2_rep_fc(E, rho[1], s20)), truth, tolerance = 1e-12)
-	truth_dynamic = oracle(rho)
-	set.seed(572)
-	expect_equal(
-		replicate(20, lame:::.lame_sample_s2_dynamic_rho(E, rho, s20 = s20)),
-		truth_dynamic,
-		tolerance = 1e-12
-	)
-	# a fixed default also gives a proper conditional when residuals are zero
-	expect_true(is.finite(lame:::rs2_rep_fc_cpp(E * 0, diag(2))))
-	expect_error(lame:::rs2_rep_fc_cpp(E, diag(2), 0), "finite positive scalar")
-})
-
 test_that("model paths report and honor a residual prior set before sampling", {
 	set.seed(171)
 	Y = matrix(
@@ -98,61 +58,8 @@ test_that("model paths report and honor a residual prior set before sampling", {
 })
 
 test_that("variance-scaled coefficient priors contribute their density", {
-	beta = c(0.4, -0.7); g = c(0.5, 2)
-	terms = lame:::.lame_s2_beta_terms(beta, g)
-	E = array(seq(-0.8, 0.6, length.out = 18), c(3, 3, 2)); s20 = 0.6
-	data = unlist(lapply(1:2, function(t) E[, , t][row(E[, , t]) != col(E[, , t])]))
-	log_joint = function(v) sum(dnorm(data, 0, sqrt(v), log = TRUE)) +
-		sum(dnorm(beta, 0, sqrt(g * v), log = TRUE))
-	count = length(data) + length(beta); v = c(0.3, 1.4)
-	Q = -2 * (log_joint(v[1]) - log_joint(v[2]) + count / 2 * log(v[1] / v[2])) /
-		(1 / v[1] - 1 / v[2])
-	set.seed(6682); truth = 1 / rgamma(20, (count + 1) / 2, (Q + s20) / 2)
-	set.seed(6682)
-	expect_equal(
-		replicate(20, lame:::rs2_rep_fc_cpp(E, diag(2), s20, terms["df"], terms["ss"])),
-		truth,
-		tolerance = 1e-12
-	)
-	set.seed(6682)
-	expect_equal(
-		replicate(
-			20,
-			lame:::.lame_sample_s2_dynamic_rho(
-				E,
-				c(0, 0),
-				s20 = s20,
-				beta_df = terms["df"],
-				beta_ss = terms["ss"]
-			)
-		),
-		truth,
-		tolerance = 1e-12
-	)
 	expect_equal(lame:::.lame_static_g_scale(4, 2L), 4)
 	expect_equal(lame:::.lame_static_g_scale(c(2, 4, 6), c(2L, 3L)), c(4, 6))
-	expect_equal(lame:::.lame_s2_beta_terms(numeric(0), numeric(0)), c(df = 0, ss = 0))
-})
-
-test_that("collapsed diagonal refresh uses new covariance and preserves real cells", {
-	refresh = lame:::.lame_refresh_diagonal
-	set.seed(871)
-	Z = array(rnorm(18), c(3, 3, 2)); means = matrix(seq(-0.5, 0.5, length.out = 6), 3, 2)
-	rho = c(-0.4, 0.7); s2 = 0.6
-	z = refresh(Z, means, rho, s2)
-	for (t in 1:2) {
-		mask = row(Z[, , t]) != col(Z[, , t])
-		expect_identical(z[, , t][mask], Z[, , t][mask])
-	}
-	x = replicate(3000, as.numeric(lame:::.lame_diagonal(refresh(Z, means, rho, s2))))
-	truth_sd = rep(sqrt((1 + rho) * s2), each = 3)
-	expect_true(all(abs(rowMeans(x) - as.numeric(means)) < 6 * truth_sd / sqrt(ncol(x))))
-	expect_true(all(abs(apply(x, 1, sd) - truth_sd) < 6 * truth_sd / sqrt(2 * ncol(x))))
-	for (nt in c(1L, 2L)) {
-		z = array(0, c(1, 1, nt)); m = lame:::.lame_diagonal(z)
-		expect_identical(dim(m), c(1L, nt))
-		expect_identical(dim(refresh(z, m, 0, 1)), dim(z))
-	}
 })
 
 test_that("one static coefficient with scalar g is sampled in dynamic-beta fits", {

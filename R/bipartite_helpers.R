@@ -192,7 +192,7 @@ init_bipartite_startvals <- function(
 			skipped <- c(skipped, "Sab")
 		}
 	}
-	for (nm in c("rho_uv", "sigma_uv", "rho_ab", "sigma_ab", "level_move_sd")) take(nm, scalar_ok)
+	for (nm in c("rho_uv", "sigma_uv", "rho_ab", "sigma_ab")) take(nm, scalar_ok)
 	if (length(skipped) > 0L) {
 		cli::cli_warn(c(
 			"{.arg start_vals} slot{?s} {.val {skipped}} do{?es/} not match this bipartite panel and {?is/are} ignored.",

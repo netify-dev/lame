@@ -122,6 +122,20 @@ test_that("resume completes unfinished burn-in and rejects incompatible layouts"
 	unlink(ck)
 })
 
+test_that("a checkpoint carrying tuning values of retired moves resumes and ignores them", {
+	skip_on_cran()
+	a = checkpoint_panel(); a$R = 0L
+	f = suppressMessages(do.call(lame, a))
+	old = f$start_vals
+	old$checkpoint_state$values[c("lev_sd", "dev_sd", "dhmc_sd", "ab_hyper_par")] = list(0.3, 0.2, 0.1, c(1, 1))
+	a$burn = 0L
+	a$start_vals = f$start_vals; f_new = suppressMessages(do.call(lame, a))
+	a$start_vals = old; f_old = suppressMessages(do.call(lame, a))
+	expect_identical(f_old$BETA, f_new$BETA)
+	expect_identical(f_old$VC, f_new$VC)
+	expect_false(any(c("lev_sd", "dev_sd", "dhmc_sd", "ab_hyper_par") %in% names(f_old$start_vals$checkpoint_state$values)))
+})
+
 
 test_that("pooled persistence retains its hierarchical state across resume", {
 	skip_on_cran()

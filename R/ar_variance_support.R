@@ -1,38 +1,5 @@
-# keep an AR coefficient proposal only inside the joint prior support
-# (rejection preserves detailed balance; clipping to the boundary would not)
-.lame_ar_rho_support <- function(
-	candidate,
-	current,
-	sigma,
-	stat_var_cap = Inf,
-	bound = 0.99
-) {
-	if (!is.finite(candidate) || abs(candidate) > bound) return(current)
-	if (is.finite(stat_var_cap) && sigma^2 > stat_var_cap * (1 - candidate^2))
-		return(current)
-	candidate
-}
-
-# reject residual variance draws below the bound implied by the stationary
-# variance caps (a lazy Gibbs step); unbounded models return the draw unchanged
-.lame_ar_s2_support <- function(
-	candidate,
-	current,
-	rho_ab = NULL,
-	sigma_ab = NULL,
-	ab_cap = Inf,
-	rho_uv = NULL,
-	sigma_uv = NULL,
-	uv_cap = Inf
-) {
-	lower <- 0
-	if (is.finite(ab_cap) && !is.null(sigma_ab))
-		lower <- max(lower, sigma_ab^2 / (ab_cap * (1 - rho_ab^2)))
-	if (is.finite(uv_cap) && !is.null(sigma_uv))
-		lower <- max(lower, sigma_uv^2 / (uv_cap * (1 - rho_uv^2)))
-	if (is.finite(candidate) && candidate >= lower) candidate else current
-}
-
+# starting AR(1) hyperparameters inside the joint prior support: a resumed chain outside it is
+# refused, a fresh chain is moved to the nearest supported value
 .lame_ar_start_support <- function(
 	rho,
 	sigma,

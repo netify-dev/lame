@@ -58,13 +58,6 @@ test_that("the complete saved predictor includes all contemporaneous components 
 		ref = sum(X[[t]][i, j, ] * beta[t, ]) + a[i, t] + b[j, t] + sum(U[i, , t] * G[, 1, t]) * V[j, 1, t] + offset[i, j, t]
 		expect_equal(actual[i, j, t], ref, tolerance = 1e-14)
 	}
-	Xs = lapply(seq_len(nt), function(t) array(rnorm(n * n * p), c(n, n, p)))
-	bs = matrix(rnorm(n * nt), n, nt); Vs = array(rnorm(n * 2 * nt), c(n, 2, nt))
-	for (active in c(FALSE, TRUE)) {
-		raw = score_contract_private(".lame_saved_predictor")(Xs, beta, a, bs, U, Vs, rank_active = active)
-		sym = score_contract_private(".lame_saved_predictor")(Xs, beta, a, bs, U, Vs, rank_active = active, symmetric = TRUE)
-		for (t in seq_len(nt)) expect_equal(sym[, , t], (raw[, , t] + t(raw[, , t])) / 2, tolerance = 0)
-	}
 })
 
 test_that("AME posthoc scores match each active draw and its bipartite interaction", {
@@ -218,9 +211,8 @@ test_that("beta-only AME scores do not invent a rank or actor block", {
 	expect_equal(score_contract_private(".ame_compute_log_lik_post_hoc")(fit, Y, "binary"), ll, tolerance = 0)
 })
 
-test_that("short ordinal intervals retain their original width in scores and Cowles target", {
+test_that("short ordinal intervals retain their original width in scores", {
 	fn = score_contract_private(".lame_explicit_ordinal_loglik")
-	marginal = score_contract_private(".ord_marginal_loglik")
 	for (w in c(1e-4, 1e-12, 1e-20, 1e-100)) for (eta in c(0, -40, 40)) {
 		# independent change of variables z = w*t on the unshifted cut interval
 		ref = dnorm(-eta, log = TRUE) + log(w) + log(
@@ -234,14 +226,9 @@ test_that("short ordinal intervals retain their original width in scores and Cow
 		)
 		actual = fn(2, eta, c(0, w), c(1, 2, 3))
 		expect_equal(actual, ref, tolerance = 1e-12)
-		expect_equal(marginal(c(-Inf, 0, w, Inf), eta, 2), ref, tolerance = 1e-12)
 	}
 	expect_equal(fn(2, 1e6, c(0, 1e-20), c(1, 2, 3)), dnorm(-1e6, log = TRUE) + log(1e-20), tolerance = 1e-14)
 	expect_identical(score_contract_private("log_phi_diff")(Inf, -Inf), 0)
-	# the Cowles acceptance log ratio is finite for these valid proposals
-	before = marginal(c(-Inf, 0, 1e-20, Inf), c(0, -40, 40), rep(2, 3))
-	after = marginal(c(-Inf, 0, 2e-20, Inf), c(0, -40, 40), rep(2, 3))
-	expect_equal(after - before, 3 * log(2), tolerance = 1e-12)
 })
 
 

@@ -21,7 +21,8 @@ column (\code{b}) quantiles; a symmetric fit has one effect per actor, so
 \item{probs}{Numeric vector of probabilities for quantiles}
 }
 \value{
-Matrix or array of posterior quantiles
+Matrix or array of posterior quantiles; for "UV" an array of rows x
+columns (x periods for moving positions) x \code{probs}
 }
 \description{
 Extract posterior quantiles for model components

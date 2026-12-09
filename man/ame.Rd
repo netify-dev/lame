@@ -18,7 +18,7 @@ ame(
   R_col = NULL,
   mode = c("unipartite", "bipartite"),
   family = "normal",
-  intercept = !(family == "ordinal"),
+  intercept = !(family \%in\% c("ordinal", "ord")),
   symmetric = FALSE,
   prior = list(),
   g = NA,
@@ -71,11 +71,11 @@ to numeric matrix internally. In a symmetric model (\code{symmetric = TRUE}) eac
 \item{Xcol}{For unipartite: an n x pc matrix of \strong{receiver} (column) covariates. For bipartite:
 an nB x pc matrix of column-node covariates. A \code{data.frame} is accepted and coerced internally. In a symmetric model a node covariate may be given in \code{Xrow}, in \code{Xcol} or in both, and each distinct covariate enters once, as \code{<name>_node}.}
 
-\item{rvar}{logical: fit row random effects (asymmetric case)?}
+\item{rvar}{logical: fit row random effects (asymmetric case)? With one margin switched off, the coefficients are drawn with the other margin's effects integrated out, then those effects given them, as with both margins.}
 
 \item{cvar}{logical: fit column random effects (asymmetric case)?}
 
-\item{dcor}{logical: fit a dyadic correlation (asymmetric case)? Note: not used for bipartite networks. With \code{method = "als"} the argument goes to \code{\link{ame_als}}, whose directed binary probit, Poisson or normal fit then has the correlation in its likelihood.}
+\item{dcor}{logical: fit a dyadic correlation (asymmetric case)? Note: not used for bipartite networks. With \code{method = "als"} the argument goes to \code{\link{ame_als}}, whose directed binary probit, Poisson or normal fit then has the correlation in its likelihood. In a directed binary fit with a static \eqn{\rho} every 25th sweep also draws \eqn{\rho} with the two latent responses of each dyad integrated out (bivariate normal probabilities of the observed pairs), then those responses given it, both exactly; given the latent responses alone \eqn{\rho} moves by about one over the square root of the number of dyads per sweep.}
 
 \item{nvar}{logical: fit nodal random effects (symmetric case)?}
 
@@ -93,13 +93,16 @@ change over time) reproduces them without saturating.}
 
 \item{mode}{character: either "unipartite" (default) for square networks or "bipartite" for rectangular networks.
 Not all combinations of \code{family} and \code{mode} are supported -- see the table under \strong{Supported
-family x mode combinations} below.}
+family x mode combinations} below.
+A bipartite fit with static positions draws, every sweep and exactly, the split of scale and direction between the positions and the interaction matrix (\eqn{U A}, \eqn{A^{-1} G B^{-T}}, \eqn{V B}), which leaves every product unchanged.}
 
 \item{family}{character: one of "normal","binary","ordinal","poisson". See the
 \strong{Supported family x mode combinations} table below for which combinations are valid; see \strong{Details}
 for the model assumptions behind each family.}
 
-\item{intercept}{logical: fit model with an intercept?}
+\item{intercept}{logical: fit model with an intercept? An ordinal fit with data-induced
+cutpoints has none, as its cutpoints take its place: \code{intercept = TRUE} leaves it out with a
+warning.}
 
 \item{symmetric}{logical: Is the sociomatrix symmetric by design?}
 
@@ -146,8 +149,6 @@ default there is the variance of the response for the normal family
 (so that the prior is the same in any unit of the response) and 1 on
 the latent scale of the other families; elsewhere that prior is
 controlled separately by \code{g}.}
-\item{s2u0}{Prior variance for multiplicative effects (default: 1).
-\emph{Used by the bipartite and longitudinal paths.}}
 \item{Suv0}{Inverse-Wishart (inverse) scale matrix for the
 multiplicative-effects covariance. The prior scale is
 \code{kappa0 * Suv0} and the prior mean is
@@ -167,7 +168,8 @@ response, as the product \eqn{u_i'v_j} is). Every period of a
 \code{\link{lame}} has the same default. A bipartite network has no covariance of this kind
 (the rows of its factors have a unit-free N(0, I) prior and the interaction matrix carries the
 scale), and supplying \code{Suv0} or \code{kappa0} for one is an error of class
-\code{"lame_prior_unused"}.}
+\code{"lame_prior_unused"}, as for a symmetric network (its own position prior) and for
+\code{R = 0}.}
 \item{kappa0}{Prior degrees of freedom for the multiplicative-effects
 covariance \eqn{\Sigma_{uv}}. The default when R > 0 is
 \code{round((2 * R + 2) * m)}: \eqn{2R + 2}, the smallest value for
@@ -182,34 +184,6 @@ factors, and the prior then holds \eqn{\Sigma_{uv}} near the data
 scale \eqn{s I} with more pseudo-observations; \eqn{m} depends on
 the density, not on the number of actors. Higher values impose
 stronger shrinkage of the latent factors toward the prior scale.}
-\item{actor_move}{Logical, default \code{TRUE}. For \code{"poisson"} and
-\code{"ordinal"} fits (unipartite, directed or symmetric, and
-bipartite): translate each actor's level together with the latent
-values of its row and column (an exact draw: the Gaussian density of
-the latent array is unchanged, so the conditional is the level prior
-times the Poisson factor, or the interval the ranks or cutpoints
-allow), draw the location of the latent array (ordinal), and, for the
-Poisson family, translate the coefficients and move the dyadic
-variance and correlation together with the latent residuals and
-redraw the positions with the latent values of their rows and columns. The
-augmented sweep moves an actor with no events, and the intercept and
-the spread of the levels with it, by steps of order
-\code{sqrt(s2 / number of cells)}, which takes thousands of sweeps on a
-sparse panel; the updates leave the posterior unchanged. For binary fits (unipartite,
-directed or symmetric, with any additive margin in the model, a fit
-with none drawing the positions alone, and bipartite; complete or with
-missing cells and actors):
-redraw each actor's level and static position from its exact
-conditional with the latent array integrated out (an elliptical
-slice step). The augmented sweep moves an actor whose cells hold no
-events by a step of order \code{1 / sqrt(number of cells)} however
-wide its posterior is, so such an actor relaxes slowly; the update
-leaves the posterior unchanged. A bipartite fit of any family with an
-intercept also draws, exactly, along the ridge that the intercept
-shares with the means of its (uncentred) additive effects (a shift of
-the intercept and the opposite shift of the levels changes no
-predictor, so the draw has no likelihood term). \code{FALSE} omits them; the work is recorded in
-\code{fit$actor_move}.}
 \item{chain_extensions}{Number of times the chains are continued while the
 drift check or the between-chain check flags them (a drifting chain, an R-hat
 above its threshold, or a series with too few effective draws to compare the
@@ -217,20 +191,9 @@ chains; default 3). Chains that still drift or disagree after the last
 extension are returned with a warning of class \code{lame_chain_unsettled}
 and \code{fit$auto_extend$settled = FALSE};
 chains still too short to compare are returned with a warning of class
-\code{lame_chain_not_compared}; 0 decides on the first block. An extension is
+\code{lame_chain_not_compared} and \code{fit$auto_extend$settled = FALSE}; 0 decides on the first block. An extension is
 a block of \code{nscan} sweeps, longer when series are short of effective
 draws (see the convergence policy).}
-\item{actor_move_every}{Number of sweeps between visits of that update
-(default 10, and 2 for the Poisson translations; 1 for the draw along
-the intercept ridge of bipartite fits).}
-\item{uv_g_scale_move}{Logical, default \code{TRUE}. For bipartite fits with
-positions: each sweep also draws, exactly, the factors by which the
-columns of the positions and the rows and columns of the interaction
-matrix are rescaled, and the shears between columns of a side (each a
-Gaussian draw), without changing their product, because the unit
-priors anchor the split of scale between them weakly and the
-conditional updates cross it slowly. \code{FALSE} omits it; its work is
-recorded in \code{fit$uv_g_scale_move}.}
 \item{uv_split_move}{Logical, default \code{TRUE}. For directed fits with latent factors
 (\code{R > 0}): draw the split of the scale between \eqn{U} and \eqn{V}
 exactly (\eqn{U \to cU}, \eqn{V \to V/c} leaves the product and the likelihood
@@ -240,44 +203,10 @@ draws moved the split by a few percent per sweep against a posterior sd of
 0.2 to 0.5. At \code{R >= 2} the rest of the gauge \eqn{U \to UA},
 \eqn{V \to VA^{-T}} is drawn the same way, one slice step for the scale of
 each column and one for each shear \eqn{A = I + h e_k e_l'}; for symmetric fits
-each column of \eqn{U} is split against its eigen-weight. \code{lame()} draws the same split for position paths
-(\code{dynamic_uv = TRUE}, directed and bipartite), and with
-\code{prior$uv_rotation_move} the orientation of each period of directed
-paths at \code{R >= 2}. Recorded in \code{fit$uv_split_move}.}
-\item{sparse_position_move}{Logical, default \code{TRUE}. For directed
-\code{"ordinal"} fits with latent factors (\code{R > 0}): each
-sweep also draws the position of every sender and receiver together with the
-latent values of its row or column, exactly. Moving \eqn{u_i} changes the
-predictor of row \eqn{i} by a different amount in each column; carrying the
-latent values along changes no residual, so the conditional of the position is
-its prior times the indicator that the shifted row is still a latent row the
-data allow, drawn by an elliptical slice step. Actors the data bound on one
-side only (only the lowest category) move across
-their wide posterior in a few sweeps instead of by random walk. Recorded in
-\code{fit$sparse_position_move}.
-An ordinal fit that runs it visits the level translations of
-\code{actor_move} every sweep unless \code{actor_move_every} says otherwise.}
-\item{sparse_position_every}{Sweeps between visits of \code{sparse_position_move}
-(default 1: every sweep).}
-\item{cov_ridge_move}{Logical, default \code{TRUE}. For bipartite fits with a row
-or column covariate (a design slice that is constant along the columns or
-the rows): each sweep also draws, exactly, the amount by which the
-coefficient and the additive effects of that margin trade against one
-another without changing any cell's predictor. The two conditional
-draws cross this ridge slowly. Directed unipartite fits of \code{ame()} and
-\code{lame()} (static or dynamic additive effects, static coefficients) take the same
-draw. \code{FALSE} omits it.}
-\item{ab_shift_move}{Logical, default \code{TRUE}. For bipartite fits without an
-intercept (\code{intercept = FALSE}, the default of \code{"ordinal"}) with row and
-column effects (\code{rvar} and \code{cvar}): each sweep also draws, exactly, the
-shift of the row effects against the column effects. Adding \eqn{c} to every
-\eqn{a_i} and subtracting it from every \eqn{b_j} leaves every \eqn{a_i + b_j}, so
-the likelihood, unchanged; only the prior of the effects pins \eqn{c}, and the
-draws of \eqn{a} given \eqn{b} and \eqn{b} given \eqn{a} cross it slowly, so
-\eqn{c} is drawn from its normal conditional. Directed unipartite fits draw the
-coefficients and both effects jointly and need no such draw; \code{lame()} takes it
-for directed and bipartite fits. Recorded in \code{fit$ab_shift_move}.
-\code{FALSE} omits it.}
+each column of \eqn{U} is split against its eigen-weight. For position paths
+(\code{dynamic_uv = TRUE}) \code{lame()} draws, under the same switch, the mirror
+of the persistence and the gauge of the paths from each period on (see
+\code{\link{lame}}). Recorded in \code{fit$uv_split_move}.}
 \item{ordinal_scale_move}{Logical, default \code{TRUE}. For
 \code{"ordinal"} fits: each sweep also draws, exactly, the scale of the
 whole state (the coefficients, the additive effects and the latent
@@ -294,7 +223,8 @@ now 600 and 400. \code{FALSE} omits it; its work is recorded in
 \code{fit$ordinal_scale_move}. See \code{\link{lame}}.}
 \item{binary_scale_move}{Logical, default \code{TRUE}. For \code{"binary"}
 fits: every \code{binary_scale_every} sweeps the coefficients and the
-additive effects are multiplied by a factor drawn exactly from its
+additive effects (and the interaction matrix of a bipartite fit with
+latent positions) are multiplied by a factor drawn exactly from its
 conditional density, with the latent array integrated out. The
 augmented sweep crosses that direction by steps of
 \code{1 / sqrt(number of cells)}, and when a covariate separates the
@@ -311,7 +241,9 @@ between the draws of that factor.}
 Common usage: prior = list(Sab0 = diag(c(2, 2)), eta0 = 10) for moderate
 shrinkage, or prior = list(Sab0 = diag(c(0.5, 0.5))) for tighter control.
 For a unipartite cross-sectional \code{ame()} fit the prior is controlled by
-\code{Sab0}, \code{eta0}, \code{Suv0} and \code{g}.}
+\code{Sab0}, \code{eta0}, \code{Suv0} and \code{g}.
+With \code{method = "als"} a prior entry other than \code{s20} (normal and Poisson) is an error of class
+\code{"lame_prior_unused"}: the fast route reads no other.}
 
 \item{g}{optional \strong{scalar} regression prior scale, independent of
 the residual variance. The unipartite Gaussian block uses precision
@@ -396,7 +328,13 @@ additive-effect draws on \code{fit$a_samples} / \code{fit$b_samples}
 \item{cores}{integer or \code{NULL}: workers for the chains. The chains run
 forked on Unix, at most one worker per chain; \code{NULL} uses
 \code{getOption("lame.cores")} if set and otherwise all cores but one.
-Windows runs the chains one after the other.}
+Windows runs the chains one after the other. A chain samples on up to 4
+threads once its network has 10000 cells (its share of the free cores while
+chains run at once); \code{options(lame.cores = k)} caps chains and threads
+together at \code{k}, and while \code{R CMD check} runs (2 cores) or
+\code{OMP_THREAD_LIMIT} is a positive whole number the package stays within
+that limit. Inside a forked process (\code{parallel::mclapply()}) the chains
+run one after the other on one thread.}
 
 \item{chains}{integer: the number of independently seeded chains (default 2,
 or \code{getOption("lame.chains")}). Chain \eqn{k} runs with seed
@@ -449,7 +387,9 @@ prevents cellwise factorization. Default \code{FALSE}.}
 data-induced cutpoints; \code{"explicit"} samples ordered cutpoints with the first fixed at zero and unit latent residual
 variance. Independent directed and symmetric models use the Cowles (1996)
 marginal Metropolis-Hastings update. Directed models with \code{dcor = TRUE}
-use cutpoint Gibbs updates conditional on the correlated latent observations.
+use cutpoint Gibbs updates conditional on the correlated latent observations,
+each followed by a joint move of the cutpoint with the latent values of the
+two categories it bounds.
 Explicit cutpoints are supported for unipartite models; predictions retain
 the original numeric category labels and use each saved cutpoint draw.
 Ignored for other families.}
@@ -489,12 +429,21 @@ See \code{\link{gof}} for post-hoc computation and \code{\link{gof_plot}} for vi
 (static effects), used by \code{simulate()} to draw the effects}
 \item{BPM}{Additive column/receiver effects (m-vector); NULL for symmetric networks}
 \item{U}{Multiplicative row/sender factors (n xR matrix): the factors of the
-posterior mean product \code{UVPM} at rank R, columns in decreasing order of
-its singular values (see \code{\link{latent_positions}})}
+posterior mean product \code{UVPM} (plus the mean of \code{UV_MEAN} when the fit has
+one) at rank R, columns in decreasing order of its singular values (see
+\code{\link{latent_positions}})}
 \item{V}{Multiplicative column/receiver factors (m xR matrix); NULL for symmetric networks}
 \item{L}{Eigenvalue matrix (R xR diagonal); symmetric networks only}
 \item{G}{Bipartite networks only: the interaction matrix of \eqn{U G V'},
-the identity, so that \eqn{U G V'} is the best rank-R part of \code{UVPM}}
+the identity, so that \eqn{U G V'} is the best rank-R part of \code{UVPM} (plus the
+mean of \code{UV_MEAN} when the fit has one)}
+\item{UV_MEAN}{For a fit with an intercept and a positive rank that has a margin
+switched off (\code{rvar} or \code{cvar}, or \code{nvar} of a symmetric fit), other
+than an ordinal fit with data-induced cutpoints, a draws x 1 matrix: the average of
+\eqn{U G V'} (\eqn{G} the identity on a one-mode fit) over the cells, which the data
+identify only together with the intercept. The reported intercept of each draw carries
+it, \code{UVPM} has it removed, and \code{U}, \code{V} factor \code{UVPM} plus its
+mean}
 \item{U_sd, V_sd}{With saved latent draws (\code{posterior_options(save_UV =
 TRUE)}), the posterior standard deviation of each coordinate of \code{U} and
 \code{V}, each draw matched onto the reported positions by a move that
@@ -512,9 +461,8 @@ predictor and of the residual variance; see the Poisson model details.}
 \item{family}{Model family (normal, binary, etc.)}
 \item{mode}{Network mode (unipartite or bipartite)}
 \item{sampler_health}{For MCMC fits, counts of numerical failures,
-separated from valid prior-bound rejections. A numerical failure (a caught
-collapsed reciprocity or utility-refresh error in unipartite fits, a failed
-U, V or G draw in bipartite ones) aborts the fit with an error of class
+separated from valid prior-bound rejections. A numerical failure in a
+sampler step aborts the fit with an error of class
 \code{lame_sampler_failure} that carries the counts in its \code{health}
 field, so a returned fit has none. A proposal outside the prior's box
 (\code{prior$uv_max_abs}, \code{prior$G_max}) is a Metropolis rejection of
@@ -524,57 +472,20 @@ and G counts per Gaussian interaction-matrix draw.}
 \item{sampler_health_iterations}{Number of burn-in plus production sweeps
 included in the MCMC health counts. U and V proposal counts in bipartite
 fits can exceed this number because each sweep visits multiple actor rows.}
-\item{exact_fallbacks}{Named counts of the times a step kept its state after a
-numerical failure where keeping it leaves the posterior invariant; they do
-not stop the fit, \code{summary()} states them and a count above a tenth of
-the sweeps warns with class \code{lame_exact_fallbacks}. Empty when there was
-none.}
-\item{ab_shift_move}{For bipartite fits without an intercept, the sweeps the shift
-of the row effects against the column effects was drawn (\code{visits}) and the
-sweeps at which it moved them (\code{moved}; see \code{ab_shift_move} in
-\code{prior}); absent when the draw did not run}
-\item{uv_g_scale_move}{For bipartite fits with positions, the number of sweeps
-and of rescaled coordinates of the draw along the scale ridge of the positions
-and the interaction matrix (see \code{uv_g_scale_move} in \code{prior}); absent
-when the update did not run}
 \item{ordinal_scale_move}{For \code{"ordinal"} fits, the sweeps the scale moves
 visited (\code{visits}) and the sweeps at which the scale of the whole state
 moved (\code{orbit_moved}); absent when the moves did not run}
-\item{poisson_period_move}{For \code{"poisson"} fits, the sweeps the scale move
-visited (\code{visits}) and its proposals and accepts (\code{scale_attempts},
-\code{scale_accepts}, and for the correlation alone \code{scale_rho_attempts},
-\code{scale_rho_accepts}); absent when the move did not run}
 \item{binary_scale_move}{For \code{"binary"} fits, the draws of the scale of the linear
 predictor (\code{visits}), the evaluations of its density they used (\code{evals}) and the
 draws that moved the state (\code{moved}); absent when the draw did not run}
-\item{actor_move}{For Poisson and ordinal fits, the work of the translations of
-the levels with the latent array: \code{visits}, the level translations drawn
-(\code{level_calls}), the likelihood evaluations of the Poisson ones
-(\code{level_evals}), \code{stuck} and \code{skipped} steps, the draws of the
-location of the latent array (\code{location_calls}, ordinal), the
-coefficient translations (\code{coef_calls}, \code{coef_evals},
-\code{coef_stuck}; Poisson), the position steps (\code{uv_calls},
-\code{uv_evals}, \code{uv_stuck}; Poisson with positions) and the attempts and accepts of the scale move of
-the dyadic variance and correlation (\code{scale_attempts},
-\code{scale_accepts}, \code{rho_attempts}, \code{rho_accepts}; Poisson);
-for binary fits, the work of the collapsed
-per-actor update: \code{visits}, the slice steps of the level translations
-(\code{level_calls}) and of the static positions (\code{uv_calls}), the
-likelihood evaluations they used (\code{level_evals}, \code{uv_evals}), the
-steps that failed to terminate (\code{stuck}) and, for bipartite fits, the
-draws along the ridge of the intercept and the additive-effect means
-(\code{ridge_calls}); for the
-other families of a bipartite fit with an intercept, \code{visits} and the
-draws along the ridge of the intercept and the level means
-(\code{ridge_calls}); absent when the updates did not run (see
-\code{actor_move} in \code{prior})}
 \item{symmetric}{Logical indicating if network is symmetric}
 \item{R}{Dimension of multiplicative effects}
 \item{prior_supplied}{\code{TRUE} when \code{prior} carried \code{Sab0},
 \code{eta0} or \code{etaab}}
 
 \strong{Optional Posterior Samples (if requested via posterior_options):}
-\item{U_samples}{Samples of U (n x R x iterations array)}
+\item{U_samples}{Samples of U (n x R x iterations array). The draws of all chains share one orientation, the first
+chain's; the orientation itself is a convention, as only products such as U V' are identified}
 \item{V_samples}{Samples of V (m x R x iterations array)}
 \item{a_samples}{Samples of row effects (n x iterations matrix)}
 \item{b_samples}{Samples of column effects (m x iterations matrix); in a
@@ -635,6 +546,15 @@ and \code{kappa0} degrees of freedom);
 the dyad-correlation \eqn{\rho} has a flat prior on \eqn{(-1, 1)} (the prior
 \code{\link{lame}} uses), updated with Metropolis steps. See
 \code{prior_summary(fit)} for the priors actually used.
+
+\strong{Binary fits.} A directed binary fit draws, every fifth sweep, each
+actor's sender effect with its static row of U, then its receiver effect with
+its static row of V, with the latent array integrated out given the shared
+factor of each dyad, so that each cell contributes one probit factor: one
+Metropolis-Hastings step per side from the Gaussian of the local quadratic
+expansion of its conditional, then the latent array from its conditional. An
+actor with few ties then crosses its posterior in a few sweeps. See
+\code{\link{lame}}.
 
 \strong{Choosing R.} The multiplicative rank \code{R} controls the
 dimensionality of latent homophily / heterogeneity not explained
@@ -775,9 +695,7 @@ exposure).
 \section{Supported family x mode combinations}{
 
 Every \code{family} is supported under
-both \code{mode}s. The bipartite Z-samplers live in \code{R/rZ_bipartite.R}
-and dispatch per family; see also the inline comment in \code{R/lame.R}
-(the rectangular samplers live in \code{R/rZ_bipartite.R}).
+both \code{mode}s.
 
 \tabular{lll}{
 \strong{family}  \tab \strong{unipartite} \tab \strong{bipartite} \cr
@@ -1004,7 +922,8 @@ The chains are compared on a series only when they hold enough effective draws
 standard deviation apart at least 95 percent of the time; a series with fewer is
 flagged as having too few effective draws to compare (see \emph{Gate thresholds}
 in \code{\link{lame}}). The monitored set is every regression coefficient,
-\code{va}, \code{vb}, \code{cab}, \code{ve}, \code{rho}, and summaries of the
+\code{va}, \code{vb}, \code{cab}, \code{ve}, \code{rho}, the free cutpoints of an explicit
+ordinal fit (\code{fit$ALPHA}), and summaries of the
 additive and latent structure recorded at every stored draw (the rms of
 \code{a} and \code{b}, the largest actor effect, the rms of the latent product
 \eqn{UV'}, the norm of \code{G} of a bipartite fit and the split of scale between
@@ -1039,7 +958,10 @@ every chain. Inspect the traces or run longer before relying on such a fit. If t
 block only hold too few effective draws on some series, the fit is returned with
 a warning of class \code{lame_chain_not_compared} that names them and the
 \code{nscan} that would be enough, and \code{fit$rhat} marks them
-\code{informative = FALSE}. \code{prior = list(chain_extensions = 0)} decides on
+\code{informative = FALSE}; that fit, like one whose run stopped at
+\code{max_seconds}, has \code{fit$auto_extend$settled} \code{FALSE}, \code{print()}
+says that its chains were not compared, and \code{lame_resume(fit, nscan = )}
+continues every chain. \code{prior = list(chain_extensions = 0)} decides on
 the first block; \code{chains = 1} runs one chain with the drift check only. No
 chain that still drifts, or an R-hat still above its threshold, after the last
 extension is returned with its draws. The

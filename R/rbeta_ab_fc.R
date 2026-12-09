@@ -77,8 +77,7 @@ rbeta_ab_fc <- function(
 		rho,
 		s2,
 		iV0,
-		m0,
-		FALSE
+		m0
 	)
 	list(beta = as.numeric(out$beta), a = as.numeric(out$a), b = as.numeric(out$b))
 }

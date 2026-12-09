@@ -1,3 +1,9 @@
+// no floating-point contraction in this file: the draws do not depend on the compiler's default
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
 // Exact observed-probit Langevin transitions, period intercept updates, scale interweaving, prior refresh, sign reflections, and replica exchange.
 // The state carries a random-walk intercept path: icpt_t = sigma_b sqrt(lam0) (w_2 + ... + w_t), w ~ N(0, 1),
 // added to the static intercept, because the shared actor effects sum to zero in every period.

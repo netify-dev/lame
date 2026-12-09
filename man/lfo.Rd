@@ -55,6 +55,9 @@ effect and uses held-out exposure. Supported families are normal, binary
 and Poisson; symmetric networks score each unordered dyad once.
 Refits retain the original covariate roles, selected dynamic coefficients
 and user priors, recomputing empirical defaults on training data only.
+With \code{time_index}, a refit moves its coefficients, effects and
+positions over the gap into the held-out period, as \code{predict(h = 1)}
+does over a fitted gap.
 }
 \examples{
 \donttest{

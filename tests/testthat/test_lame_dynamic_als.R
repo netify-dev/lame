@@ -1752,19 +1752,6 @@ test_that("lame(method = 'als') passes ALS solver options to the route that has 
 		"not available for dynamic ALS"
 	)
 	expect_error(
-		lame(
-			Y,
-			Xdyad = X,
-			family = "normal",
-			R = 2,
-			method = "als",
-			dynamic_uv = TRUE,
-			als_multistart = "cheap",
-			verbose = FALSE
-		),
-		"not available for dynamic ALS"
-	)
-	expect_error(
 		lame:::lame_dynamic_als(
 			Y,
 			Xdyad = X,

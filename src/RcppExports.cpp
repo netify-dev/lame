@@ -191,6 +191,112 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// ae_sym_lead_cpp
+SEXP ae_sym_lead_cpp(const NumericMatrix& A, int R);
+RcppExport SEXP _lame_ae_sym_lead_cpp(SEXP ASEXP, SEXP RSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericMatrix& >::type A(ASEXP);
+    Rcpp::traits::input_parameter< int >::type R(RSEXP);
+    rcpp_result_gen = Rcpp::wrap(ae_sym_lead_cpp(A, R));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ae_sym_block_cpp
+SEXP ae_sym_block_cpp(const NumericMatrix& A, int R, SEXP start);
+RcppExport SEXP _lame_ae_sym_block_cpp(SEXP ASEXP, SEXP RSEXP, SEXP startSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericMatrix& >::type A(ASEXP);
+    Rcpp::traits::input_parameter< int >::type R(RSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type start(startSEXP);
+    rcpp_result_gen = Rcpp::wrap(ae_sym_block_cpp(A, R, start));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ae_gauss_cells_cpp
+List ae_gauss_cells_cpp(const NumericVector& y, const NumericVector& m, const NumericVector& v, const NumericVector& ve, const IntegerVector& one, const IntegerVector& two, int threads);
+RcppExport SEXP _lame_ae_gauss_cells_cpp(SEXP ySEXP, SEXP mSEXP, SEXP vSEXP, SEXP veSEXP, SEXP oneSEXP, SEXP twoSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericVector& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type m(mSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type v(vSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type ve(veSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type one(oneSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type two(twoSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(ae_gauss_cells_cpp(y, m, v, ve, one, two, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ae_gauss_info_w_cpp
+NumericVector ae_gauss_info_w_cpp(const NumericVector& y, const NumericVector& m, const NumericVector& v, const NumericVector& ve, const IntegerVector& one, const IntegerVector& two, int threads);
+RcppExport SEXP _lame_ae_gauss_info_w_cpp(SEXP ySEXP, SEXP mSEXP, SEXP vSEXP, SEXP veSEXP, SEXP oneSEXP, SEXP twoSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericVector& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type m(mSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type v(vSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type ve(veSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type one(oneSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type two(twoSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(ae_gauss_info_w_cpp(y, m, v, ve, one, two, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ae_gauss_pair_cells_cpp
+List ae_gauss_pair_cells_cpp(const NumericVector& y, const NumericVector& eta, const NumericVector& V3, const IntegerVector& one, const IntegerVector& two, const NumericVector& y1, const NumericVector& y2, const NumericVector& cvv, double rho, double ve, int threads);
+RcppExport SEXP _lame_ae_gauss_pair_cells_cpp(SEXP ySEXP, SEXP etaSEXP, SEXP V3SEXP, SEXP oneSEXP, SEXP twoSEXP, SEXP y1SEXP, SEXP y2SEXP, SEXP cvvSEXP, SEXP rhoSEXP, SEXP veSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericVector& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type V3(V3SEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type one(oneSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type two(twoSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type y1(y1SEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type y2(y2SEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type cvv(cvvSEXP);
+    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
+    Rcpp::traits::input_parameter< double >::type ve(veSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(ae_gauss_pair_cells_cpp(y, eta, V3, one, two, y1, y2, cvv, rho, ve, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ae_gauss_pair_info_w_cpp
+List ae_gauss_pair_info_w_cpp(const NumericVector& y, const NumericVector& eta, const NumericVector& V3, const IntegerVector& one, const IntegerVector& two, const NumericVector& cv, double rho, double ve, int threads);
+RcppExport SEXP _lame_ae_gauss_pair_info_w_cpp(SEXP ySEXP, SEXP etaSEXP, SEXP V3SEXP, SEXP oneSEXP, SEXP twoSEXP, SEXP cvSEXP, SEXP rhoSEXP, SEXP veSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericVector& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type V3(V3SEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type one(oneSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type two(twoSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type cv(cvSEXP);
+    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
+    Rcpp::traits::input_parameter< double >::type ve(veSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(ae_gauss_pair_info_w_cpp(y, eta, V3, one, two, cv, rho, ve, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ae_pair_cov_cpp
+NumericVector ae_pair_cov_cpp(const NumericMatrix& S, const IntegerVector& i, const IntegerVector& j, int nr);
+RcppExport SEXP _lame_ae_pair_cov_cpp(SEXP SSEXP, SEXP iSEXP, SEXP jSEXP, SEXP nrSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericMatrix& >::type S(SSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type i(iSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type j(jSEXP);
+    Rcpp::traits::input_parameter< int >::type nr(nrSEXP);
+    rcpp_result_gen = Rcpp::wrap(ae_pair_cov_cpp(S, i, j, nr));
+    return rcpp_result_gen;
+END_RCPP
+}
 // ae_jb_blocks_cpp
 Rcpp::List ae_jb_blocks_cpp(const arma::cube& D, const arma::mat& Bt);
 RcppExport SEXP _lame_ae_jb_blocks_cpp(SEXP DSEXP, SEXP BtSEXP) {
@@ -333,20 +439,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// ae_pair_cross_cpp
-List ae_pair_cross_cpp(const NumericVector& cw, const NumericVector& X, int n, int Tt, int p);
-RcppExport SEXP _lame_ae_pair_cross_cpp(SEXP cwSEXP, SEXP XSEXP, SEXP nSEXP, SEXP TtSEXP, SEXP pSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::traits::input_parameter< const NumericVector& >::type cw(cwSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type X(XSEXP);
-    Rcpp::traits::input_parameter< int >::type n(nSEXP);
-    Rcpp::traits::input_parameter< int >::type Tt(TtSEXP);
-    Rcpp::traits::input_parameter< int >::type p(pSEXP);
-    rcpp_result_gen = Rcpp::wrap(ae_pair_cross_cpp(cw, X, n, Tt, p));
-    return rcpp_result_gen;
-END_RCPP
-}
 // ae_row_solve_cpp
 List ae_row_solve_cpp(const NumericMatrix& Gflat, const NumericMatrix& L, const NumericMatrix& rhs, int threads);
 RcppExport SEXP _lame_ae_row_solve_cpp(SEXP GflatSEXP, SEXP LSEXP, SEXP rhsSEXP, SEXP threadsSEXP) {
@@ -357,6 +449,71 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const NumericMatrix& >::type rhs(rhsSEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
     rcpp_result_gen = Rcpp::wrap(ae_row_solve_cpp(Gflat, L, rhs, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ae_pair_assemble_cpp
+List ae_pair_assemble_cpp(const NumericVector& y, const IntegerVector& one, const IntegerVector& two, const NumericVector& m1, const NumericVector& m2, const NumericVector& psi1, const NumericVector& psi2, const NumericVector& w11, const NumericVector& w22, const NumericVector& w12, const NumericVector& pell, const NumericVector& wz, const NumericVector& ww, const NumericVector& wl, int threads);
+RcppExport SEXP _lame_ae_pair_assemble_cpp(SEXP ySEXP, SEXP oneSEXP, SEXP twoSEXP, SEXP m1SEXP, SEXP m2SEXP, SEXP psi1SEXP, SEXP psi2SEXP, SEXP w11SEXP, SEXP w22SEXP, SEXP w12SEXP, SEXP pellSEXP, SEXP wzSEXP, SEXP wwSEXP, SEXP wlSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericVector& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type one(oneSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type two(twoSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type m1(m1SEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type m2(m2SEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type psi1(psi1SEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type psi2(psi2SEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type w11(w11SEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type w22(w22SEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type w12(w12SEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type pell(pellSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type wz(wzSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type ww(wwSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type wl(wlSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(ae_pair_assemble_cpp(y, one, two, m1, m2, psi1, psi2, w11, w22, w12, pell, wz, ww, wl, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ae_pair_cross_sums_cpp
+List ae_pair_cross_sums_cpp(const NumericVector& cw, const NumericVector& X, int n, int Tt, int p, int threads);
+RcppExport SEXP _lame_ae_pair_cross_sums_cpp(SEXP cwSEXP, SEXP XSEXP, SEXP nSEXP, SEXP TtSEXP, SEXP pSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericVector& >::type cw(cwSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    Rcpp::traits::input_parameter< int >::type Tt(TtSEXP);
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(ae_pair_cross_sums_cpp(cw, X, n, Tt, p, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ae_mm_target_cpp
+NumericMatrix ae_mm_target_cpp(const NumericMatrix& o, const NumericMatrix& rbar, const NumericVector& w, const IntegerVector& cells);
+RcppExport SEXP _lame_ae_mm_target_cpp(SEXP oSEXP, SEXP rbarSEXP, SEXP wSEXP, SEXP cellsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericMatrix& >::type o(oSEXP);
+    Rcpp::traits::input_parameter< const NumericMatrix& >::type rbar(rbarSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type w(wSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type cells(cellsSEXP);
+    rcpp_result_gen = Rcpp::wrap(ae_mm_target_cpp(o, rbar, w, cells));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ae_mm_product_cpp
+SEXP ae_mm_product_cpp(const NumericMatrix& u, const NumericVector& l, const NumericMatrix& o, int threads);
+RcppExport SEXP _lame_ae_mm_product_cpp(SEXP uSEXP, SEXP lSEXP, SEXP oSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericMatrix& >::type u(uSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type l(lSEXP);
+    Rcpp::traits::input_parameter< const NumericMatrix& >::type o(oSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(ae_mm_product_cpp(u, l, o, threads));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -475,40 +632,50 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// bso_loglik_cpp
-double bso_loglik_cpp(const NumericVector& es, const NumericVector& mm, const NumericVector& sg, double k, double inv_sd);
-RcppExport SEXP _lame_bso_loglik_cpp(SEXP esSEXP, SEXP mmSEXP, SEXP sgSEXP, SEXP kSEXP, SEXP inv_sdSEXP) {
+// lame_monotonic_seconds
+double lame_monotonic_seconds();
+RcppExport SEXP _lame_lame_monotonic_seconds() {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const NumericVector& >::type es(esSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type mm(mmSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type sg(sgSEXP);
-    Rcpp::traits::input_parameter< double >::type k(kSEXP);
-    Rcpp::traits::input_parameter< double >::type inv_sd(inv_sdSEXP);
-    rcpp_result_gen = Rcpp::wrap(bso_loglik_cpp(es, mm, sg, k, inv_sd));
+    rcpp_result_gen = Rcpp::wrap(lame_monotonic_seconds());
     return rcpp_result_gen;
 END_RCPP
 }
-// sample_dynamic_ab_cpp
-List sample_dynamic_ab_cpp(arma::mat a_current, arma::mat b_current, const arma::cube& Z_array, const arma::cube& EZ_array, double rho_ab, double sigma_ab, double s2, bool symmetric, double rho_dyad, bool center, bool rvar, bool cvar);
-RcppExport SEXP _lame_sample_dynamic_ab_cpp(SEXP a_currentSEXP, SEXP b_currentSEXP, SEXP Z_arraySEXP, SEXP EZ_arraySEXP, SEXP rho_abSEXP, SEXP sigma_abSEXP, SEXP s2SEXP, SEXP symmetricSEXP, SEXP rho_dyadSEXP, SEXP centerSEXP, SEXP rvarSEXP, SEXP cvarSEXP) {
+// ame_core_run
+Rcpp::List ame_core_run(Rcpp::List dat, Rcpp::List prior, Rcpp::List init, Rcpp::List ctl);
+RcppExport SEXP _lame_ame_core_run(SEXP datSEXP, SEXP priorSEXP, SEXP initSEXP, SEXP ctlSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< arma::mat >::type a_current(a_currentSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type b_current(b_currentSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type Z_array(Z_arraySEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type EZ_array(EZ_arraySEXP);
-    Rcpp::traits::input_parameter< double >::type rho_ab(rho_abSEXP);
-    Rcpp::traits::input_parameter< double >::type sigma_ab(sigma_abSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< bool >::type symmetric(symmetricSEXP);
-    Rcpp::traits::input_parameter< double >::type rho_dyad(rho_dyadSEXP);
-    Rcpp::traits::input_parameter< bool >::type center(centerSEXP);
-    Rcpp::traits::input_parameter< bool >::type rvar(rvarSEXP);
-    Rcpp::traits::input_parameter< bool >::type cvar(cvarSEXP);
-    rcpp_result_gen = Rcpp::wrap(sample_dynamic_ab_cpp(a_current, b_current, Z_array, EZ_array, rho_ab, sigma_ab, s2, symmetric, rho_dyad, center, rvar, cvar));
+    Rcpp::traits::input_parameter< Rcpp::List >::type dat(datSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type prior(priorSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type init(initSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type ctl(ctlSEXP);
+    rcpp_result_gen = Rcpp::wrap(ame_core_run(dat, prior, init, ctl));
+    return rcpp_result_gen;
+END_RCPP
+}
+// dyn_pos_moments_cpp
+Rcpp::List dyn_pos_moments_cpp(Rcpp::NumericVector Ud, Rcpp::NumericVector Vd, Rcpp::NumericVector Gd, Rcpp::IntegerVector keep, arma::cube U_ref, arma::cube V_ref, Rcpp::List rows_u, Rcpp::List cols_v, int kind, int k, int n_pos, arma::vec scale, double side, arma::vec col_sign);
+RcppExport SEXP _lame_dyn_pos_moments_cpp(SEXP UdSEXP, SEXP VdSEXP, SEXP GdSEXP, SEXP keepSEXP, SEXP U_refSEXP, SEXP V_refSEXP, SEXP rows_uSEXP, SEXP cols_vSEXP, SEXP kindSEXP, SEXP kSEXP, SEXP n_posSEXP, SEXP scaleSEXP, SEXP sideSEXP, SEXP col_signSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type Ud(UdSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type Vd(VdSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type Gd(GdSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type keep(keepSEXP);
+    Rcpp::traits::input_parameter< arma::cube >::type U_ref(U_refSEXP);
+    Rcpp::traits::input_parameter< arma::cube >::type V_ref(V_refSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type rows_u(rows_uSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type cols_v(cols_vSEXP);
+    Rcpp::traits::input_parameter< int >::type kind(kindSEXP);
+    Rcpp::traits::input_parameter< int >::type k(kSEXP);
+    Rcpp::traits::input_parameter< int >::type n_pos(n_posSEXP);
+    Rcpp::traits::input_parameter< arma::vec >::type scale(scaleSEXP);
+    Rcpp::traits::input_parameter< double >::type side(sideSEXP);
+    Rcpp::traits::input_parameter< arma::vec >::type col_sign(col_signSEXP);
+    rcpp_result_gen = Rcpp::wrap(dyn_pos_moments_cpp(Ud, Vd, Gd, keep, U_ref, V_ref, rows_u, cols_v, kind, k, n_pos, scale, side, col_sign));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -525,134 +692,6 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type mean_a(mean_aSEXP);
     Rcpp::traits::input_parameter< double >::type mean_b(mean_bSEXP);
     rcpp_result_gen = Rcpp::wrap(init_dynamic_ab_cpp(n, Tn, rho_ab, sigma_ab, mean_a, mean_b));
-    return rcpp_result_gen;
-END_RCPP
-}
-// sample_dynamic_ab_rho_cpp
-List sample_dynamic_ab_rho_cpp(arma::mat a_current, arma::mat b_current, const arma::cube& Z_array, const arma::cube& EZ_array, double rho_ab, double sigma_ab, double s2, bool symmetric, Rcpp::NumericVector rho_dyad, bool center, bool rvar, bool cvar);
-RcppExport SEXP _lame_sample_dynamic_ab_rho_cpp(SEXP a_currentSEXP, SEXP b_currentSEXP, SEXP Z_arraySEXP, SEXP EZ_arraySEXP, SEXP rho_abSEXP, SEXP sigma_abSEXP, SEXP s2SEXP, SEXP symmetricSEXP, SEXP rho_dyadSEXP, SEXP centerSEXP, SEXP rvarSEXP, SEXP cvarSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< arma::mat >::type a_current(a_currentSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type b_current(b_currentSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type Z_array(Z_arraySEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type EZ_array(EZ_arraySEXP);
-    Rcpp::traits::input_parameter< double >::type rho_ab(rho_abSEXP);
-    Rcpp::traits::input_parameter< double >::type sigma_ab(sigma_abSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< bool >::type symmetric(symmetricSEXP);
-    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type rho_dyad(rho_dyadSEXP);
-    Rcpp::traits::input_parameter< bool >::type center(centerSEXP);
-    Rcpp::traits::input_parameter< bool >::type rvar(rvarSEXP);
-    Rcpp::traits::input_parameter< bool >::type cvar(cvarSEXP);
-    rcpp_result_gen = Rcpp::wrap(sample_dynamic_ab_rho_cpp(a_current, b_current, Z_array, EZ_array, rho_ab, sigma_ab, s2, symmetric, rho_dyad, center, rvar, cvar));
-    return rcpp_result_gen;
-END_RCPP
-}
-// beta_dynamic_stats_cpp
-List beta_dynamic_stats_cpp(List Xdyn_list, List Xstat_list, List Z_list, List offset_list, arma::vec beta_static, double s2, arma::vec dyad_rho, bool bipartite, bool symmetric, bool use_dyad_rho);
-RcppExport SEXP _lame_beta_dynamic_stats_cpp(SEXP Xdyn_listSEXP, SEXP Xstat_listSEXP, SEXP Z_listSEXP, SEXP offset_listSEXP, SEXP beta_staticSEXP, SEXP s2SEXP, SEXP dyad_rhoSEXP, SEXP bipartiteSEXP, SEXP symmetricSEXP, SEXP use_dyad_rhoSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< List >::type Xdyn_list(Xdyn_listSEXP);
-    Rcpp::traits::input_parameter< List >::type Xstat_list(Xstat_listSEXP);
-    Rcpp::traits::input_parameter< List >::type Z_list(Z_listSEXP);
-    Rcpp::traits::input_parameter< List >::type offset_list(offset_listSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type beta_static(beta_staticSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type dyad_rho(dyad_rhoSEXP);
-    Rcpp::traits::input_parameter< bool >::type bipartite(bipartiteSEXP);
-    Rcpp::traits::input_parameter< bool >::type symmetric(symmetricSEXP);
-    Rcpp::traits::input_parameter< bool >::type use_dyad_rho(use_dyad_rhoSEXP);
-    rcpp_result_gen = Rcpp::wrap(beta_dynamic_stats_cpp(Xdyn_list, Xstat_list, Z_list, offset_list, beta_static, s2, dyad_rho, bipartite, symmetric, use_dyad_rho));
-    return rcpp_result_gen;
-END_RCPP
-}
-// sample_beta_dynamic_cpp
-List sample_beta_dynamic_cpp(List Xdyn_list, List Xstat_list, List Z_list, List offset_list, arma::vec beta_static, arma::vec rho_by_coef, arma::vec sigma_by_coef, arma::mat Lambda, arma::vec beta0_mean, arma::mat beta0_cov, double s2, arma::vec dyad_rho, bool bipartite, bool symmetric, bool use_dyad_rho, Rcpp::Nullable<arma::cube> Omega_in, Rcpp::Nullable<arma::mat> h_in);
-RcppExport SEXP _lame_sample_beta_dynamic_cpp(SEXP Xdyn_listSEXP, SEXP Xstat_listSEXP, SEXP Z_listSEXP, SEXP offset_listSEXP, SEXP beta_staticSEXP, SEXP rho_by_coefSEXP, SEXP sigma_by_coefSEXP, SEXP LambdaSEXP, SEXP beta0_meanSEXP, SEXP beta0_covSEXP, SEXP s2SEXP, SEXP dyad_rhoSEXP, SEXP bipartiteSEXP, SEXP symmetricSEXP, SEXP use_dyad_rhoSEXP, SEXP Omega_inSEXP, SEXP h_inSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< List >::type Xdyn_list(Xdyn_listSEXP);
-    Rcpp::traits::input_parameter< List >::type Xstat_list(Xstat_listSEXP);
-    Rcpp::traits::input_parameter< List >::type Z_list(Z_listSEXP);
-    Rcpp::traits::input_parameter< List >::type offset_list(offset_listSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type beta_static(beta_staticSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type rho_by_coef(rho_by_coefSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type sigma_by_coef(sigma_by_coefSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type Lambda(LambdaSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type beta0_mean(beta0_meanSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type beta0_cov(beta0_covSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type dyad_rho(dyad_rhoSEXP);
-    Rcpp::traits::input_parameter< bool >::type bipartite(bipartiteSEXP);
-    Rcpp::traits::input_parameter< bool >::type symmetric(symmetricSEXP);
-    Rcpp::traits::input_parameter< bool >::type use_dyad_rho(use_dyad_rhoSEXP);
-    Rcpp::traits::input_parameter< Rcpp::Nullable<arma::cube> >::type Omega_in(Omega_inSEXP);
-    Rcpp::traits::input_parameter< Rcpp::Nullable<arma::mat> >::type h_in(h_inSEXP);
-    rcpp_result_gen = Rcpp::wrap(sample_beta_dynamic_cpp(Xdyn_list, Xstat_list, Z_list, offset_list, beta_static, rho_by_coef, sigma_by_coef, Lambda, beta0_mean, beta0_cov, s2, dyad_rho, bipartite, symmetric, use_dyad_rho, Omega_in, h_in));
-    return rcpp_result_gen;
-END_RCPP
-}
-// sample_beta_static_cpp
-List sample_beta_static_cpp(List Xdyn_list, List Xstat_list, List Z_list, List offset_list, arma::mat beta_dyn_path, arma::vec prior_mean, arma::mat prior_prec, double s2, arma::vec dyad_rho, bool bipartite, bool symmetric, bool use_dyad_rho);
-RcppExport SEXP _lame_sample_beta_static_cpp(SEXP Xdyn_listSEXP, SEXP Xstat_listSEXP, SEXP Z_listSEXP, SEXP offset_listSEXP, SEXP beta_dyn_pathSEXP, SEXP prior_meanSEXP, SEXP prior_precSEXP, SEXP s2SEXP, SEXP dyad_rhoSEXP, SEXP bipartiteSEXP, SEXP symmetricSEXP, SEXP use_dyad_rhoSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< List >::type Xdyn_list(Xdyn_listSEXP);
-    Rcpp::traits::input_parameter< List >::type Xstat_list(Xstat_listSEXP);
-    Rcpp::traits::input_parameter< List >::type Z_list(Z_listSEXP);
-    Rcpp::traits::input_parameter< List >::type offset_list(offset_listSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type beta_dyn_path(beta_dyn_pathSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type prior_mean(prior_meanSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type prior_prec(prior_precSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type dyad_rho(dyad_rhoSEXP);
-    Rcpp::traits::input_parameter< bool >::type bipartite(bipartiteSEXP);
-    Rcpp::traits::input_parameter< bool >::type symmetric(symmetricSEXP);
-    Rcpp::traits::input_parameter< bool >::type use_dyad_rho(use_dyad_rhoSEXP);
-    rcpp_result_gen = Rcpp::wrap(sample_beta_static_cpp(Xdyn_list, Xstat_list, Z_list, offset_list, beta_dyn_path, prior_mean, prior_prec, s2, dyad_rho, bipartite, symmetric, use_dyad_rho));
-    return rcpp_result_gen;
-END_RCPP
-}
-// sample_rho_beta_cpp
-arma::vec sample_rho_beta_cpp(arma::mat beta_path, arma::ivec group_id, int n_groups, arma::mat Lambda_inv, arma::vec sigma_by_coef, arma::vec rho_current, arma::vec rho_prior_mean, arma::vec rho_prior_sd, double rho_lower, double rho_upper);
-RcppExport SEXP _lame_sample_rho_beta_cpp(SEXP beta_pathSEXP, SEXP group_idSEXP, SEXP n_groupsSEXP, SEXP Lambda_invSEXP, SEXP sigma_by_coefSEXP, SEXP rho_currentSEXP, SEXP rho_prior_meanSEXP, SEXP rho_prior_sdSEXP, SEXP rho_lowerSEXP, SEXP rho_upperSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< arma::mat >::type beta_path(beta_pathSEXP);
-    Rcpp::traits::input_parameter< arma::ivec >::type group_id(group_idSEXP);
-    Rcpp::traits::input_parameter< int >::type n_groups(n_groupsSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type Lambda_inv(Lambda_invSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type sigma_by_coef(sigma_by_coefSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type rho_current(rho_currentSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type rho_prior_mean(rho_prior_meanSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type rho_prior_sd(rho_prior_sdSEXP);
-    Rcpp::traits::input_parameter< double >::type rho_lower(rho_lowerSEXP);
-    Rcpp::traits::input_parameter< double >::type rho_upper(rho_upperSEXP);
-    rcpp_result_gen = Rcpp::wrap(sample_rho_beta_cpp(beta_path, group_id, n_groups, Lambda_inv, sigma_by_coef, rho_current, rho_prior_mean, rho_prior_sd, rho_lower, rho_upper));
-    return rcpp_result_gen;
-END_RCPP
-}
-// sample_sigma_beta_cpp
-arma::vec sample_sigma_beta_cpp(arma::mat beta_path, arma::ivec group_id, int n_groups, arma::mat Lambda_inv, arma::vec rho_by_group, arma::vec prior_shape, arma::vec prior_scale);
-RcppExport SEXP _lame_sample_sigma_beta_cpp(SEXP beta_pathSEXP, SEXP group_idSEXP, SEXP n_groupsSEXP, SEXP Lambda_invSEXP, SEXP rho_by_groupSEXP, SEXP prior_shapeSEXP, SEXP prior_scaleSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< arma::mat >::type beta_path(beta_pathSEXP);
-    Rcpp::traits::input_parameter< arma::ivec >::type group_id(group_idSEXP);
-    Rcpp::traits::input_parameter< int >::type n_groups(n_groupsSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type Lambda_inv(Lambda_invSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type rho_by_group(rho_by_groupSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type prior_shape(prior_shapeSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type prior_scale(prior_scaleSEXP);
-    rcpp_result_gen = Rcpp::wrap(sample_sigma_beta_cpp(beta_path, group_id, n_groups, Lambda_inv, rho_by_group, prior_shape, prior_scale));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -810,88 +849,12 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// rUV_dynamic_fc_cpp
-List rUV_dynamic_fc_cpp(const arma::cube& U_current, const arma::cube& V_current, const arma::cube& ET, double rho_uv, double sigma_uv, double s2, bool shrink, bool symmetric, double rho, double max_abs);
-RcppExport SEXP _lame_rUV_dynamic_fc_cpp(SEXP U_currentSEXP, SEXP V_currentSEXP, SEXP ETSEXP, SEXP rho_uvSEXP, SEXP sigma_uvSEXP, SEXP s2SEXP, SEXP shrinkSEXP, SEXP symmetricSEXP, SEXP rhoSEXP, SEXP max_absSEXP) {
+// ae_forked_child_cpp
+bool ae_forked_child_cpp();
+RcppExport SEXP _lame_ae_forked_child_cpp() {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::cube& >::type U_current(U_currentSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type V_current(V_currentSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type ET(ETSEXP);
-    Rcpp::traits::input_parameter< double >::type rho_uv(rho_uvSEXP);
-    Rcpp::traits::input_parameter< double >::type sigma_uv(sigma_uvSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< bool >::type shrink(shrinkSEXP);
-    Rcpp::traits::input_parameter< bool >::type symmetric(symmetricSEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    Rcpp::traits::input_parameter< double >::type max_abs(max_absSEXP);
-    rcpp_result_gen = Rcpp::wrap(rUV_dynamic_fc_cpp(U_current, V_current, ET, rho_uv, sigma_uv, s2, shrink, symmetric, rho, max_abs));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rUV_dynamic_snap_fc_cpp
-List rUV_dynamic_snap_fc_cpp(const arma::cube& U_current, const arma::cube& V_current, const arma::cube& ET, double rho_uv, double sigma_uv, double s2, double kappa, double pi_snap, const arma::mat& delta_u_current, const arma::mat& delta_v_current, bool shrink, bool symmetric, double rho, double max_abs);
-RcppExport SEXP _lame_rUV_dynamic_snap_fc_cpp(SEXP U_currentSEXP, SEXP V_currentSEXP, SEXP ETSEXP, SEXP rho_uvSEXP, SEXP sigma_uvSEXP, SEXP s2SEXP, SEXP kappaSEXP, SEXP pi_snapSEXP, SEXP delta_u_currentSEXP, SEXP delta_v_currentSEXP, SEXP shrinkSEXP, SEXP symmetricSEXP, SEXP rhoSEXP, SEXP max_absSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::cube& >::type U_current(U_currentSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type V_current(V_currentSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type ET(ETSEXP);
-    Rcpp::traits::input_parameter< double >::type rho_uv(rho_uvSEXP);
-    Rcpp::traits::input_parameter< double >::type sigma_uv(sigma_uvSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< double >::type kappa(kappaSEXP);
-    Rcpp::traits::input_parameter< double >::type pi_snap(pi_snapSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type delta_u_current(delta_u_currentSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type delta_v_current(delta_v_currentSEXP);
-    Rcpp::traits::input_parameter< bool >::type shrink(shrinkSEXP);
-    Rcpp::traits::input_parameter< bool >::type symmetric(symmetricSEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    Rcpp::traits::input_parameter< double >::type max_abs(max_absSEXP);
-    rcpp_result_gen = Rcpp::wrap(rUV_dynamic_snap_fc_cpp(U_current, V_current, ET, rho_uv, sigma_uv, s2, kappa, pi_snap, delta_u_current, delta_v_current, shrink, symmetric, rho, max_abs));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rUV_dynamic_t_fc_cpp
-List rUV_dynamic_t_fc_cpp(const arma::cube& U_current, const arma::cube& V_current, const arma::cube& ET, double rho_uv, double sigma_uv, double s2, double nu, const arma::mat& lambda_u, const arma::mat& lambda_v, bool shrink, bool symmetric, double rho, double max_abs);
-RcppExport SEXP _lame_rUV_dynamic_t_fc_cpp(SEXP U_currentSEXP, SEXP V_currentSEXP, SEXP ETSEXP, SEXP rho_uvSEXP, SEXP sigma_uvSEXP, SEXP s2SEXP, SEXP nuSEXP, SEXP lambda_uSEXP, SEXP lambda_vSEXP, SEXP shrinkSEXP, SEXP symmetricSEXP, SEXP rhoSEXP, SEXP max_absSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::cube& >::type U_current(U_currentSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type V_current(V_currentSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type ET(ETSEXP);
-    Rcpp::traits::input_parameter< double >::type rho_uv(rho_uvSEXP);
-    Rcpp::traits::input_parameter< double >::type sigma_uv(sigma_uvSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< double >::type nu(nuSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type lambda_u(lambda_uSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type lambda_v(lambda_vSEXP);
-    Rcpp::traits::input_parameter< bool >::type shrink(shrinkSEXP);
-    Rcpp::traits::input_parameter< bool >::type symmetric(symmetricSEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    Rcpp::traits::input_parameter< double >::type max_abs(max_absSEXP);
-    rcpp_result_gen = Rcpp::wrap(rUV_dynamic_t_fc_cpp(U_current, V_current, ET, rho_uv, sigma_uv, s2, nu, lambda_u, lambda_v, shrink, symmetric, rho, max_abs));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rUV_dynamic_bip_fc_cpp
-List rUV_dynamic_bip_fc_cpp(const arma::cube& U_state, const arma::cube& V_state, const arma::cube& E, const arma::mat& G, double rho_uv, double sigma_uv, double s2, double max_abs);
-RcppExport SEXP _lame_rUV_dynamic_bip_fc_cpp(SEXP U_stateSEXP, SEXP V_stateSEXP, SEXP ESEXP, SEXP GSEXP, SEXP rho_uvSEXP, SEXP sigma_uvSEXP, SEXP s2SEXP, SEXP max_absSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::cube& >::type U_state(U_stateSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type V_state(V_stateSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type E(ESEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type G(GSEXP);
-    Rcpp::traits::input_parameter< double >::type rho_uv(rho_uvSEXP);
-    Rcpp::traits::input_parameter< double >::type sigma_uv(sigma_uvSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< double >::type max_abs(max_absSEXP);
-    rcpp_result_gen = Rcpp::wrap(rUV_dynamic_bip_fc_cpp(U_state, V_state, E, G, rho_uv, sigma_uv, s2, max_abs));
+    rcpp_result_gen = Rcpp::wrap(ae_forked_child_cpp());
     return rcpp_result_gen;
 END_RCPP
 }
@@ -937,167 +900,98 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// joint_levels_context_cpp
-List joint_levels_context_cpp(const arma::mat& D, const arma::mat& H, const arma::mat& prior, const arma::uvec& from, const arma::uvec& to, const arma::uvec& partner);
-RcppExport SEXP _lame_joint_levels_context_cpp(SEXP DSEXP, SEXP HSEXP, SEXP priorSEXP, SEXP fromSEXP, SEXP toSEXP, SEXP partnerSEXP) {
+// lde_mm_cpp
+SEXP lde_mm_cpp(SEXP a, SEXP b, bool ta, bool tb, int threads);
+RcppExport SEXP _lame_lde_mm_cpp(SEXP aSEXP, SEXP bSEXP, SEXP taSEXP, SEXP tbSEXP, SEXP threadsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::traits::input_parameter< const arma::mat& >::type D(DSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type H(HSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type prior(priorSEXP);
-    Rcpp::traits::input_parameter< const arma::uvec& >::type from(fromSEXP);
-    Rcpp::traits::input_parameter< const arma::uvec& >::type to(toSEXP);
-    Rcpp::traits::input_parameter< const arma::uvec& >::type partner(partnerSEXP);
-    rcpp_result_gen = Rcpp::wrap(joint_levels_context_cpp(D, H, prior, from, to, partner));
+    Rcpp::traits::input_parameter< SEXP >::type a(aSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type b(bSEXP);
+    Rcpp::traits::input_parameter< bool >::type ta(taSEXP);
+    Rcpp::traits::input_parameter< bool >::type tb(tbSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(lde_mm_cpp(a, b, ta, tb, threads));
     return rcpp_result_gen;
 END_RCPP
 }
-// joint_levels_parameters_cpp
-List joint_levels_parameters_cpp(const List& cx, const arma::vec& z, const arma::mat& Sab, double rho);
-RcppExport SEXP _lame_joint_levels_parameters_cpp(SEXP cxSEXP, SEXP zSEXP, SEXP SabSEXP, SEXP rhoSEXP) {
+// lde_backsolve_t_cpp
+SEXP lde_backsolve_t_cpp(SEXP r, SEXP x, int threads);
+RcppExport SEXP _lame_lde_backsolve_t_cpp(SEXP rSEXP, SEXP xSEXP, SEXP threadsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::traits::input_parameter< const List& >::type cx(cxSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type z(zSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type Sab(SabSEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    rcpp_result_gen = Rcpp::wrap(joint_levels_parameters_cpp(cx, z, Sab, rho));
+    Rcpp::traits::input_parameter< SEXP >::type r(rSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type x(xSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(lde_backsolve_t_cpp(r, x, threads));
     return rcpp_result_gen;
 END_RCPP
 }
-// ess_pois_scalar_cpp
-List ess_pois_scalar_cpp(double ys, double s, double mu, double sd);
-RcppExport SEXP _lame_ess_pois_scalar_cpp(SEXP ysSEXP, SEXP sSEXP, SEXP muSEXP, SEXP sdSEXP) {
+// lde_xx_solve_cpp
+SEXP lde_xx_solve_cpp(const List& Si, const List& C, const NumericVector& b, int threads);
+RcppExport SEXP _lame_lde_xx_solve_cpp(SEXP SiSEXP, SEXP CSEXP, SEXP bSEXP, SEXP threadsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< double >::type ys(ysSEXP);
-    Rcpp::traits::input_parameter< double >::type s(sSEXP);
-    Rcpp::traits::input_parameter< double >::type mu(muSEXP);
-    Rcpp::traits::input_parameter< double >::type sd(sdSEXP);
-    rcpp_result_gen = Rcpp::wrap(ess_pois_scalar_cpp(ys, s, mu, sd));
+    Rcpp::traits::input_parameter< const List& >::type Si(SiSEXP);
+    Rcpp::traits::input_parameter< const List& >::type C(CSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type b(bSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(lde_xx_solve_cpp(Si, C, b, threads));
     return rcpp_result_gen;
 END_RCPP
 }
-// ltm_level_phase_cpp
-List ltm_level_phase_cpp(NumericVector S, NumericVector ys, NumericVector E, IntegerVector dimE, NumericVector x, NumericVector o, NumericMatrix iS, double v, int mode, bool row, IntegerVector perm);
-RcppExport SEXP _lame_ltm_level_phase_cpp(SEXP SSEXP, SEXP ysSEXP, SEXP ESEXP, SEXP dimESEXP, SEXP xSEXP, SEXP oSEXP, SEXP iSSEXP, SEXP vSEXP, SEXP modeSEXP, SEXP rowSEXP, SEXP permSEXP) {
+// lde_omega_cpp
+SEXP lde_omega_cpp(const List& Si, const NumericVector& b, bool lag, int threads);
+RcppExport SEXP _lame_lde_omega_cpp(SEXP SiSEXP, SEXP bSEXP, SEXP lagSEXP, SEXP threadsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericVector >::type S(SSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type ys(ysSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type E(ESEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type dimE(dimESEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type x(xSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type o(oSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type iS(iSSEXP);
-    Rcpp::traits::input_parameter< double >::type v(vSEXP);
-    Rcpp::traits::input_parameter< int >::type mode(modeSEXP);
-    Rcpp::traits::input_parameter< bool >::type row(rowSEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type perm(permSEXP);
-    rcpp_result_gen = Rcpp::wrap(ltm_level_phase_cpp(S, ys, E, dimE, x, o, iS, v, mode, row, perm));
+    Rcpp::traits::input_parameter< const List& >::type Si(SiSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type b(bSEXP);
+    Rcpp::traits::input_parameter< bool >::type lag(lagSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(lde_omega_cpp(Si, b, lag, threads));
     return rcpp_result_gen;
 END_RCPP
 }
-// ltm_uv_phase_cpp
-List ltm_uv_phase_cpp(NumericMatrix mov, NumericMatrix oth, NumericMatrix opp, NumericMatrix reg, NumericMatrix root, NumericVector w, NumericMatrix sj, NumericMatrix ysj, int mode, bool row, IntegerVector perm);
-RcppExport SEXP _lame_ltm_uv_phase_cpp(SEXP movSEXP, SEXP othSEXP, SEXP oppSEXP, SEXP regSEXP, SEXP rootSEXP, SEXP wSEXP, SEXP sjSEXP, SEXP ysjSEXP, SEXP modeSEXP, SEXP rowSEXP, SEXP permSEXP) {
+// lde_post_sums_cpp
+SEXP lde_post_sums_cpp(SEXP chz, const List& Y, int threads);
+RcppExport SEXP _lame_lde_post_sums_cpp(SEXP chzSEXP, SEXP YSEXP, SEXP threadsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type mov(movSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type oth(othSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type opp(oppSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type reg(regSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type root(rootSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type w(wSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type sj(sjSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type ysj(ysjSEXP);
-    Rcpp::traits::input_parameter< int >::type mode(modeSEXP);
-    Rcpp::traits::input_parameter< bool >::type row(rowSEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type perm(permSEXP);
-    rcpp_result_gen = Rcpp::wrap(ltm_uv_phase_cpp(mov, oth, opp, reg, root, w, sj, ysj, mode, row, perm));
+    Rcpp::traits::input_parameter< SEXP >::type chz(chzSEXP);
+    Rcpp::traits::input_parameter< const List& >::type Y(YSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(lde_post_sums_cpp(chz, Y, threads));
     return rcpp_result_gen;
 END_RCPP
 }
-// ess_pois_cells_cpp
-List ess_pois_cells_cpp(const NumericVector& ez, const NumericVector& x, double ysx, double mu, double sd);
-RcppExport SEXP _lame_ess_pois_cells_cpp(SEXP ezSEXP, SEXP xSEXP, SEXP ysxSEXP, SEXP muSEXP, SEXP sdSEXP) {
+// lde_factor_cpp
+SEXP lde_factor_cpp(const List& A, const NumericVector& b, const List& C, SEXP Hzz, int nl, const List& cdiag, int threads);
+RcppExport SEXP _lame_lde_factor_cpp(SEXP ASEXP, SEXP bSEXP, SEXP CSEXP, SEXP HzzSEXP, SEXP nlSEXP, SEXP cdiagSEXP, SEXP threadsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const NumericVector& >::type ez(ezSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type x(xSEXP);
-    Rcpp::traits::input_parameter< double >::type ysx(ysxSEXP);
-    Rcpp::traits::input_parameter< double >::type mu(muSEXP);
-    Rcpp::traits::input_parameter< double >::type sd(sdSEXP);
-    rcpp_result_gen = Rcpp::wrap(ess_pois_cells_cpp(ez, x, ysx, mu, sd));
+    Rcpp::traits::input_parameter< const List& >::type A(ASEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type b(bSEXP);
+    Rcpp::traits::input_parameter< const List& >::type C(CSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type Hzz(HzzSEXP);
+    Rcpp::traits::input_parameter< int >::type nl(nlSEXP);
+    Rcpp::traits::input_parameter< const List& >::type cdiag(cdiagSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(lde_factor_cpp(A, b, C, Hzz, nl, cdiag, threads));
     return rcpp_result_gen;
 END_RCPP
 }
-// osm_gram_cpp
-NumericMatrix osm_gram_cpp(const NumericVector& Z, const NumericVector& E, const NumericVector& M, const IntegerVector& dims, int mode);
-RcppExport SEXP _lame_osm_gram_cpp(SEXP ZSEXP, SEXP ESEXP, SEXP MSEXP, SEXP dimsSEXP, SEXP modeSEXP) {
+// lde_cond_cpp
+SEXP lde_cond_cpp(SEXP chl, const List& Y, const List& Om, int qx, int nl_fac, int threads);
+RcppExport SEXP _lame_lde_cond_cpp(SEXP chlSEXP, SEXP YSEXP, SEXP OmSEXP, SEXP qxSEXP, SEXP nl_facSEXP, SEXP threadsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const NumericVector& >::type Z(ZSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type E(ESEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type M(MSEXP);
-    Rcpp::traits::input_parameter< const IntegerVector& >::type dims(dimsSEXP);
-    Rcpp::traits::input_parameter< int >::type mode(modeSEXP);
-    rcpp_result_gen = Rcpp::wrap(osm_gram_cpp(Z, E, M, dims, mode));
-    return rcpp_result_gen;
-END_RCPP
-}
-// pab_sym_period_cpp
-List pab_sym_period_cpp(NumericMatrix Zt, NumericMatrix Et, NumericMatrix y, double off, NumericVector eff, NumericVector m, NumericVector v, bool centred, IntegerVector perm);
-RcppExport SEXP _lame_pab_sym_period_cpp(SEXP ZtSEXP, SEXP EtSEXP, SEXP ySEXP, SEXP offSEXP, SEXP effSEXP, SEXP mSEXP, SEXP vSEXP, SEXP centredSEXP, SEXP permSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type Zt(ZtSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type Et(EtSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type y(ySEXP);
-    Rcpp::traits::input_parameter< double >::type off(offSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type eff(effSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type m(mSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type v(vSEXP);
-    Rcpp::traits::input_parameter< bool >::type centred(centredSEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type perm(permSEXP);
-    rcpp_result_gen = Rcpp::wrap(pab_sym_period_cpp(Zt, Et, y, off, eff, m, v, centred, perm));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rZ_pois_fc_cpp
-arma::mat rZ_pois_fc_cpp(const arma::mat& Z, const arma::mat& EZ, double rho, double s2, const arma::mat& Y);
-RcppExport SEXP _lame_rZ_pois_fc_cpp(SEXP ZSEXP, SEXP EZSEXP, SEXP rhoSEXP, SEXP s2SEXP, SEXP YSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::mat& >::type Z(ZSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type EZ(EZSEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type Y(YSEXP);
-    rcpp_result_gen = Rcpp::wrap(rZ_pois_fc_cpp(Z, EZ, rho, s2, Y));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rZ_pois_fc_exposure_cpp
-arma::mat rZ_pois_fc_exposure_cpp(const arma::mat& Z, const arma::mat& EZ, double rho, double s2, const arma::mat& Y, double log_exposure);
-RcppExport SEXP _lame_rZ_pois_fc_exposure_cpp(SEXP ZSEXP, SEXP EZSEXP, SEXP rhoSEXP, SEXP s2SEXP, SEXP YSEXP, SEXP log_exposureSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::mat& >::type Z(ZSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type EZ(EZSEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type Y(YSEXP);
-    Rcpp::traits::input_parameter< double >::type log_exposure(log_exposureSEXP);
-    rcpp_result_gen = Rcpp::wrap(rZ_pois_fc_exposure_cpp(Z, EZ, rho, s2, Y, log_exposure));
+    Rcpp::traits::input_parameter< SEXP >::type chl(chlSEXP);
+    Rcpp::traits::input_parameter< const List& >::type Y(YSEXP);
+    Rcpp::traits::input_parameter< const List& >::type Om(OmSEXP);
+    Rcpp::traits::input_parameter< int >::type qx(qxSEXP);
+    Rcpp::traits::input_parameter< int >::type nl_fac(nl_facSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(lde_cond_cpp(chl, Y, Om, qx, nl_fac, threads));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1126,191 +1020,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// ppm_shift_sum_cpp
-double ppm_shift_sum_cpp(const NumericVector& ez, const NumericVector& x, double d);
-RcppExport SEXP _lame_ppm_shift_sum_cpp(SEXP ezSEXP, SEXP xSEXP, SEXP dSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const NumericVector& >::type ez(ezSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type x(xSEXP);
-    Rcpp::traits::input_parameter< double >::type d(dSEXP);
-    rcpp_result_gen = Rcpp::wrap(ppm_shift_sum_cpp(ez, x, d));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ppm_dyad_state_cpp
-List ppm_dyad_state_cpp(const NumericVector& eu, const NumericVector& el, const NumericVector& wu, const NumericVector& wl, const NumericVector& yu, const NumericVector& yl, double s2, double rho);
-RcppExport SEXP _lame_ppm_dyad_state_cpp(SEXP euSEXP, SEXP elSEXP, SEXP wuSEXP, SEXP wlSEXP, SEXP yuSEXP, SEXP ylSEXP, SEXP s2SEXP, SEXP rhoSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const NumericVector& >::type eu(euSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type el(elSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type wu(wuSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type wl(wlSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type yu(yuSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type yl(ylSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    rcpp_result_gen = Rcpp::wrap(ppm_dyad_state_cpp(eu, el, wu, wl, yu, yl, s2, rho));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ppm_dyad_carry_cpp
-List ppm_dyad_carry_cpp(const NumericVector& eu, const NumericVector& el, const NumericVector& wu, const NumericVector& wl, const NumericVector& bu, const NumericVector& bl, const NumericVector& yu, const NumericVector& yl, double s2c, double rhoc, double s2n, double rhon);
-RcppExport SEXP _lame_ppm_dyad_carry_cpp(SEXP euSEXP, SEXP elSEXP, SEXP wuSEXP, SEXP wlSEXP, SEXP buSEXP, SEXP blSEXP, SEXP yuSEXP, SEXP ylSEXP, SEXP s2cSEXP, SEXP rhocSEXP, SEXP s2nSEXP, SEXP rhonSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const NumericVector& >::type eu(euSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type el(elSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type wu(wuSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type wl(wlSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type bu(buSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type bl(blSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type yu(yuSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type yl(ylSEXP);
-    Rcpp::traits::input_parameter< double >::type s2c(s2cSEXP);
-    Rcpp::traits::input_parameter< double >::type rhoc(rhocSEXP);
-    Rcpp::traits::input_parameter< double >::type s2n(s2nSEXP);
-    Rcpp::traits::input_parameter< double >::type rhon(rhonSEXP);
-    rcpp_result_gen = Rcpp::wrap(ppm_dyad_carry_cpp(eu, el, wu, wl, bu, bl, yu, yl, s2c, rhoc, s2n, rhon));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ppm_cell_state_cpp
-List ppm_cell_state_cpp(const NumericVector& e, const NumericVector& w, const NumericVector& y, double s2);
-RcppExport SEXP _lame_ppm_cell_state_cpp(SEXP eSEXP, SEXP wSEXP, SEXP ySEXP, SEXP s2SEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const NumericVector& >::type e(eSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type w(wSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type y(ySEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    rcpp_result_gen = Rcpp::wrap(ppm_cell_state_cpp(e, w, y, s2));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ppm_cell_carry_cpp
-List ppm_cell_carry_cpp(const NumericVector& e, const NumericVector& w, const NumericVector& b, const NumericVector& y, double s2c, double s2n);
-RcppExport SEXP _lame_ppm_cell_carry_cpp(SEXP eSEXP, SEXP wSEXP, SEXP bSEXP, SEXP ySEXP, SEXP s2cSEXP, SEXP s2nSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const NumericVector& >::type e(eSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type w(wSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type b(bSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type y(ySEXP);
-    Rcpp::traits::input_parameter< double >::type s2c(s2cSEXP);
-    Rcpp::traits::input_parameter< double >::type s2n(s2nSEXP);
-    rcpp_result_gen = Rcpp::wrap(ppm_cell_carry_cpp(e, w, b, y, s2c, s2n));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rUV_rep_fc_cpp
-List rUV_rep_fc_cpp(const arma::cube& ET, const arma::mat& U_state, const arma::mat& V_state, double rho, double s2, const arma::mat& iSe2, double maxmargin, bool shrink, const NumericVector& rLoopIDs, double prior_df, double prior_psi);
-RcppExport SEXP _lame_rUV_rep_fc_cpp(SEXP ETSEXP, SEXP U_stateSEXP, SEXP V_stateSEXP, SEXP rhoSEXP, SEXP s2SEXP, SEXP iSe2SEXP, SEXP maxmarginSEXP, SEXP shrinkSEXP, SEXP rLoopIDsSEXP, SEXP prior_dfSEXP, SEXP prior_psiSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::cube& >::type ET(ETSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type U_state(U_stateSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type V_state(V_stateSEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type iSe2(iSe2SEXP);
-    Rcpp::traits::input_parameter< double >::type maxmargin(maxmarginSEXP);
-    Rcpp::traits::input_parameter< bool >::type shrink(shrinkSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type rLoopIDs(rLoopIDsSEXP);
-    Rcpp::traits::input_parameter< double >::type prior_df(prior_dfSEXP);
-    Rcpp::traits::input_parameter< double >::type prior_psi(prior_psiSEXP);
-    rcpp_result_gen = Rcpp::wrap(rUV_rep_fc_cpp(ET, U_state, V_state, rho, s2, iSe2, maxmargin, shrink, rLoopIDs, prior_df, prior_psi));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rUV_sym_fc_cpp
-List rUV_sym_fc_cpp(const arma::mat& E, const arma::mat& U_state, const arma::mat& V, double s2, bool shrink, NumericVector uLoopIDs, double l_var);
-RcppExport SEXP _lame_rUV_sym_fc_cpp(SEXP ESEXP, SEXP U_stateSEXP, SEXP VSEXP, SEXP s2SEXP, SEXP shrinkSEXP, SEXP uLoopIDsSEXP, SEXP l_varSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::mat& >::type E(ESEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type U_state(U_stateSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type V(VSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< bool >::type shrink(shrinkSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type uLoopIDs(uLoopIDsSEXP);
-    Rcpp::traits::input_parameter< double >::type l_var(l_varSEXP);
-    rcpp_result_gen = Rcpp::wrap(rUV_sym_fc_cpp(E, U_state, V, s2, shrink, uLoopIDs, l_var));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rZ_nrm_batch_cpp
-List rZ_nrm_batch_cpp(const arma::cube& Z, const arma::cube& EZ, double rho, double s2, const arma::cube& Y);
-RcppExport SEXP _lame_rZ_nrm_batch_cpp(SEXP ZSEXP, SEXP EZSEXP, SEXP rhoSEXP, SEXP s2SEXP, SEXP YSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::cube& >::type Z(ZSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type EZ(EZSEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type Y(YSEXP);
-    rcpp_result_gen = Rcpp::wrap(rZ_nrm_batch_cpp(Z, EZ, rho, s2, Y));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rZ_bin_bip_batch_cpp
-arma::cube rZ_bin_bip_batch_cpp(const arma::cube& Z, const arma::cube& EZ, const arma::cube& Y);
-RcppExport SEXP _lame_rZ_bin_bip_batch_cpp(SEXP ZSEXP, SEXP EZSEXP, SEXP YSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::cube& >::type Z(ZSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type EZ(EZSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type Y(YSEXP);
-    rcpp_result_gen = Rcpp::wrap(rZ_bin_bip_batch_cpp(Z, EZ, Y));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rZ_bin_fused_cpp
-arma::mat rZ_bin_fused_cpp(const arma::mat& Z_state, const arma::mat& EZ, double rho, const arma::mat& Y);
-RcppExport SEXP _lame_rZ_bin_fused_cpp(SEXP Z_stateSEXP, SEXP EZSEXP, SEXP rhoSEXP, SEXP YSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::mat& >::type Z_state(Z_stateSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type EZ(EZSEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type Y(YSEXP);
-    rcpp_result_gen = Rcpp::wrap(rZ_bin_fused_cpp(Z_state, EZ, rho, Y));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rbeta_ab_bip_gibbs_cpp
-List rbeta_ab_bip_gibbs_cpp(const arma::cube& Z, Rcpp::List Xlist, const arma::mat& UV_eff, const arma::vec& a_current, const arma::vec& b_current, double s2, const arma::vec& g_prior, double va, double vb, bool rvar, bool cvar, bool center);
-RcppExport SEXP _lame_rbeta_ab_bip_gibbs_cpp(SEXP ZSEXP, SEXP XlistSEXP, SEXP UV_effSEXP, SEXP a_currentSEXP, SEXP b_currentSEXP, SEXP s2SEXP, SEXP g_priorSEXP, SEXP vaSEXP, SEXP vbSEXP, SEXP rvarSEXP, SEXP cvarSEXP, SEXP centerSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::cube& >::type Z(ZSEXP);
-    Rcpp::traits::input_parameter< Rcpp::List >::type Xlist(XlistSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type UV_eff(UV_effSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type a_current(a_currentSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type b_current(b_currentSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type g_prior(g_priorSEXP);
-    Rcpp::traits::input_parameter< double >::type va(vaSEXP);
-    Rcpp::traits::input_parameter< double >::type vb(vbSEXP);
-    Rcpp::traits::input_parameter< bool >::type rvar(rvarSEXP);
-    Rcpp::traits::input_parameter< bool >::type cvar(cvarSEXP);
-    Rcpp::traits::input_parameter< bool >::type center(centerSEXP);
-    rcpp_result_gen = Rcpp::wrap(rbeta_ab_bip_gibbs_cpp(Z, Xlist, UV_eff, a_current, b_current, s2, g_prior, va, vb, rvar, cvar, center));
-    return rcpp_result_gen;
-END_RCPP
-}
 // replicated_gaussian_design_cpp
 List replicated_gaussian_design_cpp(const arma::cube& mX, int n);
 RcppExport SEXP _lame_replicated_gaussian_design_cpp(SEXP mXSEXP, SEXP nSEXP) {
@@ -1323,8 +1032,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // replicated_gaussian_draw_cpp
-List replicated_gaussian_draw_cpp(const List& design, const arma::cube& ZT, const arma::mat& Sab, const arma::vec& rho, double s2, const arma::mat& P0, const arma::vec& m0, bool center);
-RcppExport SEXP _lame_replicated_gaussian_draw_cpp(SEXP designSEXP, SEXP ZTSEXP, SEXP SabSEXP, SEXP rhoSEXP, SEXP s2SEXP, SEXP P0SEXP, SEXP m0SEXP, SEXP centerSEXP) {
+List replicated_gaussian_draw_cpp(const List& design, const arma::cube& ZT, const arma::mat& Sab, const arma::vec& rho, double s2, const arma::mat& P0, const arma::vec& m0);
+RcppExport SEXP _lame_replicated_gaussian_draw_cpp(SEXP designSEXP, SEXP ZTSEXP, SEXP SabSEXP, SEXP rhoSEXP, SEXP s2SEXP, SEXP P0SEXP, SEXP m0SEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -1335,8 +1044,7 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
     Rcpp::traits::input_parameter< const arma::mat& >::type P0(P0SEXP);
     Rcpp::traits::input_parameter< const arma::vec& >::type m0(m0SEXP);
-    Rcpp::traits::input_parameter< bool >::type center(centerSEXP);
-    rcpp_result_gen = Rcpp::wrap(replicated_gaussian_draw_cpp(design, ZT, Sab, rho, s2, P0, m0, center));
+    rcpp_result_gen = Rcpp::wrap(replicated_gaussian_draw_cpp(design, ZT, Sab, rho, s2, P0, m0));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1406,170 +1114,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// rrho_mh_rep_cpp
-double rrho_mh_rep_cpp(arma::cube ET, double rho, double s2, double p_wide, double prior_power);
-RcppExport SEXP _lame_rrho_mh_rep_cpp(SEXP ETSEXP, SEXP rhoSEXP, SEXP s2SEXP, SEXP p_wideSEXP, SEXP prior_powerSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< arma::cube >::type ET(ETSEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< double >::type p_wide(p_wideSEXP);
-    Rcpp::traits::input_parameter< double >::type prior_power(prior_powerSEXP);
-    rcpp_result_gen = Rcpp::wrap(rrho_mh_rep_cpp(ET, rho, s2, p_wide, prior_power));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rs2_rep_fc_cpp
-double rs2_rep_fc_cpp(arma::cube ET, arma::mat rhoMat, double s20, double beta_df, double beta_ss);
-RcppExport SEXP _lame_rs2_rep_fc_cpp(SEXP ETSEXP, SEXP rhoMatSEXP, SEXP s20SEXP, SEXP beta_dfSEXP, SEXP beta_ssSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< arma::cube >::type ET(ETSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type rhoMat(rhoMatSEXP);
-    Rcpp::traits::input_parameter< double >::type s20(s20SEXP);
-    Rcpp::traits::input_parameter< double >::type beta_df(beta_dfSEXP);
-    Rcpp::traits::input_parameter< double >::type beta_ss(beta_ssSEXP);
-    rcpp_result_gen = Rcpp::wrap(rs2_rep_fc_cpp(ET, rhoMat, s20, beta_df, beta_ss));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rUV_dynamic_snap_bip_fc_cpp
-List rUV_dynamic_snap_bip_fc_cpp(const arma::cube& U_state, const arma::cube& V_state, const arma::cube& E, const arma::mat& G, double rho_uv, double sigma_uv, double s2, double kappa, double pi_snap, const arma::mat& delta_u_current, const arma::mat& delta_v_current, double max_abs);
-RcppExport SEXP _lame_rUV_dynamic_snap_bip_fc_cpp(SEXP U_stateSEXP, SEXP V_stateSEXP, SEXP ESEXP, SEXP GSEXP, SEXP rho_uvSEXP, SEXP sigma_uvSEXP, SEXP s2SEXP, SEXP kappaSEXP, SEXP pi_snapSEXP, SEXP delta_u_currentSEXP, SEXP delta_v_currentSEXP, SEXP max_absSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::cube& >::type U_state(U_stateSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type V_state(V_stateSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type E(ESEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type G(GSEXP);
-    Rcpp::traits::input_parameter< double >::type rho_uv(rho_uvSEXP);
-    Rcpp::traits::input_parameter< double >::type sigma_uv(sigma_uvSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< double >::type kappa(kappaSEXP);
-    Rcpp::traits::input_parameter< double >::type pi_snap(pi_snapSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type delta_u_current(delta_u_currentSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type delta_v_current(delta_v_currentSEXP);
-    Rcpp::traits::input_parameter< double >::type max_abs(max_absSEXP);
-    rcpp_result_gen = Rcpp::wrap(rUV_dynamic_snap_bip_fc_cpp(U_state, V_state, E, G, rho_uv, sigma_uv, s2, kappa, pi_snap, delta_u_current, delta_v_current, max_abs));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rUV_dynamic_snap_sym_fc_cpp
-List rUV_dynamic_snap_sym_fc_cpp(const arma::cube& U_state, const arma::vec& Ld, const arma::cube& E, double rho_uv, double sigma_uv, double s2, double kappa, double pi_snap, const arma::mat& delta_current, double max_abs);
-RcppExport SEXP _lame_rUV_dynamic_snap_sym_fc_cpp(SEXP U_stateSEXP, SEXP LdSEXP, SEXP ESEXP, SEXP rho_uvSEXP, SEXP sigma_uvSEXP, SEXP s2SEXP, SEXP kappaSEXP, SEXP pi_snapSEXP, SEXP delta_currentSEXP, SEXP max_absSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::cube& >::type U_state(U_stateSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type Ld(LdSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type E(ESEXP);
-    Rcpp::traits::input_parameter< double >::type rho_uv(rho_uvSEXP);
-    Rcpp::traits::input_parameter< double >::type sigma_uv(sigma_uvSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< double >::type kappa(kappaSEXP);
-    Rcpp::traits::input_parameter< double >::type pi_snap(pi_snapSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type delta_current(delta_currentSEXP);
-    Rcpp::traits::input_parameter< double >::type max_abs(max_absSEXP);
-    rcpp_result_gen = Rcpp::wrap(rUV_dynamic_snap_sym_fc_cpp(U_state, Ld, E, rho_uv, sigma_uv, s2, kappa, pi_snap, delta_current, max_abs));
-    return rcpp_result_gen;
-END_RCPP
-}
-// snap_path_visit_cpp
-List snap_path_visit_cpp(NumericVector EZ, NumericVector Z, NumericVector off, NumericVector mask, NumericVector Y, NumericVector offset, NumericVector U, NumericVector V, double rho, double sigma, double kappa, double pi, NumericMatrix delta_u, NumericMatrix delta_v, double sd_cell, double max_abs, double s2, NumericVector rho_t, int kind);
-RcppExport SEXP _lame_snap_path_visit_cpp(SEXP EZSEXP, SEXP ZSEXP, SEXP offSEXP, SEXP maskSEXP, SEXP YSEXP, SEXP offsetSEXP, SEXP USEXP, SEXP VSEXP, SEXP rhoSEXP, SEXP sigmaSEXP, SEXP kappaSEXP, SEXP piSEXP, SEXP delta_uSEXP, SEXP delta_vSEXP, SEXP sd_cellSEXP, SEXP max_absSEXP, SEXP s2SEXP, SEXP rho_tSEXP, SEXP kindSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericVector >::type EZ(EZSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type Z(ZSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type off(offSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type mask(maskSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type Y(YSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type offset(offsetSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type U(USEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type V(VSEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    Rcpp::traits::input_parameter< double >::type sigma(sigmaSEXP);
-    Rcpp::traits::input_parameter< double >::type kappa(kappaSEXP);
-    Rcpp::traits::input_parameter< double >::type pi(piSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type delta_u(delta_uSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type delta_v(delta_vSEXP);
-    Rcpp::traits::input_parameter< double >::type sd_cell(sd_cellSEXP);
-    Rcpp::traits::input_parameter< double >::type max_abs(max_absSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type rho_t(rho_tSEXP);
-    Rcpp::traits::input_parameter< int >::type kind(kindSEXP);
-    rcpp_result_gen = Rcpp::wrap(snap_path_visit_cpp(EZ, Z, off, mask, Y, offset, U, V, rho, sigma, kappa, pi, delta_u, delta_v, sd_cell, max_abs, s2, rho_t, kind));
-    return rcpp_result_gen;
-END_RCPP
-}
-// snap_path_visit_mode_cpp
-List snap_path_visit_mode_cpp(NumericVector EZ, NumericVector Z, NumericVector off, NumericVector mask, NumericVector Y, NumericVector offset, NumericVector U, NumericVector V, NumericMatrix G, NumericVector Ld, double rho, double sigma, double kappa, double pi, NumericMatrix delta_u, NumericMatrix delta_v, double sd_cell, double max_abs, double s2, NumericVector rho_t, int kind, int mode);
-RcppExport SEXP _lame_snap_path_visit_mode_cpp(SEXP EZSEXP, SEXP ZSEXP, SEXP offSEXP, SEXP maskSEXP, SEXP YSEXP, SEXP offsetSEXP, SEXP USEXP, SEXP VSEXP, SEXP GSEXP, SEXP LdSEXP, SEXP rhoSEXP, SEXP sigmaSEXP, SEXP kappaSEXP, SEXP piSEXP, SEXP delta_uSEXP, SEXP delta_vSEXP, SEXP sd_cellSEXP, SEXP max_absSEXP, SEXP s2SEXP, SEXP rho_tSEXP, SEXP kindSEXP, SEXP modeSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericVector >::type EZ(EZSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type Z(ZSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type off(offSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type mask(maskSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type Y(YSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type offset(offsetSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type U(USEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type V(VSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type G(GSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type Ld(LdSEXP);
-    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
-    Rcpp::traits::input_parameter< double >::type sigma(sigmaSEXP);
-    Rcpp::traits::input_parameter< double >::type kappa(kappaSEXP);
-    Rcpp::traits::input_parameter< double >::type pi(piSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type delta_u(delta_uSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type delta_v(delta_vSEXP);
-    Rcpp::traits::input_parameter< double >::type sd_cell(sd_cellSEXP);
-    Rcpp::traits::input_parameter< double >::type max_abs(max_absSEXP);
-    Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type rho_t(rho_tSEXP);
-    Rcpp::traits::input_parameter< int >::type kind(kindSEXP);
-    Rcpp::traits::input_parameter< int >::type mode(modeSEXP);
-    rcpp_result_gen = Rcpp::wrap(snap_path_visit_mode_cpp(EZ, Z, off, mask, Y, offset, U, V, G, Ld, rho, sigma, kappa, pi, delta_u, delta_v, sd_cell, max_abs, s2, rho_t, kind, mode));
-    return rcpp_result_gen;
-END_RCPP
-}
-// spm_ord_ok_cpp
-bool spm_ord_ok_cpp(NumericMatrix ZM, IntegerMatrix WM, NumericMatrix omax, NumericMatrix omin, NumericVector af);
-RcppExport SEXP _lame_spm_ord_ok_cpp(SEXP ZMSEXP, SEXP WMSEXP, SEXP omaxSEXP, SEXP ominSEXP, SEXP afSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type ZM(ZMSEXP);
-    Rcpp::traits::input_parameter< IntegerMatrix >::type WM(WMSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type omax(omaxSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type omin(ominSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type af(afSEXP);
-    rcpp_result_gen = Rcpp::wrap(spm_ord_ok_cpp(ZM, WM, omax, omin, af));
-    return rcpp_result_gen;
-END_RCPP
-}
-// spm_ord_line_cpp
-List spm_ord_line_cpp(NumericMatrix ZM, IntegerMatrix WM, int K, int i, bool row, int nr);
-RcppExport SEXP _lame_spm_ord_line_cpp(SEXP ZMSEXP, SEXP WMSEXP, SEXP KSEXP, SEXP iSEXP, SEXP rowSEXP, SEXP nrSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type ZM(ZMSEXP);
-    Rcpp::traits::input_parameter< IntegerMatrix >::type WM(WMSEXP);
-    Rcpp::traits::input_parameter< int >::type K(KSEXP);
-    Rcpp::traits::input_parameter< int >::type i(iSEXP);
-    Rcpp::traits::input_parameter< bool >::type row(rowSEXP);
-    Rcpp::traits::input_parameter< int >::type nr(nrSEXP);
-    rcpp_result_gen = Rcpp::wrap(spm_ord_line_cpp(ZM, WM, K, i, row, nr));
-    return rcpp_result_gen;
-END_RCPP
-}
 // tempered_binary_block
 List tempered_binary_block(arma::mat q, List context, arma::vec temperatures, arma::vec stepsizes, int start, int count, int burn, int thin, int cold_steps);
 RcppExport SEXP _lame_tempered_binary_block(SEXP qSEXP, SEXP contextSEXP, SEXP temperaturesSEXP, SEXP stepsizesSEXP, SEXP startSEXP, SEXP countSEXP, SEXP burnSEXP, SEXP thinSEXP, SEXP cold_stepsSEXP) {
@@ -1589,43 +1133,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// uv_temper_transition_cpp
-List uv_temper_transition_cpp(NumericVector z, NumericVector U, NumericVector L, int r, NumericVector Y, IntegerVector ok, NumericVector off, NumericMatrix root, double lvar, NumericVector bs, int cycles, double max_abs);
-RcppExport SEXP _lame_uv_temper_transition_cpp(SEXP zSEXP, SEXP USEXP, SEXP LSEXP, SEXP rSEXP, SEXP YSEXP, SEXP okSEXP, SEXP offSEXP, SEXP rootSEXP, SEXP lvarSEXP, SEXP bsSEXP, SEXP cyclesSEXP, SEXP max_absSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericVector >::type z(zSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type U(USEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type L(LSEXP);
-    Rcpp::traits::input_parameter< int >::type r(rSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type Y(YSEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type ok(okSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type off(offSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type root(rootSEXP);
-    Rcpp::traits::input_parameter< double >::type lvar(lvarSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type bs(bsSEXP);
-    Rcpp::traits::input_parameter< int >::type cycles(cyclesSEXP);
-    Rcpp::traits::input_parameter< double >::type max_abs(max_absSEXP);
-    rcpp_result_gen = Rcpp::wrap(uv_temper_transition_cpp(z, U, L, r, Y, ok, off, root, lvar, bs, cycles, max_abs));
-    return rcpp_result_gen;
-END_RCPP
-}
-// sample_G_bip_cpp
-arma::mat sample_G_bip_cpp(const arma::cube& R, const arma::cube& U, const arma::cube& V, const double lambdaG, const arma::vec& s2);
-RcppExport SEXP _lame_sample_G_bip_cpp(SEXP RSEXP, SEXP USEXP, SEXP VSEXP, SEXP lambdaGSEXP, SEXP s2SEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::cube& >::type R(RSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type U(USEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type V(VSEXP);
-    Rcpp::traits::input_parameter< const double >::type lambdaG(lambdaGSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type s2(s2SEXP);
-    rcpp_result_gen = Rcpp::wrap(sample_G_bip_cpp(R, U, V, lambdaG, s2));
-    return rcpp_result_gen;
-END_RCPP
-}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_lame_Xbeta_cpp", (DL_FUNC) &_lame_Xbeta_cpp, 2},
@@ -1640,6 +1147,13 @@ static const R_CallMethodDef CallEntries[] = {
     {"_lame_ae_additive_cpp", (DL_FUNC) &_lame_ae_additive_cpp, 9},
     {"_lame_ae_additive_resid_cpp", (DL_FUNC) &_lame_ae_additive_resid_cpp, 7},
     {"_lame_ae_bcd_sse_exact_cpp", (DL_FUNC) &_lame_ae_bcd_sse_exact_cpp, 10},
+    {"_lame_ae_sym_lead_cpp", (DL_FUNC) &_lame_ae_sym_lead_cpp, 2},
+    {"_lame_ae_sym_block_cpp", (DL_FUNC) &_lame_ae_sym_block_cpp, 3},
+    {"_lame_ae_gauss_cells_cpp", (DL_FUNC) &_lame_ae_gauss_cells_cpp, 7},
+    {"_lame_ae_gauss_info_w_cpp", (DL_FUNC) &_lame_ae_gauss_info_w_cpp, 7},
+    {"_lame_ae_gauss_pair_cells_cpp", (DL_FUNC) &_lame_ae_gauss_pair_cells_cpp, 11},
+    {"_lame_ae_gauss_pair_info_w_cpp", (DL_FUNC) &_lame_ae_gauss_pair_info_w_cpp, 9},
+    {"_lame_ae_pair_cov_cpp", (DL_FUNC) &_lame_ae_pair_cov_cpp, 4},
     {"_lame_ae_jb_blocks_cpp", (DL_FUNC) &_lame_ae_jb_blocks_cpp, 2},
     {"_lame_ae_jb_pivots_cpp", (DL_FUNC) &_lame_ae_jb_pivots_cpp, 4},
     {"_lame_ae_probit_terms_cpp", (DL_FUNC) &_lame_ae_probit_terms_cpp, 2},
@@ -1650,23 +1164,21 @@ static const R_CallMethodDef CallEntries[] = {
     {"_lame_ae_pair_logphi2_cpp", (DL_FUNC) &_lame_ae_pair_logphi2_cpp, 4},
     {"_lame_ae_pair_logp_cpp", (DL_FUNC) &_lame_ae_pair_logp_cpp, 4},
     {"_lame_ae_pair_quad_cpp", (DL_FUNC) &_lame_ae_pair_quad_cpp, 13},
-    {"_lame_ae_pair_cross_cpp", (DL_FUNC) &_lame_ae_pair_cross_cpp, 5},
     {"_lame_ae_row_solve_cpp", (DL_FUNC) &_lame_ae_row_solve_cpp, 4},
+    {"_lame_ae_pair_assemble_cpp", (DL_FUNC) &_lame_ae_pair_assemble_cpp, 15},
+    {"_lame_ae_pair_cross_sums_cpp", (DL_FUNC) &_lame_ae_pair_cross_sums_cpp, 6},
+    {"_lame_ae_mm_target_cpp", (DL_FUNC) &_lame_ae_mm_target_cpp, 4},
+    {"_lame_ae_mm_product_cpp", (DL_FUNC) &_lame_ae_mm_product_cpp, 4},
     {"_lame_ae_pln_node_cpp", (DL_FUNC) &_lame_ae_pln_node_cpp, 7},
     {"_lame_ae_pln_cells_cpp", (DL_FUNC) &_lame_ae_pln_cells_cpp, 11},
     {"_lame_ae_pln_info_w_cpp", (DL_FUNC) &_lame_ae_pln_info_w_cpp, 8},
     {"_lame_ae_pln2_node_cpp", (DL_FUNC) &_lame_ae_pln2_node_cpp, 12},
     {"_lame_als_factor_update_cpp", (DL_FUNC) &_lame_als_factor_update_cpp, 11},
     {"_lame_als_factor_balanced_cpp", (DL_FUNC) &_lame_als_factor_balanced_cpp, 12},
-    {"_lame_bso_loglik_cpp", (DL_FUNC) &_lame_bso_loglik_cpp, 5},
-    {"_lame_sample_dynamic_ab_cpp", (DL_FUNC) &_lame_sample_dynamic_ab_cpp, 12},
+    {"_lame_lame_monotonic_seconds", (DL_FUNC) &_lame_lame_monotonic_seconds, 0},
+    {"_lame_ame_core_run", (DL_FUNC) &_lame_ame_core_run, 4},
+    {"_lame_dyn_pos_moments_cpp", (DL_FUNC) &_lame_dyn_pos_moments_cpp, 14},
     {"_lame_init_dynamic_ab_cpp", (DL_FUNC) &_lame_init_dynamic_ab_cpp, 6},
-    {"_lame_sample_dynamic_ab_rho_cpp", (DL_FUNC) &_lame_sample_dynamic_ab_rho_cpp, 12},
-    {"_lame_beta_dynamic_stats_cpp", (DL_FUNC) &_lame_beta_dynamic_stats_cpp, 10},
-    {"_lame_sample_beta_dynamic_cpp", (DL_FUNC) &_lame_sample_beta_dynamic_cpp, 17},
-    {"_lame_sample_beta_static_cpp", (DL_FUNC) &_lame_sample_beta_static_cpp, 12},
-    {"_lame_sample_rho_beta_cpp", (DL_FUNC) &_lame_sample_rho_beta_cpp, 10},
-    {"_lame_sample_sigma_beta_cpp", (DL_FUNC) &_lame_sample_sigma_beta_cpp, 7},
     {"_lame_lde_gh_cells_cpp", (DL_FUNC) &_lame_lde_gh_cells_cpp, 10},
     {"_lame_lde_pair_table_cpp", (DL_FUNC) &_lame_lde_pair_table_cpp, 7},
     {"_lame_lde_pair_table_blend_cpp", (DL_FUNC) &_lame_lde_pair_table_blend_cpp, 3},
@@ -1675,53 +1187,26 @@ static const R_CallMethodDef CallEntries[] = {
     {"_lame_lde_pln_cells_cpp", (DL_FUNC) &_lame_lde_pln_cells_cpp, 7},
     {"_lame_lde_pln_expect_cpp", (DL_FUNC) &_lame_lde_pln_expect_cpp, 13},
     {"_lame_lde_pos_sweep_cpp", (DL_FUNC) &_lame_lde_pos_sweep_cpp, 16},
-    {"_lame_rUV_dynamic_fc_cpp", (DL_FUNC) &_lame_rUV_dynamic_fc_cpp, 10},
-    {"_lame_rUV_dynamic_snap_fc_cpp", (DL_FUNC) &_lame_rUV_dynamic_snap_fc_cpp, 14},
-    {"_lame_rUV_dynamic_t_fc_cpp", (DL_FUNC) &_lame_rUV_dynamic_t_fc_cpp, 13},
-    {"_lame_rUV_dynamic_bip_fc_cpp", (DL_FUNC) &_lame_rUV_dynamic_bip_fc_cpp, 8},
+    {"_lame_ae_forked_child_cpp", (DL_FUNC) &_lame_ae_forked_child_cpp, 0},
     {"_lame_count_four_cycles_bip_cpp", (DL_FUNC) &_lame_count_four_cycles_bip_cpp, 1},
     {"_lame_get_EZ_bip_cpp", (DL_FUNC) &_lame_get_EZ_bip_cpp, 6},
     {"_lame_get_EZ_cpp", (DL_FUNC) &_lame_get_EZ_cpp, 5},
-    {"_lame_joint_levels_context_cpp", (DL_FUNC) &_lame_joint_levels_context_cpp, 6},
-    {"_lame_joint_levels_parameters_cpp", (DL_FUNC) &_lame_joint_levels_parameters_cpp, 4},
-    {"_lame_ess_pois_scalar_cpp", (DL_FUNC) &_lame_ess_pois_scalar_cpp, 4},
-    {"_lame_ltm_level_phase_cpp", (DL_FUNC) &_lame_ltm_level_phase_cpp, 11},
-    {"_lame_ltm_uv_phase_cpp", (DL_FUNC) &_lame_ltm_uv_phase_cpp, 11},
-    {"_lame_ess_pois_cells_cpp", (DL_FUNC) &_lame_ess_pois_cells_cpp, 5},
-    {"_lame_osm_gram_cpp", (DL_FUNC) &_lame_osm_gram_cpp, 5},
-    {"_lame_pab_sym_period_cpp", (DL_FUNC) &_lame_pab_sym_period_cpp, 9},
-    {"_lame_rZ_pois_fc_cpp", (DL_FUNC) &_lame_rZ_pois_fc_cpp, 5},
-    {"_lame_rZ_pois_fc_exposure_cpp", (DL_FUNC) &_lame_rZ_pois_fc_exposure_cpp, 6},
+    {"_lame_lde_mm_cpp", (DL_FUNC) &_lame_lde_mm_cpp, 5},
+    {"_lame_lde_backsolve_t_cpp", (DL_FUNC) &_lame_lde_backsolve_t_cpp, 3},
+    {"_lame_lde_xx_solve_cpp", (DL_FUNC) &_lame_lde_xx_solve_cpp, 4},
+    {"_lame_lde_omega_cpp", (DL_FUNC) &_lame_lde_omega_cpp, 4},
+    {"_lame_lde_post_sums_cpp", (DL_FUNC) &_lame_lde_post_sums_cpp, 3},
+    {"_lame_lde_factor_cpp", (DL_FUNC) &_lame_lde_factor_cpp, 7},
+    {"_lame_lde_cond_cpp", (DL_FUNC) &_lame_lde_cond_cpp, 6},
     {"_lame_simY_pois_exposure", (DL_FUNC) &_lame_simY_pois_exposure, 3},
     {"_lame_simY_pois", (DL_FUNC) &_lame_simY_pois, 2},
-    {"_lame_ppm_shift_sum_cpp", (DL_FUNC) &_lame_ppm_shift_sum_cpp, 3},
-    {"_lame_ppm_dyad_state_cpp", (DL_FUNC) &_lame_ppm_dyad_state_cpp, 8},
-    {"_lame_ppm_dyad_carry_cpp", (DL_FUNC) &_lame_ppm_dyad_carry_cpp, 12},
-    {"_lame_ppm_cell_state_cpp", (DL_FUNC) &_lame_ppm_cell_state_cpp, 4},
-    {"_lame_ppm_cell_carry_cpp", (DL_FUNC) &_lame_ppm_cell_carry_cpp, 6},
-    {"_lame_rUV_rep_fc_cpp", (DL_FUNC) &_lame_rUV_rep_fc_cpp, 11},
-    {"_lame_rUV_sym_fc_cpp", (DL_FUNC) &_lame_rUV_sym_fc_cpp, 7},
-    {"_lame_rZ_nrm_batch_cpp", (DL_FUNC) &_lame_rZ_nrm_batch_cpp, 5},
-    {"_lame_rZ_bin_bip_batch_cpp", (DL_FUNC) &_lame_rZ_bin_bip_batch_cpp, 3},
-    {"_lame_rZ_bin_fused_cpp", (DL_FUNC) &_lame_rZ_bin_fused_cpp, 4},
-    {"_lame_rbeta_ab_bip_gibbs_cpp", (DL_FUNC) &_lame_rbeta_ab_bip_gibbs_cpp, 12},
     {"_lame_replicated_gaussian_design_cpp", (DL_FUNC) &_lame_replicated_gaussian_design_cpp, 2},
-    {"_lame_replicated_gaussian_draw_cpp", (DL_FUNC) &_lame_replicated_gaussian_draw_cpp, 8},
+    {"_lame_replicated_gaussian_draw_cpp", (DL_FUNC) &_lame_replicated_gaussian_draw_cpp, 7},
     {"_lame_robust_weighted_beta", (DL_FUNC) &_lame_robust_weighted_beta, 5},
     {"_lame_robust_weighted_mu", (DL_FUNC) &_lame_robust_weighted_mu, 5},
     {"_lame_robust_weighted_actor", (DL_FUNC) &_lame_robust_weighted_actor, 9},
     {"_lame_robust_weighted_uv", (DL_FUNC) &_lame_robust_weighted_uv, 7},
-    {"_lame_rrho_mh_rep_cpp", (DL_FUNC) &_lame_rrho_mh_rep_cpp, 5},
-    {"_lame_rs2_rep_fc_cpp", (DL_FUNC) &_lame_rs2_rep_fc_cpp, 5},
-    {"_lame_rUV_dynamic_snap_bip_fc_cpp", (DL_FUNC) &_lame_rUV_dynamic_snap_bip_fc_cpp, 12},
-    {"_lame_rUV_dynamic_snap_sym_fc_cpp", (DL_FUNC) &_lame_rUV_dynamic_snap_sym_fc_cpp, 10},
-    {"_lame_snap_path_visit_cpp", (DL_FUNC) &_lame_snap_path_visit_cpp, 19},
-    {"_lame_snap_path_visit_mode_cpp", (DL_FUNC) &_lame_snap_path_visit_mode_cpp, 22},
-    {"_lame_spm_ord_ok_cpp", (DL_FUNC) &_lame_spm_ord_ok_cpp, 5},
-    {"_lame_spm_ord_line_cpp", (DL_FUNC) &_lame_spm_ord_line_cpp, 6},
     {"_lame_tempered_binary_block", (DL_FUNC) &_lame_tempered_binary_block, 9},
-    {"_lame_uv_temper_transition_cpp", (DL_FUNC) &_lame_uv_temper_transition_cpp, 12},
-    {"_lame_sample_G_bip_cpp", (DL_FUNC) &_lame_sample_G_bip_cpp, 5},
     {NULL, NULL, 0}
 };
 

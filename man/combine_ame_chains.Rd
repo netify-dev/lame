@@ -19,6 +19,10 @@ conditional counts and joint-move diagnostics are retained in
 chain are not presented as pooled values. If a chain from an earlier release lacks the
 numerical/bound decomposition, the combined \code{sampler_health}
 is \code{NULL}; its available per-chain records remain accessible.
+The stored position draws (\code{U_samples}, \code{V_samples},
+\code{G_samples}, \code{U_draws}, \code{V_draws}) of every chain are
+rotated or reflected onto the first chain's orientation, one transform
+per chain, which leaves every product of positions unchanged.
 }
 \description{
 Combine multiple AME chains

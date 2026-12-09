@@ -52,6 +52,8 @@ test_that("terminal posterior states preserve uncertainty and reproduce fitted p
 			i = ord[j]; U = state$U[, , i, drop = FALSE]; dim(U) = dim(state$U)[1:2]
 			V = state$V[, , i, drop = FALSE]; dim(V) = dim(state$V)[1:2]
 			prod = if (mode == "bipartite") U %*% state$G[, , i] %*% t(V) else U %*% t(V)
+			# a two-mode fit with moving positions reports the term less the average its intercept carries
+			if (!is.null(f$UV_MEAN)) prod = prod - f$UV_MEAN[i, ncol(f$UV_MEAN)]
 			intercept = if (length(dim(f$BETA)) == 3L) f$BETA[i, 1, dim(f$BETA)[3]] else f$BETA[i, 1]
 			expected = intercept + outer(state$a[, i], state$b[, i], "+") + prod
 			expect_equal(unname(fc[, , 1, j]), unname(expected), tolerance = 1e-10)

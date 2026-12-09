@@ -59,8 +59,6 @@ test_that("the warm start is skipped where it does not apply", {
 		)
 	)
 	expect_false(isTRUE(f_snap$als_start))
-	f_ord = quiet(do.call(lame, c(list(mk("ordinal"), family = "ordinal", R = 1, dynamic_uv = TRUE), ctrl)))
-	expect_false(isTRUE(f_ord$als_start))
 	# a binary fit starts from the dynamic ALS fit too, and the switch turns it off
 	yb = lapply(mk("normal"), function(m) { y = 1 * (m > 0.3); diag(y) = NA; y })
 	f_bin = quiet(do.call(lame, c(list(yb, family = "binary", R = 1, dynamic_uv = TRUE), ctrl)))
@@ -93,6 +91,52 @@ test_that("the warm start is skipped where it does not apply", {
 	expect_false(isTRUE(f_sv$als_start))
 	f_static = quiet(do.call(lame, c(list(mk("normal"), family = "normal", R = 1), ctrl)))
 	expect_null(f_static$als_start)
+})
+
+test_that("an ordinal moving-positions fit starts from the normal ALS fit of its normal scores", {
+	y = mk("ordinal")
+	zp = lame:::.lame_zscore_panel(y)
+	expect_equal(zp[[2]], matrix(zscores(y[[2]]), n, n, dimnames = dimnames(y[[2]])))
+	ya = array(unlist(y), c(n, n, TT), dimnames = list(nm, nm, NULL))
+	expect_equal(lame:::.lame_zscore_panel(ya)[, , 3], zp[[3]])
+	f_ord = quiet(do.call(lame, c(list(y, family = "ordinal", R = 1, dynamic_uv = TRUE), ctrl)))
+	expect_true(isTRUE(f_ord$als_start))
+	expect_true(all(is.finite(f_ord$rho_uv)))
+	# the start is the positions with rho_uv and sigma_uv of that fit and nothing else
+	fa = quiet(lame(
+		zp,
+		family = "normal",
+		R = 1,
+		dynamic_uv = TRUE,
+		method = "als",
+		gof = FALSE,
+		prior = structure(list(), lame_als_estimator = "none")
+	))
+	sv = als_start_vals(fa)[c("U", "V", "rho_uv", "sigma_uv")]
+	f_sv = quiet(do.call(
+		lame,
+		c(
+			list(
+				y,
+				family = "ordinal",
+				R = 1,
+				dynamic_uv = TRUE,
+				start_vals = sv,
+				prior = list(als_start = FALSE)
+			),
+			ctrl
+		)
+	))
+	expect_identical(f_sv$BETA, f_ord$BETA)
+	expect_identical(f_sv$rho_uv, f_ord$rho_uv)
+	f_cold = quiet(do.call(
+		lame,
+		c(
+			list(y, family = "ordinal", R = 1, dynamic_uv = TRUE, prior = list(als_start = FALSE)),
+			ctrl
+		)
+	))
+	expect_false(isTRUE(f_cold$als_start))
 })
 
 test_that("the warm start works when lame() is called from another function", {

@@ -127,7 +127,6 @@ print.lame <- function(x, compact = TRUE, digits = 3, ...) {
 	cli::cli_bullets(param_info)
 
 	if (!is.null(.bound_line <- .lame_bound_share_line(x))) cli::cli_alert_info(.bound_line)
-	if (!is.null(.fallback_line <- .lame_fallback_share_line(x))) cli::cli_alert_info(.fallback_line)
 	if (!is.null(.chain_line <- .lame_chain_print_line(x$auto_extend, x))) cli::cli_alert_info(.chain_line)
 
 	# what the fit does not report: the effect variances and intercept of a

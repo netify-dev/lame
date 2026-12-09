@@ -46,6 +46,25 @@
 
 # the structured solver
 
+# dense products of the period recursion (src/lde_kernels.cpp): the numbers of R's own product,
+# which takes every input the compiled one does not (non-finite entries, dimnames)
+.lde_mm <- function(a, b, threads) {
+	out <- lde_mm_cpp(a, b, FALSE, FALSE, threads)
+	if (is.null(out)) a %*% b else out
+}
+.lde_cp <- function(a, b, threads) {
+	out <- lde_mm_cpp(a, b, TRUE, FALSE, threads)
+	if (is.null(out)) crossprod(a, b) else out
+}
+.lde_cp1 <- function(a, threads) {
+	out <- lde_mm_cpp(a, a, TRUE, FALSE, threads)
+	if (is.null(out)) crossprod(a) else out
+}
+.lde_bs_t <- function(r, x, threads) {
+	out <- lde_backsolve_t_cpp(r, x, threads)
+	if (is.null(out)) backsolve(r, x, transpose = TRUE) else out
+}
+
 # Cholesky with a growing ridge on failure; the blocks are positive definite,
 # so a failure is rounding in a near-degenerate block
 .lde_chol <- function(S, unit = 1) {
@@ -110,13 +129,17 @@
 # solve H_ss Y = C for a list C of Tt blocks (dim(s_t) x r each)
 .lde_xx_solve <- function(Si, C, b) {
 	Tt <- length(Si)
+	th <- .ae_threads()
+	# compiled recursion (src/lde_kernels.cpp); the R code below takes the inputs it does not
+	Y <- lde_xx_solve_cpp(Si, C, b, th)
+	if (!is.null(Y)) return(Y)
 	w <- vector("list", Tt)
 	w[[1L]] <- C[[1L]]
-	if (Tt > 1L) for (t in 2:Tt) w[[t]] <- C[[t]] + b * (Si[[t - 1L]] %*% w[[t - 1L]])
+	if (Tt > 1L) for (t in 2:Tt) w[[t]] <- C[[t]] + b * .lde_mm(Si[[t - 1L]], w[[t - 1L]], th)
 	Y <- vector("list", Tt)
-	Y[[Tt]] <- Si[[Tt]] %*% w[[Tt]]
+	Y[[Tt]] <- .lde_mm(Si[[Tt]], w[[Tt]], th)
 	if (Tt > 1L) for (t in (Tt - 1L):1L) {
-		Y[[t]] <- Si[[t]] %*% (w[[t]] + b * Y[[t + 1L]])
+		Y[[t]] <- .lde_mm(Si[[t]], w[[t]] + b * Y[[t + 1L]], th)
 	}
 	Y
 }
@@ -126,17 +149,41 @@
 # coupling of each C_t, which saves those products
 .lde_factor <- function(A, b, C, Hzz, qx, nl, cdiag = NULL, unit = 1) {
 	Tt <- length(A)
+	# compiled factorisation (src/lde_kernels.cpp); the R code below takes the other inputs and
+	# every block that needs a ridge
+	cf <- if (!is.null(cdiag)) lde_factor_cpp(A, b, C, Hzz, nl, cdiag, .ae_threads())
+	if (!is.null(cf)) {
+		return(list(
+			Tt = Tt,
+			qx = qx,
+			nl = nl,
+			r = ncol(Hzz),
+			b = b,
+			unit = unit,
+			Si = cf$Si,
+			C = C,
+			Y = cf$Y,
+			Sz = cf$Sz,
+			Szi = cf$Szi,
+			chz = cf$chz,
+			chl = cf$chl,
+			logdet_xx = cf$logdet_xx,
+			logdet_z = cf$logdet_z,
+			logdet_l = cf$logdet_l
+		))
+	}
 	fw <- .lde_forward(A, b, unit)
 	Y <- .lde_xx_solve(fw$Si, C, b)
 	Sz <- Hzz
+	th <- .ae_threads()
 	if (is.null(cdiag)) {
-		for (t in seq_len(Tt)) Sz <- Sz - crossprod(C[[t]], Y[[t]])
+		for (t in seq_len(Tt)) Sz <- Sz - .lde_cp(C[[t]], Y[[t]], th)
 	} else {
 		il <- seq_len(nl)
 		ir <- seq_len(ncol(Hzz))[-il]
 		for (t in seq_len(Tt)) {
 			Sz[il, ] <- Sz[il, , drop = FALSE] - cdiag[[t]] * Y[[t]]
-			if (length(ir)) Sz[ir, ] <- Sz[ir, , drop = FALSE] - crossprod(C[[t]][, ir, drop = FALSE], Y[[t]])
+			if (length(ir)) Sz[ir, ] <- Sz[ir, , drop = FALSE] - .lde_cp(C[[t]][, ir, drop = FALSE], Y[[t]], th)
 		}
 	}
 	Sz <- (Sz + t(Sz)) / 2
@@ -202,11 +249,15 @@
 	Tt <- fac$Tt; b <- fac$b
 	Om <- vector("list", Tt)
 	Ol <- vector("list", max(Tt - 1L, 0L))
+	th <- .ae_threads()
+	# compiled recursion (src/lde_kernels.cpp); the R code below takes the inputs it does not
+	out <- lde_omega_cpp(fac$Si, b, lag, th)
+	if (!is.null(out)) return(out)
 	Om[[Tt]] <- fac$Si[[Tt]]
 	if (Tt > 1L) for (t in (Tt - 1L):1L) {
 		Z <- b * fac$Si[[t]]
 		if (lag) Ol[[t]] <- colSums(Z * Om[[t + 1L]])
-		Om[[t]] <- fac$Si[[t]] + crossprod(Z, Om[[t + 1L]] %*% Z)
+		Om[[t]] <- fac$Si[[t]] + .lde_cp(Z, .lde_mm(Om[[t + 1L]], Z, th), th)
 	}
 	list(diag = Om, lag = Ol)
 }
@@ -214,25 +265,33 @@
 # posterior moments: marginal variances and lag-one covariances of each period's
 # unknowns, the path-level and border covariances (skipped with moments = FALSE),
 # and with `cond` the covariance of the paths with the levels integrated out
-.lde_posterior <- function(fac, cond = TRUE, full = FALSE, moments = TRUE) {
+.lde_posterior <- function(fac, cond = TRUE, moments = TRUE) {
 	Tt <- fac$Tt; qx <- fac$qx
 	ix <- seq_len(qx)
 	il <- seq_len(fac$nl)
 	om <- .lde_omega(fac, lag = moments)
 	qs <- nrow(om$diag[[1L]])
+	th <- .ae_threads()
 	out <- list()
 	if (moments) {
-		# X_t' = R^-T Y_t' with Sz = R'R, so that Y_t Szi Y_s' = X_t X_s'
-		Xt <- lapply(seq_len(Tt), function(t) backsolve(fac$chz, t(fac$Y[[t]]), transpose = TRUE))
+		# X_t' = R^-T Y_t' with Sz = R'R, so that Y_t Szi Y_s' = X_t X_s'; the compiled sums
+		# (src/lde_kernels.cpp) are colSums(X_t^2) and colSums(X_t * X_t+1)
+		xs <- lde_post_sums_cpp(fac$chz, fac$Y, th)
+		if (is.null(xs)) {
+			Xt <- lapply(seq_len(Tt), function(t) .lde_bs_t(fac$chz, t(fac$Y[[t]]), th))
+			xs <- list(vs = matrix(0, qs, Tt), cl = matrix(0, qs, max(Tt - 1L, 0L)))
+			for (t in seq_len(Tt)) xs$vs[, t] <- colSums(Xt[[t]]^2)
+			if (Tt > 1L) for (t in seq_len(Tt - 1L)) xs$cl[, t] <- colSums(Xt[[t]] * Xt[[t + 1L]])
+		}
 		out$var_s <- matrix(0, qs, Tt)
 		out$cov_xl <- matrix(0, qx, Tt)
 		out$cov_lag <- matrix(0, qs, max(Tt - 1L, 0L))
 		for (t in seq_len(Tt)) {
-			out$var_s[, t] <- diag(om$diag[[t]]) + colSums(Xt[[t]]^2)
+			out$var_s[, t] <- diag(om$diag[[t]]) + xs$vs[, t]
 			out$cov_xl[, t] <- -rowSums(fac$Y[[t]][ix, , drop = FALSE] * t(fac$Szi[, il[ix], drop = FALSE]))
 		}
 		if (Tt > 1L) for (t in seq_len(Tt - 1L)) {
-			out$cov_lag[, t] <- om$lag[[t]] + colSums(Xt[[t]] * Xt[[t + 1L]])
+			out$cov_lag[, t] <- om$lag[[t]] + xs$cl[, t]
 		}
 		out$var_x <- out$var_s[ix, , drop = FALSE]
 		out$cov_zz <- fac$Szi
@@ -241,16 +300,11 @@
 	if (cond) {
 		# Y_l Sl^-1 Y_l' = X X' with X' = R_l^-T Y_l'
 		chl <- fac$chl
-		out$cond <- lapply(seq_len(Tt), function(t) {
-			Xl <- backsolve(chl, t(fac$Y[[t]][ix, il, drop = FALSE]), transpose = TRUE)
-			om$diag[[t]][ix, ix, drop = FALSE] + crossprod(Xl)
+		out$cond <- lde_cond_cpp(chl, fac$Y, om$diag, qx, fac$nl, th)
+		if (is.null(out$cond)) out$cond <- lapply(seq_len(Tt), function(t) {
+			Xl <- .lde_bs_t(chl, t(fac$Y[[t]][ix, il, drop = FALSE]), th)
+			om$diag[[t]][ix, ix, drop = FALSE] + .lde_cp1(Xl, th)
 		})
-		if (isTRUE(full)) {
-			out$cond_full <- lapply(seq_len(Tt), function(t) {
-				Xl <- backsolve(chl, t(fac$Y[[t]][, il, drop = FALSE]), transpose = TRUE)
-				om$diag[[t]] + crossprod(Xl)
-			})
-		}
 	}
 	out
 }
@@ -565,7 +619,6 @@
 	link = "probit",
 	prior = list(),
 	coef_prior = c("mcmc", "flat"),
-	centre = TRUE,
 	R = 0L,
 	beta_mask = NULL,
 	beta_kind = "ar1",
@@ -645,7 +698,7 @@
 	Xc <- lapply(seq_len(Tt), function(t) matrix(des$X[, , , t], na * nb, pall))
 	centre_v <- numeric(pall)
 	# no centring with moving coefficients, whose prior refers to the raw column
-	if (isTRUE(centre) && pall > 1L && !lay$any) {
+	if (pall > 1L && !lay$any) {
 		cells <- do.call(rbind, lapply(seq_len(Tt), function(t) Xc[[t]][as.vector(obsr[, , t]), , drop = FALSE]))
 		centre_v[-1L] <- colMeans(cells)[-1L]
 		Xc <- lapply(Xc, function(M) sweep(M, 2L, centre_v, "-"))
@@ -1048,7 +1101,7 @@
 # derivative and u = (K + Lam)^-1 E'(h' v). `facc` factorises the additive system
 # (paths first, levels leading the border); `cond` holds the conditional
 # covariance blocks of the paths
-.lde_laplace <- function(ctx, facc, cond, wk, st) {
+.lde_laplace <- function(ctx, facc, cond, wk) {
 	Tt <- ctx$Tt; na <- ctx$na; nb <- ctx$nb
 	vq <- vector("list", Tt)
 	vcell <- array(0, dim = c(na, nb, Tt))
@@ -1519,7 +1572,7 @@
 # kappa' added to the coefficient weights damps the feedback of the Laplace
 # correction, which otherwise makes the map cycle; the fixed point and the
 # posterior moments are unchanged
-.lde_step_factor <- function(ctx, st, fac, lap) {
+.lde_step_factor <- function(ctx, fac, lap) {
 	Tt <- ctx$Tt; q <- ctx$q; m <- ctx$mth; nu <- ctx$nu
 	r <- fac$r
 	ip <- q + seq_len(m)
@@ -1558,7 +1611,7 @@
 	sysm <- .lde_system(ctx, st, wk)
 	fac <- .lde_factor(sysm$A, sysm$b, sysm$C, sysm$Hzz, q, q, sysm$cdiag, unit = .lde_cunit(ctx))
 	post <- .lde_posterior(fac, cond = TRUE)
-	lap <- .lde_laplace(ctx, fac, post$cond, wk, st)
+	lap <- .lde_laplace(ctx, fac, post$cond, wk)
 	em_self <- .lde_em(ctx, st, post)
 	# EM residual of a state evaluated where it stands
 	dshift <- if (isTRUE(ctx$pln)) .lde_pln_dshift(ctx, st, eta, lap, fac)
@@ -1587,7 +1640,7 @@
 	if (isTRUE(ctx$vehyp)) ev$ve_gap <- ve_gap
 	if (candidate) {
 		rz <- c(numeric(q), sysm$rth - lap$corr)
-		facs <- .lde_step_factor(ctx, st, fac, lap)
+		facs <- .lde_step_factor(ctx, fac, lap)
 		# the step solves the modified equations in absolute form
 		z0 <- c(st$lev, st$theta)
 		rz <- rz + as.vector(facs$dH %*% z0)
@@ -1602,7 +1655,7 @@
 }
 
 # blend two states (a damped step); positions are blended by .lde_blend_dyn()
-.lde_blend <- function(ctx, s0, s1, a) {
+.lde_blend <- function(s0, s1, a) {
 	out <- s1
 	mix <- function(x0, x1) if (is.null(x0) || is.null(x1)) x1 else (1 - a) * x0 + a * x1
 	out$theta <- mix(s0$theta, s1$theta)
@@ -1775,12 +1828,12 @@
 		it <- it + 1L
 		g <- ev$cand
 		step <- omega
-		cand <- if (omega < 1) .lde_blend(ctx, st, g, omega) else g
+		cand <- if (omega < 1) .lde_blend(st, g, omega) else g
 		if (!gross(cand, pdev_cur)) {
 			accepted <- FALSE
 			for (k in seq_len(14L)) {
 				step <- omega * 2^(-k)
-				bl <- .lde_blend(ctx, st, g, step)
+				bl <- .lde_blend(st, g, step)
 				if (gross(bl, pdev_cur)) { cand <- bl; accepted <- TRUE; break }
 			}
 			if (!accepted) {
@@ -1908,9 +1961,7 @@
 			if (isTRUE(ev$cert$pass) && .lde_tail_done(tl, thr) && settled) {
 				converged <- TRUE
 				termination <- "converged"
-			} else if (!jumped && it >= jump_from && !isTRUE(ctx$nrm) && tl$mono && isTRUE(tl$rate > 0.9) && tl$dist > thr / 4 && !isFALSE(
-				getOption("lame.als_aitken", TRUE)
-			)) {
+			} else if (!jumped && it >= jump_from && !isTRUE(ctx$nrm) && tl$mono && isTRUE(tl$rate > 0.9) && tl$dist > thr / 4) {
 				# slow monotone tail: jump the variance towards the limit of its moves (at
 				# most a factor e, or half of it) and keep the state if its EM residual is
 				# smaller than the move it follows; normal panels never jump
@@ -2064,16 +2115,10 @@
 
 .lde_check_supported <- function(
 	prep,
-	symmetric,
-	R_eff,
-	R_row_eff,
-	R_col_eff,
-	dynamic_ab,
 	dynamic_uv,
 	dynamic_uv_kind,
 	beta_dyn,
 	dynamic_beta_kind,
-	prior,
 	link
 ) {
 	if (isTRUE(dynamic_uv) && !dynamic_uv_kind %in% c("ar1", "t")) {
@@ -2153,12 +2198,10 @@
 	ctx,
 	fit,
 	call,
-	call_args,
 	mode,
 	symmetric,
 	link,
 	tol,
-	seed,
 	R_row = NULL,
 	R_col = NULL
 ) {
@@ -2700,7 +2743,7 @@
 	if (isTRUE(ctx$dcor) && !nrm && is.list(out$rho_estimation)) out$rho_estimation$method <- "Laplace-marginal pair likelihood"
 	# standard errors of the effects, their paths, the variance components, the
 	# dynamic hyperparameters and the product cells (lame_dynamic_als_eb_se.R)
-	out <- .lde_attach_se(out, ctx, st, ev, fit, prep, fac_joint)
+	out <- .lde_attach_se(out, ctx, st, ev, prep, fac_joint)
 	# information about the latent product, withheld below the threshold
 	out <- .lde_withhold_product(out)
 	out <- .lde_uv_dynamics_signal(out)
@@ -3107,12 +3150,10 @@
 		ctx,
 		fit,
 		call,
-		call_args,
 		mode,
 		symmetric,
 		link,
 		tol,
-		seed,
 		R_row = R_row,
 		R_col = R_col
 	)

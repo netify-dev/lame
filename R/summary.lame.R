@@ -77,7 +77,10 @@
 #' \code{prior$rho_uv_sd}, or of \code{prior$rho_ab_mean} and
 #' \code{prior$rho_ab_sd}, truncated to the support of the sampler,
 #' \eqn{|\rho| < 0.99}, and for \code{rho_uv} folded onto \eqn{|\rho|}, the gauge of
-#' its stored draws; see \code{prior_summary()}) and returns the ratio in
+#' its stored draws, or truncated to \eqn{0 \le \rho < 0.99} when the positions
+#' (\code{rho_uv}) or the effects (\code{rho_ab}) move over a gap of
+#' \code{time_index} that is not an integer; see
+#' \code{prior_summary()}) and returns the ratio in
 #' \code{persistence_prior_check}. A ratio near one says that the posterior is
 #' as wide as the prior, so the data add little to that persistence. When the
 #' ratio is above 0.6 the printed summary states it, for example
@@ -359,7 +362,6 @@ summary.lame <- function(object, ...) {
 		dynamic_uv_kind = fit$dynamic_uv_kind,
 		refusal_share = fit$refusal_share,
 		bound_line = .lame_bound_share_line(fit),
-		fallback_line = .lame_fallback_share_line(fit),
 		unsettled_line = .lame_chain_unsettled_line(fit$auto_extend)
 	)
 
@@ -412,8 +414,8 @@ summary.lame <- function(object, ...) {
 	sqrt(max(e_x2 - e_abs^2, 0))
 }
 
-# posterior against prior sd of the persistences rho_uv and rho_ab, the prior
-# truncated to |rho| < 0.99 (and folded to |rho| for rho_uv); weak means a ratio above 0.6
+# posterior against prior sd of rho_uv and rho_ab under their truncated prior (folded for rho_uv,
+# [0, 0.99) over a fractional gap); weak means a ratio above 0.6
 .lame_persistence_prior_check <- function(fit) {
 	# exact lookup, since $prior would partial-match prior_supplied
 	prior <- fit[["prior", exact = TRUE]]
@@ -432,13 +434,21 @@ summary.lame <- function(object, ...) {
 			sd = prior$rho_ab_sd
 		)
 	)
+	# positions moving over a fractional gap: rho_uv has the support [0, 0.99), no mirror
+	ti <- fit$time_index
+	frac_gap <- length(ti) >= 2L && any(abs(diff(as.numeric(ti)) - round(diff(as.numeric(ti)))) > 1e-10)
+	uv_pos_only <- frac_gap && isTRUE(fit$dynamic_uv)
+	# effects that move per unit of time_index over a fractional gap: rho_ab has the support [0, 0.99)
+	ab_pos_only <- frac_gap && isTRUE(fit$dynamic_ab)
 	rows <- lapply(names(spec), function(nm) {
 		x <- spec[[nm]]
 		if (!x$on || !is.numeric(x$draws) || length(x$draws) < 2L ||
 				length(x$mean) != 1L || length(x$sd) != 1L ||
 				!is.finite(x$mean) || !is.finite(x$sd) || x$sd <= 0) return(NULL)
 		post_sd <- stats::sd(x$draws, na.rm = TRUE)
-		prior_sd <- if (identical(nm, "rho_uv")) .lame_folded_truncnorm_sd(x$mean, x$sd, -0.99, 0.99) else
+		prior_sd <- if (identical(nm, "rho_uv") && uv_pos_only) .lame_truncnorm_sd(x$mean, x$sd, 0, 0.99) else
+			if (identical(nm, "rho_uv")) .lame_folded_truncnorm_sd(x$mean, x$sd, -0.99, 0.99) else
+			if (ab_pos_only) .lame_truncnorm_sd(x$mean, x$sd, 0, 0.99) else
 			.lame_truncnorm_sd(x$mean, x$sd, -0.99, 0.99)
 		# a chain that never moved has no posterior sd to compare
 		if (!is.finite(post_sd) || post_sd <= 0 || !is.finite(prior_sd) || prior_sd <= 0)
@@ -506,7 +516,6 @@ print.summary.lame <- function(x, digits = 3, ...) {
 		cli::cli_bullets(model_info)
 		.lame_print_latent_lines(x)
 		if (!is.null(x$bound_line)) cli::cli_alert_info("{x$bound_line}", wrap = TRUE)
-		if (!is.null(x$fallback_line)) cli::cli_alert_info("{x$fallback_line}", wrap = TRUE)
 		if (!is.null(x$unsettled_line)) cli::cli_alert_warning("{x$unsettled_line}", wrap = TRUE)
 		if (isTRUE(x$dynamic_uv)) {
 			uv_parts <- c(
@@ -606,7 +615,7 @@ print.summary.lame <- function(x, digits = 3, ...) {
 			cli::cli_bullets(c(
 				"i" = "Stars are a visual hint from the posterior mean / SD only; for inference use the credible intervals."
 			))
-		}
+		} else if (!length(path_nms)) cli::cli_bullets(c(" " = .lame_no_coef_text))
 		if (length(path_nms)) {
 			if (nrow(coef_table) > 0L) cli::cli_h3("Coefficient paths")
 			path_tab <- x$beta[path_nms, setdiff(colnames(x$beta), c("z_value", "p_value")), drop = FALSE]

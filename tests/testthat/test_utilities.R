@@ -56,48 +56,6 @@ test_that("get_start_vals returns appropriate starting values", {
 	expect_true(is.matrix(starts_bin$Sab))
 })
 
-test_that("mhalf function works correctly", {
-	# a positive definite matrix
-	A = matrix(c(4, 2, 2, 3), 2, 2)
-	A_half = mhalf(A)
-
-	# A_half %*% A_half equals A
-	A_reconstructed = A_half %*% A_half
-	expect_equal(A_reconstructed, A, tolerance = 1e-10)
-
-	# the identity matrix
-	I = diag(3)
-	I_half = mhalf(I)
-	expect_equal(I_half, I)
-
-	# a singular matrix is handled
-	B = matrix(c(1, 1, 1, 1), 2, 2)
-	expect_no_error(mhalf(B))
-})
-
-test_that("rSab_fc generates valid covariance samples", {
-	set.seed(6886)
-
-	n = 20
-	a = rnorm(n, 0, 1)
-	b = rnorm(n, 0, 1)
-	Sab0 = diag(2)
-	eta0 = 4 # at least 4 for a proper prior
-
-	# a draw with the default parameters
-	Sab = rSab_fc(a, b, Sab0, eta0)
-
-	# a 2 x 2 matrix
-	expect_equal(dim(Sab), c(2, 2))
-
-	# symmetric
-	expect_equal(Sab[1, 2], Sab[2, 1])
-
-	# positive definite
-	eigenvals = eigen(Sab)$values
-	expect_true(all(eigenvals > 0))
-})
-
 test_that("check_format validates input correctly", {
 	n = 20
 	Tn = 3

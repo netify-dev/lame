@@ -111,8 +111,9 @@
 		u <- at(state$U, uv, 4L); v <- at(state$V, uv, 4L)
 		if (identical(fit$mode, "bipartite")) {
 			g <- matrix(state$G[, , uv], dim(state$G)[1L], dim(state$G)[2L])
-			eta <- eta + u %*% g %*% t(v)
-		} else eta <- eta + u %*% t(v)
+			# less the average this draw's reported intercept carries (fit$UV_MEAN)
+			eta <- eta + (u %*% g %*% t(v) - .lame_uv_mean_at(fit, s, t))
+		} else eta <- eta + (u %*% t(v) - .lame_uv_mean_at(fit, s, t))
 	}
 	eta
 }

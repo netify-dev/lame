@@ -27,102 +27,8 @@
 	out
 }
 
-# covariance of the first state: stationary for an ar1 coefficient, the fixed prior otherwise
-.lame_beta_init_cov <- function(beta0_cov, ar1, rho, sigma, lam) {
-	if (!any(ar1)) return(beta0_cov)
-	if (any(abs(rho[ar1]) >= 1)) stop("Mean-reverting coefficient paths need a persistence below one.")
-	v <- diag(beta0_cov)
-	v[ar1] <- sigma[ar1]^2 * lam[ar1] / (1 - rho[ar1]^2)
-	diag(v, length(v))
-}
-
-# mean of the first state of the deviation path: zero for an ar1 coefficient
-.lame_beta_init_mean <- function(beta0_mean, ar1) {
-	beta0_mean[ar1] <- 0
-	beta0_mean
-}
-
-# paths as deviations from their long-run means (columns without a mean have mu = 0), and back
-.lame_beta_deviation <- function(path, mu) {
-	path - rep(mu, each = nrow(path))
-}
 .lame_beta_add_mean <- function(dev, mu) {
 	dev + rep(mu, each = nrow(dev))
-}
-
-# offsets that carry the long-run means, so the path sampler draws the deviations
-.lame_beta_mean_offsets <- function(offset_list, Xdyn_list, mu) {
-	lapply(seq_along(offset_list), function(t) {
-		off <- offset_list[[t]]
-		off + matrix(drop(Xdyn_list[[t]] %*% mu), nrow(off), ncol(off))
-	})
-}
-
-# per-period statistics of the deviation from those of the path: h_t - Omega_t mu
-.lame_beta_mean_stats <- function(st, mu) {
-	p <- length(mu)
-	h <- st$h
-	for (t in seq_len(nrow(h))) h[t, ] <- h[t, ] - drop(matrix(st$Omega[, , t], p, p) %*% mu)
-	list(Omega = st$Omega, h = h)
-}
-
-# gaussian conditional draw of each long-run mean given its path, (rho, sigma) and its prior
-# variance; `gaps` the time gaps between periods
-.lame_beta_mean_draw <- function(path, mu, ar1, rho, sigma, lam, prior_var, gaps) {
-	nt <- nrow(path)
-	for (k in which(ar1)) {
-		z <- .lame_beta_gap_transition(rho[k], gaps)
-		q <- sigma[k]^2 * lam[k]
-		x <- path[, k]
-		e <- x[-1L] - z$f * x[-nt]
-		prec <- ((1 - rho[k]^2) + sum((1 - z$f)^2 / z$q)) / q + 1 / prior_var[k]
-		lin <- ((1 - rho[k]^2) * x[1L] + sum((1 - z$f) * e / z$q)) / q
-		if (!is.finite(prec) || prec <= 0 || !is.finite(lin)) {
-			stop("Invalid conditional of a coefficient long-run mean.")
-		}
-		mu[k] <- stats::rnorm(1L, lin / prec, 1 / sqrt(prec))
-	}
-	mu
-}
-
-# persistence of each ar1 block given its deviation paths, on equally spaced periods. the transitions
-# and the gaussian part of the stationary first state give a truncated normal, which is the proposal of an
-# independence step that corrects for the remaining (1 - rho^2)^(n / 2) of the first states
-.lame_sample_rho_beta_stationary <- function(
-	dev,
-	group_id,
-	n_groups,
-	lam,
-	sigma_by_coef,
-	rho_current,
-	rho_prior_mean,
-	rho_prior_sd,
-	rho_lower,
-	rho_upper,
-	stationary
-) {
-	nt <- nrow(dev)
-	for (g in which(stationary)) {
-		idx <- which(group_id == g)
-		if (!length(idx) || nt < 2L) next
-		x <- dev[, idx, drop = FALSE]
-		w <- 1 / (sigma_by_coef[idx]^2 * lam[idx])
-		inner <- x[-c(1L, nt), , drop = FALSE]
-		A <- sum(colSums(inner^2) * w)
-		B <- sum(colSums(x[-nt, , drop = FALSE] * x[-1L, , drop = FALSE]) * w)
-		prec <- A + 1 / rho_prior_sd[g]^2
-		m <- (B + rho_prior_mean[g] / rho_prior_sd[g]^2) / prec
-		prop <- .lame_ar_truncnorm_draw(m, 1 / sqrt(prec), rho_lower, rho_upper)
-		lr <- length(idx) / 2 * (log1p(-prop^2) - log1p(-rho_current[g]^2))
-		if (is.finite(lr) && log(stats::runif(1L)) < lr) rho_current[g] <- prop
-	}
-	rho_current
-}
-
-# log prior terms of the long-run means for the scale moves, which scale them with the paths:
-# quadratic form and dimension
-.lame_beta_mean_terms <- function(mu, ar1, prior_var) {
-	c(q = sum(mu[ar1]^2 / prior_var[ar1]), d = sum(ar1))
 }
 
 # long-run means in the stored coefficient layout: `to_store` maps each design column to its stored
@@ -141,4 +47,41 @@
 	if (is.null(M) || !ncol(M)) return(out)
 	out[colnames(M)] <- M[i, ]
 	out
+}
+
+# first-state prior N(beta0_mean, beta0_var) of rw1 paths (rw1 coefficients, dynamic_ab intercept);
+# refused for a fit without an rw1 path; `kinds` the kind of each moving block
+.lame_beta0_prior_check <- function(prior, kinds) {
+	if (!is.list(prior)) return(invisible(NULL))
+	given <- intersect(c("beta0_mean", "beta0_var"), names(prior))
+	if (!length(given)) return(invisible(NULL))
+	for (nm in given) {
+		v <- prior[[nm]]
+		if (!is.numeric(v) || length(v) != 1L || !is.finite(v) || (identical(nm, "beta0_var") && v <= 0)) {
+			cli::cli_abort(
+				if (identical(nm, "beta0_var")) "{.code prior$beta0_var} must be a positive number." else
+					"{.code prior$beta0_mean} must be a finite number.",
+				class = "lame_prior_invalid"
+			)
+		}
+	}
+	if (any(kinds == "rw1")) return(invisible(NULL))
+	why <- if (!length(kinds)) {
+		"the model has no moving coefficient"
+	} else {
+		paste0(
+			"the moving coefficients are of kind ", paste(sort(unique(unname(kinds))), collapse = " and "),
+			", with no rw1 path (an ar1 path starts from its stationary law about its long-run mean, and the level of an",
+			" rw2 or matern32 path has the prior of a static coefficient)"
+		)
+	}
+	cli::cli_abort(
+		c(
+			"{.field {given}} of {.arg prior} {?does/do} not apply: {why}.",
+			"i" = "They set the prior of the first period of an rw1 path: a coefficient with {.code dynamic_beta_kind = \"rw1\"}, or the intercept path that {.arg dynamic_ab} adds when {.arg dynamic_beta_kind} is {.val ar1} or {.val rw1}.",
+			"i" = "Remove {.field {given}} from {.arg prior}."
+		),
+		class = "lame_prior_unused",
+		given = given
+	)
 }

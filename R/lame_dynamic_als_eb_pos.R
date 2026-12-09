@@ -254,7 +254,7 @@
 	qs
 }
 
-.lde_pos_gauge <- function(pos, hp, R, Tt) {
+.lde_pos_gauge <- function(pos, hp, Tt) {
 	mu <- .lde_pos_moments(pos$qu, hp$rho, hp$s2)
 	mv <- .lde_pos_moments(pos$qv, hp$rho, hp$s2)
 	nu <- dim(pos$qu$mean)[1L]; nv <- dim(pos$qv$mean)[1L]
@@ -523,7 +523,6 @@
 	K = 9L,
 	delta_cap = formals(.lde_work)$delta_cap,
 	wfloor = formals(.lde_work)$wfloor,
-	block = NULL,
 	what = 2L,
 	per_sd = .lde_gh_per_sd,
 	link = "probit"
@@ -646,7 +645,7 @@
 		pos <- .lde_pos_sweep(ctx, st$pos, hp, wk0, eta_add)
 		# the two gauges the likelihood does not see: the rotation of every period, then the two sides' scales
 		pos <- .lde_pos_turn(pos, hp, sgn = if (isTRUE(ctx$sym)) ctx$sgn)
-		if (!isTRUE(ctx$sym)) pos <- .lde_pos_gauge(pos, hp, R, Tt)
+		if (!isTRUE(ctx$sym)) pos <- .lde_pos_gauge(pos, hp, Tt)
 		# scale-mixture transition: the mixing weights take their variational update from the new q,
 		# read by the next sweep
 		if (identical(ctx$uv_kind, "t")) {
@@ -669,7 +668,7 @@
 	fac <- .lde_factor(sysm$A, sysm$b, sysm$C, sysm$Hzz, q, q, sysm$cdiag, unit = .lde_cunit(ctx))
 	# with the additive hyperparameters held (the scale search) their posterior moments are not formed
 	post <- .lde_posterior(fac, cond = TRUE, moments = !freeze_ab)
-	lap <- .lde_laplace(ctx, fac, post$cond, wk, sta)
+	lap <- .lde_laplace(ctx, fac, post$cond, wk)
 	em_self <- if (freeze_ab) NULL else .lde_em(ctx, sta, post)
 	# the dyadic correlation takes its scoring step at the state reached, in the scale search too
 	rstep <- .lde_pair_rho_step(ctx, st$hyp, lap, eta_add + O, Vpos)
@@ -752,7 +751,7 @@
 	)
 	if (isTRUE(ctx$vehyp)) ev$ve_gap <- ve_gap
 	rz <- c(numeric(q), sysm$rth - lap$corr)
-	facs <- .lde_step_factor(ctx, sta, fac, lap)
+	facs <- .lde_step_factor(ctx, fac, lap)
 	rz <- rz + as.vector(facs$dH %*% c(sta$lev, sta$theta))
 	sol <- .lde_solve(facs, sysm$rs, rz)
 	cst <- .lde_candidate(ctx, sta, sol, NULL)
@@ -786,7 +785,7 @@
 # blend two states (a damped step): the additive part and the hyperparameters mix, and the
 # positions mix with `pos0`, the incoming q of the evaluation that produced s1
 .lde_blend_dyn <- function(ctx, s0, s1, a, pos0 = NULL) {
-	out <- .lde_blend(ctx, s0, s1, a)
+	out <- .lde_blend(s0, s1, a)
 	out$pos <- s1$pos; out$O <- s1$O; out$Vpos <- s1$Vpos
 	static <- identical(ctx$fmode, "fac")
 	if (static) out$hyp$fac <- .lde_fac_mix(s0$hyp$fac, s1$hyp$fac, a)
@@ -1278,7 +1277,8 @@
 # evaluations nearest the best that hit the iteration cap are continued to convergence, a quadratic
 # in log S through them refines the minimiser, the refined scale is kept only if no worse than the
 # best evaluation, and the fit there is polished with every hyperparameter free. returns the
-# polished fit and the search record.
+# polished fit and the search record; with polish = FALSE, the state at the scale found (`start`)
+# in place of the polished fit.
 #   * the starting bracket [0.08, 4] runs from a product that barely moves a probit predictor to
 #     one that dominates the unit noise; a minimiser at an edge extends it (.lde_golden_log)
 #   * n_iter = 7 golden steps narrow it to 3.4% of its log-width; fewer can end on the flat second
@@ -1301,7 +1301,8 @@
 	n_iter = 7L,
 	tol_inner = 1e-3,
 	max_inner = 100L,
-	quick = NULL
+	quick = NULL,
+	polish = TRUE
 ) {
 	cache <- list()
 	key <- function(S) sprintf("%.8f", S)
@@ -1448,8 +1449,7 @@
 	cl <- cache[[which.min(abs(log(vapply(cache, function(z) z$S, numeric(1))) - log(s_star)))]]
 	start <- cl$st
 	start$hyp$uv <- .lde_pos_hp(s_star, start$hyp$uv$rho)
-	.lde_run_stage(paste0(.lde_run$stage, ", polish"), if (verbose) paste0("Polishing the fit at position scale S = ", format(s_star, digits = 3), " with every hyperparameter free."))
-	fit <- .lde_fit_core_dyn(ctx, start, max_iter = max_iter, tol = tol)
+	fit <- if (polish) .lde_pos_polish(ctx, start, s_star, tol, max_iter, verbose)
 	grid <- data.frame(
 		S = vapply(cache, function(z) z$S, numeric(1)),
 		objective = vapply(cache, function(z) z$value, numeric(1)),
@@ -1459,6 +1459,7 @@
 	rownames(grid) <- NULL
 	list(
 		fit = fit,
+		start = if (!polish) start,
 		S = s_star,
 		grid = grid[order(grid$S), ],
 		range = gs$range,
@@ -1467,6 +1468,12 @@
 		n_near = n_near,
 		n_unsettled = n_unsettled
 	)
+}
+
+# the fit at the scale found, from the state there, with every hyperparameter free
+.lde_pos_polish <- function(ctx, start, S, tol, max_iter, verbose = FALSE) {
+	.lde_run_stage(paste0(.lde_run$stage, ", polish"), if (verbose) paste0("Polishing the fit at position scale S = ", format(S, digits = 3), " with every hyperparameter free."))
+	.lde_fit_core_dyn(ctx, start, max_iter = max_iter, tol = tol)
 }
 
 # profile over the scale for a fit with the dyadic correlation: the cheap independent-cell fit
@@ -1483,19 +1490,21 @@
 	st_i <- st0
 	st_i$hyp$rho_d <- NULL
 	.lde_run_stage("position-scale search, independent cells", if (verbose) "Searching the position scale with the cells of a dyad independent.")
-	pi <- .lde_pos_profile(ctx_i, st_i, tol = tol, max_iter = max_iter, verbose = verbose)
+	pi <- .lde_pos_profile(ctx_i, st_i, tol = tol, max_iter = max_iter, verbose = verbose, polish = FALSE)
 	s_i <- pi$S
 	# with the pass budget spent the independent-cell fit is the fit, without the dyadic correlation
 	if (!.lde_run_left()) {
+		pi$fit <- .lde_pos_polish(ctx_i, pi$start, s_i, tol, max_iter, verbose)
+		pi$start <- NULL
 		pi$unsettled <- TRUE
 		pi$ctx_used <- ctx_i
 		pi$ctx_used$dcor_requested <- TRUE
-		pi$independent <- list(S = s_i, grid = pi$grid, iterations = pi$fit$iterations)
+		pi$independent <- list(S = s_i, grid = pi$grid)
 		return(pi)
 	}
-	# every inner fit starts from the independent solution (positions, paths, levels), with the
-	# additive hyperparameters held at the start's values as in the full search and the correlation at zero
-	st1 <- pi$fit$st
+	# inner fits start from the independent search's state at its scale, with the additive
+	# hyperparameters held at the start's values as in the full search and the correlation at zero
+	st1 <- pi$start
 	keep <- setdiff(names(st1$hyp), c("uv", "rho_d"))
 	st1$hyp[keep] <- st0$hyp[keep]
 	st1$hyp$rho_d <- 0
@@ -1535,7 +1544,7 @@
 			.lde_pos_profile(ctx, st0, tol = tol, max_iter = max_iter, verbose = verbose)
 		}
 	}
-	pr$independent <- list(S = s_i, grid = pi$grid, iterations = pi$fit$iterations)
+	pr$independent <- list(S = s_i, grid = pi$grid)
 	pr
 }
 

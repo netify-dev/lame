@@ -32,7 +32,6 @@
 	ng <- length(groups)
 	gi <- lapply(groups, function(g) which(marg == g))
 	gn <- vapply(gi, length, 1L)
-	gk <- match(marg, groups)
 	# column of margin k and period s
 	gcol <- function(k, s) q + (k - 1L) * Tt + s
 	nf <- q + ng * Tt
@@ -114,7 +113,7 @@
 # under the joint covariance, w_k = B_k' + g for the intercept and B_k' otherwise, and
 # pred = w' S w, a quadratic form that cannot be negative
 .lde_fold_var <- function(ctx, jt) {
-	R <- ctx$R; na <- ctx$na
+	na <- ctx$na
 	g <- if (ctx$sym) {
 		rep(2 * ctx$sgn * colMeans(jt$U) / na, each = na)
 	} else {
@@ -461,7 +460,7 @@
 # values of the additive and position laws are biased at a few periods (intervals around them
 # covered 0.48 to 0.79 of simulated panels) and a block persistence stays near its prior; the
 # intervals of sigma_beta covered 0.96
-.lde_hyper_se <- function(ctx, st, post, fit) {
+.lde_hyper_se <- function(ctx, st, post) {
 	out <- numeric(0)
 	hyp <- st$hyp
 	lay <- ctx$beta
@@ -566,8 +565,8 @@
 
 # attach the standard errors to the fitted object; a failure leaves the fit as it
 # is and notes what is missing
-.lde_attach_se <- function(out, ctx, st, ev, fit, prep, fac_joint = NULL) {
-	res <- tryCatch(.lde_report_se(out, ctx, st, ev, fit, prep, fac_joint), error = function(e) e)
+.lde_attach_se <- function(out, ctx, st, ev, prep, fac_joint = NULL) {
+	res <- tryCatch(.lde_report_se(out, ctx, st, ev, prep, fac_joint), error = function(e) e)
 	if (inherits(res, "error")) {
 		.ae_note_failure("dynamic_se", "the standard errors of the effects, variance components and product", res)
 		return(out)
@@ -590,7 +589,7 @@
 	out
 }
 
-.lde_report_se <- function(out, ctx, st, ev, fit, prep, fac_joint) {
+.lde_report_se <- function(out, ctx, st, ev, prep, fac_joint) {
 	nr <- prep$nr; nc <- prep$nc; Tt <- prep$Tt
 	na <- ctx$na; nb <- ctx$nb; q <- ctx$q
 	fac <- if (!is.null(fac_joint)) fac_joint$fac else ev$fac
@@ -644,7 +643,7 @@
 	if (!is.null(pr_sd) && is.finite(pr_sd)) vc_se[["rho"]] <- pr_sd
 	if (isTRUE(ctx$nrm) || isTRUE(ctx$pln)) vc_se[["ve"]] <- sqrt(.lde_ve_vc(ctx, st, ev))
 	res$vc_se <- vc_se
-	res$hyper_se <- .lde_hyper_se(ctx, st, es$post, fit)
+	res$hyper_se <- .lde_hyper_se(ctx, st, es$post)
 	# the latent product
 	if (ctx$R > 0L && identical(ctx$fmode, "fac") && !is.null(fac_joint)) {
 		sdc <- .lde_product_sd_fac(ctx, fac_joint)
@@ -762,7 +761,6 @@
 .lde_ve_rate_own <- function(ctx, st, ev, sens) {
 	ve <- st$hyp$ve
 	if (is.null(sens) || !isTRUE(ctx$pln)) return(NA_real_)
-	q <- ctx$q
 	sd_st <- list(x = do.call(cbind, sens$s), theta = sens$z, O = NULL)
 	d_eta <- .lde_eta(ctx, sd_st)
 	vcell <- if (!is.null(ev$lap$vcell)) ev$lap$vcell else array(0, dim(ctx$obs))

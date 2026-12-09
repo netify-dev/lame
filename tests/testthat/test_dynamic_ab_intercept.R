@@ -28,7 +28,7 @@ skip_on_cran()
 )))
 
 test_that("the rule adds the intercept to every form of dynamic_beta", {
-	f = function(db, ...) .lame_ab_dynamic_intercept(db, TRUE, TRUE, "normal", ...)
+	f = function(db, ...) .lame_ab_dynamic_intercept(db, TRUE, TRUE, ...)
 	expect_identical(f(FALSE), "intercept")
 	expect_identical(f(NULL), "intercept")
 	expect_identical(f(TRUE), TRUE)
@@ -36,10 +36,9 @@ test_that("the rule adds the intercept to every form of dynamic_beta", {
 	expect_identical(f(c("intercept", "dyad")), c("intercept", "dyad"))
 	expect_equal(f(2), c(1, 2))
 	expect_identical(f(c(FALSE, TRUE)), c(TRUE, TRUE))
-	# untouched: no dynamic_ab, no intercept, ordinal
-	expect_identical(.lame_ab_dynamic_intercept(FALSE, FALSE, TRUE, "normal"), FALSE)
-	expect_identical(.lame_ab_dynamic_intercept(FALSE, TRUE, FALSE, "normal"), FALSE)
-	expect_identical(.lame_ab_dynamic_intercept("dyad", TRUE, TRUE, "ordinal"), "dyad")
+	# untouched: no dynamic_ab, no intercept (every family takes the rule, ordinal too)
+	expect_identical(.lame_ab_dynamic_intercept(FALSE, FALSE, TRUE), FALSE)
+	expect_identical(.lame_ab_dynamic_intercept(FALSE, TRUE, FALSE), FALSE)
 })
 
 test_that("the added intercept is rw1 and the blocks the user names keep ar1", {

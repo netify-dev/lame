@@ -326,8 +326,12 @@ residuals.ame <- function(object, type = c("response", "pearson"), ...) {
 #'   \eqn{E[u_{T+h} v_{T+h}'] = \rho_{uv}^{2h} E[u_T v_T']} off the diagonal,
 #'   so the forecast carries \code{UVPM} at period \eqn{T} forward by
 #'   \eqn{\rho_{uv}^{2h}} and each draw's propagated coordinates enter only as
-#'   the deviation around that mean. Static positions are carried forward
-#'   unchanged. Dynamic additive effects are propagated as
+#'   the deviation around that mean. On a fit with moving positions whose
+#'   reported intercept carries the product's average the decay acts on the product as drawn, \code{UVPM}
+#'   plus the average that the reported intercept carries (\code{UV_MEAN} at
+#'   period \eqn{T}), and that average comes off the intercept. Static
+#'   positions are carried forward unchanged. Dynamic additive effects are
+#'   propagated as
 #'   their actor level plus an AR(1) deviation.
 #'
 #'   For MCMC Poisson models the response is the mean count of a cell in a
@@ -354,9 +358,21 @@ residuals.ame <- function(object, type = c("response", "pearson"), ...) {
 #'   last level; an RW2 or Matern 3/2 coefficient is drawn from the Gaussian
 #'   conditional of its prior over the fitted and future periods (an RW2 path
 #'   extends its last slope, a Matern path returns toward zero over its length
-#'   scale), each at the draw's innovation scale. Dynamic coefficient forecasts
-#'   require equally spaced periods; actor-specific coefficient laws are
-#'   refused.
+#'   scale), each at the draw's innovation scale. Actor-specific slopes
+#'   (\code{dynamic_beta_per_actor}) move from each draw's last-period slopes by
+#'   their AR(1) conditioned on the sum over actors being zero: over gap \eqn{d},
+#'   \eqn{\theta_{T+d} = \rho^d \theta_T} plus independent innovations of variance
+#'   \eqn{\sigma^2 (1 - \rho^{2d}) / (1 - \rho^2)}, centred over the actors
+#'   (\code{RHO_ACTOR}, \code{SIGMA_ACTOR}).
+#'   Moving coefficients, moving positions and moving effects take the gaps of
+#'   \code{time_index} and move over the last fitted gap \eqn{d} into every
+#'   future period: an AR(1) coefficient with persistence \eqn{\rho^d} and
+#'   innovation variance \eqn{\sigma^2 (1 - \rho^{2d}) / (1 - \rho^2)}, an RW1
+#'   path (and the intercept path of \code{dynamic_ab}) with variance
+#'   \eqn{\sigma^2 d}, RW2 and Matern 3/2 paths by their conditional at the
+#'   future times; positions of kinds ar1, t and snap and the deviations of
+#'   \code{dynamic_ab} likewise, a snap position resetting over gap \eqn{d}
+#'   with probability \eqn{1 - (1 - \pi)^d}, \eqn{\pi} = \code{pi_snap}.
 #' @param by_draw When \code{TRUE} and \code{h > 0}, returns an
 #'   \code{n x n x h x n_draws} array of per-draw forecasts instead of
 #'   per-period means.
@@ -549,11 +565,6 @@ predict.lame <- function(
 			length(object$EZ %||% list(1))
 		)
 		beta_names <- colnames(object$BETA)
-	}
-	is_dyad <- if (is.null(beta_names)) {
-		c(FALSE, rep(TRUE, nrow(beta_per_t) - 1L))[seq_len(nrow(beta_per_t))]
-	} else {
-		grepl("_dyad$|\\.dyad$", beta_names)
 	}
 	# per-period multiplicative term from the stored posterior-mean product, the identified
 	# quantity that fit$EZ, fitted() and the forecaster use

@@ -2,29 +2,67 @@
 # AR(1) / random-walk recursion, with hyperparameters taken from each posterior draw
 
 #' @noRd
-.propagate_ar1_vec <- function(state_T, rho, sigma, h, center = FALSE) {
-	# h x p matrix of future states from the current state, with scalar AR(1) rho and sigma
+.propagate_ar1_vec <- function(state_T, rho, sigma, h, center = FALSE, gaps = rep(1, h)) {
+	# h x p matrix of future states under a scalar AR(1) per unit of time; over gap d the
+	# coefficient is rho^d and the innovation sd sigma sqrt((1 - rho^(2 d)) / (1 - rho^2))
 	p <- length(state_T)
 	out <- matrix(NA_real_, nrow = h, ncol = p)
 	cur <- as.numeric(state_T)
 	for (k in seq_len(h)) {
-		eps <- stats::rnorm(p, mean = 0, sd = sigma)
+		z <- .lame_uv_gap_step(rho, gaps[k])
+		eps <- stats::rnorm(p, mean = 0, sd = sigma * sqrt(z$q))
 		if (isTRUE(center)) eps <- eps - mean(eps)
-		cur <- rho * cur + eps
+		cur <- z$f * cur + eps
 		out[k, ] <- cur
 	}
 	out
 }
 
+# refuses a forecast over a fractional gap from a negative persistence draw (rho^d undefined)
+.lame_forecast_negative_rho <- function(rho, gaps, what, head) {
+	frac <- abs(gaps - round(gaps)) > 1e-10
+	if (!any(frac) || !any(rho < 0, na.rm = TRUE)) return(invisible(NULL))
+	cli::cli_abort(
+		c(
+			head,
+			"i" = "A negative {.code {what}} draw has no transition over the fractional gap {.val {gaps[frac][1L]}}."
+		),
+		class = "lame_beta_transition"
+	)
+}
+
+# h-step path of the actor slopes from their last values `theta`, which sum to zero over actors:
+# a centred AR(1), over gap d coefficient rho^d and innovation sigma^2 q (I - 11'/n)
+.lame_forecast_actor_path <- function(theta, rho, sigma, gaps) {
+	n <- length(theta)
+	out <- matrix(NA_real_, n, length(gaps))
+	cur <- as.numeric(theta)
+	for (k in seq_along(gaps)) {
+		st <- .lame_uv_gap_step(rho, gaps[k])
+		e <- stats::rnorm(n, 0, sigma * sqrt(st$q))
+		cur <- st$f * cur + (e - mean(e))
+		out[, k] <- cur
+	}
+	out
+}
+
 #' @noRd
-.propagate_per_coef <- function(state_T, rho_by_coef, sigma_by_coef, h) {
-	# h x p matrix of future states with per-coefficient AR(1) rho and sigma
+.propagate_per_coef <- function(state_T, rho_by_coef, sigma_by_coef, h, gaps = rep(1, h)) {
+	# h x p matrix of future states under a per-coefficient AR(1) per unit of time, the transition
+	# of the fit's paths over a gap (a random walk when rho = 1)
 	p <- length(state_T)
 	out <- matrix(NA_real_, nrow = h, ncol = p)
 	cur <- as.numeric(state_T)
 	for (k in seq_len(h)) {
-		eps <- stats::rnorm(p, mean = 0, sd = sigma_by_coef)
-		cur <- rho_by_coef * cur + eps
+		f <- rho_by_coef
+		sd <- sigma_by_coef
+		if (gaps[k] != 1) {
+			z <- lapply(rho_by_coef, .lame_beta_gap_transition, gaps = gaps[k])
+			f <- vapply(z, `[[`, numeric(1), "f")
+			sd <- sigma_by_coef * sqrt(vapply(z, `[[`, numeric(1), "q"))
+		}
+		eps <- stats::rnorm(p, mean = 0, sd = sd)
+		cur <- f * cur + eps
 		out[k, ] <- cur
 	}
 	out
@@ -71,6 +109,19 @@
 #'   noise and the cutpoints of the matched posterior draw. Other families
 #'   retain the conditional-mean forecast convention.
 #' @param seed Optional RNG seed.
+#' @param future_gaps Optional gaps of \code{time_index} into the \code{h}
+#'   future periods (recycled). Moving coefficients, moving positions and
+#'   moving effects that take the gaps of \code{time_index} move over gap
+#'   \eqn{d} with coefficient \eqn{\rho^d} and innovation variance
+#'   \eqn{\sigma^2 (1 - \rho^{2d}) / (1 - \rho^2)} (\code{rho_beta},
+#'   \code{sigma_beta} times the coefficient's design scale for an ar1
+#'   coefficient, variance \eqn{\sigma^2 d} for an rw1 path; \code{rho_uv},
+#'   \code{sigma_uv} for positions, \code{rho_ab}, \code{sigma_ab} for the
+#'   effects' deviations; a snap position resets over gap \eqn{d} with
+#'   probability \eqn{1 - (1 - \pi)^d}, \eqn{\pi} = \code{pi_snap}); rw2 and
+#'   Matern 3/2 paths take the future times in their conditional. By default
+#'   every future gap is the last fitted gap (1 without \code{time_index}).
+#'   Others move one step per period.
 #'
 #' @return List of \code{h} matrices (when \code{by_draw = FALSE}), or a
 #'   4-D array (when \code{by_draw = TRUE}).
@@ -86,7 +137,8 @@
 	by_draw = FALSE,
 	predictive = FALSE,
 	seed = NULL,
-	newdesign = NULL
+	newdesign = NULL,
+	future_gaps = NULL
 ) {
 	# a withheld product (.ae_withhold_product) is restored to its variational means
 	object <- .ae_product_restore(object)
@@ -95,12 +147,6 @@
 	if (!is.null(seed)) set.seed(seed)
 	if (h < 1L) cli::cli_abort("`h` must be at least 1.")
 
-	if (!is.null(object$dynamic_beta_per_actor)) {
-		cli::cli_abort(
-			"Forecasting is not implemented for this coefficient transition model.",
-			class = "lame_forecast_model"
-		)
-	}
 	# forecasting needs at least one dynamic component
 	has_dyn <- isTRUE(object$dynamic_beta) || isTRUE(object$dynamic_ab) ||
 		isTRUE(object$dynamic_uv)
@@ -167,11 +213,32 @@
 		}
 	}
 
+	# forecast gaps of time_index: the caller's, else the last fitted gap (1 without time_index);
+	# coefficient paths always move per unit of time_index, positions and effects where the fit's did
+	ti <- as.numeric(object$time_index)
+	last_gap <- if (length(ti) >= 2L) ti[length(ti)] - ti[length(ti) - 1L] else 1
+	fc_gaps <- rep_len(future_gaps %||% last_gap, h)
+	if (any(!is.finite(fc_gaps) | fc_gaps <= 0)) cli::cli_abort("Future time gaps must be positive and finite.")
+
 	# last-period state for each draw
 	beta_is_dyn <- length(dim(object$BETA)) == 3L
-	beta_transition <- if (beta_is_dyn) .lame_beta_transition_scale(object, c("ar1", "rw1", "rw2", "matern32")) else NULL
+	beta_transition <- if (beta_is_dyn) .lame_beta_transition_scale(
+		object,
+		c("ar1", "rw1", "rw2", "matern32"),
+		per_actor = TRUE
+	) else NULL
+	# a negative persistence has no transition over a fractional gap (rho^d is undefined)
+	if (beta_is_dyn) {
+		rb <- .lame_rho_beta_ar1(object)
+		if (!is.null(rb)) .lame_forecast_negative_rho(
+			rb[idx, ],
+			fc_gaps,
+			"rho_beta",
+			"This diagnostic or forecast requires equally spaced coefficient periods."
+		)
+	}
 	# rw2 and matern32 paths forecast by the conditional of their prior over the fitted and future periods
-	beta_smooth <- if (beta_is_dyn) .lame_beta_smooth_forecast_map(object, h) else NULL
+	beta_smooth <- if (beta_is_dyn) .lame_beta_smooth_forecast_map(object, h, fc_gaps) else NULL
 	# n x n x h x n_draws array, actor-named on the first two dimensions
 	out <- array(
 		NA_real_,
@@ -229,6 +296,9 @@
 		object$R_row %||% 0L,
 		object$R_col %||% 0L
 	))
+	# forecast gaps for positions and effects that move per unit of time_index, else one per period
+	uv_fc_gaps <- if (isTRUE(object$dynamic_uv)) fc_gaps else rep(1, h)
+	ab_fc_gaps <- if (isTRUE(object$dynamic_ab)) fc_gaps else rep(1, h)
 	U_fit <- object$U
 	V_fit <- object[["V"]]
 	# symmetric fits store only U (the term is u l u'), so V mirrors U
@@ -247,6 +317,32 @@
 		if (length(dim(A)) == 3L)
 			matrix(A[, , dim(A)[3L]], nrow = dim(A)[1L], ncol = dim(A)[2L])
 		else A
+	}
+	# a negative rho_ab or rho_uv draw has no transition over a fractional forecast gap
+	ab_moves <- isTRUE(object$dynamic_ab) &&
+		(!isFALSE(object$rvar) || (!isTRUE(object$symmetric) && !isFALSE(object$cvar)))
+	if (ab_moves) .lame_forecast_negative_rho(
+		vapply(idx, function(i) get_rho_sigma_ab(i)$rho, numeric(1)),
+		ab_fc_gaps,
+		"rho_ab",
+		"This forecast requires equally spaced periods."
+	)
+	if (uv_is_dynamic) .lame_forecast_negative_rho(
+		vapply(idx, function(i) get_rho_sigma_uv(i)$rho, numeric(1)),
+		uv_fc_gaps,
+		"rho_uv",
+		"This forecast requires equally spaced periods."
+	)
+	# actor-specific slopes: each draw's last slopes move by the fit's centred AR(1) over the gaps
+	pa_kind <- object$dynamic_beta_per_actor
+	if (!is.null(pa_kind)) {
+		.lame_forecast_negative_rho(
+			object$RHO_ACTOR[idx],
+			fc_gaps,
+			"rho_actor",
+			"This forecast requires equally spaced periods."
+		)
+		pa_j <- object$per_actor_design_idx
 	}
 	U_T <- if (has_uv) last_uv_slice(U_fit) else NULL
 	V_T <- if (!has_uv) NULL else if (sym_uv) U_T else last_uv_slice(V_fit)
@@ -325,11 +421,11 @@
 
 			# an ar1 coefficient reverts to its long-run mean and an rw1 path keeps its last level
 			if (is.null(object$MU_BETA)) {
-				beta_path <- .propagate_per_coef(beta_T, rho_by_coef, sig_by_coef, h)
+				beta_path <- .propagate_per_coef(beta_T, rho_by_coef, sig_by_coef, h, fc_gaps)
 			} else {
 				mu_by_coef <- .lame_beta_mean_row(object, i, names(beta_T) %||% beta_names)
 				beta_path <- .lame_beta_add_mean(
-					.propagate_per_coef(beta_T - mu_by_coef, rho_by_coef, sig_by_coef, h),
+					.propagate_per_coef(beta_T - mu_by_coef, rho_by_coef, sig_by_coef, h, fc_gaps),
 					mu_by_coef
 				)
 			}
@@ -354,11 +450,11 @@
 				object$start_vals$checkpoint_state$layout$intercept %||%
 				("intercept" %in% dimnames(object$BETA)[[2L]])
 			a_path <- if (isFALSE(object$rvar)) matrix(0, h, length(a_T)) else
-				.propagate_ar1_vec(a_T - a_lev, rs_ab$rho, rs_ab$sigma, h, center_ab) +
+				.propagate_ar1_vec(a_T - a_lev, rs_ab$rho, rs_ab$sigma, h, center_ab, ab_fc_gaps) +
 				matrix(a_lev, h, length(a_lev), byrow = TRUE)
 			b_path <- if (isTRUE(object$symmetric)) a_path else if (isFALSE(object$cvar)) {
 				matrix(0, h, length(b_T))
-			} else .propagate_ar1_vec(b_T - b_lev, rs_ab$rho, rs_ab$sigma, h, center_ab) +
+			} else .propagate_ar1_vec(b_T - b_lev, rs_ab$rho, rs_ab$sigma, h, center_ab, ab_fc_gaps) +
 				matrix(b_lev, h, length(b_lev), byrow = TRUE)
 		} else {
 			a_path <- matrix(a_T, h, length(a_T), byrow = TRUE)
@@ -369,27 +465,32 @@
 			rs_uv <- get_rho_sigma_uv(i)
 			kind <- object$dynamic_uv_kind %||% "ar1"
 			pi_i <- if (!is.null(object$pi_snap)) object$pi_snap[i] else NULL
+			# snap: the reset scale (fixed, or linked to the stationary sd of the unit-gap transition)
+			kappa_i <- if (identical(kind, "snap")) .lame_snap_kappa(object$prior$snap_kappa, rs_uv$rho, rs_uv$sigma)
 			U_path <- array(NA_real_, c(dim(U_T), h))
 			V_path <- array(NA_real_, c(dim(V_T), h))
 			cur_U <- U_T; cur_V <- V_T
 			for (k in seq_len(h)) {
+				uv_step <- .lame_uv_gap_step(rs_uv$rho, uv_fc_gaps[k])
 				cur_U <- .lame_forecast_uv_step(
 					cur_U,
-					rs_uv$rho,
-					rs_uv$sigma,
+					uv_step$f,
+					rs_uv$sigma * sqrt(uv_step$q),
 					kind,
 					pi_i,
-					object$prior$snap_kappa,
-					object$prior$t_nu %||% 4
+					kappa_i,
+					object$prior$t_nu %||% 4,
+					uv_fc_gaps[k]
 				)
 				cur_V <- if (sym_uv) cur_U else .lame_forecast_uv_step(
 					cur_V,
-					rs_uv$rho,
-					rs_uv$sigma,
+					uv_step$f,
+					rs_uv$sigma * sqrt(uv_step$q),
 					kind,
 					pi_i,
-					object$prior$snap_kappa,
-					object$prior$t_nu %||% 4
+					kappa_i,
+					object$prior$t_nu %||% 4,
+					uv_fc_gaps[k]
 				)
 				U_path[, , k] <- cur_U; V_path[, , k] <- cur_V
 			}
@@ -399,6 +500,14 @@
 		} else {
 			U_path <- V_path <- NULL
 		}
+
+		# the slopes' path forward
+		th_path <- if (!is.null(pa_kind)) .lame_forecast_actor_path(
+			joint$theta[, state_i],
+			object$RHO_ACTOR[i],
+			object$SIGMA_ACTOR[i],
+			fc_gaps
+		)
 
 		# linear predictor at each future period
 		for (k in seq_len(h)) {
@@ -415,6 +524,12 @@
 				}
 			}
 			eta <- eta + outer(a_path[k, ], b_path[k, ], "+")
+			# slope theta_i (row) or theta_j (column) on the actor-specific covariate
+			if (!is.null(th_path)) {
+				x_pa <- if (length(dim(Xk)) == 3L) Xk[, , pa_j] else Xk
+				eta <- eta + x_pa * (if (identical(pa_kind, "row")) th_path[, k] else
+						matrix(th_path[, k], n_a, n_b, byrow = TRUE))
+			}
 			if (!is.null(U_path) && !is.null(V_path)) {
 				Uk <- if (length(dim(U_path)) == 3L)
 					matrix(U_path[, , k], dim(U_path)[1L], dim(U_path)[2L])
@@ -423,6 +538,8 @@
 					matrix(V_path[, , k], dim(V_path)[1L], dim(V_path)[2L])
 				else V_path
 				prod_k <- uv_product(Uk, Vk)
+				# the reported intercept carries the term's average at the last fitted period (fit$UV_MEAN)
+				prod_k <- prod_k - .lame_uv_mean_at(object, i, Inf)
 				eta <- eta + prod_k
 			}
 			if (isTRUE(object$symmetric) && !bip) eta <- (eta + t(eta)) / 2

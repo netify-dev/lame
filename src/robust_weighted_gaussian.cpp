@@ -1,3 +1,9 @@
+// no floating-point contraction in this file: the draws do not depend on the compiler's default
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
 // Weighted Gaussian conditional kernels for persistent pair variance.
 // [[Rcpp::depends(RcppArmadillo)]]
 #include <RcppArmadillo.h>

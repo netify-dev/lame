@@ -204,7 +204,6 @@ reference:
     desc: "Convert between network data formats and build covariates"
     contents:
     - el2sm
-    - sm2el
     - array_to_list
     - list_to_array
     - as_lame_y
@@ -220,40 +219,10 @@ reference:
     - ame_memory_settings
 
   - title: "MCMC Samplers"
-    desc: "Gibbs sampling functions for latent variables, regression coefficients, and variance components"
+    desc: "Gibbs sampling functions for regression coefficients and additive effects"
     contents:
-    - rZ_nrm_fc
-    - rZ_bin_fc
-    - rZ_pois_fc
     - rbeta_ab_fc
-    - rbeta_ab_rep_fc
-    - rSab_fc
-    - rSuv_fc
-    - rUV_fc
-    - rUV_rep_fc
-    - rUV_sym_fc
-    - rUV_dynamic_fc
-    - rUV_dynamic_fc_cpp
-    - rUV_dynamic_snap_fc
-    - rUV_dynamic_snap_fc_cpp
-    - rUV_dynamic_snap_bip_fc_cpp
-    - rUV_dynamic_snap_sym_fc_cpp
-    - rUV_dynamic_t_fc
-    - rUV_dynamic_t_fc_cpp
-    - raSab_bin_fc
-    - rrho_mh
-    - rs2_fc
-    - rs2_rep_fc
-    - sample_dynamic_ab_cpp
     - init_dynamic_ab_cpp
-    - rUV_dynamic_bip_fc_cpp
-    - rZ_nrm_batch_cpp
-    - rZ_bin_bip_batch_cpp
-    - rbeta_ab_bip_gibbs_cpp
-    - sample_beta_dynamic_cpp
-    - sample_beta_static_cpp
-    - sample_rho_beta_cpp
-    - sample_sigma_beta_cpp
 
   - title: "Internal Helpers"
     desc: "Design matrix construction and low-level utilities"
@@ -265,9 +234,7 @@ reference:
     - get_start_vals
     - precomputeX
     - Xbeta
-    - mhalf
     - rmvnorm
-    - rwish
 
   - title: "Datasets"
     desc: "Example network datasets"

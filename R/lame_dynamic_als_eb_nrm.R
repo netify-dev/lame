@@ -99,7 +99,7 @@
 
 # cavity weights: 1 / (ve + V) per cell, and for a pair the precision of the bivariate marginal law
 # with the covariance `cvpair` of its two predictors
-.lde_cavity_w_nrm <- function(ctx, eta, V3, lap, hyp) {
+.lde_cavity_w_nrm <- function(ctx, V3, lap, hyp) {
 	ve <- hyp$ve
 	obs <- ctx$obs
 	w <- array(0, dim(ctx$y))

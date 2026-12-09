@@ -219,15 +219,17 @@
 	# a normal response is in its own unit (R/normal_scale.R)
 	if (identical(family, "normal")) return(.lame_unit_sd(y, "normal"))
 	if (family != "poisson") return(1)
-	Ymom <- log1p(pmax(y, 0))
-	Ec <- Ymom - mean(Ymom, na.rm = TRUE)
-	a_tmp <- apply(Ec, 1, mean, na.rm = TRUE); a_tmp[is.na(a_tmp)] <- 0
-	b_tmp <- apply(Ec, 2, mean, na.rm = TRUE); b_tmp[is.na(b_tmp)] <- 0
-	vscale <- mean(c(stats::var(a_tmp), stats::var(b_tmp)), na.rm = TRUE)
-	if (!is.finite(vscale) || vscale <= 0) {
-		vscale <- max(stats::var(c(Ymom), na.rm = TRUE), 1e-12)
-	}
-	vscale
+	.lame_data_memo("uv_scale_poisson", y, function(y) {
+		Ymom <- log1p(pmax(y, 0))
+		Ec <- Ymom - mean(Ymom, na.rm = TRUE)
+		a_tmp <- apply(Ec, 1, mean, na.rm = TRUE); a_tmp[is.na(a_tmp)] <- 0
+		b_tmp <- apply(Ec, 2, mean, na.rm = TRUE); b_tmp[is.na(b_tmp)] <- 0
+		vscale <- mean(c(stats::var(a_tmp), stats::var(b_tmp)), na.rm = TRUE)
+		if (!is.finite(vscale) || vscale <= 0) {
+			vscale <- max(stats::var(c(Ymom), na.rm = TRUE), 1e-12)
+		}
+		vscale
+	})
 }
 
 # BCD-fit-shaped state built from a warm start, with factor scales seeded from

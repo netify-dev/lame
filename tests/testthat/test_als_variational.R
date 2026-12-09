@@ -79,7 +79,7 @@ vb_start = function(d, R = 1) {
 # the engine on the mode: the state, the context and the iteration record
 vb_engine = function(d, R = 1, ...) {
 	st = vb_start(d, R)
-	lame:::.ae_mf_fit(st$prep, st$fit, st$ab, R, d$kind == "symmetric", "probit", st$w, ...)
+	lame:::.ae_mf_fit(st$prep, st$fit, st$ab, R, "probit", st$w, ...)
 }
 
 test_that("a variational fit records its estimator, its iteration and its lower bound", {

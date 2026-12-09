@@ -211,7 +211,8 @@ inverse-gamma prior of the variance of the noise of a Poisson or a normal fit (o
 by default a normal response has the variance of the observed responses, the prior \code{\link{ame}} and
 \code{\link{lame}} draw it under, and a count has no scale on the variance (zero degrees of freedom,
 so no value pulls it). The other keys of the
-samplers' prior list have no counterpart in the estimators; they are reported and ignored. The prior of the
+samplers' prior list have no counterpart in the estimators: any of them, and \code{s20} on a binary fit, is an
+error of class \code{"lame_prior_unused"}. The prior of the
 multiplicative effects of a directed network is the samplers' default (\code{\link{ame}}, \code{Suv0}
 and \code{kappa0}).}
 }
@@ -556,7 +557,10 @@ second moment of the other side (mean product plus covariance). The means
 and these covariances are the stationary point of one objective, the expected
 log likelihood less the Kullback-Leibler divergence to the prior, at the scale
 of the prior of the factors; the step of the iteration is halved when the
-objective would fall, which leaves the fixed point unchanged. A fit without a
+objective would fall; a normal fit whose steps contract slowly starts each
+iteration from the combination of its last iterates whose residuals cancel
+best (Anderson mixing) and returns to the plain steps where that does not
+help. Neither changes the fixed point. A fit without a
 latent rank is variational too (the effects only). \code{fit$eb$estimator}
 says which estimator produced the values (\code{"variational"}, or
 \code{"laplace"} for the mode alone), \code{fit$eb$variational} records the
@@ -940,9 +944,20 @@ for its small values) and the sums over the panel that its equations need run
 in compiled code; the reference implementations are kept in R and agree with
 the kernels to rounding (typically 1e-12, and 1e-9 at worst on realistic
 predictors). The kernels split their cells and pairs over OpenMP threads where
-the platform has them: \code{options(lame.als_threads = k)} sets the
-number of threads (default 1), and the estimates do not depend on it. Do not
-combine threads with forked workers such as \code{parallel::mclapply()}. The
+the platform has them: by default as many as the cores left free
+(\code{getOption("lame.cores")} if set and otherwise all cores but one, at
+most 8; while the chains of \code{\link{ame}}
+or \code{\link{lame}} run, the share of a chain, at most 4), and
+\code{options(lame.als_threads = k)} sets \code{k}; the estimates do not
+depend on it. Threads and workers together stay within 2 while \code{R CMD check}
+runs and within \code{OMP_THREAD_LIMIT} when that is a positive whole number. The starts of \code{multistart} and the replicates of a
+bootstrap run on forked workers on Unix, at most one per start or replicate,
+as many as the cores left free up to 8 (up to \code{k} with
+\code{options(lame.cores = k)}), and one after another on Windows and inside a
+forked process; the estimates do not depend on the number of workers. In
+a forked worker
+(\code{parallel::mclapply()}, the chains of \code{\link{ame}} and
+\code{\link{lame}}, the workers above) the kernels run on one thread. The
 dense solves of the effect step (a Cholesky inverse of the stacked
 sender and receiver effects, 600 by 600 at 300 actors) are the cost of a large
 panel and run in the BLAS of the R installation, whose speed sets that cost.
@@ -1245,10 +1260,11 @@ honours separate \code{R_row} and \code{R_col} values.
 \code{lame(..., method = "als")} read one entry of \code{prior},
 \code{s20}, the scale of the prior of the noise variance of a normal or
 Poisson fit, and the dynamic empirical-Bayes fits read the hyperprior
-entries of \code{\link{lame}} in their EM. Every other entry of the
-samplers' \code{prior} list and \code{g = ...} are MCMC-only; the
-dispatcher \code{ame(..., method = "als")} warns and ignores \code{prior}
-and \code{g} (pass \code{prior = list(s20 = )} to \code{ame_als()}). The
+entries of \code{\link{lame}} in their EM. Any other entry of the
+samplers' \code{prior} list is an error of class \code{"lame_prior_unused"},
+on these routes and through \code{ame(..., method = "als")}, which passes
+\code{prior} on; \code{g = ...} is MCMC-only, and that dispatcher warns
+that it ignores it. The
 empirical-Bayes fits apply the default additive-effect prior of
 \code{\link{ame}} / \code{\link{lame}} with its covariance estimated.
 The coefficients of a binary or count fit carry the Zellner prior of the samplers (unit information on the centred design, the intercept flat), so the fast fit and \code{ame()} / \code{lame()} at their default prior apply the same coefficient prior; a normal fit has none, since its likelihood bounds every coefficient of a full-rank design.

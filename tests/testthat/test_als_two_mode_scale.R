@@ -52,7 +52,7 @@ test_that("the penalized update holds the receiver scale only when asked, and a 
 	ref = ref_fixed(z, w, u, v, c(0.7, 0.4), 1, 6)
 	expect_equal(two$U, ref$U, tolerance = 1e-8)
 	one = kn(".ae_lowrank_update_pen")(tcrossprod(u, v), z, w, obs, R, FALSE, u, v, c(0.7, 0.4), c(3, 2), 1, 6)
-	old = kn(".ae_lowrank_em_als")(z, w, obs, R, u, v, c(0.7, 0.4), c(3, 2), 1, 6)
+	old = kn(".ae_lowrank_em_als")(z, w, obs, u, v, c(0.7, 0.4), c(3, 2), 1, 6)
 	expect_identical(one, old)
 	expect_false(isTRUE(all(one$sig2_v == 1)))
 })

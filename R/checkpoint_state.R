@@ -7,9 +7,7 @@
 		"beta_dyn_path", "beta_static", "beta_mu", "rho_beta_by_group", "sigma_beta_by_group",
 		"rho_by_coef", "sigma_by_coef", "pool_rho_mu", "pool_rho_tau", "pi_snap", "delta_uv", "delta_uv_v",
 		"lambda_u", "lambda_v", "alpha", "tau_prop",
-		"theta_actor", "theta_actor_prev", "rho_actor", "sigma_actor_sq",
-		"lev_sd", "dev_sd", "marginal_sd", "dhmc_sd", "mh_sd_U", "mh_sd_V",
-		"uv_actor_path_version", "ab_hyper_par"
+		"theta_actor", "theta_actor_prev", "rho_actor", "sigma_actor_sq"
 	)
 }
 
@@ -32,8 +30,7 @@
 .lame_checkpoint_restore <- function(state, envir, layout) {
 	if (!is.list(state) || !identical(state$version, 1L) ||
 			!is.list(state$values) || is.null(names(state$values)) ||
-			anyDuplicated(names(state$values)) ||
-			!all(names(state$values) %in% .lame_checkpoint_fields())) {
+			anyDuplicated(names(state$values))) {
 		cli::cli_abort(
 			"The checkpoint carries an invalid sampler state.",
 			class = "lame_checkpoint_state"
@@ -48,11 +45,10 @@
 			class = "lame_checkpoint_layout"
 		)
 	}
-	# tuning fields a checkpoint may lack keep their initialized values
-	required <- setdiff(
-		names(.lame_checkpoint_capture(envir, layout)$values),
-		c("marginal_sd", "dhmc_sd", "uv_actor_path_version", "ab_hyper_par", "beta_mu")
-	)
+	# only the transition-state fields of the checkpoint layout are copied into the sampler's frame
+	state$values <- state$values[names(state$values) %in% .lame_checkpoint_fields()]
+	# fields a checkpoint may lack keep their initialized values
+	required <- setdiff(names(.lame_checkpoint_capture(envir, layout)$values), "beta_mu")
 	if (!all(required %in% names(state$values)) ||
 			!all(vapply(state$values, function(x) is.null(x) || is.numeric(x), logical(1)))) {
 		cli::cli_abort(

@@ -566,7 +566,7 @@ prior_summary.ame <- function(object, ...) {
 		cli::cli_text("Note: {.code g} is set at top level on {.fn {fit_kind}} -- not inside {.arg prior = list(...)}.")
 		pr <- object$prior %||% list()
 		# Suv0 and kappa0 are cross-sectional options and do not configure the longitudinal prior
-		keys <- c("Sab0", "eta0", "etaab", "s20", "s2u0")
+		keys <- c("Sab0", "eta0", "etaab", "s20")
 		if (!inherits(object, "lame")) keys <- c(keys, "Suv0", "kappa0")
 		for (nm in keys) {
 			v <- pr[[nm]]

@@ -9,33 +9,6 @@ test_that('the static block keeps the marginal of the panel prior, free of s2', 
 	P0 = lame:::.lame_static_panel_precision(P, S)
 	expect_equal(P0, solve(solve(P)[S, S]), tolerance = 1e-12)
 	expect_identical(lame:::.lame_static_panel_precision(P, 1:4), (P + t(P)) / 2)
-	# every static coefficient of a unipartite fit takes P0 whatever s2 is
-	expect_identical(lame:::.lame_static_prior_prec(P0, c(9, 9), S, 0.3), P0)
-	expect_identical(lame:::.lame_static_s2_terms(P0, c(1, 2), c(9, 9), S), c(df = 0, ss = 0))
-	# bipartite static coefficients stay N(0, g s2) each
-	expect_identical(lame:::.lame_static_prior_prec(NULL, c(2, 8), 1:2, 0.5), diag(1 / (c(2, 8) * 0.5), 2))
-	expect_identical(
-		lame:::.lame_static_s2_terms(NULL, c(1, 2), c(2, 8), 1:2),
-		lame:::.lame_s2_beta_terms(c(1, 2), c(2, 8))
-	)
-	# a static intercept moves under its conditional given the other static coefficients
-	P3 = lame:::.lame_static_panel_precision(P, 1:3)
-	b = c(0.4, -1, 2)
-	ic = lame:::.lame_static_icpt_prior(b, 1L, P3, rep(9, 3), 1:3, 1)
-	V = solve(P3)
-	expect_equal(ic$prec, 1 / (V[1, 1] - V[1, -1] %*% solve(V[-1, -1], V[-1, 1]))[1, 1], tolerance = 1e-12)
-	expect_equal(ic$mean, drop(V[1, -1] %*% solve(V[-1, -1], b[-1])), tolerance = 1e-12)
-	lq = lame:::.lame_actor_move_icpt(ic, NULL, NULL)
-	expect_equal(unname(lq['l']), drop(P3 %*% b)[1], tolerance = 1e-12)
-	expect_equal(unname(lq['q']), P3[1, 1], tolerance = 1e-12)
-	# the scale terms and the ridge state read the same precision
-	path = matrix(rnorm(6), 3, 2)
-	terms = lame:::.lame_path_scale_terms(b[2:3], path, c(1, 0.5), c(0.3, 0.4), diag(2), diag(2), c(9, 9), 2, P0)
-	base = lame:::.lame_path_scale_terms(numeric(0), path, c(1, 0.5), c(0.3, 0.4), diag(2), diag(2), numeric(0), 2)
-	expect_equal(terms$q - base$q, drop(crossprod(b[2:3], P0 %*% b[2:3])), tolerance = 1e-12)
-	st = lame:::.lame_cov_ridge_dyn_state(4, S, c(1, 3), b[2:3], path, c(9, 9), 2, diag(c(5, 6)), TRUE, P0)
-	expect_identical(st$P0[S, S], P0)
-	expect_identical(st$P0[1, 1], 1 / 5)
 })
 
 lsp_panel = function(n = 10L, N = 3L, family = 'normal', seed = 5, scale_y = 1) {

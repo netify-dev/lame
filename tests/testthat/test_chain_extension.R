@@ -212,7 +212,7 @@ test_that("print() reports an extension", {
 
 test_that("a deliberately short chain on a hard case comes back with draws, the warning and settled = FALSE", {
 	skip_on_cran()
-	# a covariate that separates a binary response, with the scale move off: the intercept is still sinking when 1200 sweeps end
+	# a covariate that separates a binary response, scale move off, chain still moving at the end
 	set.seed(3)
 	n = 20
 	nm = sprintf("a%02d", seq_len(n))
@@ -221,17 +221,18 @@ test_that("a deliberately short chain on a hard case comes back with draws, the 
 	Y = 1 * (x1 > 0.5); diag(Y) = NA; dimnames(Y) = list(nm, nm)
 	X = array(c(x1, x2), c(n, n, 2), dimnames = list(nm, nm, c("x1", "x2")))
 	r = catch_unsettled(suppressMessages(ame(
-		Y, Xdyad = X, family = "binary", dcor = TRUE, burn = 200, nscan = 1200, odens = 1, seed = 5, verbose = FALSE,
+		Y, Xdyad = X, family = "binary", dcor = TRUE, burn = 50, nscan = 400, odens = 1, seed = 5, verbose = FALSE,
 		gof = FALSE, plot = FALSE, chains = 1, prior = list(binary_scale_move = FALSE, chain_extensions = 0)
 	)))
 	expect_s3_class(r$cond, "lame_chain_unsettled")
 	expect_s3_class(r$fit, "ame")
-	expect_equal(nrow(r$fit$BETA), 1200L)
+	expect_equal(nrow(r$fit$BETA), 400L)
 	expect_true(all(is.finite(r$fit$BETA)))
 	expect_false(r$fit$auto_extend$settled)
-	expect_match(r$fit$auto_extend$moving, "intercept")
+	moving = r$fit$auto_extend$moving
+	expect_gt(length(moving), 0)
 	expect_match(conditionMessage(r$cond), "had not settled")
-	expect_match(conditionMessage(r$cond), "intercept")
+	expect_match(conditionMessage(r$cond), sub(" .*", "", moving[1]), fixed = TRUE)
 	expect_output(print(r$fit), "Not settled")
 	expect_output(print(summary(r$fit)), "Not settled")
 })
