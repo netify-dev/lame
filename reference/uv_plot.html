@@ -15,7 +15,7 @@ clustering, transitivity, and other higher-order dependencies."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.3</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -132,12 +132,14 @@ dimension and takes no <code>dims</code>.</p></dd>
 <dd><p>Which side to draw: <code>"both"</code> (default), <code>"row"</code>
 (row actors; senders in a one-mode network) or <code>"col"</code> (column
 actors; receivers). A symmetric fit has one set of positions: the maps
-take only <code>"both"</code>, and the heatmap takes <code>"row"</code> or
-<code>"col"</code> (the same similarity of its nodes) or <code>"both"</code>.</p></dd>
+draw each actor once and take only <code>"both"</code>, and the heatmap takes
+<code>"row"</code> or <code>"col"</code> (the same similarity of its nodes) or
+<code>"both"</code>.</p></dd>
 
 
 <dt id="arg-vscale">vscale<a class="anchor" aria-label="anchor" href="#arg-vscale"></a></dt>
-<dd><p>Scaling factor for V positions relative to U (default 0.8)</p></dd>
+<dd><p>Scaling factor for V positions relative to U (default 0.8). It
+does nothing for a symmetric fit, which has one set of positions.</p></dd>
 
 
 <dt id="arg-show-edges">show.edges<a class="anchor" aria-label="anchor" href="#arg-show-edges"></a></dt>
@@ -165,7 +167,8 @@ take only <code>"both"</code>, and the heatmap takes <code>"row"</code> or
 
 
 <dt id="arg-sender-color">sender.color<a class="anchor" aria-label="anchor" href="#arg-sender-color"></a></dt>
-<dd><p>Color for sender/row nodes (default "darkred")</p></dd>
+<dd><p>Color for sender/row nodes, and for the nodes of a
+symmetric fit (default "darkred")</p></dd>
 
 
 <dt id="arg-receiver-color">receiver.color<a class="anchor" aria-label="anchor" href="#arg-receiver-color"></a></dt>
@@ -173,7 +176,10 @@ take only <code>"both"</code>, and the heatmap takes <code>"row"</code> or
 
 
 <dt id="arg-colors">colors<a class="anchor" aria-label="anchor" href="#arg-colors"></a></dt>
-<dd><p>Optional vector of colors for nodes (e.g., for communities)</p></dd>
+<dd><p>Optional vector with one value per drawn node: a group label,
+such as a community. Nodes are coloured by group through the default
+palette and a legend names the groups; add
+<code><a href="https://ggplot2.tidyverse.org/reference/scale_manual.html" class="external-link">ggplot2::scale_colour_manual()</a></code> to the plot to set the colours.</p></dd>
 
 
 <dt id="arg-title">title<a class="anchor" aria-label="anchor" href="#arg-title"></a></dt>
@@ -249,7 +255,9 @@ them as panels of one plot. When a side has more than 50 nodes and
 position vectors in the plotted dimensions are labelled and the rest are
 drawn as small light points. The biplot of a bipartite fit rescales the
 row positions for display so that their root-mean-square radius equals
-that of the column positions, and says so in the caption.</p>
+that of the column positions, and says so in the caption. A symmetric fit
+has one set of positions, so its maps draw each actor once, with no
+node-type legend.</p>
 <p>Interpretation (this is an eigenmodel, not a latent-distance model):</p><ul><li><p>The latent contribution to a tie i -&gt; j is the inner product u_i' v_j:
 sender and receiver vectors that align (small angle, large magnitude) raise
 the tie propensity, opposed vectors lower it. Euclidean distance between

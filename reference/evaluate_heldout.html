@@ -19,7 +19,7 @@ density."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.3</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -112,7 +112,10 @@ variance sets the predictive density of <code>mean_logdens</code>; without it
 cells of \(\log \phi(y; \hat y, v_e)\), the normal log density at the
 prediction with the fit's residual variance \(v_e\): the posterior mean
 of <code>VC[, "ve"]</code> for an MCMC fit, the fitted <code>VC["ve"]</code> for a
-fast fit. It is <code>NA</code> when <code>fit</code> is not supplied.</p>
+fast fit. A <code><a href="lame.html">lame()</a></code> fit with <code>dynamic_rho = TRUE</code> scores each
+cell at the posterior mean of its period's variance (<code>fit$VE</code>), so
+<code>y_obs</code> is then a list of one matrix per period. It is <code>NA</code>
+when <code>fit</code> is not supplied.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>

@@ -21,7 +21,7 @@
 
     <a class="navbar-brand me-2" href="index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.3</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -230,7 +230,7 @@
 <div class="section level2">
 <h2 id="fast-mcmc-free-estimation">Fast (MCMC-free) estimation<a class="anchor" aria-label="anchor" href="#fast-mcmc-free-estimation"></a>
 </h2>
-<p><code><a href="reference/ame_als.html">ame_als()</a></code> / <code><a href="reference/lame_als.html">lame_als()</a></code> fit the same model by iterative block coordinate descent (alternating least squares / IRLS) – a port of the Social Influence Regression estimator of Minhas &amp; Hoff (2025), implemented in the <a href="https://github.com/netify-dev/sir" class="external-link"><code>sir</code></a> package. They cover the <code>normal</code>, <code>binary</code> and <code>poisson</code> families, and the fit is an empirical-Bayes / variational estimator of the model the samplers fit (see <code><a href="articles/fast_estimation.html">vignette("fast_estimation")</a></code>). They return point estimates with standard errors rather than posterior draws.</p>
+<p><code><a href="reference/ame_als.html">ame_als()</a></code> / <code><a href="reference/lame_als.html">lame_als()</a></code> fit the same model without MCMC. They cover the <code>normal</code>, <code>binary</code> and <code>poisson</code> families, and the fit is an empirical-Bayes / variational estimator of the model the samplers fit (see <code><a href="articles/fast_estimation.html">vignette("fast_estimation")</a></code>); its iteration, which updates the coefficients and effects and the latent factors in turn, adapts the Social Influence Regression estimator of Minhas &amp; Hoff (2025), implemented in the <a href="https://github.com/netify-dev/sir" class="external-link"><code>sir</code></a> package. They return point estimates with standard errors rather than posterior draws.</p>
 <ul>
 <li>
 <strong>Binary density:</strong> a binary network or panel whose density is below 0.2 or above 0.8 is fitted with a warning; there the sampler (<code><a href="reference/ame.html">ame()</a></code> or <code><a href="reference/lame.html">lame()</a></code>) is the better choice.</li>
@@ -283,7 +283,7 @@
 <span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a>  <span class="dt">title</span>  = {lame: Longitudinal Additive and Multiplicative Effects Models for Networks},</span>
 <span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a>  <span class="dt">author</span> = {Cassy Dorff and Shahryar Minhas and Tosin Salau},</span>
 <span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a>  <span class="dt">year</span>   = {2026},</span>
-<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a>  <span class="dt">note</span>   = {R package version 1.4.3},</span>
+<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a>  <span class="dt">note</span>   = {R package version 1.4.4},</span>
 <span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a>  <span class="dt">url</span>    = {https://github.com/netify-dev/lame},</span>
 <span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a>}</span></code></pre></div>
 <p>The dynamic effects draw on Sewell &amp; Chen (2015, <a href="https://doi.org/10.1080/01621459.2014.988214" class="external-link">doi:10.1080/01621459.2014.988214</a>) and Durante &amp; Dunson (2014, <a href="https://doi.org/10.1093/biomet/asu040" class="external-link">doi:10.1093/biomet/asu040</a>); the fast estimator adapts Minhas &amp; Hoff (2025, <em>Political Analysis</em>).</p>

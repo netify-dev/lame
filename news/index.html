@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.3</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -39,7 +39,17 @@
     </div>
 
     <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.3" id="lame-143">lame 1.4.3<a class="anchor" aria-label="anchor" href="#lame-143"></a></h2>
+<h2 class="pkg-version" data-toc-text="1.4.4" id="lame-144">lame 1.4.4<a class="anchor" aria-label="anchor" href="#lame-144"></a></h2>
+<ul><li>Actors with no observed tie are dropped before fitting and listed in <code>fit$dropped_actors</code>.</li>
+<li>Panels with one-sided actors, absent actors or empty periods fit without stalling.</li>
+<li>
+<code>dynamic_rho = TRUE</code> estimates an error variance for each period.</li>
+<li>Poisson fits on sparse counts settle faster, and counts above the 32-bit integer range are accepted.</li>
+<li>
+<code><a href="../reference/uv_plot.html">uv_plot()</a></code> draws each actor of a symmetric fit once.</li>
+</ul></div>
+    <div class="section level2">
+<h2 class="pkg-version" data-toc-text="1.4.3" id="lame-143">lame 1.4.3<a class="anchor" aria-label="anchor" href="#lame-143"></a></h2><p class="text-muted">CRAN release: 2026-12-09</p>
 <ul><li>Performance improvements to the sampling loops.</li>
 <li>Families <code>cbin</code> and <code>frn</code> are no longer supported.</li>
 <li>

@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.3</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -82,6 +82,7 @@
 <span>  SIGMA_BETA <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  dynamic_rho <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  RHO <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  VE <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  rho_path <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  L_dyn <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  period_exposure <span class="op">=</span> <span class="cn">NULL</span></span>
@@ -247,6 +248,11 @@ varies by period.</p></dd>
 
 <dt id="arg-rho">RHO<a class="anchor" aria-label="anchor" href="#arg-rho"></a></dt>
 <dd><p>matrix of per-iteration, per-period dyadic reciprocity draws.</p></dd>
+
+
+<dt id="arg-ve">VE<a class="anchor" aria-label="anchor" href="#arg-ve"></a></dt>
+<dd><p>matrix of per-iteration, per-period error variance draws
+(<code>dynamic_rho = TRUE</code>).</p></dd>
 
 
 <dt id="arg-rho-path">rho_path<a class="anchor" aria-label="anchor" href="#arg-rho-path"></a></dt>

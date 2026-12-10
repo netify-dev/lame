@@ -15,7 +15,7 @@ across all leave-out periods, along with per-period contributions."></head><body
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.3</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -111,7 +111,10 @@ than evaluating it once at the posterior-mean predictor. For
 normal and Poisson models, each predictor uses its matching residual
 variance draw. Poisson scoring integrates the lognormal observation
 effect and uses held-out exposure. Supported families are normal, binary
-and Poisson; symmetric networks score each unordered dyad once.
+and Poisson; symmetric networks score each unordered dyad once. A fit with
+<code>dynamic_rho = TRUE</code> is refused: its residual variance and reciprocity
+move by period with no law for the period being forecast. Score held-out
+cells of the fitted periods with <code><a href="evaluate_heldout.html">evaluate_heldout</a></code> instead.
 Refits retain the original covariate roles, selected dynamic coefficients
 and user priors, recomputing empirical defaults on training data only.
 With <code>time_index</code>, a refit moves its coefficients, effects and

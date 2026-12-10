@@ -9,7 +9,7 @@ and predictive distributions."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.3</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -73,6 +73,8 @@ and predictive distributions.</p>
 covariates the model was fit with (same order; do not include the
 intercept or nodal-covariate slices). Nodal covariates cannot be
 changed at prediction time – their fitted contribution is reused.
+Named rows and columns of actors the fit left out
+(<code>fit$dropped_actors</code>) are removed first.
 When omitted, the fitted design is used. Explicit ordinal response predictions
 average numeric category expectations over matched predictor and cutpoint
 draws. Newdata predictions require saved draws for enabled additive and

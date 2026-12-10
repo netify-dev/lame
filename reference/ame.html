@@ -15,7 +15,7 @@ additive and multiplicative effects framework is due to Hoff (2005, 2021)."></he
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.3</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -116,7 +116,15 @@ nodes and nB is the number of column nodes. A cross-sectional
 <span class="pkg">netify</span> object is also accepted and converted with
 <code><a href="https://netify-dev.github.io/netify/reference/netify_to_lame.html" class="external-link">netify::to_lame()</a></code>; when <code>family</code> or <code>mode</code> is omitted,
 the value inferred by <span class="pkg">netify</span> is used. See family below for data
-types.</p></dd>
+types. An actor with no observed cell (unipartite: none as sender and none
+as receiver; bipartite: a row or a column with none), counting a cell left
+unobserved by a missing covariate as unobserved, carries no information and
+is left out of the fit before anything is sampled: a message names it and
+<code>fit$dropped_actors</code> lists it.
+An actor observed on one side only (unipartite: only as sender or only as
+receiver) stays in the fit; the effect and position of its other side are
+drawn from their distribution given the rest of the model, and a message
+names it.</p></dd>
 
 
 <dt id="arg-xdyad">Xdyad<a class="anchor" aria-label="anchor" href="#arg-xdyad"></a></dt>
@@ -199,30 +207,33 @@ Available options and their defaults:</p><dl><dt>Sab0</dt>
 <dd><p>Prior scale matrix for the additive-effects covariance. A 2x2
 matrix where Sab0\[1,1\] is the prior variance for row effects,
 Sab0\[2,2\] is the prior variance for column effects, and off-diagonals
-control correlation between row and column effects. For a unipartite
-fit this defaults to <code>diag(2)</code> scaled to the observed
-sender/receiver heterogeneity in <code>Y</code> (unconditionally for the
-continuous families, conditionally for the discrete ones); a
-bipartite fit is scaled the same way, with one scale for both
-sides. See the note on the
+control correlation between row and column effects. It defaults to
+<code>diag(2)</code> scaled to the observed sender/receiver heterogeneity
+in <code>Y</code>, in unipartite and bipartite fits alike (one scale for
+both sides; for <code>"poisson"</code>, the fast route's effects
+covariance), except a unipartite binary fit with no design column,
+which takes <code>diag(2)</code>. See the note on the
 additive-effects variance scale in Details. Pass <code>diag(2)</code>
 explicitly for a fixed unit-scale prior.</p></dd>
 
 <dt>eta0</dt>
 <dd><p>Prior degrees of freedom for the additive-effects covariance
-\(\Sigma_{ab}\) (default: 1 for a <code>"poisson"</code> fit, centred at
-the fast route's effects covariance (see Details); round(4 + 3 \* n/100)
-for a normal fit, unipartite or bipartite (n is then the number of row actors,
-as in <code><a href="lame.html">lame</a></code>), and round(4 \* vdfmlt) for a
-discrete-family fit, where n is the number of actors and vdfmlt
-is a probit-moment variance multiplier estimated from <code>Y</code>).
+\(\Sigma_{ab}\) (default: 1 for a <code>"poisson"</code> fit given no
+effects prior, centred at the fast route's effects covariance (see
+Details); round(4 \* vdfmlt) for a binary fit, where vdfmlt is a
+probit-moment variance multiplier estimated from <code>Y</code>, except 4
+for a unipartite binary fit with no design column; 4 for a unipartite
+ordinal fit; round(4 + 3 \* n/100) otherwise (a normal fit, a
+bipartite ordinal fit), where n is the number of actors (of row actors
+in a bipartite fit, as in <code><a href="lame.html">lame</a></code>)).
 Higher values impose stronger shrinkage of the row/column effects
 toward the prior scale. The multiplicative-effects degrees of
 freedom are controlled by <code>kappa0</code>, not <code>eta0</code>.</p></dd>
 
 <dt>etaab</dt>
 <dd><p>Prior degrees of freedom for covariance of additive effects
-(default: 4 + 3 \* n/100). Controls shrinkage of row/column random effects.
+(default: the value of <code>eta0</code>; when both are given, <code>etaab</code> is
+the one used). Controls shrinkage of row/column random effects.
 Larger values shrink effects toward zero. <em>Used by the bipartite
 and longitudinal paths; ignored for a unipartite cross-sectional
 <code>ame()</code> fit, which controls the additive prior through
@@ -587,6 +598,13 @@ row per stored draw)</p></dd>
 <dt>VC</dt>
 <dd><p>Variance components (<code>nscan/odens</code> x k matrix)</p></dd>
 
+<dt>dropped_actors</dt>
+<dd><p>present when actors with no observed cell were left
+out of the fit (see <code>Y</code>): their names, a character vector, or for
+<code>mode = "bipartite"</code> a list with the row actors in <code>row</code> and the
+column actors in <code>col</code>. Every other element is the fit of the
+remaining actors.</p></dd>
+
 <dt>GOF</dt>
 <dd><p>Goodness-of-fit statistics ((<code>nscan/odens</code> + 1) x 5 matrix;
 three columns, <code>sd.rowmean</code>, <code>sd.colmean</code> and <code>four.cycles</code>,
@@ -802,23 +820,23 @@ and latent space models (Hoff et al. 2002) within a unified framework.</p>
 <code><a href="lame.html">lame</a></code>), with Metropolis updates</p></li>
 </ul><p>The inverse-Wishart prior on \(\Sigma_{ab}\) allows learning correlation between
 sender and receiver effects, capturing reciprocity patterns.</p>
-<p>Note on the additive-effects variance scale: for a unipartite fit <code>Sab0</code>
-defaults to a data-scaled matrix rather than a fixed <code>diag(2)</code>. For the
-<code>"normal"</code> and <code>"poisson"</code> families the default is
-<code>Sab0 = diag(2) * vscale</code>, where <code>vscale</code> is an empirical-Bayes
-moment estimate of the sender/receiver variance: the mean of the variances of
-the centred row means and column means of <code>Y</code>. For <code>"poisson"</code> the
-default prior has the weight of one actor (<code>eta0 = 1</code>) and is centred at
-the effects covariance (<code>va</code>, <code>cab</code>, <code>vb</code>; <code>va</code> and
-<code>vb</code> for a bipartite fit) that the fast route (<code><a href="ame_als.html">ame_als</a></code>)
-estimates for the same network, design and rank; where that fit fails, the
-centre is the variance of the centred log row and column rates. The
-<code>"binary"</code> and <code>"ordinal"</code> families
-apply the same idea to a probit-moment residual, but
-only when <code>start_vals</code> is not supplied and the design has at least one
-column; otherwise they fall back to <code>Sab0 = diag(2)</code> with
-<code>eta0 = 4</code>. A bipartite fit scales <code>Sab0</code> the same way (one scale
-for both sides).
+<p>Note on the additive-effects variance scale: <code>Sab0</code> defaults to a
+data-scaled matrix rather than a fixed <code>diag(2)</code>, in unipartite and
+bipartite fits alike (one scale for both sides). For the <code>"normal"</code>
+family the default is <code>Sab0 = diag(2) * vscale</code>, where <code>vscale</code> is an
+empirical-Bayes moment estimate of the sender/receiver variance: the mean of
+the variances of the centred row means and column means of <code>Y</code>. For
+<code>"poisson"</code> the default prior, when no effects prior is supplied, has the
+weight of one actor (<code>eta0 = 1</code>) and is centred at the effects covariance
+(<code>va</code>, <code>cab</code>, <code>vb</code>; <code>va</code> and <code>vb</code> for a bipartite
+fit, <code>va</code> for a symmetric one) that the fast route (<code><a href="ame_als.html">ame_als</a></code>)
+estimates for the same network, design and rank; where that fit fails, and
+when only <code>eta0</code> or <code>etaab</code> is supplied, the centre is the variance
+of the centred log row and column rates. The <code>"binary"</code> and
+<code>"ordinal"</code> families apply the same idea to a probit-moment residual.
+One exception: a unipartite binary fit whose design has no column
+(<code>intercept = FALSE</code> and no covariates) falls back to
+<code>Sab0 = diag(2)</code> with <code>eta0 = 4</code>.
 Call <code><a href="prior_summary.html">prior_summary()</a></code> on a fitted object to see the prior actually used.</p>
 <p>The data scaling matters because the inverse-Wishart prior contributes
 pseudo-data on the scale of <code>eta0 * Sab0</code> no matter what units <code>Y</code>
@@ -1151,7 +1169,7 @@ measured rates are in <code><a href="lame.html">lame</a></code>.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span>                Estimate StdError z_value p_value CI_lower CI_upper  Rhat</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> intercept_dyad   -2.695    0.115 -23.427       0   -2.905   -2.493 0.997</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> rgpa_dyad         0.217    0.102    2.13   0.033    0.026    0.423 1.002</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rsmoke_dyad       0.248    0.135   1.828   0.067    0.002    0.526 1.026</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rsmoke_dyad       0.248    0.135   1.828   0.067    0.002    0.526 1.025</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> cgpa_dyad         0.163    0.032    5.01       0    0.097    0.218 1.014</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> csmoke_dyad       0.105    0.045   2.326    0.02    0.016    0.184 1.011</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> igrade_dyad       1.132    0.035  32.382       0    1.069    1.203 0.993</span>
@@ -1173,7 +1191,7 @@ measured rates are in <code><a href="lame.html">lame</a></code>.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ── Variance components </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     Estimate StdError  Rhat Threshold ESS</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> va     0.833    0.115 1.001     1.059 240</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> va     0.833    0.115 1.000     1.059 240</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> cab    0.099    0.031 1.022     1.050 240</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> vb     0.084    0.014 1.006     1.056 240</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> rho    0.920    0.002 1.001     1.050 240</span>
@@ -1188,21 +1206,21 @@ measured rates are in <code><a href="lame.html">lame</a></code>.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         parameter      rhat      ess ess_chain threshold informative ess_needed</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 1  intercept_dyad 0.9967461 56.78948  49.62434  1.050000        TRUE   35.83402</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 2       rgpa_dyad 1.0021972 60.00000  59.80702  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 3     rsmoke_dyad 1.0258965 53.25340  27.52486  1.051985        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 3     rsmoke_dyad 1.0254722 53.04284  28.18989  1.052233        TRUE   35.83402</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 4       cgpa_dyad 1.0138864 60.00000  60.00000  1.050000        TRUE   35.83402</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 5     csmoke_dyad 1.0111667 56.54080  48.48578  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 6     igrade_dyad 0.9930189 43.59384  33.36998  1.065896        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 6     igrade_dyad 0.9930256 43.59384  33.36998  1.065896        TRUE   35.83402</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 7       igpa_dyad 1.0075116 51.20517  40.43717  1.054481        TRUE   35.83402</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 8     ismoke_dyad 0.9962796 56.52446  49.40375  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 9              va 1.0006186 47.94334  32.05634  1.058913        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 9              va 1.0004631 47.94680  31.24989  1.058908        TRUE   35.83402</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 10            cab 1.0216282 58.89921  52.11664  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 11             vb 1.0059402 50.14512  44.01847  1.055856        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 11             vb 1.0059402 50.28784  43.67184  1.055668        TRUE   35.83402</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 12            rho 1.0005901 60.00000  48.94372  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 13             ve 1.0073968 56.65470  49.48970  1.050000        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 14          a_rms 1.0142771 60.00000  58.96613  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 13             ve 1.0073968 57.06237  49.60936  1.050000        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 14          a_rms 1.0136067 60.00000  59.06026  1.050000        TRUE   35.83402</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 15          a_max 1.0038367 60.00000  52.41264  1.050000        TRUE   35.83402</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 16          b_rms 0.9973180 51.88604  37.42231  1.053629        TRUE   35.83402</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 17          b_max 0.9964722 42.60274  33.82290  1.067695        TRUE   35.83402</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 17          b_max 0.9964722 42.33819  33.68287  1.068190        TRUE   35.83402</span>
 <span class="r-in"><span><span class="co"># the defaults (burn = 500, nscan = 10000, odens = 25) are the length of a final run</span></span></span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>

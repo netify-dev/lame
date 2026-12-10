@@ -9,7 +9,7 @@ matrices (one per time point) on the requested scale."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.3</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -78,7 +78,9 @@ matrices (one per time point) on the requested scale.</p>
 counterfactual in-sample predictions; <code>NULL</code> returns the training-data
 predictions. With <code>h &gt; 0</code>, a list of <code>h</code> arrays for the future
 periods; <code>NULL</code> reuses the last fitted period's covariates, which
-scores the forecast against stale covariates whenever they vary over time.</p></dd>
+scores the forecast against stale covariates whenever they vary over time.
+Named rows and columns of actors the fit left out
+(<code>fit$dropped_actors</code>) are removed first.</p></dd>
 
 
 <dt id="arg-type">type<a class="anchor" aria-label="anchor" href="#arg-type"></a></dt>
