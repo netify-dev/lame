@@ -23,8 +23,10 @@ struct cdata {
 	int nr, nc, T, p, R1, R2;        // one-mode: nr = nc, R1 = R2 = R
 	size_t ncell;
 	std::vector<signed char> yc; // per cell, period: 1/0 binary, 1 observed, -1 missing
-	// ordinal: category code in the period (0-based); poisson: count; -1 missing
+	// ordinal: category code in the period (0-based); -1 missing
 	std::vector<int> yv;
+	// poisson: count, held as a double so counts beyond the integer range stay exact; -1 missing
+	std::vector<double> yn;
 	// poisson: log exposure per period (empty: none; -inf: zero exposure)
 	std::vector<double> loff;
 	std::vector<double> X;           // design, index ((t * p + k) * ncell + cell)
@@ -71,6 +73,10 @@ struct cdata {
 	bool has_off = false, orbit_ok = true;
 	// period-specific dyadic correlation (rhot): directed one-mode normal fits, fixed positions
 	bool dyn_rho = false;
+	// directed one-mode: actors never observed as sender (emp_r) or as receiver (emp_c), and the
+	// cells of those sides over all periods (index t * ncell + cell)
+	std::vector<int> emp_r, emp_c;
+	std::vector<size_t> emp_cells;
 	// explicit ordinal cutpoints in the state (alpha), codes yv over all periods (0-based, -1 missing)
 	// alpha_box > 0: proper prior of the joint-distribution test, cutpoints uniform below alpha_box
 	bool ord_ex = false;
@@ -89,6 +95,7 @@ struct cdata {
 // symmetric: the response code of a pair (i < j), from the upper cell, else the lower one
 inline int pair_y(const signed char* yc, size_t ij, size_t ji) { return yc[ij] >= 0 ? yc[ij] : yc[ji]; }
 inline int pair_v(const signed char* yc, const int* yv, size_t ij, size_t ji) { return yc[ij] >= 0 ? yv[ij] : yv[ji]; }
+inline double pair_v(const signed char* yc, const double* yn, size_t ij, size_t ji) { return yc[ij] >= 0 ? yn[ij] : yn[ji]; }
 
 struct cprior {
 	mat iV0;
@@ -142,6 +149,7 @@ struct cstate {
 	mat Sab;                         // one-mode covariance of (a_i, b_i); two-mode diag(va, vb)
 	double s2, rho;
 	vec rhot; // dyn_rho: correlation per period (rho: their mean)
+	vec s2t; // dyn_rho: error variance per period (s2: their mean)
 	vec alpha;                       // ord_ex: the cutpoints (K - 1, alpha(0) = 0)
 	double tau_prop = 0.5;           // ord_ex: proposal sd of the marginal cutpoint step
 	mat U, V, G, Puv;
@@ -172,6 +180,9 @@ struct cstate {
 	double pool_b = 0.04, pool_m = 0.0, pool_tau = 1.0, rho_a = 0.8, sig_a2 = 0.1;
 	arma::cube OFF;
 };
+
+// error variance of period t (dyn_rho: its own)
+inline double s2_at(const cdata& D, const cstate& S, int t) { return D.dyn_rho ? S.s2t(t) : S.s2; }
 
 // ar(1) coefficient over a time gap d: r^d (a negative r only with integer gaps, D.gap_int)
 inline double ar_pow(double r, double d) {
@@ -285,7 +296,7 @@ template <int FAM, class RNG>
 void latent_one(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int blk) {
 	const int n = D.nr, nx = (int) D.xk.size();
 	double rho = S.rho;
-	const double sdn = std::sqrt(S.s2);
+	double sdn = std::sqrt(S.s2);
 	double sz = std::sqrt(1.0 - rho * rho), isz = 1.0 / sz;
 	double cc = 0.5 * (std::sqrt(1.0 + rho) + std::sqrt(1.0 - rho));
 	double dd = 0.5 * (std::sqrt(1.0 + rho) - std::sqrt(1.0 - rho));
@@ -305,7 +316,8 @@ void latent_one(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int
 			isz = 1.0 / sz;
 			cc = 0.5 * (std::sqrt(1.0 + rho) + std::sqrt(1.0 - rho));
 			dd = 0.5 * (std::sqrt(1.0 + rho) - std::sqrt(1.0 - rho));
-			sdiag = std::sqrt(S.s2 * (1.0 + rho));
+			sdn = std::sqrt(S.s2t(t));
+			sdiag = std::sqrt(S.s2t(t) * (1.0 + rho));
 			p11 = p22 = p12 = p1 = p2 = pdg = 0.0;
 		}
 		// statistics of period t: row and column totals of Z - UV, covariate products (block accumulators)
@@ -356,7 +368,7 @@ void latent_one(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int
 						if (z2 > mx0[j]) mx0[j] = z2;
 					}
 				} else if (FAM == 3) {
-					const int n1 = D.yv[(size_t) t * D.ncell + ij], n2 = D.yv[(size_t) t * D.ncell + ji];
+					const double n1 = D.yn[(size_t) t * D.ncell + ij], n2 = D.yn[(size_t) t * D.ncell + ji];
 					const double o = pois_off(D, t);
 					double* exz = W.F.exz.data() + (size_t) t * D.ncell;
 					if (o == 0.0) pois_pair(g, W.F, z1, z2, ez1, ez2, y1, y2, n1, n2, rho, S.s2, exz[ij], exz[ji]);
@@ -476,8 +488,8 @@ void latent_two(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int
 				} else if (FAM == 3) {
 					const double o = pois_off(D, t);
 					double& exz = W.F.exz[(size_t) t * D.ncell + ij];
-					if (o == 0.0) z = pois_one(g, W.F, z, ez, y, D.yv[(size_t) t * D.ncell + ij], S.s2, exz);
-					else if (std::isfinite(o)) z = pois_one(g, W.F, z + o, ez + o, y, D.yv[(size_t) t * D.ncell + ij], S.s2, exz) - o;
+					if (o == 0.0) z = pois_one(g, W.F, z, ez, y, D.yn[(size_t) t * D.ncell + ij], S.s2, exz);
+					else if (std::isfinite(o)) z = pois_one(g, W.F, z + o, ez + o, y, D.yn[(size_t) t * D.ncell + ij], S.s2, exz) - o;
 					else z = pois_one(g, W.F, z, ez, -1, -1, S.s2, exz);
 					Z[ij] = z;
 				} else if (FAM == 0 && y < 0) {
@@ -516,7 +528,7 @@ void latent_sym(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int
 		double* Z = S.Z.slice(t).memptr();
 		const double* EZ = W.EZ.slice(t).memptr();
 		const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
-		const int* yv = D.yv.data() + (size_t) t * D.ncell;
+		const double* yn = D.yn.data() + (size_t) t * D.ncell;
 		const double o = FAM == 3 ? pois_off(D, t) : 0.0;
 		double* exz = FAM == 3 ? W.F.exz.data() + (size_t) t * D.ncell : nullptr;
 		for (int q = 0; q < nx; q++) xq[q] = D.xp(t, D.xk[q]);
@@ -530,7 +542,8 @@ void latent_sym(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int
 				if (FAM == 1) {
 					z = draw_z(g, pair_y(yc, ij, ji), ez, 1.0, 1.0);
 				} else if (FAM == 3) {
-					const int y = pair_y(yc, ij, ji), cnt = y >= 0 ? pair_v(yc, yv, ij, ji) : -1;
+					const int y = pair_y(yc, ij, ji);
+					const double cnt = y >= 0 ? pair_v(yc, yn, ij, ji) : -1.0;
 					if (o == 0.0) z = pois_cell(g, W.F, z, ez, S.s2, y, cnt, exz[ij]);
 					else if (std::isfinite(o)) z = pois_cell(g, W.F, z + o, ez + o, S.s2, y, cnt, exz[ij]) - o;
 					else z = pois_cell(g, W.F, z, ez, S.s2, -1, -1, exz[ij]);
@@ -629,13 +642,20 @@ template <class RNG> void step_s2(const cdata& D, const cprior& P, cstate& S, co
 		count = (double) D.T * D.npair;
 		ss = W.ss;
 	} else if (!D.two && D.dyn_rho) {
-		// each period's pairs under its own correlation
-		count = (double) D.T * D.nr * D.nr;
-		ss = 0.0;
+		// each period's variance from its own pairs under its own correlation, independent priors
+		vec s2n(D.T);
+		const double cnt = (double) D.nr * D.nr;
 		for (int t = 0; t < D.T; t++) {
 			const double rho = S.rhot(t), *st = W.st.colptr(t);
-			ss += (st[0] + st[1] - 2.0 * rho * st[2]) / (1.0 - rho * rho) + st[5] / (1.0 + rho);
+			const double sst = (st[0] + st[1] - 2.0 * rho * st[2]) / (1.0 - rho * rho) + st[5] / (1.0 + rho);
+			s2n(t) = rinvgamma(g, (cnt + P.nu0) / 2.0, (sst + P.nu0 * P.s20) / 2.0);
 		}
+		// a cap in units of s2 holds the mean variance above its cut; a draw below it keeps the state
+		if (P.cap_s2 && D.dyn_ab && P.ab_cap < inf_d &&
+				arma::mean(s2n) < S.sig_ab * S.sig_ab / (P.ab_cap * (1.0 - S.rho_ab * S.rho_ab))) return;
+		S.s2t = s2n;
+		S.s2 = arma::mean(s2n);
+		return;
 	} else if (!D.two) {
 		const double rho = S.rho;
 		count = (double) D.T * D.nr * D.nr;
@@ -696,7 +716,7 @@ template <class RNG> void step_rho(const cdata& D, const cprior& P, cstate& S, c
 		const double mt = 0.5 * D.nr * (D.nr - 1.0);
 		for (int t = 0; t < D.T; t++) {
 			const double* st = W.st.colptr(t);
-			S.rhot(t) = rho_steps(P, S.s2, mt, st[0], st[1], st[2], st[3], st[4], S.rhot(t), g);
+			S.rhot(t) = rho_steps(P, S.s2t(t), mt, st[0], st[1], st[2], st[3], st[4], S.rhot(t), g);
 		}
 		S.rho = arma::mean(S.rhot);
 	} else
@@ -705,7 +725,7 @@ template <class RNG> void step_rho(const cdata& D, const cprior& P, cstate& S, c
 	const int n = D.nr, nx = (int) D.xk.size();
 	double sdiag = std::sqrt(S.s2 * (1.0 + S.rho));
 	for (int t = 0; t < D.T; t++) {
-		if (D.dyn_rho) sdiag = std::sqrt(S.s2 * (1.0 + S.rhot(t)));
+		if (D.dyn_rho) sdiag = std::sqrt(S.s2t(t) * (1.0 + S.rhot(t)));
 		double* Z = S.Z.slice(t).memptr();
 		const double* EZ = W.EZ.slice(t).memptr();
 		for (int i = 0; i < n; i++) {
@@ -808,7 +828,7 @@ template <class RNG> void step_coef_one_dr(const cdata& D, const cprior& P, csta
 	double lp = 0.0, lm = 0.0;
 	for (int t = 0; t < T; t++) {
 		double td, to;
-		ise2(S.s2, S.rhot(t), td, to);
+		ise2(S.s2t(t), S.rhot(t), td, to);
 		c2t(t) = td * td + to * to;
 		cxt(t) = 2.0 * td * to;
 		lp += (td + to) * (td + to);
@@ -1379,7 +1399,7 @@ template <class RNG> void step_pos_one(const cdata& D, const cprior& P, cstate& 
 		cxt.set_size(D.T);
 		for (int t = 0; t < D.T; t++) {
 			double td, to;
-			ise2(S.s2, S.rhot(t), td, to);
+			ise2(S.s2t(t), S.rhot(t), td, to);
 			c2t(t) = td * td + to * to;
 			cxt(t) = 2.0 * td * to;
 		}
@@ -3048,7 +3068,7 @@ template <class RNG> void step_dyn_ab(const cdata& D, const cprior& P, cstate& S
 	vec tdt(T), tot(T), rht(T);
 	for (int t = 0; t < T; t++) {
 		rht(t) = D.dyn_rho ? S.rhot(t) : S.rho;
-		if (D.dyn_rho) ise2(S.s2, rht(t), tdt(t), tot(t));
+		if (D.dyn_rho) ise2(S.s2t(t), rht(t), tdt(t), tot(t));
 		else {
 			tdt(t) = td;
 			tot(t) = to;
@@ -3077,7 +3097,7 @@ template <class RNG> void step_dyn_ab(const cdata& D, const cprior& P, cstate& S
 	vec y(T), ovm(T);
 	for (int t = 0; t < T; t++) {
 		y(t) = arma::accu(R0.col(t)) / (nn * nn);
-		ovm(t) = S.s2 * (1.0 + rht(t)) / (nn * nn);
+		ovm(t) = s2_at(D, S, t) * (1.0 + rht(t)) / (nn * nn);
 	}
 	vec m, ml(2, arma::fill::zeros);
 	mat md(2, T, arma::fill::zeros);
@@ -3150,8 +3170,8 @@ template <class RNG> void step_dyn_ab(const cdata& D, const cprior& P, cstate& S
 		iS(0, 0) = iS(1, 1) = tdt(t);
 		iS(0, 1) = iS(1, 0) = tot(t);
 		mat Se(2, 2);
-		Se(0, 0) = Se(1, 1) = S.s2;
-		Se(0, 1) = Se(1, 0) = S.s2 * rht(t);
+		Se(0, 0) = Se(1, 1) = s2_at(D, S, t);
+		Se(0, 1) = Se(1, 0) = s2_at(D, S, t) * rht(t);
 		Rn[t] = Se / nn;
 		Mo[t] = Rn[t] * iS;
 	}
@@ -4458,12 +4478,12 @@ double nc_ll(const cdata& D, const uvnc_vis& V, const arma::cube& Dc, int thread
 				}
 			} else if (fam == 3) {
 				if (!std::isfinite(pois_off(D, t))) continue;
-				const int* yv = D.yv.data() + (size_t) t * D.ncell;
+				const double* yn = D.yn.data() + (size_t) t * D.ncell;
 				for (int i = 0; i < nr; i++) {
 					const size_t c = cj + i;
 					if (yc[c] < 0 || (!D.two && i == j)) continue;
 					const double z = b[c] + dc[c], ez = std::exp(z);
-					s += yv[c] * z - ez;
+					s += yn[c] * z - ez;
 				}
 			} else if (D.two) {
 				for (int i = 0; i < nr; i++) {
@@ -5712,14 +5732,14 @@ template <class RNG> void step_uv_lcarry_sym(const cdata& D, const cprior& P, cs
 			const double o = pois_off(D, t);
 			if (!std::isfinite(o)) continue;
 			const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
-			const int* yv = D.yv.data() + (size_t) t * D.ncell;
+			const double* yn = D.yn.data() + (size_t) t * D.ncell;
 			const double* Z = S.Z.slice(t).memptr();
 			const double* u = S.Ud.slice(t).colptr(r);
 			for (int j = 0; j < n; j++)
 				for (int i = 0; i < j; i++) {
 					const size_t ij = (size_t) j * n + i, ji = (size_t) i * n + j;
 					if (pair_y(yc, ij, ji) < 0) continue;
-					const double pq = u[i] * u[j], y = pair_v(yc, yv, ij, ji);
+					const double pq = u[i] * u[j], y = pair_v(yc, yn, ij, ji);
 					pp.push_back(pq);
 					yy.push_back(y);
 					ee.push_back(std::exp(Z[ij] + o));
@@ -6136,7 +6156,7 @@ template <class RNG> void step_beta_paths(const cdata& D, const cprior& P, cstat
 		if (D.dyn_rho) {
 			// period t's own pair whitening
 			double td, to;
-			ise2(S.s2, S.rhot(t), td, to);
+			ise2(S.s2t(t), S.rhot(t), td, to);
 			w1 = td * td + to * to;
 			wx = 2.0 * td * to;
 		}
@@ -6280,7 +6300,7 @@ template <class RNG> void step_pa(const cdata& D, cstate& S, cwork& W, RNG& g, i
 		if (D.dyn_rho) {
 			// period t's own pair whitening
 			double td, to;
-			ise2(S.s2, S.rhot(t), td, to);
+			ise2(S.s2t(t), S.rhot(t), td, to);
 			c2 = td * td + to * to;
 			cx = 2.0 * td * to;
 		} else {
@@ -6407,8 +6427,8 @@ template <class RNG> void step_pa_hyper(const cdata& D, const cprior& P, cstate&
 
 template <class RNG> void redraw_data(cdata& D, cstate& S, cwork& W, RNG& g) {
 	const int nr = D.nr, nc = D.nc;
-	const double sdn = D.fam == 1 ? 1.0 : std::sqrt(S.s2);
 	for (int t = 0; t < D.T; t++) {
+		const double sdn = D.fam == 1 ? 1.0 : std::sqrt(s2_at(D, S, t));
 		double* Z = S.Z.slice(t).memptr();
 		const double* EZ = W.EZ.slice(t).memptr();
 		signed char* yc = D.yc.data() + (size_t) t * D.ncell;
@@ -6442,13 +6462,13 @@ template <class RNG> void redraw_data(cdata& D, cstate& S, cwork& W, RNG& g) {
 			for (size_t c = 0; c < D.ncell; c++)
 				if (yc[c] >= 0 && (D.two || (c % nr) != (c / nr))) yc[c] = Z[c] > 0.0 ? 1 : 0;
 		if (D.fam == 3) {
-			int* yv = D.yv.data() + (size_t) t * D.ncell;
+			double* yn = D.yn.data() + (size_t) t * D.ncell;
 			for (size_t c = 0; c < D.ncell; c++) {
 				if (!D.two && (c % nr) == (c / nr)) continue;
 				// symmetric: one count per pair, both cells
 				if (D.sym && (c % nr) > (c / nr)) continue;
-				yv[c] = (int) rpois1(g, std::exp(Z[c] + pois_off(D, t)));
-				if (D.sym) yv[(c % nr) * nr + c / nr] = yv[c];
+				yn[c] = rpois1(g, std::exp(Z[c] + pois_off(D, t)));
+				if (D.sym) yn[(c % nr) * nr + c / nr] = yn[c];
 			}
 		}
 	}
@@ -6494,6 +6514,11 @@ void parse_data(Rcpp::List dat, cdata& D) {
 		D.yv.assign(yv.begin(), yv.end());
 	} else
 		D.yv.assign(D.yc.size(), -1);
+	if (dat.containsElementNamed("yn")) {
+		Rcpp::NumericVector yn = dat["yn"];
+		D.yn.assign(yn.begin(), yn.end());
+	} else
+		D.yn.assign(D.yv.begin(), D.yv.end());
 	if (dat.containsElementNamed("loff")) {
 		Rcpp::NumericVector lo = dat["loff"];
 		D.loff.assign(lo.begin(), lo.end());
@@ -6692,6 +6717,29 @@ void parse_data(Rcpp::List dat, cdata& D) {
 		D.npa = D.pa_row ? nr : nc;
 	}
 	D.has_off = D.nd > 0 || D.pa >= 0;
+	if (!D.two && !D.sym) {
+		std::vector<char> rseen(nr, 0), cseen(nr, 0);
+		for (int t = 0; t < D.T; t++) {
+			const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
+			for (int j = 0; j < nr; j++)
+				for (int i = 0; i < nr; i++)
+					if (i != j && yc[(size_t) j * nr + i] >= 0) rseen[i] = cseen[j] = 1;
+		}
+		std::vector<char> mark(D.ncell, 0);
+		for (int i = 0; i < nr; i++) {
+			if (!rseen[i]) {
+				D.emp_r.push_back(i);
+				for (int j = 0; j < nr; j++) mark[(size_t) j * nr + i] = 1;
+			}
+			if (!cseen[i]) {
+				D.emp_c.push_back(i);
+				for (int j = 0; j < nr; j++) mark[(size_t) i * nr + j] = 1;
+			}
+		}
+		for (int t = 0; t < D.T; t++)
+			for (size_t c = 0; c < D.ncell; c++)
+				if (mark[c]) D.emp_cells.push_back((size_t) t * D.ncell + c);
+	}
 	D.XrXr = D.Xr.t() * D.Xr;
 	D.XcXc = D.Xc.t() * D.Xc;
 	D.XrXc = D.two ? mat() : mat(D.Xr.t() * D.Xc);
@@ -6777,16 +6825,21 @@ void parse_init(Rcpp::List in, const cdata& D, cstate& S) {
 	S.a = Rcpp::as<vec>(in["a"]);
 	S.b = Rcpp::as<vec>(in["b"]);
 	S.Sab = Rcpp::as<mat>(in["Sab"]);
-	S.s2 = Rcpp::as<double>(in["s2"]);
 	if (D.dyn_rho) {
-		// one start per period (a single value is recycled); rho holds their mean
-		vec r0 = Rcpp::as<vec>(in["rho"]);
+		// one start per period (a single value is recycled); rho and s2 hold their means
+		vec r0 = Rcpp::as<vec>(in["rho"]), v0 = Rcpp::as<vec>(in["s2"]);
 		if (r0.n_elem == (arma::uword) D.T) S.rhot = r0;
 		else if (r0.n_elem == 1) S.rhot = vec(D.T).fill(r0(0));
 		else Rcpp::stop("a correlation per period takes one start per period");
+		if (v0.n_elem == (arma::uword) D.T) S.s2t = v0;
+		else if (v0.n_elem == 1) S.s2t = vec(D.T).fill(v0(0));
+		else Rcpp::stop("an error variance per period takes one start per period");
 		S.rho = arma::mean(S.rhot);
-	} else
+		S.s2 = arma::mean(S.s2t);
+	} else {
+		S.s2 = Rcpp::as<double>(in["s2"]);
 		S.rho = Rcpp::as<double>(in["rho"]);
+	}
 	if (D.ord_ex) {
 		S.alpha = Rcpp::as<vec>(in["alpha"]);
 		if (S.alpha.n_elem < 1 || S.alpha(0) != 0.0 || (S.alpha.n_elem > 1 && arma::any(arma::diff(S.alpha) <= 0.0)))
@@ -6961,6 +7014,7 @@ struct gof_cache {
 struct cstore {
 	double loff_now = 0.0;           // poisson: log exposure of the period being replicated
 	double rho_now = 0.0;            // dyn_rho: the correlation of the period being replicated
+	double s2_now = 0.0;             // dyn_rho: the error variance of the period being replicated
 	std::vector<double> ex_levels;   // ord_ex: the observed levels of the categories
 	mat DAL;                         // ord_ex: the cutpoints of each draw, draws x (K - 1)
 	std::vector<int> at;             // the stored sweeps (1-based), increasing
@@ -6996,6 +7050,7 @@ struct cstore {
 	std::vector<mat> ys_t;           // each period's replicate, for its statistics
 	mat DBETA, DB0, DH; // coefficients, intercept path, scalar parameters
 	mat DRHO;                        // dyn_rho: each period's correlation, draws x T
+	mat DS2;                         // dyn_rho: each period's error variance, draws x T
 	mat DA, DB; // effect levels, nr x draws and nc x draws
 	arma::cube DAt, DBt;             // moving effects of each period, nr x T x draws
 	arma::cube DU, DV, DG;           // positions: nr x (R1 T or R1) x draws; G: R1 x R2 x draws
@@ -7053,7 +7108,7 @@ inline void ex_mean_term(const cdata& D, const cstate& S, const cstore& O, const
 // the posterior predictive replicate of the family (simY_nrm, simY_bin, simY_ord, simY_pois)
 template <class RNG> void draw_rep(const cdata& D, const cstate& S, const mat& EZ, cstore& O, mat& y, RNG& g) {
 	const double rho = D.two ? 0.0 : (D.dyn_rho ? O.rho_now : S.rho);
-	const double sd = (D.fam == 0 || D.fam == 3 || D.two) ? std::sqrt(S.s2) : 1.0;
+	const double sd = (D.fam == 0 || D.fam == 3 || D.two) ? std::sqrt(D.dyn_rho ? O.s2_now : S.s2) : 1.0;
 	rep_latent(D, EZ, rho, D.fam == 2 ? 1.0 : sd, y, g);
 	if (D.fam == 1) {
 		for (size_t c = 0; c < D.ncell; c++) if (!std::isnan(y[c])) y[c] = y[c] > 0.0 ? 1.0 : 0.0;
@@ -7390,7 +7445,10 @@ template <class RNG> void store_draw_panel(const cdata& D, const cstate& S, cwor
 	O.DH(k, 1) = S.Sab(0, 1);
 	O.DH(k, 2) = S.Sab(1, 1);
 	O.DH(k, 3) = two ? 0.0 : S.rho;
-	if (D.dyn_rho) O.DRHO.row(k) = S.rhot.t();
+	if (D.dyn_rho) {
+		O.DRHO.row(k) = S.rhot.t();
+		O.DS2.row(k) = S.s2t.t();
+	}
 	if (D.ord_ex) O.DAL.row(k) = S.alpha.t();
 	O.DH(k, 4) = S.s2;
 	O.DH(k, 5) = S.rho_ab;
@@ -7425,9 +7483,13 @@ template <class RNG> void store_draw_panel(const cdata& D, const cstate& S, cwor
 	}
 	if (O.ll_aug) {
 		// in the order of the observed cells over (row, column, period), as lame() indexes its scores
-		const double c0 = -0.5 * std::log(2.0 * M_PI * S.s2), h = 0.5 / S.s2;
+		double c0 = -0.5 * std::log(2.0 * M_PI * S.s2), h = 0.5 / S.s2;
 		size_t q = 0;
 		for (int t = 0; t < T; t++) {
+			if (D.dyn_rho) {
+				c0 = -0.5 * std::log(2.0 * M_PI * S.s2t(t));
+				h = 0.5 / S.s2t(t);
+			}
 			const double* Z = S.Z.slice(t).memptr();
 			const double* EZ = W.EZ.slice(t).memptr();
 			const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
@@ -7455,7 +7517,10 @@ template <class RNG> void store_draw_panel(const cdata& D, const cstate& S, cwor
 	for (int t = 0; t < T; t++) {
 		const mat& EZ = W.EZ.slice(t);
 		O.loff_now = pois_off(D, t);
-		if (D.dyn_rho) O.rho_now = S.rhot(t);
+		if (D.dyn_rho) {
+			O.rho_now = S.rhot(t);
+			O.s2_now = S.s2t(t);
+		}
 		if (D.fam == 2) {
 			O.ord_levels = O.ord_levels_t[t];
 			O.ord_cum = O.ord_cum_t[t];
@@ -7528,6 +7593,155 @@ template <class RNG> void ord_icpt_move(const cdata& D, const cprior& P, cstate&
 	}
 }
 
+// a side with no observed cell in any period (emp_r, emp_c): its effect and position from their
+// conditional prior, its cells moved with their mean so every residual is kept; observed means
+// stay (under centring the other actors and the intercept compensate)
+template <class RNG> void step_empty_sides(const cdata& D, const cprior& P, cstate& S, cwork& W, RNG& g, int threads) {
+	const int n = D.nr, T = D.T, R = D.R1;
+	const double nn = n;
+	const bool cen = P.center;
+	icpt_form ic = icpt_shift_form(D, P, S);
+	const size_t nce = D.emp_cells.size();
+	std::vector<double> ez0(nce);
+	const double* EZa = W.EZ.memptr();
+	for (size_t k = 0; k < nce; k++) ez0[k] = EZa[D.emp_cells[k]];
+	std::vector<int> act;
+	if (D.rvar) act.push_back(0);
+	if (D.cvar) act.push_back(1);
+	// levels move when a shift can be carried by the intercept (centred) or freely (not centred)
+	const bool lev = !act.empty() && (!cen || (D.dyn_ab ? ic.kind == 1 : ic.kind != 0));
+	const mat Pab = lev ? inv_act(S.Sab, act) : mat(2, 2, arma::fill::zeros);
+	const double kap = cen ? (nn - 1.0) / nn : 1.0, cf = cen ? 1.0 / nn : 0.0;
+	// moving effects: the deviations' prior precision (T x T) and the intercept path's
+	mat Qd, Qb;
+	vec hb;
+	if (lev && D.dyn_ab) {
+		vec fv, qv;
+		ab_trans(D, S.rho_ab, fv, qv);
+		const double q = S.sig_ab * S.sig_ab;
+		Qd.zeros(T, T);
+		Qd(0, 0) = (1.0 - S.rho_ab * S.rho_ab) / q;
+		for (int t = 1; t < T; t++) {
+			const double w = 1.0 / (q * qv(t));
+			Qd(t - 1, t - 1) += fv(t) * fv(t) * w;
+			Qd(t, t) += w;
+			Qd(t - 1, t) -= fv(t) * w;
+			Qd(t, t - 1) -= fv(t) * w;
+		}
+		if (cen) {
+			Qb.zeros(T, T);
+			hb.zeros(T);
+			Qb(0, 0) = 1.0 / P.b0_var;
+			hb(0) = P.b0_mean / P.b0_var;
+			const double sb2 = S.sig_b * S.sig_b;
+			for (int t = 1; t < T; t++) {
+				const double w = 1.0 / (sb2 * D.gap[t - 1]);
+				Qb(t - 1, t - 1) += w;
+				Qb(t, t) += w;
+				Qb(t - 1, t) -= w;
+				Qb(t, t - 1) -= w;
+			}
+		}
+	}
+	// static positions: the precision of (u_i, v_i) from its conditional; moving: the transitions
+	mat Puv;
+	if (R > 0 && !D.dyn_uv) {
+		const mat Wm = arma::join_rows(S.U, S.V);
+		Puv = rwish(g, inv_spd(mat(P.kappa0 * P.Suv0 + Wm.t() * Wm)), n + P.kappa0);
+	}
+	vec fa, qa;
+	if (R > 0 && D.dyn_uv) ar_trans(D, S.rho_uv, S.w_uv, fa, qa);
+	for (int side = 0; side < 2; side++) {
+		const bool row = side == 0;
+		const int m = row ? 0 : 1;
+		for (int i : row ? D.emp_r : D.emp_c) {
+			if (lev && (row ? D.rvar : D.cvar)) {
+				vec& lv = row ? S.a : S.b;
+				double lin = 0.0;
+				for (int s = 0; s < 2; s++) {
+					if (Pab(m, s) == 0.0) continue;
+					const vec& ls = s == 0 ? S.a : S.b;
+					lin += Pab(m, s) * (ls(i) - (cen ? arma::mean(ls) : 0.0));
+				}
+				if (!D.dyn_ab) {
+					double a2 = Pab(m, m) * kap, a1 = lin;
+					if (cen) {
+						a1 += cf * ic.l;
+						a2 += cf * cf * ic.q;
+					}
+					const double d = -a1 / a2 + g.norm() / std::sqrt(a2);
+					if (cen) lv -= d / nn;
+					lv(i) += d;
+					if (cen) icpt_shift(D, S, ic, cf * d);
+				} else {
+					// x = (level shift, deviation shifts of every period)
+					mat& dv = row ? S.da : S.db;
+					mat H(T + 1, T + 1, arma::fill::zeros);
+					vec l(T + 1, arma::fill::zeros);
+					H(0, 0) = Pab(m, m) * kap;
+					l(0) = lin;
+					vec di = dv.row(i).t();
+					if (cen) di -= arma::mean(dv, 0).t();
+					H.submat(1, 1, T, T) = kap * Qd;
+					l.subvec(1, T) = Qd * di;
+					if (cen) {
+						mat A(T, T + 1, arma::fill::zeros);
+						A.col(0).fill(1.0 / nn);
+						A.submat(0, 1, T - 1, T) = arma::eye(T, T) / nn;
+						H += A.t() * Qb * A;
+						l += A.t() * (Qb * S.b0 - hb);
+					}
+					H = 0.5 * (H + H.t());
+					vec x;
+					draw_mvn(g, H, vec(-l), x);
+					if (cen) lv -= x(0) / nn;
+					lv(i) += x(0);
+					for (int t = 0; t < T; t++) {
+						if (cen) {
+							dv.col(t) -= x(t + 1) / nn;
+							S.b0(t) += (x(0) + x(t + 1)) / nn;
+						}
+						dv(i, t) += x(t + 1);
+					}
+				}
+			}
+			if (R == 0) continue;
+			if (!D.dyn_uv) {
+				mat& Xs = row ? S.U : S.V;
+				const mat& Os = row ? S.V : S.U;
+				const arma::uvec is = row ? arma::regspace<arma::uvec>(0, R - 1) : arma::regspace<arma::uvec>(R, 2 * R - 1);
+				const arma::uvec io = row ? arma::regspace<arma::uvec>(R, 2 * R - 1) : arma::regspace<arma::uvec>(0, R - 1);
+				const mat Pc = Puv.submat(is, is);
+				const vec h = -mat(Puv.submat(is, io)) * Os.row(i).t();
+				vec x;
+				draw_mvn(g, Pc, h, x);
+				Xs.row(i) = x.t();
+			} else {
+				arma::cube& Xd = row ? S.Ud : S.Vd;
+				const std::vector<mat> Lam(T, mat(R, R, arma::fill::zeros));
+				const mat h(R, T, arma::fill::zeros);
+				mat cur(R, T), path;
+				for (int t = 0; t < T; t++) cur.col(t) = Xd.slice(t).row(i).t();
+				bool ok;
+				if (D.uvkind == 0) {
+					ffbs_path(g, fa, qa, S.w_uv, Lam, h, path);
+					ok = in_box(path, P.box);
+					if (!ok) S.uv_rail_now = true;
+				} else
+					ok = kind_path(D, P, S, !row, i, fa, qa, S.w_uv, Lam, h, cur, path, g);
+				if (ok)
+					for (int t = 0; t < T; t++) Xd.slice(t).row(i) = path.col(t).t();
+			}
+		}
+	}
+	refresh_eff(D, S);
+	arma::cube none;
+	pass_pred(D, S, W, false, false, none, threads);
+	double* Za = S.Z.memptr();
+	EZa = W.EZ.memptr();
+	for (size_t k = 0; k < nce; k++) Za[D.emp_cells[k]] += EZa[D.emp_cells[k]] - ez0[k];
+}
+
 template <class RNG> void sweep(const cdata& D, const cprior& P, cstate& S, cwork& W, RNG& g, int threads,
 	arma::cube& UVPS) {
 	const bool two = D.two;
@@ -7535,6 +7749,7 @@ template <class RNG> void sweep(const cdata& D, const cprior& P, cstate& S, cwor
 	if (rho_coll_on(D) && W.sweep % rho_coll_every == 0) step_rho_coll(D, P, S, W, g, threads);
 	const bool full = !W.lean;
 	if (actor_on(D) && full && W.sweep % actor_every(D) == 0) step_actor_move(D, P, S, W, g, threads);
+	if (!D.emp_cells.empty()) step_empty_sides(D, P, S, W, g, threads);
 	switch (D.fam) {
 		case 1: step_latent<1>(D, S, W, threads); break;
 		case 2: step_latent<2>(D, S, W, threads); break;
@@ -7642,6 +7857,11 @@ template <class RNG> void sweep(const cdata& D, const cprior& P, cstate& S, cwor
 			pois_level_move_sym(D, P, S, W.EZ, W.F, g, threads);
 		else
 			pois_level_move(D, P, S, W.EZ, W.F, g, threads);
+		pois_coef_move(D, P, S, W.EZ, W.F, g, threads);
+		if (D.dyn_ab) {
+			pois_dev_move(D, P, S, W.EZ, W.F, g, threads);
+			pois_dsc_move(D, P, S, W.EZ, W.F, g, threads);
+		}
 		refresh_eff(D, S);
 	}
 }
@@ -7775,6 +7995,7 @@ Rcpp::List ame_core_run(Rcpp::List dat, Rcpp::List prior, Rcpp::List init, Rcpp:
 			O.DB0.resize(D.dyn_ab ? nk : 0, T);
 			O.DH.resize(nk, 10);
 			O.DRHO.resize(D.dyn_rho ? nk : 0, T);
+			O.DS2.resize(D.dyn_rho ? nk : 0, T);
 			O.DA.resize(nr, nk);
 			O.DB.resize(nc, nk);
 			if (D.dyn_ab) {
@@ -7863,7 +8084,10 @@ Rcpp::List ame_core_run(Rcpp::List dat, Rcpp::List prior, Rcpp::List init, Rcpp:
 			fin["sig_b"] = S.sig_b;
 			fin["rho_uv"] = S.rho_uv;
 			fin["w_uv"] = S.w_uv;
-			if (D.dyn_rho) fin["rho"] = S.rhot;
+			if (D.dyn_rho) {
+				fin["rho"] = S.rhot;
+				fin["s2"] = S.s2t;
+			}
 			if (D.nd > 0) {
 				fin["bd"] = S.bd;
 				fin["mu"] = S.mu;
@@ -7948,6 +8172,7 @@ Rcpp::List ame_core_run(Rcpp::List dat, Rcpp::List prior, Rcpp::List init, Rcpp:
 			if (D.dyn_rho) {
 				Rcpp::List pn = out["panel"];
 				pn["rhot"] = mat(O.DRHO.head_rows(nk2));
+				pn["s2t"] = mat(O.DS2.head_rows(nk2));
 				out["panel"] = pn;
 			}
 		}

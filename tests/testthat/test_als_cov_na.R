@@ -193,42 +193,37 @@ test_that("the per-actor mean of a node covariate ignores the periods in which i
 	expect_identical(prep$cov_na$col, integer(0))
 })
 
-test_that("an actor without a covariate in any period has no effect to estimate", {
+test_that("an actor without a covariate in any period is left out of the fit", {
 	d = cov_panel(n = 16, Tt = 3, seed = 5)
 	Xr = d$Xr; Xc = d$Xc
 	for (t in 1:3) { Xr[[t]][6, 1] = NA; Xc[[t]][6, 1] = NA }
-	# the empirical-Bayes prior holds its effects at the mean, with no note on
-	# the actor and no disconnected-graph warning
-	r = watch(lame_als(
-		d$Y,
-		Xdyad = d$Xd,
-		Xrow = Xr,
-		Xcol = Xc,
-		family = "binary",
-		R = 0,
-		verbose = FALSE
-	))
-	expect_null(r$val$bias_correct)
-	expect_true(all(is.na(r$val$Y[6, , ])) && all(is.na(r$val$Y[, 6, ])))
-	expect_identical(unname(r$val$a[6]), 0)
-	expect_identical(unname(r$val$b[6]), 0)
-	expect_null(r$val$not_estimated)
-	expect_false(any(grepl("disconnected", r$warns)))
-	expect_true(all(is.finite(r$val$a)) && all(is.finite(r$val$b)))
-	# a normal fit does the same: the prior holds the effects at the mean
-	r = watch(lame_als(
-		d$Y,
-		Xdyad = d$Xd,
-		Xrow = Xr,
-		Xcol = Xc,
-		family = "normal",
-		R = 0,
-		verbose = FALSE
-	))
-	expect_null(r$val$bias_correct)
-	expect_identical(unname(r$val$a[6]), 0)
-	expect_identical(unname(r$val$b[6]), 0)
-	expect_null(r$val$not_estimated)
+	# it has no observed cell: one line names it, with no covariate note and no
+	# disconnected-graph warning, and the fit is the fit of the other actors
+	for (fam in c("binary", "normal")) {
+		r = watch(lame_als(
+			d$Y,
+			Xdyad = d$Xd,
+			Xrow = Xr,
+			Xcol = Xc,
+			family = fam,
+			R = 0,
+			verbose = FALSE
+		))
+		expect_null(r$val$bias_correct)
+		expect_identical(r$val$dropped_actors, d$nm[6])
+		expect_equal(sum(grepl("left out of the fit", r$msgs)), 1L)
+		expect_equal(sum(grepl(cov_note, r$msgs)), 0L)
+		expect_false(d$nm[6] %in% names(r$val$a))
+		expect_null(r$val$not_estimated)
+		expect_false(any(grepl("disconnected", r$warns)))
+		expect_true(all(is.finite(r$val$a)) && all(is.finite(r$val$b)))
+		cut_y = function(L) lapply(L, function(x) if (length(dim(x)) == 3L) x[-6, -6, , drop = FALSE] else x[-6, -6])
+		cut_x = function(L) lapply(L, function(x) x[-6, , drop = FALSE])
+		ref = suppressMessages(lame_als(
+			cut_y(d$Y), Xdyad = cut_y(d$Xd), Xrow = cut_x(Xr), Xcol = cut_x(Xc), family = fam, R = 0, verbose = FALSE
+		))
+		expect_equal(coef(r$val), coef(ref), tolerance = 1e-10)
+	}
 })
 
 test_that("a bootstrap of a fit with unobserved actors keeps them out", {
@@ -454,13 +449,13 @@ test_that("a symmetric fit fills a hole in one triangle, drops a dyad missing in
 	expect_true(is.na(r2$val$Y[2, 5, 1]) && is.na(r2$val$Y[5, 2, 1]))
 	expect_identical(note_count(r2$msgs), 2L)
 	expect_equal(sum(grepl("filled from the other triangle", r2$msgs)), 0L)
-	# an actor missing a covariate is out of every dyad
+	# an actor missing a covariate is out of every dyad, so it is left out of the fit
 	xr = matrix(rnorm(n), n, 1, dimnames = list(nm, "xr"))
 	xr[4, 1] = NA
 	r3 = watch(ame_als(ys, Xrow = xr, family = "binary", R = 0, symmetric = TRUE, verbose = FALSE))
-	expect_true(all(is.na(r3$val$Y[4, -4, 1])) && all(is.na(r3$val$Y[-4, 4, 1])))
-	expect_identical(note_count(r3$msgs), as.integer(2 * (n - 1)))
-	expect_identical(unname(r3$val$a[4]), 0)
+	expect_identical(r3$val$dropped_actors, nm[4])
+	expect_false(nm[4] %in% names(r3$val$a))
+	expect_true(is.na(note_count(r3$msgs)))
 })
 
 test_that("a dynamic ALS fit informs once and drops the same cells", {
@@ -502,7 +497,8 @@ test_that("a dynamic fit with an actor that has no observed cell reaches its cer
 	))
 	expect_true(r$val$converged)
 	expect_true(all(is.finite(r$val$diagnostics$stationarity$by_block)))
-	expect_equal(sum(grepl(cov_note, r$msgs)), 1L)
+	expect_identical(r$val$dropped_actors, d$nm[6])
+	expect_equal(sum(grepl("left out of the fit", r$msgs)), 1L)
 	expect_false(any(grepl("not estimated", r$msgs)))
 	r = watch(lame:::lame_dynamic_als(
 		d$Y,

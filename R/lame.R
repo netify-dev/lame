@@ -57,11 +57,13 @@
 .lame_cap_env <- new.env(parent = emptyenv())
 # the stationary-variance caps are on the latent scale: relative to s2 for the normal family, absolute otherwise
 .lame_cap_unit <- function(family, s2) {
-	if (identical(family, "normal")) s2 else 1
+	if (!identical(family, "normal")) return(1)
+	if (length(s2) > 1L) mean(s2) else s2
 }
 # compare predictive-draw averages with the observed level for dynamic binary or poisson fits.
-# returns TRUE when the level is off (and warns), FALSE when it holds, NA when the check does not apply
-.lame_predictive_level_check <- function(family, dynamic, YPS, Y, n_stored) {
+# returns TRUE when the level is off (and warns), FALSE when it holds, NA when the check does not apply.
+# poisson with the latent variance ve: a level within 4 sd of the replicated mean count holds
+.lame_predictive_level_check <- function(family, dynamic, YPS, Y, n_stored, ve = NA_real_) {
 	# fewer than 100 stored draws do not pin down the mean of the replicated counts
 	if (!family %in% c("binary", "poisson") || !isTRUE(dynamic) || is.null(YPS) ||
 			!is.numeric(n_stored) || length(n_stored) != 1L || !is.finite(n_stored) || n_stored < 100) {
@@ -74,6 +76,12 @@
 	if (!is.finite(obs_level) || obs_level <= 0 || !is.finite(pred_level)) return(NA)
 	level_ratio <- pred_level / obs_level
 	off <- level_ratio > 1.5 || level_ratio < 1 / 1.5
+	if (off && identical(family, "poisson") && length(ve) == 1L && is.finite(ve) && ve >= 0) {
+		# poisson-lognormal cells: variance mu + mu^2 (exp(ve) - 1) about the predictive mean mu
+		mu <- YPS[obs_cells] / n_stored
+		sd_level <- sqrt(sum(mu + mu * mu * expm1(ve))) / sum(obs_cells)
+		off <- abs(pred_level - obs_level) > 4 * sd_level
+	}
 	if (off) {
 		level_word <- if (identical(family, "poisson")) "mean count" else "tie rate"
 		cli::cli_abort(
@@ -291,8 +299,43 @@
 	}
 	if (length(rho) == n_time) as.numeric(rho) else rep(as.numeric(rho), n_time)
 }
+# error variances of a dynamic_rho fit: one per period (a single value is recycled)
+.lame_expand_s2 <- function(s2, n_time) {
+	if (!is.numeric(s2) || !length(s2) || any(!is.finite(s2)) || any(s2 <= 0)) {
+		cli::cli_abort("Error variances must be finite and positive.")
+	}
+	if (!length(s2) %in% c(1L, n_time)) {
+		cli::cli_abort("Error variances must have length one or match the number of periods.")
+	}
+	if (length(s2) == n_time) as.numeric(s2) else rep(as.numeric(s2), n_time)
+}
 .lame_rho_scalar <- function(rho) {
 	mean(.lame_expand_rho(rho, length(rho)))
+}
+# periods with no observed cell off the diagonal (Y a list of matrices or an array)
+.lame_rho_empty_periods <- function(Y) {
+	one_empty <- function(y) {
+		if (nrow(y) == ncol(y)) diag(y) <- NA
+		!any(is.finite(y))
+	}
+	if (is.list(Y)) return(vapply(Y, one_empty, logical(1), USE.NAMES = FALSE))
+	vapply(seq_len(dim(Y)[3L]), function(t) one_empty(Y[, , t]), logical(1))
+}
+# a dynamic_rho period with no observed cell has no reciprocity or error variance to report: NA in
+# RHO and VE, and the per-draw means of VC over the periods with data
+.lame_rho_mask_empty <- function(RHO, VE, VC, empty) {
+	if (is.null(RHO) || !any(empty) || all(empty) || length(empty) != ncol(RHO)) {
+		return(list(RHO = RHO, VE = VE, VC = VC))
+	}
+	RHO[, empty] <- NA_real_
+	if (is.matrix(VE)) VE[, empty] <- NA_real_
+	n <- nrow(RHO)
+	if (is.matrix(VC) && nrow(VC) >= n && n > 0L) {
+		rows <- seq_len(n)
+		if ("rho" %in% colnames(VC)) VC[rows, "rho"] <- rowMeans(RHO[, !empty, drop = FALSE])
+		if ("ve" %in% colnames(VC) && is.matrix(VE)) VC[rows, "ve"] <- rowMeans(VE[, !empty, drop = FALSE])
+	}
+	list(RHO = RHO, VE = VE, VC = VC)
 }
 .lame_center_ab_state <- function(a, b, beta, intercept = TRUE, symmetric = FALSE) {
 	# without an intercept the level of the predictor lives in a and b
@@ -881,7 +924,15 @@
 #' target. Centred effects are moved in the compensated form that keeps their sum
 #' at zero. Given the latent array alone the intercept and the levels of actors
 #' whose cells hold few events would move by small steps; with the shift they
-#' cross their posterior in a few sweeps. Every sweep also moves the dyadic
+#' cross their posterior in a few sweeps. The static regression coefficients move the
+#' same way, jointly with the intercept (its whole path under \code{dynamic_ab})
+#' and with the latent array along their covariates; the shift is drawn from the
+#' Gaussian of a Newton step at the current state and accepted with the
+#' Metropolis ratio that includes the reverse proposal. Under \code{dynamic_ab}
+#' every sweep also moves each actor's effect deviation in a period with the
+#' latent values it enters and the period's intercept, and scales all deviations
+#' together with their innovation standard deviation, with the same exact
+#' acceptance. Every sweep also moves the dyadic
 #' variance and correlation with the latent residuals carried along their
 #' conditional law: given the counts the residuals of a dyad are close to a
 #' Gaussian with mean \eqn{m} and covariance \eqn{V} (the Gaussian prior times the
@@ -914,7 +965,17 @@
 #' names. A longitudinal \pkg{netify} object is also accepted and converted with
 #' \code{netify::to_lame(lame = TRUE)}. When \code{family} or \code{mode} is
 #' omitted, the value inferred by \pkg{netify} is used. See family below for
-#' data types.
+#' data types. An actor with no observed cell in any period (unipartite: none
+#' as sender and none as receiver; bipartite: a row or a column with none),
+#' counting a cell left unobserved by a missing covariate as unobserved,
+#' carries no information and is left out of the fit before anything is
+#' sampled: a message names it and \code{fit$dropped_actors} lists it.
+#' An actor observed on one side only in every period (unipartite: only as
+#' sender or only as receiver) stays in the fit; the effect and position of its
+#' other side are drawn from their distribution given the rest of the model, and
+#' a message names it. An actor absent in some periods, and a period with no
+#' observed cell, need nothing further: their cells are drawn with the other
+#' missing cells.
 #' @param Xdyad a T length list of n x n x pd arrays of covariates. A lagged-tie covariate absorbs latent structure the model does not capture (moving positions fitted as static or not at all, or a multiplicative term too weak to be recovered on a sparse network), which biases the same-direction lag coefficient upward on both routes, more on the fast route.
 #' @param Xrow a T length list of n x pr matrices of nodal row covariates. In a symmetric model (\code{symmetric = TRUE}) each node covariate enters a dyad through both of its actors.
 #' @param Xcol a T length list of n x pc matrices of nodal column covariates. In a symmetric model a node covariate may be given in \code{Xrow}, in \code{Xcol} or in both, and each distinct covariate enters once, as \code{<name>_node}.
@@ -1148,14 +1209,25 @@
 #'   and the positions move, otherwise their mean over the panel's cells),
 #'   \code{fit$UVPM} has it removed and \code{fit$UV_MEAN} holds it for each
 #'   draw and period, while the coordinates and fitted values stay as drawn.
-#' @param dynamic_rho logical. For directed unipartite normal models, allow the
-#' residual dyadic reciprocity parameter \eqn{\rho_t} to vary by period instead
-#' of using one pooled dyadic correlation across the whole panel. It requires
+#' @param dynamic_rho logical. For directed unipartite normal models, give each
+#' period its own residual covariance: the dyadic reciprocity \eqn{\rho_t} and
+#' the error variance \eqn{\sigma^2_t} are estimated per period, each
+#' \eqn{\sigma^2_t} under the inverse-gamma prior of the pooled variance,
+#' instead of one pair for the whole panel. A period whose residuals are
+#' smaller or larger than the others' then keeps its reciprocity at the
+#' correlation of its own residuals. It requires
 #' static latent positions (\code{dynamic_uv = FALSE}) and combines with
 #' \code{dynamic_beta}, whose paths are filtered under each period's
-#' \eqn{\rho_t}. MCMC fits store
-#' per-draw paths in \code{fit$RHO} and the posterior mean path in
-#' \code{fit$rho_path}. This option is not supported with \code{method = "als"};
+#' \eqn{\rho_t} and \eqn{\sigma^2_t}. MCMC fits store
+#' per-draw paths in \code{fit$RHO} and \code{fit$VE} (draws x periods), the
+#' posterior mean paths in \code{fit$rho_path} and \code{fit$ve_path}, and
+#' the per-draw means over the periods in \code{fit$VC[, "rho"]} and
+#' \code{fit$VC[, "ve"]}. A period with no observed cell has no reciprocity or
+#' error variance to report: its entries of \code{fit$RHO}, \code{fit$VE},
+#' \code{fit$rho_path} and \code{fit$ve_path} are \code{NA}, and it is left out
+#' of the means in \code{fit$VC}, of the convergence checks, of \code{as_draws()}
+#' and \code{trace_plot()} and of \code{simulate()}.
+#' This option is not supported with \code{method = "als"};
 #' use a supported MCMC configuration for period-specific reciprocity.
 #' Dynamic ALS fits use one pooled correlation, \code{fit$VC["rho"]}, and
 #' report period-specific residual diagnostics in \code{fit$residual_rho_path}.
@@ -1304,9 +1376,8 @@
 #' With \code{method = "als"}, selected intercept, dyadic, row-node, and
 #' column-node coefficients are supported on normal, binary, and Poisson panels,
 #' including named panels where actors enter or exit. Dynamic ALS uses
-#' period-specific \code{Xrow} or
-#' \code{Xcol} values for selected dynamic node coefficients; static node
-#' coefficients still use per-actor means. The ALS estimator fits the same
+#' period-specific \code{Xrow} and
+#' \code{Xcol} values for every node coefficient, dynamic or static. The ALS estimator fits the same
 #' long-run means (\code{fit$mu_beta}), as random effects under the static
 #' coefficient prior, with Laplace standard errors in \code{fit$eb$mu_beta_se}.
 #' \code{dynamic_beta} cannot name the intercept when \code{family = "ordinal"}.
@@ -1356,24 +1427,32 @@
 #'   \item{Sab0}{Prior scale matrix for the additive-effects covariance. A 2x2
 #'         matrix where Sab0\\[1,1\\] is the prior variance for row effects,
 #'         Sab0\\[2,2\\] is the prior variance for column effects, and off-diagonals
-#'         control correlation between row and column effects. For the
-#'         \code{"normal"} and \code{"poisson"} families, and for unipartite
-#'         \code{"binary"} and \code{"ordinal"},
-#'         this defaults to \code{diag(2)} scaled to the observed
-#'         sender/receiver heterogeneity in \code{Y} (for the ordinal
-#'         family, of its probit-moment scores) rather than to a
-#'         fixed \code{diag(2)}; see \code{\link{ame}} for the rationale. Bipartite
-#'         fits of the probit-scale families use \code{diag(2)}. Pass
+#'         control correlation between row and column effects. The default
+#'         is read from \code{Y}, in one-mode and two-mode fits alike: for
+#'         \code{"normal"}, \code{diag(2)} times the mean of the variances of
+#'         the centred row means and column means of \code{Y}; for
+#'         \code{"binary"}, \code{diag(2)} times the same moment of the probit
+#'         residual of the first period (\code{diag(2)} when that period holds
+#'         one value only); for \code{"ordinal"}, \code{diag(2)} times the
+#'         probit-moment scale of its scores. A \code{"poisson"} fit given no
+#'         effects prior is centred at the effects covariance the fast route
+#'         (\code{\link{lame_als}}) estimates for the same panel (\code{va},
+#'         \code{cab}, \code{vb}; \code{va} and \code{vb} for a two-mode fit,
+#'         \code{va} for a symmetric one), or at \code{diag(2)} times the
+#'         variance of the centred log row and column rates where that fit
+#'         fails; given only \code{eta0} or \code{etaab}, it takes that
+#'         log-rate scale. See \code{\link{ame}} for the rationale. Pass
 #'         \code{diag(2)} explicitly for a fixed unit-scale prior.}
 #'   \item{eta0}{Prior degrees of freedom for the additive-effects covariance
-#'         \eqn{\Sigma_{ab}} (default: round(4 \\* vdfmlt) for unipartite
-#'         \code{"binary"} and \code{"ordinal"}
-#'         fits, where vdfmlt is a probit-moment variance multiplier estimated
-#'         from \code{Y}, and round(4 + 3 \\* n/100) otherwise, where n is the
-#'         number of actors; 1 for a \code{"poisson"} fit, whose default
-#'         \code{Sab0} is the effects covariance the fast route
-#'         (\code{\link{lame_als}}) estimates for the same panel, or the
-#'         log-rate scale where that fit fails; see \code{\link{ame}}). Higher
+#'         \eqn{\Sigma_{ab}} (default: round(4 \\* vdfmlt) for every
+#'         \code{"binary"} fit, one-mode and two-mode,
+#'         where vdfmlt is a probit-moment variance multiplier estimated from
+#'         the first period of \code{Y} (round(4 + 3 \\* n/100)
+#'         when that period holds one value only); 4 for an \code{"ordinal"}
+#'         fit; 1 for a \code{"poisson"}
+#'         fit given no effects prior (see \code{Sab0}); round(4 + 3 \\* n/100)
+#'         otherwise, where n is the number of actors (of row actors in a
+#'         two-mode fit)). Higher
 #'         values impose stronger shrinkage of the
 #'         row/column effects toward the prior scale. The multiplicative-effects
 #'         static unipartite prior is the one of \code{\link{ame}}: an
@@ -1386,7 +1465,8 @@
 #'         error of class \code{"lame_prior_unused"}: a bipartite network (the interaction matrix carries the scale), a
 #'         symmetric one (it has its own position prior), moving positions (AR(1) paths) and \code{R = 0}.}
 #'   \item{etaab}{Prior degrees of freedom for covariance of additive effects
-#'         (default: 4 + 3 \\* n/100). Controls shrinkage of row/column random effects.}
+#'         (default: the value of \code{eta0}; when both are given, \code{etaab} is
+#'         the one used). Controls shrinkage of row/column random effects.}
 #'   \item{ab_min_observed}{Observation count used to shrink sparse actor
 #'         initial values (default: max(10, T)). Subsequent actor updates use
 #'         the specified Gaussian prior without deterministic shrinkage.}
@@ -1626,7 +1706,9 @@
 #'   variance of an additive-effect path, in the same units as
 #'   \code{uv_var_cap}; the innovation scale is then drawn so that
 #'   \code{sigma_ab^2 / (1 - rho_ab^2)} stays at or below it. Default
-#'   \code{Inf} (no bound). Set it, for example to 4, only when the additive
+#'   \code{Inf} (no bound). For the normal family it is a multiple of the
+#'   observation variance (with \code{dynamic_rho}, of the mean of the
+#'   period variances). Set it, for example to 4, only when the additive
 #'   effects themselves are running away; on a near-separable panel a bound
 #'   here pushes the separation into the interaction matrix instead.}
 #'   \item{binary_scale_move}{For \code{"binary"} fits (every mode, not with
@@ -1813,10 +1895,10 @@
 #'   by EM (\code{fit$eb$sab}).
 #'   The dense algebra of the dynamic route runs on the threads of
 #'   \code{options(lame.als_threads)}; its results do not depend on them.
-#'   Node-covariate coefficients use the same orthogonal additive-effect
-#'   decomposition as \code{\link{lame_als}}; dynamic node coefficients use
-#'   period-specific node values when selected by \code{dynamic_beta}, while
-#'   static node coefficients use per-actor means. Named changing-composition
+#'   Node covariates enter with their values in each period, as in an MCMC fit,
+#'   and their coefficients are prior means of the effects, as in
+#'   \code{\link{lame_als}}; a node coefficient selected by \code{dynamic_beta}
+#'   moves over the periods. Named changing-composition
 #'   panels are aligned to the union actor set; the fit treats an absent
 #'   actor-period as a free AR state. Posterior draws and
 #'   the ordinal family
@@ -2236,6 +2318,11 @@
 #' \code{extensions} (made), \code{discarded_sweeps}, \code{triggers} (a list with
 #' the flagged quantities of each extension), \code{settled} (\code{FALSE} when
 #' the chain was still moving after the last extension) and the thresholds used.}
+#' @return \item{dropped_actors}{present when actors with no observed cell in
+#'   any period were left out of the fit (see \code{Y}): their names, a
+#'   character vector, or for \code{mode = "bipartite"} a list with the row
+#'   actors in \code{row} and the column actors in \code{col}. Every other
+#'   element is the fit of the remaining actors.}
 #' @return \item{BETA}{posterior samples of regression coefficients. A
 #'   2-dimensional matrix \code{[n_stored, p]} when all coefficients are
 #'   static. When \code{dynamic_beta} flags any coefficient as time-varying,
@@ -2259,7 +2346,12 @@
 #'   here but \code{summary()}, \code{print()} and \code{confint()} report
 #'   them as not estimated, with the measured coverage. Under a supplied
 #'   effects prior the variance draws are reported under it (see
-#'   \code{prior_supplied})}
+#'   \code{prior_supplied}). With \code{dynamic_rho = TRUE}, \code{rho} and
+#'   \code{ve} are the means over the periods of each draw's \eqn{\rho_t} and
+#'   \eqn{\sigma^2_t}}
+#' \item{RHO, VE}{with \code{dynamic_rho = TRUE}: the draws of each period's
+#'   reciprocity and error variance (draws x periods, columns named by period);
+#'   \code{rho_path} and \code{ve_path} hold their posterior means}
 #' \item{events_per_actor_period}{for the families with an event rate
 #'   (binary, poisson) on a panel of at least two periods, the mean
 #'   over periods of the events per row actor; the rate the reporting methods
@@ -2712,6 +2804,21 @@ lame <- function(
 	}
 	dynamic_beta_requested_global <- !is.null(dynamic_beta) &&
 		!(is.logical(dynamic_beta) && length(dynamic_beta) == 1L && isFALSE(dynamic_beta))
+	# an actor with no observed cell in any period, once covariate missingness is carried into Y,
+	# leaves a sampled fit; its chains, its fast-route start and its refits see the reduced data
+	dropped_actors <- NULL
+	if (!identical(method[1L], "als")) {
+		dropped <- .lame_drop_empty_actors(Y, Xdyad, Xrow, Xcol, bip, symmetric, longitudinal = TRUE)
+		if (!is.null(dropped$dropped)) {
+			Y <- dropped$Y
+			Xdyad <- dropped$Xdyad
+			Xrow <- dropped$Xrow
+			Xcol <- dropped$Xcol
+			.lame_refit_data <- list(Xdyad = Xdyad, Xrow = Xrow, Xcol = Xcol)
+			dropped_actors <- dropped$dropped
+		}
+		rm(dropped)
+	}
 	# choose the sampler or the fast route
 	method <- match.arg(method)
 	if (identical(sampler, "tempered")) return(.lame_tempered_fit(environment()))
@@ -3003,11 +3110,15 @@ lame <- function(
 		# a fit that stops short of its criterion still gives a usable start; the checks below drop unusable ones
 		# computed once for all chains of a multi-chain call (.lame_startup_value)
 		als_env <- parent.frame()
-		# an ordinal panel starts from a normal fit to the per-period normal scores of its categories;
-		# from U = V = 0 a block of periods can settle in an arrangement no move leaves
-		if (identical(family, "ordinal")) {
+		# ordinal starts from a normal fit to per-period normal scores (periods stick at U = V = 0);
+		# a panel that left actors out starts from a fit of the data it keeps
+		if (identical(family, "ordinal") || !is.null(dropped_actors)) {
 			als_env <- new.env(parent = als_env)
-			assign(".lame_als_latent", .lame_zscore_panel(Y), envir = als_env)
+			assign(
+				".lame_als_latent",
+				if (identical(family, "ordinal")) .lame_zscore_panel(Y) else Y,
+				envir = als_env
+			)
 			assign(".lame_als_xdyad", Xdyad, envir = als_env)
 			assign(".lame_als_xrow", Xrow, envir = als_env)
 			assign(".lame_als_xcol", Xcol, envir = als_env)
@@ -3015,6 +3126,8 @@ lame <- function(
 			als_call$Xdyad <- as.name(".lame_als_xdyad")
 			als_call$Xrow <- as.name(".lame_als_xrow")
 			als_call$Xcol <- as.name(".lame_als_xcol")
+		}
+		if (identical(family, "ordinal")) {
 			als_call$family <- "normal"
 			als_call$intercept <- NULL
 			als_call$ordinal_cutpoints <- NULL
@@ -3188,73 +3301,6 @@ lame <- function(
 	}
 	# poisson responses are non-negative integer counts
 	if (family == "poisson") .lame_check_poisson_counts(obs_y)
-	# an entirely missing row or column in a slice would abort the bipartite binary z sampler; refuse it cleanly
-	.lame_empty_periods <- list()
-	.lame_check_all_na <- function(Y_per, t_label) {
-		if (is.null(Y_per)) return(invisible())
-		drow <- apply(Y_per, 1, function(r) all(is.na(r) | !is.finite(r)))
-		dcol <- apply(Y_per, 2, function(c) all(is.na(c) | !is.finite(c)))
-		if (bip) {
-			if (any(drow) || any(dcol)) {
-				if (family %in% c("binary")) {
-					cli::cli_abort(c(
-						"{.arg Y[[{t_label}]]} (bipartite, {.val {family}}) has {sum(drow)} fully-unobserved row{?s} and {sum(dcol)} fully-unobserved column{?s}.",
-						"x" = "The bipartite {.val {family}} sampler cannot proceed with rows/columns that have no observed data.",
-						"i" = "Drop the empty actor(s) from {.arg Y} (and matching covariates) before fitting, or use {.val normal} family."
-					))
-				}
-				.lame_empty_periods[[length(.lame_empty_periods) + 1L]] <<-
-					data.frame(
-						period = t_label,
-						rows = sum(drow),
-						cols = sum(dcol),
-						stringsAsFactors = FALSE
-					)
-			}
-		} else {
-			# unipartite: the diagonal does not count toward an all-missing row
-			drow_ex <- vapply(
-				seq_len(nrow(Y_per)),
-				function(i)
-					all(is.na(Y_per[i, -i]) | !is.finite(Y_per[i, -i])),
-				logical(1)
-			)
-			dcol_ex <- vapply(
-				seq_len(ncol(Y_per)),
-				function(j)
-					all(is.na(Y_per[-j, j]) | !is.finite(Y_per[-j, j])),
-				logical(1)
-			)
-			if (any(drow_ex) || any(dcol_ex)) {
-				.lame_empty_periods[[length(.lame_empty_periods) + 1L]] <<-
-					data.frame(
-						period = t_label,
-						rows = sum(drow_ex),
-						cols = sum(dcol_ex),
-						stringsAsFactors = FALSE
-					)
-			}
-		}
-	}
-	for (.t in seq_along(Y)) {
-		.lame_check_all_na(Y[[.t]], if (!is.null(names(Y))) names(Y)[.t] else as.character(.t))
-	}
-	if (length(.lame_empty_periods) > 0L) {
-		.empty_summary <- do.call(rbind, .lame_empty_periods)
-		first_periods <- paste(utils::head(.empty_summary$period, 5L), collapse = ", ")
-		n_empty <- nrow(.empty_summary)
-		row_max <- max(.empty_summary$rows)
-		col_max <- max(.empty_summary$cols)
-		period_word <- if (n_empty == 1L) "period" else "periods"
-		row_word <- if (row_max == 1L) "row" else "rows"
-		col_word <- if (col_max == 1L) "column" else "columns"
-		period_label <- if (n_empty == 1L) "First affected period" else "First affected periods"
-		period_suffix <- if (n_empty > 5L) " ..." else ""
-		cli::cli_inform(c(
-			"i" = "{.arg Y} has fully-unobserved rows or columns in {n_empty} {period_word}; largest count is {row_max} {row_word} and {col_max} {col_word}.",
-			"i" = "{period_label}: {first_periods}{period_suffix}. Their additive effects are pooled with the prior in those periods."
-		))
-	}
 	# a constant response cannot be fit under any family (as in ame())
 	{
 		eff_y <- if (family %in% "binary") 1 * (obs_y > 0) else obs_y
@@ -3370,7 +3416,7 @@ lame <- function(
 			cli::cli_abort("{.arg dynamic_rho} is for directed unipartite models with {.arg dcor = TRUE}.")
 		}
 		if (!identical(family, "normal")) {
-			cli::cli_abort("{.arg dynamic_rho} currently supports {.code family = \"normal\"}.")
+			cli::cli_abort("{.arg dynamic_rho} is for {.code family = \"normal\"}.")
 		}
 	}
 	# dynamic_beta needs at least two periods, like the other dynamics
@@ -4477,6 +4523,7 @@ lame <- function(
 		}
 		if (isTRUE(dynamic_rho)) {
 			rho <- .lame_expand_rho(rho, N)
+			s2 <- .lame_expand_s2(s2, N)
 		} else {
 			rho <- mean(.lame_expand_rho(rho, N), na.rm = TRUE)
 		}
@@ -5251,8 +5298,10 @@ lame <- function(
 			ncol = N,
 			dimnames = list(NULL, pd_labs %||% paste0("t", seq_len(N)))
 		)
+		VE <- RHO
 	} else {
 		RHO <- NULL
+		VE <- NULL
 	}
 	# pointwise log-likelihood storage for loo() / waic(): an in-memory [nscan/odens x n_obs] matrix, or with
 	# save_log_lik = "chunked" per-column-chunk binary files that read_log_lik(fit) stitches back together
@@ -5526,11 +5575,11 @@ lame <- function(
 			ll_row <- dnorm(
 				Z[obs_idx],
 				mean = ez_obs,
-				sd = sqrt(s2),
+				sd = sqrt(if (length(s2) > 1L) s2[obs_idx[, 3L]] else s2),
 				log = TRUE
 			)
 		} else if (family == "normal") {
-			ll_row <- dnorm(y_obs, mean = ez_obs, sd = sqrt(s2), log = TRUE)
+			ll_row <- dnorm(y_obs, mean = ez_obs, sd = sqrt(if (length(s2) > 1L) s2[obs_idx[, 3L]] else s2), log = TRUE)
 		} else if (family == "binary") {
 			# signed log tails keep extreme probit scores
 			ll_row <- .binary_pointwise_loglik(y_obs, ez_obs)
@@ -5554,13 +5603,19 @@ lame <- function(
 	.lame_periodic_save <- function() {
 		# start_vals for future runs
 		start_vals <- .lame_snapshot_state()
+		rho_now <- .lame_rho_mask_empty(
+			if (isTRUE(dynamic_rho)) RHO[seq_len(iter), , drop = FALSE] else NULL,
+			if (isTRUE(dynamic_rho)) VE[seq_len(iter), , drop = FALSE] else NULL,
+			VC,
+			if (isTRUE(dynamic_rho)) .lame_rho_empty_periods(Y) else FALSE
+		)
 		fit <- get_fit_object(
 			APS = APS,
 			BPS = BPS,
 			UVPS = UVPS,
 			YPS = YPS,
 			BETA = BETA,
-			VC = VC,
+			VC = rho_now$VC,
 			GOF = GOF,
 			Xlist = Xlist,
 			actorByYr = actorByYr,
@@ -5585,7 +5640,8 @@ lame <- function(
 			RHO_BETA = RHO_BETA,
 			SIGMA_BETA = SIGMA_BETA,
 			dynamic_rho = dynamic_rho,
-			RHO = if (isTRUE(dynamic_rho)) RHO[seq_len(iter), , drop = FALSE] else NULL,
+			RHO = rho_now$RHO,
+			VE = rho_now$VE,
 			period_exposure = period_exposure
 		)
 		if (!is.null(UV_MEAN)) fit$UV_MEAN <- UV_MEAN
@@ -5760,7 +5816,7 @@ lame <- function(
 			Sab <<- core_fill(Sab, if (bip) c(h[1L], 0, 0, h[3L]) else c(h[1L], h[2L], h[2L], h[3L]))
 			rho <<- core_fill(rho, if (isTRUE(dynamic_rho)) core_pn$rhot[k, ] else h[4L])
 			if (use_explicit_cutpoints) alpha <<- as.numeric(core_out$ALPHA[k, ])
-			s2 <<- core_fill(s2, h[5L])
+			s2 <<- core_fill(s2, if (isTRUE(dynamic_rho)) core_pn$s2t[k, ] else h[5L])
 			bk <- core_pn$beta[k, ]
 			if (core_gen) {
 				core_beta_set(
@@ -6043,7 +6099,8 @@ lame <- function(
 					BETA[iter, ] <- beta_rep
 				}
 				rho_store <- if (isTRUE(dynamic_rho)) mean(rho, na.rm = TRUE) else rho
-				VC[iter, ] <- c(Sab[upper.tri(Sab, diag = TRUE)], rho_store, s2)
+				s2_store <- if (isTRUE(dynamic_rho)) mean(s2, na.rm = TRUE) else s2
+				VC[iter, ] <- c(Sab[upper.tri(Sab, diag = TRUE)], rho_store, s2_store)
 			}
 			# store dynamic parameters
 			if (dynamic_ab && !is.null(rho_ab)) {
@@ -6079,6 +6136,7 @@ lame <- function(
 			}
 			if (isTRUE(dynamic_rho) && !is.null(RHO)) {
 				RHO[iter, ] <- .lame_expand_rho(rho, N)
+				VE[iter, ] <- .lame_expand_s2(s2, N)
 			}
 			if (dynamic_uv && identical(dynamic_uv_kind, "snap") && !is.null(pi_snap)) {
 				PI_SNAP[iter] <- pi_snap
@@ -6290,7 +6348,7 @@ lame <- function(
 		for (nm in c(
 			"BETA", "VC", "ALPHA", "RHO_AB", "SIGMA_AB", "UV_MEAN",
 			"RHO_UV", "SIGMA_UV", "PI_SNAP", "SNAP_DRAWS", "SNAP_DRAWS_V",
-			"RHO_BETA", "SIGMA_BETA", "MU_BETA", "RHO", "LOG_LIK", "THETA_ACTOR",
+			"RHO_BETA", "SIGMA_BETA", "MU_BETA", "RHO", "VE", "LOG_LIK", "THETA_ACTOR",
 			"RHO_ACTOR", "SIGMA_ACTOR"
 		)) {
 			if (exists(nm, inherits = FALSE)) assign(nm, trim_draws(get(nm, inherits = FALSE)))
@@ -6318,7 +6376,8 @@ lame <- function(
 		(isTRUE(dynamic_ab) || isTRUE(dynamic_uv)) && !isTRUE(.lame_terminated_early),
 		if (exists("YPS", inherits = FALSE)) YPS else NULL,
 		Y,
-		nrow(VC)
+		nrow(VC),
+		if ("ve" %in% colnames(VC)) mean(VC[, "ve"]) else NA_real_
 	)
 	# the stationary-variance caps bind without rejecting a draw, so they are reported here rather than in tryErrorChecks
 	var_cap_hits <- .lame_cap_env$hits %||% 0L
@@ -6397,6 +6456,12 @@ lame <- function(
 		APS_final <- APS
 		BPS_final <- BPS
 	}
+	if (isTRUE(dynamic_rho)) {
+		rho_now <- .lame_rho_mask_empty(RHO, VE, VC, .lame_rho_empty_periods(Y))
+		RHO <- rho_now$RHO
+		VE <- rho_now$VE
+		VC <- rho_now$VC
+	}
 
 	fit <- get_fit_object(
 		APS = APS_final,
@@ -6436,6 +6501,7 @@ lame <- function(
 		SIGMA_BETA = SIGMA_BETA,
 		dynamic_rho = dynamic_rho,
 		RHO = RHO,
+		VE = VE,
 		period_exposure = period_exposure
 	)
 	# record whether the dynamic_ab rule made the intercept dynamic
@@ -6817,6 +6883,7 @@ lame <- function(
 	fit$call <- mc
 	fit$refit_options <- .lame_refit_options
 	fit$refit_data <- .lame_refit_data
+	if (!is.null(dropped_actors)) fit$dropped_actors <- dropped_actors
 	# record the dynamic_beta_kind used, and the one requested, for summaries and forecasting
 	if (isTRUE(beta_dyn$any)) {
 		fit$dynamic_beta_kind <- dynamic_beta_kind

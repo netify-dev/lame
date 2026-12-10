@@ -21,6 +21,8 @@
 covariates the model was fit with (same order; do not include the
 intercept or nodal-covariate slices). Nodal covariates cannot be
 changed at prediction time -- their fitted contribution is reused.
+Named rows and columns of actors the fit left out
+(\code{fit$dropped_actors}) are removed first.
 When omitted, the fitted design is used. Explicit ordinal response predictions
 average numeric category expectations over matched predictor and cutpoint
 draws. Newdata predictions require saved draws for enabled additive and

@@ -39,7 +39,10 @@ For the normal family \code{mean_logdens} is the mean over the scored
 cells of \eqn{\log \phi(y; \hat y, v_e)}, the normal log density at the
 prediction with the fit's residual variance \eqn{v_e}: the posterior mean
 of \code{VC[, "ve"]} for an MCMC fit, the fitted \code{VC["ve"]} for a
-fast fit. It is \code{NA} when \code{fit} is not supplied.
+fast fit. A \code{lame()} fit with \code{dynamic_rho = TRUE} scores each
+cell at the posterior mean of its period's variance (\code{fit$VE}), so
+\code{y_obs} is then a list of one matrix per period. It is \code{NA}
+when \code{fit} is not supplied.
 }
 \description{
 Computes family-appropriate held-out predictive scores given a fit

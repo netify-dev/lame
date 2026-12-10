@@ -80,7 +80,7 @@ the latent positions (\code{rho_uv}, \code{sigma_uv}), the reset rate of
 snap positions (\code{pi_snap}), the per-group persistence and innovation
 of dynamic coefficients (\code{rho_beta}, \code{sigma_beta}), the
 long-run mean of each AR(1) coefficient path (\code{mu_beta}) and the
-per-period dyadic correlation of \code{dynamic_rho} fits
+per-period dyadic correlation and error variance of \code{dynamic_rho} fits
 }
 
 A quantity the model fixes draws no panel: the error variance of the
@@ -97,7 +97,8 @@ each chain.
 
 A quantity with one value per period (a coefficient under
 \code{dynamic_beta}, including the intercept path of a \code{dynamic_ab}
-fit, and the per-period dyadic correlation of a \code{dynamic_rho} fit)
+fit, and the per-period dyadic correlation and error variance of a
+\code{dynamic_rho} fit)
 draws one panel, named \code{"<name> by period"}, holding the traces and
 densities of every period, each labelled with its period at the right of
 the trace and above the peak of the density. A single period is selected

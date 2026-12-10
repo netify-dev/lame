@@ -103,23 +103,23 @@
 #' The inverse-Wishart prior on \eqn{\Sigma_{ab}} allows learning correlation between
 #' sender and receiver effects, capturing reciprocity patterns.
 #'
-#' Note on the additive-effects variance scale: for a unipartite fit \code{Sab0}
-#' defaults to a data-scaled matrix rather than a fixed \code{diag(2)}. For the
-#' \code{"normal"} and \code{"poisson"} families the default is
-#' \code{Sab0 = diag(2) * vscale}, where \code{vscale} is an empirical-Bayes
-#' moment estimate of the sender/receiver variance: the mean of the variances of
-#' the centred row means and column means of \code{Y}. For \code{"poisson"} the
-#' default prior has the weight of one actor (\code{eta0 = 1}) and is centred at
-#' the effects covariance (\code{va}, \code{cab}, \code{vb}; \code{va} and
-#' \code{vb} for a bipartite fit) that the fast route (\code{\link{ame_als}})
-#' estimates for the same network, design and rank; where that fit fails, the
-#' centre is the variance of the centred log row and column rates. The
-#' \code{"binary"} and \code{"ordinal"} families
-#' apply the same idea to a probit-moment residual, but
-#' only when \code{start_vals} is not supplied and the design has at least one
-#' column; otherwise they fall back to \code{Sab0 = diag(2)} with
-#' \code{eta0 = 4}. A bipartite fit scales \code{Sab0} the same way (one scale
-#' for both sides).
+#' Note on the additive-effects variance scale: \code{Sab0} defaults to a
+#' data-scaled matrix rather than a fixed \code{diag(2)}, in unipartite and
+#' bipartite fits alike (one scale for both sides). For the \code{"normal"}
+#' family the default is \code{Sab0 = diag(2) * vscale}, where \code{vscale} is an
+#' empirical-Bayes moment estimate of the sender/receiver variance: the mean of
+#' the variances of the centred row means and column means of \code{Y}. For
+#' \code{"poisson"} the default prior, when no effects prior is supplied, has the
+#' weight of one actor (\code{eta0 = 1}) and is centred at the effects covariance
+#' (\code{va}, \code{cab}, \code{vb}; \code{va} and \code{vb} for a bipartite
+#' fit, \code{va} for a symmetric one) that the fast route (\code{\link{ame_als}})
+#' estimates for the same network, design and rank; where that fit fails, and
+#' when only \code{eta0} or \code{etaab} is supplied, the centre is the variance
+#' of the centred log row and column rates. The \code{"binary"} and
+#' \code{"ordinal"} families apply the same idea to a probit-moment residual.
+#' One exception: a unipartite binary fit whose design has no column
+#' (\code{intercept = FALSE} and no covariates) falls back to
+#' \code{Sab0 = diag(2)} with \code{eta0 = 4}.
 #' Call \code{prior_summary()} on a fitted object to see the prior actually used.
 #'
 #' The data scaling matters because the inverse-Wishart prior contributes
@@ -187,7 +187,15 @@
 #' \pkg{netify} object is also accepted and converted with
 #' \code{netify::to_lame()}; when \code{family} or \code{mode} is omitted,
 #' the value inferred by \pkg{netify} is used. See family below for data
-#' types.
+#' types. An actor with no observed cell (unipartite: none as sender and none
+#' as receiver; bipartite: a row or a column with none), counting a cell left
+#' unobserved by a missing covariate as unobserved, carries no information and
+#' is left out of the fit before anything is sampled: a message names it and
+#' \code{fit$dropped_actors} lists it.
+#' An actor observed on one side only (unipartite: only as sender or only as
+#' receiver) stays in the fit; the effect and position of its other side are
+#' drawn from their distribution given the rest of the model, and a message
+#' names it.
 #' @param Xdyad For unipartite: an n x n x pd array of dyadic covariates (e.g. distance, shared group). For
 #' bipartite: an nA x nB x pd array. A 2-D matrix (single dyadic covariate) must be wrapped as
 #' \code{array(x, dim = c(n, n, 1))}; \code{Inf}/\code{NaN} entries are rejected.
@@ -226,26 +234,29 @@
 #'   \item{Sab0}{Prior scale matrix for the additive-effects covariance. A 2x2
 #'         matrix where Sab0\\[1,1\\] is the prior variance for row effects,
 #'         Sab0\\[2,2\\] is the prior variance for column effects, and off-diagonals
-#'         control correlation between row and column effects. For a unipartite
-#'         fit this defaults to \code{diag(2)} scaled to the observed
-#'         sender/receiver heterogeneity in \code{Y} (unconditionally for the
-#'         continuous families, conditionally for the discrete ones); a
-#'         bipartite fit is scaled the same way, with one scale for both
-#'         sides. See the note on the
+#'         control correlation between row and column effects. It defaults to
+#'         \code{diag(2)} scaled to the observed sender/receiver heterogeneity
+#'         in \code{Y}, in unipartite and bipartite fits alike (one scale for
+#'         both sides; for \code{"poisson"}, the fast route's effects
+#'         covariance), except a unipartite binary fit with no design column,
+#'         which takes \code{diag(2)}. See the note on the
 #'         additive-effects variance scale in Details. Pass \code{diag(2)}
 #'         explicitly for a fixed unit-scale prior.}
 #'   \item{eta0}{Prior degrees of freedom for the additive-effects covariance
-#'         \eqn{\Sigma_{ab}} (default: 1 for a \code{"poisson"} fit, centred at
-#'         the fast route's effects covariance (see Details); round(4 + 3 \\* n/100)
-#'         for a normal fit, unipartite or bipartite (n is then the number of row actors,
-#'         as in \code{\link{lame}}), and round(4 \\* vdfmlt) for a
-#'         discrete-family fit, where n is the number of actors and vdfmlt
-#'         is a probit-moment variance multiplier estimated from \code{Y}).
+#'         \eqn{\Sigma_{ab}} (default: 1 for a \code{"poisson"} fit given no
+#'         effects prior, centred at the fast route's effects covariance (see
+#'         Details); round(4 \\* vdfmlt) for a binary fit, where vdfmlt is a
+#'         probit-moment variance multiplier estimated from \code{Y}, except 4
+#'         for a unipartite binary fit with no design column; 4 for a unipartite
+#'         ordinal fit; round(4 + 3 \\* n/100) otherwise (a normal fit, a
+#'         bipartite ordinal fit), where n is the number of actors (of row actors
+#'         in a bipartite fit, as in \code{\link{lame}})).
 #'         Higher values impose stronger shrinkage of the row/column effects
 #'         toward the prior scale. The multiplicative-effects degrees of
 #'         freedom are controlled by \code{kappa0}, not \code{eta0}.}
 #'   \item{etaab}{Prior degrees of freedom for covariance of additive effects
-#'         (default: 4 + 3 \\* n/100). Controls shrinkage of row/column random effects.
+#'         (default: the value of \code{eta0}; when both are given, \code{etaab} is
+#'         the one used). Controls shrinkage of row/column random effects.
 #'         Larger values shrink effects toward zero. \emph{Used by the bipartite
 #'         and longitudinal paths; ignored for a unipartite cross-sectional
 #'         \code{ame()} fit, which controls the additive prior through
@@ -761,6 +772,11 @@
 #' \item{BETA}{Regression coefficients (\code{nscan/odens} x p matrix; one
 #' row per stored draw)}
 #' \item{VC}{Variance components (\code{nscan/odens} x k matrix)}
+#' \item{dropped_actors}{present when actors with no observed cell were left
+#' out of the fit (see \code{Y}): their names, a character vector, or for
+#' \code{mode = "bipartite"} a list with the row actors in \code{row} and the
+#' column actors in \code{col}. Every other element is the fit of the
+#' remaining actors.}
 #' \item{GOF}{Goodness-of-fit statistics ((\code{nscan/odens} + 1) x 5 matrix;
 #' three columns, \code{sd.rowmean}, \code{sd.colmean} and \code{four.cycles},
 #' for \code{mode = "bipartite"}).
@@ -1342,47 +1358,6 @@ ame <- function(
 			"i" = "Most iterations will be discarded; consider {.arg burn} <= {.arg nscan}."
 		))
 	}
-	# fully unobserved actors (all-NA rows or columns) are fit from the prior alone
-	if (mode == "unipartite") {
-		drow <- apply(Y, 1, function(r) all(is.na(r) | !is.finite(r)))
-		dcol <- apply(Y, 2, function(c) all(is.na(c) | !is.finite(c)))
-		# the diagonal does not count towards an all-NA row
-		drow_ex <- vapply(
-			seq_len(nrow(Y)),
-			function(i)
-				all(is.na(Y[i, -i]) | !is.finite(Y[i, -i])),
-			logical(1)
-		)
-		dcol_ex <- vapply(
-			seq_len(ncol(Y)),
-			function(j)
-				all(is.na(Y[-j, j]) | !is.finite(Y[-j, j])),
-			logical(1)
-		)
-		if (any(drow_ex) || any(dcol_ex)) {
-			cli::cli_inform(c(
-				"i" = "{.arg Y} has {sum(drow_ex)} fully-unobserved row{?s} and {sum(dcol_ex)} fully-unobserved column{?s}.",
-				"i" = "Their additive effects (APM/BPM) will be estimated entirely from the prior."
-			))
-		}
-	} else {
-		drow <- apply(Y, 1, function(r) all(is.na(r) | !is.finite(r)))
-		dcol <- apply(Y, 2, function(c) all(is.na(c) | !is.finite(c)))
-		# the bipartite binary Z sampler needs observed data in every row and column
-		if ((any(drow) || any(dcol)) && family %in% c("binary")) {
-			cli::cli_abort(c(
-				"{.arg Y} (bipartite, {.val {family}}) has {sum(drow)} fully-unobserved row{?s} and {sum(dcol)} fully-unobserved column{?s}.",
-				"x" = "The bipartite {.val {family}} sampler cannot proceed with rows/columns that have no observed data.",
-				"i" = "Drop the empty actor(s) from {.arg Y} (and matching covariates) before fitting, or use {.val normal} family."
-			))
-		}
-		if (any(drow) || any(dcol)) {
-			cli::cli_inform(c(
-				"i" = "{.arg Y} has {sum(drow)} fully-unobserved row{?s} and {sum(dcol)} fully-unobserved column{?s}.",
-				"i" = "Their additive effects (APM/BPM) will be estimated entirely from the prior."
-			))
-		}
-	}
 	# covariate finiteness and shape checks
 	.check_cov_finite <- function(x, nm) {
 		if (is.null(x)) return(invisible())
@@ -1519,6 +1494,32 @@ ame <- function(
 	.check_all_na_cov(Xdyad, "Xdyad")
 	.check_all_na_cov(Xrow, "Xrow")
 	.check_all_na_cov(Xcol, "Xcol")
+	# an actor with no observed cell, once covariate missingness is carried into Y, leaves the fit
+	dropped <- .lame_drop_empty_actors(
+		Y,
+		Xdyad,
+		Xrow,
+		Xcol,
+		identical(mode, "bipartite"),
+		symmetric,
+		longitudinal = FALSE
+	)
+	if (!is.null(dropped$dropped)) {
+		Y <- dropped$Y
+		Xdyad <- dropped$Xdyad
+		Xrow <- dropped$Xrow
+		Xcol <- dropped$Xcol
+		for (rr in c("R", "R_row", "R_col")) {
+			rv <- get(rr)
+			if (!is.null(rv) && rv >= min(dim(Y))) {
+				cli::cli_abort(
+					"{.arg {rr}} = {rv} must be smaller than the network dimension ({min(dim(Y))}) once the actors without an observed cell are left out."
+				)
+			}
+		}
+	}
+	dropped_actors <- dropped$dropped
+	rm(dropped)
 	# a symmetric model uses each distinct node covariate of Xrow and Xcol once, under a unique
 	# name; when Xcol adds one or a name repeats, Xrow carries the merged set from here on
 	# (R/design_array.R). both are checked and aligned to Y's actors above
@@ -1702,6 +1703,7 @@ ame <- function(
 	if (!isTRUE(.blk$record)) fit$chain_summary <- NULL
 	# effects-prior flag for the reporting methods
 	fit$prior_supplied <- .ab_prior_supplied
+	if (!is.null(dropped_actors)) fit$dropped_actors <- dropped_actors
 	fit$coefficient_prior <- if (identical(mode, "bipartite")) {
 		list(
 			kind = "independent_fixed", description = "Regression coefficients have independent N(0, g * s20) priors, with fixed s20 = prior$s20 (default 1 on the latent scale of the binary, ordinal and Poisson families, the variance of the response for the normal family)."

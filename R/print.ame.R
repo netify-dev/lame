@@ -126,6 +126,7 @@ print.ame <- function(x, ...) {
 		# statements on what the fit does not report (.lame_ab_statements)
 		for (st_ in .lame_ab_statements(x)) cli::cli_alert_info("{st_}")
 
+		if (!is.null(drop_line <- .lame_dropped_line(x$dropped_actors))) cli::cli_alert_info("{drop_line}")
 		if (!is.null(.chain_line <- .lame_chain_print_line(x$auto_extend, x))) cli::cli_alert_info(.chain_line)
 
 		cli::cli_alert_info("Use {.code summary(object)} for detailed results")

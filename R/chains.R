@@ -161,13 +161,17 @@
 	for (v in setdiff(c("rho_ab", "sigma_ab", "rho_uv", "sigma_uv", "pi_snap"), hidden)) {
 		if (is.numeric(fit[[v]]) && length(fit[[v]]) > 1L) cols[[v]] <- as.numeric(fit[[v]])
 	}
-	for (v in c("RHO_BETA", "SIGMA_BETA", "MU_BETA", "RHO")) {
+	for (v in c("RHO_BETA", "SIGMA_BETA", "MU_BETA", "RHO", "VE")) {
 		# skip blocks whose persistence is 1 by construction (rw1, rw2, matern32)
 		M <- if (identical(v, "RHO_BETA")) .lame_rho_beta_ar1(fit) else fit[[v]]
 		if (is.numeric(M) && length(M) > 1L) {
 			M <- as.matrix(M)
 			nmv <- colnames(M) %||% if (ncol(M) > 1L) paste0("g", seq_len(ncol(M))) else ""
-			for (j in seq_len(ncol(M))) cols[[if (nzchar(nmv[j])) paste0(tolower(v), "[", nmv[j], "]") else tolower(v)]] <- M[, j]
+			# a period with no data (dynamic_rho) has no draws to monitor
+			for (j in seq_len(ncol(M))) {
+				if (all(is.na(M[, j]))) next
+				cols[[if (nzchar(nmv[j])) paste0(tolower(v), "[", nmv[j], "]") else tolower(v)]] <- M[, j]
+			}
 		}
 	}
 	S <- fit$chain_summary

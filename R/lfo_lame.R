@@ -63,7 +63,10 @@
 #' normal and Poisson models, each predictor uses its matching residual
 #' variance draw. Poisson scoring integrates the lognormal observation
 #' effect and uses held-out exposure. Supported families are normal, binary
-#' and Poisson; symmetric networks score each unordered dyad once.
+#' and Poisson; symmetric networks score each unordered dyad once. A fit with
+#' \code{dynamic_rho = TRUE} is refused: its residual variance and reciprocity
+#' move by period with no law for the period being forecast. Score held-out
+#' cells of the fitted periods with \code{\link{evaluate_heldout}} instead.
 #' Refits retain the original covariate roles, selected dynamic coefficients
 #' and user priors, recomputing empirical defaults on training data only.
 #' With \code{time_index}, a refit moves its coefficients, effects and
@@ -145,6 +148,16 @@ lfo <- function(fit, periods = NULL, refit = TRUE, ...) {
 		cli::cli_abort(
 			"LFO scoring supports normal, binary and Poisson outcomes.",
 			class = "lame_lfo_family"
+		)
+	}
+	# a period-specific error variance has no law for the period being forecast
+	if (isTRUE(fit$dynamic_rho)) {
+		cli::cli_abort(
+			c(
+				"LFO scoring is not available for {.code dynamic_rho = TRUE}: its residual variance and reciprocity move by period with no law for a forecast period.",
+				"i" = "Score held-out cells of the fitted periods with {.fn evaluate_heldout} instead."
+			),
+			class = "lame_forecast_model"
 		)
 	}
 	if (isTRUE(refit) && (is.null(fit$refit_options) || is.null(fit$refit_data))) {

@@ -404,6 +404,13 @@ test_that("the predictive-level check aborts only dynamic binary or poisson fits
 		class = "lame_predictive_level"
 	)
 	expect_match(conditionMessage(e), "mean count")
+	expect_error(
+		lame:::.lame_predictive_level_check("poisson", TRUE, Yp * 3 * n, Yp, n, ve = 0.3),
+		class = "lame_predictive_level"
+	)
+	# counts over six orders of magnitude: a mean count within the replicated spread holds
+	Yw = array(round(10^runif(2 * 6 * 6, 3, 9)), c(6, 6, 2)); for (tt in 1:2) diag(Yw[, , tt]) = NA
+	expect_false(lame:::.lame_predictive_level_check("poisson", TRUE, Yw * 1.6 * n, Yw, n, ve = 1.3))
 })
 
 test_that("every documented latent-scale prior element is recognised", {

@@ -202,16 +202,18 @@ test_that("the note gives the number of cells once, in one wording", {
 test_that("ame() on a bipartite network drops the cells with a missing covariate", {
 	d = cov_hole(cov_data("bipartite", Tt = 1))
 	r = watch(fit_ame(d))
-	o = oracle(d)
-	expect_identical(na_cells(r$val$Y), o)
-	expect_identical(note_count(r$msgs), as.integer(sum(o[[1]])))
+	# a missing node covariate leaves its row (r04) or column (c06) with no observed
+	# cell, so that actor is left out and the other cells keep the rule
+	o = oracle(d)[[1]][-4, -6, drop = FALSE]
+	expect_identical(r$val$dropped_actors, list(row = "r04", col = "c06"))
+	expect_identical(na_cells(r$val$Y), list(o))
+	expect_identical(note_count(r$msgs), as.integer(sum(o)))
 	expect_equal(sum(grepl(cov_note, r$msgs)), 1L)
 	# no data-augmentation warning
 	expect_false(any(grepl("data-augmented", r$warns)))
 	expect_false(anyNA(r$val$X))
 	# the fit is that of the data with those cells hidden and the values filled
-	# in (dyadic holes only: ame() stops on a bipartite row or column that the
-	# user leaves with no observed cell)
+	# in (dyadic holes only, so no actor is left out)
 	d1 = cov_hole(cov_data("bipartite", Tt = 1), nodes = FALSE)
 	same = suppressMessages(fit_ame(d1))
 	hand = suppressMessages(fit_ame(hidden(d1)))

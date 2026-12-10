@@ -40,7 +40,9 @@
 #' position vectors in the plotted dimensions are labelled and the rest are
 #' drawn as small light points. The biplot of a bipartite fit rescales the
 #' row positions for display so that their root-mean-square radius equals
-#' that of the column positions, and says so in the caption.
+#' that of the column positions, and says so in the caption. A symmetric fit
+#' has one set of positions, so its maps draw each actor once, with no
+#' node-type legend.
 #'
 #' Interpretation (this is an eigenmodel, not a latent-distance model):
 #' - The latent contribution to a tie i -> j is the inner product u_i' v_j:
@@ -68,18 +70,24 @@
 #' @param nodes Which side to draw: \code{"both"} (default), \code{"row"}
 #'        (row actors; senders in a one-mode network) or \code{"col"} (column
 #'        actors; receivers). A symmetric fit has one set of positions: the maps
-#'        take only \code{"both"}, and the heatmap takes \code{"row"} or
-#'        \code{"col"} (the same similarity of its nodes) or \code{"both"}.
-#' @param vscale Scaling factor for V positions relative to U (default 0.8)
+#'        draw each actor once and take only \code{"both"}, and the heatmap takes
+#'        \code{"row"} or \code{"col"} (the same similarity of its nodes) or
+#'        \code{"both"}.
+#' @param vscale Scaling factor for V positions relative to U (default 0.8). It
+#'        does nothing for a symmetric fit, which has one set of positions.
 #' @param show.edges Logical; if TRUE, show network edges (default FALSE)
 #' @param edge.alpha Transparency for edges (default 0.3)
 #' @param node.size Node size: a numeric value, \code{"degree"} to scale by degree (needs \code{Y}), or \code{"magnitude"} (the default) to scale by the length of each latent vector
 #' @param label.nodes Logical; if TRUE, show node labels (default TRUE)
 #' @param label.size Size of node labels (default 3)
 #' @param show.usernames Which nodes to label: an integer (that many nodes, ranked by latent magnitude when available, else by degree), \code{TRUE} for all, a character vector of actor names, or \code{NULL} for the default
-#' @param sender.color Color for sender/row nodes (default "darkred")
+#' @param sender.color Color for sender/row nodes, and for the nodes of a
+#'        symmetric fit (default "darkred")
 #' @param receiver.color Color for receiver/column nodes (default "darkblue")
-#' @param colors Optional vector of colors for nodes (e.g., for communities)
+#' @param colors Optional vector with one value per drawn node: a group label,
+#'        such as a community. Nodes are coloured by group through the default
+#'        palette and a legend names the groups; add
+#'        \code{ggplot2::scale_colour_manual()} to the plot to set the colours.
 #' @param title Optional title for the plot
 #' @param time_point For dynamic UV, which time point to plot (default: last).
 #'                   Can be numeric index or "average" for time-averaged
@@ -214,7 +222,8 @@ uv_plot <- function(
 					highlight = highlight,
 					dims = dims,
 					nodes = nodes,
-					k = k
+					k = k,
+					symmetric = is_sym
 				))
 			}
 			n_times <- dim(U)[3]
@@ -307,7 +316,7 @@ uv_plot <- function(
 	n_row <- nrow(U)
 	n_col <- nrow(V)
 	is_bip <- !is.null(fit) && identical(fit$mode, "bipartite")
-	row_type_label <- if (is_bip) "Row actor" else "Sender"
+	row_type_label <- if (is_bip) "Row actor" else if (is_sym) "Actor" else "Sender"
 	col_type_label <- if (is_bip) "Column actor" else "Receiver"
 	if (is.null(row.names)) {
 		row.names <- rownames(U)
@@ -318,7 +327,8 @@ uv_plot <- function(
 		if (is.null(col.names)) col.names <- paste0(if (is_bip) "C" else "R", 1:n_col)
 	}
 	show_row <- nodes != "col"
-	show_col <- nodes != "row"
+	# a symmetric fit has one set of positions, drawn once
+	show_col <- nodes != "row" && !is_sym
 	if (show.edges && !is.null(Y) && nodes != "both") {
 		cli::cli_abort(c(
 			"Edges join row and column nodes, so {.arg show.edges} needs both sides.",
@@ -513,15 +523,18 @@ uv_plot <- function(
 	if (show.edges && !is.null(Y)) {
 		ij <- which(!is.na(Y) & Y > 0, arr.ind = TRUE)
 		ij <- ij[order(ij[, 1], ij[, 2]), , drop = FALSE]
+		# a symmetric tie joins two drawn nodes and is drawn once
+		if (is_sym) ij <- ij[ij[, 1] < ij[, 2], , drop = FALSE]
+		to_off <- if (is_sym) 0L else n_row
 		if (nrow(ij) > 0) {
-			n_nodes <- n_row + n_col
+			n_nodes <- if (is_sym) n_row else n_row + n_col
 			edge_data <- do.call(rbind, lapply(seq_along(panels), function(i) {
 				off <- (i - 1L) * n_nodes
 				out <- data.frame(
 					x = node_data$x[off + ij[, 1]],
 					y = node_data$y[off + ij[, 1]],
-					xend = node_data$x[off + n_row + ij[, 2]],
-					yend = node_data$y[off + n_row + ij[, 2]],
+					xend = node_data$x[off + to_off + ij[, 2]],
+					yend = node_data$y[off + to_off + ij[, 2]],
 					weight = Y[ij]
 				)
 				if (multi) out$panel <- factor(panel_names[i], levels = panel_names)
@@ -556,6 +569,7 @@ uv_plot <- function(
 			data = point_data,
 			ggplot2::aes(color = color, shape = type, size = size)
 		)
+		if (is_sym) p <- p + ggplot2::guides(shape = "none")
 	} else {
 		# one legend name so colour and shape merge into a single legend
 		p <- p + ggplot2::geom_point(
@@ -567,9 +581,10 @@ uv_plot <- function(
 					c(sender.color, receiver.color),
 					c(row_type_label, col_type_label)
 				),
-				name = "Node type"
+				name = if (!is_sym) "Node type",
+				guide = if (is_sym) "none" else "legend"
 			) +
-			ggplot2::scale_shape_discrete(name = "Node type")
+			ggplot2::scale_shape_discrete(name = if (!is_sym) "Node type", guide = if (is_sym) "none" else "legend")
 	}
 
 	if (any(node_data$label != "")) {
@@ -995,7 +1010,8 @@ uv_plot_dynamic_internal <- function(
 	highlight = NULL,
 	dims = 1:2,
 	nodes = "both",
-	k = dim(U)[2]
+	k = dim(U)[2],
+	symmetric = FALSE
 ) {
 
 	# colorbrewer Dark2 for small actor sets
@@ -1030,7 +1046,9 @@ uv_plot_dynamic_internal <- function(
 	U <- .uv_dim_cols(U)
 	V <- .uv_dim_cols(V)
 	show_u <- nodes != "col"
-	show_v <- nodes != "row" && !is.null(V)
+	show_v <- nodes != "row" && !is.null(V) && !symmetric
+	u_type <- if (is_bip) "Row" else if (symmetric) "Actor" else "Sender"
+	type_title <- if (!symmetric) "Node type"
 	x_lab <- paste("Dimension", dims[1])
 	y_lab <- paste("Dimension", if (length(dims) == 2L) dims[2] else 2L)
 	caption <- .uv_dims_caption(dims, k, NULL)
@@ -1052,7 +1070,7 @@ uv_plot_dynamic_internal <- function(
 
 	if (plot_type == "trajectory") {
 		traj_data <- rbind(
-			if (show_u) .uv_paths(U, u_names, if (is_bip) "Row" else "Sender"),
+			if (show_u) .uv_paths(U, u_names, u_type),
 			if (show_v) .uv_paths(V, v_names, if (is_bip) "Col" else "Receiver")
 		)
 
@@ -1092,9 +1110,10 @@ uv_plot_dynamic_internal <- function(
 				x = x_lab,
 				y = y_lab,
 				colour = if (!is.null(highlight)) "Actor" else NULL,
-				linetype = "Node type",
-				shape = "Node type"
+				linetype = type_title,
+				shape = type_title
 			)
+		if (symmetric) p <- p + ggplot2::guides(linetype = "none", shape = "none")
 		if (!is.null(caption)) p <- p + ggplot2::labs(caption = caption)
 		if (!is.null(highlight)) {
 			p <- p + ggplot2::scale_colour_manual(values = h_cols)
@@ -1171,7 +1190,7 @@ uv_plot_dynamic_internal <- function(
 						y = U[, 2, t],
 						node = u_names,
 						time = time_labels[t],
-						type = if (is_bip) "Row" else "Sender",
+						type = u_type,
 						stringsAsFactors = FALSE
 					)
 				},
@@ -1212,9 +1231,11 @@ uv_plot_dynamic_internal <- function(
 			ggplot2::labs(
 				x = x_lab,
 				y = y_lab,
-				colour = if (is.null(colors)) "Node type" else NULL,
-				shape = "Node type"
+				colour = if (is.null(colors)) type_title else NULL,
+				shape = type_title
 			)
+		if (symmetric) p <- p + ggplot2::guides(shape = "none")
+		if (symmetric && is.null(colors)) p <- p + ggplot2::guides(colour = "none")
 		if (!is.null(caption)) p <- p + ggplot2::labs(caption = caption)
 
 		if (label.nodes && n <= 10) {

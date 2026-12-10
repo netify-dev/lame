@@ -154,13 +154,14 @@ test_that("the dynamic route has no forecasts: a horizon is refused by name", {
 	expect_error(predict(fit, h = 0.5), "non-negative integer")
 })
 
-test_that("the cells of an actor with no observed cell carry that actor's prior variance", {
+test_that("an actor with no observed cell is left out of the predictive fit", {
 	d = dpr_panel("binary", n = 12, Tt = 3, seed = 5)
 	d$Y = lapply(d$Y, function(y) { y[3, ] = NA; y[, 3] = NA; y })
-	fit = dpr_fit(d, "binary")
+	fit = suppressMessages(dpr_fit(d, "binary"))
+	expect_identical(fit$dropped_actors, "a03")
 	ve = fit$eb$predictive$var_effects
+	expect_identical(dim(ve)[1:2], c(11L, 11L))
 	prior = fit$eb$sab[1, 1] + fit$eb$ab_dynamics$stationary_variance
-	expect_gt(min(ve[3, -3, ]), prior)
 	expect_true(all(ve[1, 2, ] < prior))
 	expect_true(all(is.finite(unlist(fitted(fit))[!is.na(unlist(fit$EZ))])))
 })

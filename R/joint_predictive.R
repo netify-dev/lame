@@ -134,6 +134,12 @@
 				class = "lame_predictive_draws"
 			)
 		rho <- unname(fit$RHO[s, t])
+		if (is.matrix(fit$VE) && nrow(fit$VE) == dim(fit$BETA)[1L] && ncol(fit$VE) >= t) ve <- unname(fit$VE[s, t])
+	}
+	# a dynamic_rho period with no data has no reciprocity or error variance: no replicate
+	if (!bip && !sym && isTRUE(fit$dynamic_rho) && is.na(rho)) {
+		Y <- matrix(NA_real_, nrow(eta), ncol(eta), dimnames = dimnames(eta))
+		return(list(Y = Y, Z = Y))
 	}
 	if (length(ve) != 1L || !is.finite(ve) || ve < 0 || !is.finite(rho) || abs(rho) > 1)
 		cli::cli_abort("Predictive simulation requires finite valid observation variance and correlation draws.")

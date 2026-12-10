@@ -714,7 +714,7 @@ test_that("a network with no observed cells raises an error", {
 	suppressWarnings(
 		expect_error(
 			ame_als(Yempty, family = "normal", verbose = FALSE),
-			"No observed cells"
+			"Too few actors have an observed cell"
 		)
 	)
 })

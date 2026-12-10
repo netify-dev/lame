@@ -48,7 +48,10 @@
 #'   cells of \eqn{\log \phi(y; \hat y, v_e)}, the normal log density at the
 #'   prediction with the fit's residual variance \eqn{v_e}: the posterior mean
 #'   of \code{VC[, "ve"]} for an MCMC fit, the fitted \code{VC["ve"]} for a
-#'   fast fit. It is \code{NA} when \code{fit} is not supplied.
+#'   fast fit. A \code{lame()} fit with \code{dynamic_rho = TRUE} scores each
+#'   cell at the posterior mean of its period's variance (\code{fit$VE}), so
+#'   \code{y_obs} is then a list of one matrix per period. It is \code{NA}
+#'   when \code{fit} is not supplied.
 #'
 #' @examples
 #' \donttest{
@@ -74,6 +77,12 @@ evaluate_heldout <- function(y_obs, y_pred, mask, family = "binary", fit = NULL)
 		if (is.list(z)) unlist(lapply(z, as.vector)) else as.vector(z)
 	}
 	y <- to_vec(y_obs); p <- to_vec(y_pred); m <- to_vec(mask)
+	# the period of each cell: list element or slice of a 3-d array
+	per <- if (is.list(y_obs)) {
+		rep(seq_along(y_obs), vapply(y_obs, length, integer(1)))
+	} else if (length(dim(y_obs)) == 3L) {
+		rep(seq_len(dim(y_obs)[3L]), each = prod(dim(y_obs)[1:2]))
+	} else rep(1L, length(y))
 	if (length(y) != length(p) || length(y) != length(m)) {
 		cli::cli_abort("{.arg y_obs}, {.arg y_pred} and {.arg mask} must have the same shape.")
 	}
@@ -83,6 +92,8 @@ evaluate_heldout <- function(y_obs, y_pred, mask, family = "binary", fit = NULL)
 	}
 	y <- y[keep]; p <- p[keep]
 	n_eval <- length(y)
+	n_per <- if (is.list(y_obs)) length(y_obs) else if (length(dim(y_obs)) == 3L) dim(y_obs)[3L] else 1L
+	per <- per[keep]
 
 	if (family %in% "binary") {
 		# an outcome with values other than 0/1 is thresholded at zero, as ame_als(), ame() and lame() do
@@ -128,7 +139,17 @@ evaluate_heldout <- function(y_obs, y_pred, mask, family = "binary", fit = NULL)
 		mae <- mean(abs(err))
 		# the predictive density uses the fit's own residual variance
 		ve <- if (is.null(fit)) NA_real_ else .lame_heldout_ve(fit)
-		mean_logdens <- if (is.na(ve)) NA_real_ else
+		# a dynamic_rho fit: each cell at its period's residual variance
+		if (length(ve) > 1L) {
+			if (n_per != length(ve)) {
+				cli::cli_abort(
+					"{.arg y_obs} needs one matrix per period of {.arg fit} ({length(ve)}), as its residual variance moves by period.",
+					class = "lame_heldout_fit"
+				)
+			}
+			ve <- ve[per]
+		}
+		mean_logdens <- if (anyNA(ve)) NA_real_ else
 			mean(stats::dnorm(y, mean = p, sd = sqrt(ve), log = TRUE))
 		return(data.frame(
 			n_eval = n_eval,
@@ -167,8 +188,12 @@ evaluate_heldout <- function(y_obs, y_pred, mask, family = "binary", fit = NULL)
 		)
 	}
 	VC <- fit$VC
-	ve <- if (is.matrix(VC) && "ve" %in% colnames(VC)) mean(VC[, "ve"]) else if ("ve" %in% names(VC)) unname(VC[["ve"]]) else NA_real_
-	if (!is.finite(ve) || ve <= 0) {
+	ve <- if (isTRUE(fit$dynamic_rho) && is.matrix(fit$VE)) {
+		unname(colMeans(fit$VE))
+	} else if (is.matrix(VC) && "ve" %in% colnames(VC)) mean(VC[, "ve"]) else if ("ve" %in% names(VC)) unname(VC[["ve"]]) else NA_real_
+	# a dynamic_rho period with no data has no variance (NA); a cell scored there has no density
+	has <- if (isTRUE(fit$dynamic_rho) && length(ve) > 1L) !is.na(ve) else rep(TRUE, length(ve))
+	if (!any(has) || !all(is.finite(ve[has])) || any(ve[has] <= 0)) {
 		cli::cli_abort(
 			"{.arg fit} carries no finite positive residual variance {.code ve}.", class = "lame_heldout_fit"
 		)

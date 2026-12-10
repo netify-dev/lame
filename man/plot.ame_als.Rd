@@ -15,8 +15,10 @@
 \code{x}, invisibly.
 }
 \description{
-Plots the block coordinate descent deviance/SSE history -- a convergence
-diagnostic for an \code{\link{ame_als}} or \code{\link{lame_als}}
-fit. For substantive plots see \code{\link{uv_plot}}, \code{\link{ab_plot}}
+Plots the convergence history a fast fit stores -- for a fit of
+\code{\link{ame_als}} or \code{\link{lame_als}}, the penalized working
+residual sum of squares over the sweeps of the last reweighting step of its
+posterior mode. A fit that stores fewer than two values, such as a refit,
+stops with an error that names the substantive plots. For substantive plots see \code{\link{uv_plot}}, \code{\link{ab_plot}}
 and \code{\link{gof_plot}}.
 }

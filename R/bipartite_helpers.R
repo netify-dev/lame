@@ -41,17 +41,20 @@ init_bipartite_startvals <- function(
 			miss <- is.na(Z[, , t])
 			if (any(miss)) {
 				slice <- Z[, , t]
+				# a period with no observed cell is drawn around zero
 				slice[miss] <- stats::rnorm(
 					sum(miss),
-					mean = stats::median(slice, na.rm = TRUE),
+					mean = if (all(miss)) 0 else stats::median(slice, na.rm = TRUE),
 					sd = 1
 				)
 				Z[, , t] <- slice
 			}
 		} else if (family == "ordinal") {
-			# rank-normal start on observed cells; missing cells get a standard normal draw
+			# rank-normal start on observed cells; missing cells (every cell of an empty period) get a
+			# standard normal draw
+			y_top <- if (any(!is.na(Yt))) max(Yt, na.rm = TRUE) else 0
 			Z[, , t] <- matrix(
-				qnorm((Yt + 0.5) / (max(Yt, na.rm = TRUE) + 1)),
+				qnorm((Yt + 0.5) / (y_top + 1)),
 				nA,
 				nB
 			)

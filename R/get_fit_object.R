@@ -51,6 +51,8 @@
 #' @param dynamic_rho logical indicating whether residual dyadic reciprocity
 #'   varies by period.
 #' @param RHO matrix of per-iteration, per-period dyadic reciprocity draws.
+#' @param VE matrix of per-iteration, per-period error variance draws
+#'   (\code{dynamic_rho = TRUE}).
 #' @param rho_path numeric vector of period-specific dyadic reciprocity values.
 #' @param period_exposure optional vector of period exposures (Poisson); the
 #'   fitted mean count of a period is multiplied by its exposure.
@@ -95,6 +97,7 @@ get_fit_object <- function(
 	SIGMA_BETA = NULL,
 	dynamic_rho = FALSE,
 	RHO = NULL,
+	VE = NULL,
 	rho_path = NULL,
 	L_dyn = NULL,
 	period_exposure = NULL
@@ -525,8 +528,14 @@ get_fit_object <- function(
 	if (!is.null(RHO)) {
 		fit$RHO <- RHO
 		fit$rho_path <- colMeans(RHO, na.rm = TRUE)
+		fit$rho_path[is.nan(fit$rho_path)] <- NA_real_
 	} else if (!is.null(rho_path)) {
 		fit$rho_path <- rho_path
+	}
+	if (!is.null(VE)) {
+		fit$VE <- VE
+		fit$ve_path <- colMeans(VE, na.rm = TRUE)
+		fit$ve_path[is.nan(fit$ve_path)] <- NA_real_
 	}
 	if (!is.null(Y_obs)) fit$Y <- Y_obs
 	if (bip) {

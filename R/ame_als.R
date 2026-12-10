@@ -3345,7 +3345,8 @@
 					n_far = sum(sel$different),
 					n_cmp = sum(sel$converged) - 1L,
 					criterion = sel$criterion,
-					gap = max(sel$excess[sel$different])
+					gap = max(sel$excess[sel$different]),
+					gap_log = max(sel$log_marginal[sel$best] - sel$log_marginal[sel$different])
 				)
 			}
 		} else {
@@ -3474,15 +3475,15 @@
 #'
 #' @description
 #' Fits an additive and multiplicative effects (AME) model to a single
-#' cross-sectional network by \strong{iterative block coordinate descent},
-#' producing fast estimates with standard errors and no MCMC. For
-#' normal, binary and Poisson data the estimator is an empirical-Bayes / variational
+#' cross-sectional network without MCMC, producing fast estimates with standard
+#' errors. The estimator is an empirical-Bayes / variational
 #' estimator of the model that \code{\link{ame}} samples (see
 #' \strong{Empirical-Bayes estimator} in Details); its \code{vcov()} and \code{confint()} are Laplace
 #' approximations, and every reported variance component, actor effect, latent
 #' position and product cell carries a standard error.
 #'
-#' The estimation algorithm adapts the \emph{iterative block coordinate
+#' Its iteration, which updates the coefficients and additive effects and the
+#' latent factors in turn, adapts the \emph{iterative block coordinate
 #' descent} estimator of the Social Influence Regression (SIR) model of
 #' Hoff & Minhas (the algorithm implemented in \code{sir::sir_alsfit()} and
 #' nicknamed "ALS" in that package) to the AME model. It is a port and
@@ -3497,26 +3498,17 @@
 #'
 #' The AME decomposition
 #' \deqn{z_{ij} = \mu + \beta' x_{ij} + a_i + b_j + u_i' v_j + \epsilon_{ij}}
-#' is conditionally linear: it is a linear regression in \eqn{(\mu, \beta, a, b)}
-#' for fixed multiplicative factors \eqn{(U, V)}, and the optimal rank-\code{R}
-#' \eqn{(U, V)} for fixed \eqn{(\mu, \beta, a, b)} is the truncated SVD of the
-#' residual matrix. The estimator therefore cycles, until the residual sum of
-#' squares stabilises, through three blocks --- each a monotone
-#' (objective-non-increasing) update: a joint least-squares solve for the
-#' intercept \eqn{\mu} and regression coefficients \eqn{\beta} (an exactly
-#' rank-deficient design is refused with an error of class
-#' \code{"lame_design_rank"} that names the aliased columns);
-#' an exact solve of the additive effects \eqn{(a, b)} (Gauss-Seidel sweeps
-#' started from the direct solution of their normal equations, and an exact
-#' eigen solve wherever the sweeps do not reach the normal equations, as on a
-#' weakly connected observed-dyad graph; a residual above the tolerance after
-#' the exact solve stops the fit with an error of class
-#' \code{"lame_als_numerical"});
-#' and a weighted low-rank update for the multiplicative factors \eqn{(U, V)}
-#' via SVD (eigen-decomposition when \code{symmetric = TRUE}). The weighting
-#' makes the multiplicative step correct for unbalanced longitudinal panels
-#' (dyads observed at unequal numbers of time points); severely unbalanced
-#' panels converge in more iterations. A fit that does not settle is handled
+#' is conditionally linear: for fixed multiplicative factors \eqn{(U, V)} it is
+#' linear in \eqn{(\mu, \beta, a, b)}, and for fixed \eqn{(\mu, \beta, a, b)}
+#' each factor row solves a ridge regression under the factor prior. The fit
+#' updates the two blocks in turn: the intercept, the coefficients and all the
+#' additive effects, solved jointly and exactly in one system under the prior of
+#' the effects (an exactly rank-deficient design is refused with an error of class
+#' \code{"lame_design_rank"} that names the aliased columns), and the rows of the
+#' latent factors. It runs in two stages, the posterior mode and the variational
+#' posterior started from it, described in \strong{Empirical-Bayes estimator} and
+#' \strong{Variational posterior} below. \code{tol} and \code{max_iter} set the stopping rules and the
+#' budgets of both stages. A fit that does not settle is handled
 #' by the rank rule of \strong{Choosing the rank} below: its weakest column is
 #' retired, or it is continued from its last iterate and, when it still does not
 #' settle, that iterate is returned with a warning of class \code{"lame_als_unsettled"}
@@ -3558,10 +3550,15 @@
 #' solved jointly and exactly from dyad-level sums, in one dense system with no
 #' centring step. (2) \eqn{\Sigma_{ab}}{Sigma_ab} is updated by an EM step from the
 #' effects and their Laplace covariance, under the inverse-Wishart prior that
-#' \code{lame()} puts on it for binary data, so that the penalty is the MCMC
-#' prior, except that a directed network gives it the weight of one actor (the
-#' sampler's weight, with its diagonal scale, pulls the covariance of the sender
-#' and receiver effects toward zero); without a prior the update drives the
+#' \code{lame()} puts on it for binary data: its probit-moment scale, read from
+#' every period, and, for an undirected or a bipartite network, its weight of
+#' \eqn{4 v}{4 v} pseudo-actors (\eqn{v \ge 1}{v >= 1} is 0.25 over the mean
+#' Bernoulli variance of the moment fit). A directed network keeps the scale and
+#' takes the weight \eqn{1 + (4 v - 1) / (1 + (n / 80)^4)}{1 + (4 v - 1) / (1 + (n / 80)^4)},
+#' \eqn{n} the actors on its shorter side: about the sampler's weight for a small
+#' network and about one actor for a large one (the sampler's weight, with its
+#' diagonal scale, pulls the covariance of the sender and receiver effects toward
+#' zero once the network is large); without a prior the update drives the
 #' variance to zero on sparse networks and with a latent term. (3) The coefficients solve the
 #' Laplace-marginal estimating equations instead of the penalised-fit ones: the
 #' score of every cell loses half the derivative of the log determinant of the
@@ -3714,10 +3711,12 @@
 #' sections above (coefficients, sender and receiver effects, latent product). An actor
 #' without a count on a side keeps a finite effect, shrunk towards the prior mean as in
 #' the sampler. The effects have the Gaussian prior of the
-#' binary fit, with the scale and the degrees of freedom that \code{ame()} and
-#' \code{lame()} give counts: the variance across actors of the centred log row and column
-#' rates (a half-count pseudo-observation keeps an empty actor finite) and
-#' \eqn{\mathrm{round}(4 + 3 n / 100)} degrees of freedom, \eqn{n} the number of actors;
+#' binary fit, with the scale that \code{ame()} and
+#' \code{lame()} give counts, the variance across actors of the centred log row and column
+#' rates (a half-count pseudo-observation keeps an empty actor finite), and the weight of
+#' one actor: those rates carry the latent product and the count noise, so the scale lies
+#' above the effect variance, and the sampler's weight of \eqn{\mathrm{round}(4 + 3 n / 100)}
+#' actors would pull the estimate towards it;
 #' the factors have the priors of the binary fit. The variance of the noise \eqn{v_e} is a
 #' hyperparameter, estimated as the covariance of the effects is, by type-II maximum
 #' likelihood: it is the value that maximises the Laplace marginal likelihood of the model
@@ -3861,9 +3860,11 @@
 #' not an approximation: at \code{R = 0} the fit is the posterior mean (the best linear unbiased prediction) of the
 #' linear Gaussian model at the fitted hyperparameters, and \code{vcov()} is its generalised least squares covariance
 #' (checked against an independent computation to 1e-6 in the tests). The effects have the Gaussian prior
-#' \eqn{(a_i, b_i) \sim N(0, \Sigma_{ab})}{(a_i, b_i) ~ N(0, Sigma_ab)} and the inverse-Wishart prior on \eqn{\Sigma_{ab}}{Sigma_ab}
-#' that \code{ame()} and \code{lame()} give a normal response (the scale is the mean variance of the row and the column means
-#' of the centred response, \eqn{\mathrm{round}(4 + 3 n / 100)} degrees of freedom), the coefficients are flat, and the node
+#' \eqn{(a_i, b_i) \sim N(0, \Sigma_{ab})}{(a_i, b_i) ~ N(0, Sigma_ab)} and an inverse-Wishart prior on \eqn{\Sigma_{ab}}{Sigma_ab}
+#' with the scale that \code{ame()} and \code{lame()} give a normal response, the mean variance of the row and the column means
+#' of the centred response. That scale carries the noise and the latent product and lies above the effect variance, so the
+#' prior has the weight of one actor once the shorter side of the network has more actors than the sampler's weight
+#' \eqn{\mathrm{round}(4 + 3 n / 100)}{round(4 + 3 n / 100)} (\eqn{n} the row actors), and the sampler's weight otherwise. The coefficients are flat, and the node
 #' covariates are fixed effects of the prior mean of the effects. The variance of the noise \eqn{s^2}{s2} is a hyperparameter with the
 #' sampler's inverse-gamma prior of one degree of freedom on the scale \code{prior$s20}, by default the variance of the
 #' observed responses. \eqn{s^2}{s2} and \eqn{\Sigma_{ab}}{Sigma_ab} are the fixed points of the EM images that the samplers draw from
@@ -3871,7 +3872,10 @@
 #' moments, so that they are net of the degrees of freedom the effects and the factors use:
 #' \eqn{s^2 = (s_{20} + \sum E[e^2]) / (N - 1)}{s2 = (s20 + sum E[e^2]) / (N - 1)} with
 #' \eqn{E[e^2] = (y - m)^2 + v}{E[e^2] = (y - m)^2 + v} (\eqn{m} and \eqn{v} the mean and variance of the predictor of the cell
-#' under the posterior). The factors of a latent rank are the variational posterior of the binary fit, with its cavity rule for the scale of their
+#' under the posterior) at \code{R = 0}. With a latent rank the numerator also takes the noise that the factor columns
+#' absorb beyond their regular share (the excess of their singular values over the edge of the noise spectrum), and the fit
+#' is solved again with \eqn{s^2}{s2} held at the new value, for up to five rounds, until it moves by less than 1e-4
+#' relative. The factors of a latent rank are the variational posterior of the binary fit, with its cavity rule for the scale of their
 #' prior and the priors of the samplers (a directed network the shared prior of \code{ame()} and \code{lame()}, whose scale is
 #' that of the effects). The fitted values are the posterior means of the predictor; the response is Gaussian, so they are
 #' also the predictive means.
@@ -4192,14 +4196,21 @@
 #'
 #' \strong{Row/column (node) covariates.} A node covariate broadcasts to a
 #' per-actor constant, which is collinear with the additive sender/receiver
-#' effect, so its coefficient is not identified by the objective alone. It is
-#' identified here by an explicit constraint: the additive effects are taken
-#' orthogonal to the node covariates, and \code{beta_row}/\code{beta_col} are
-#' the corresponding between-actor regression coefficients (the additive
-#' effects then carry only the residual heterogeneity). This is the standard
-#' estimand under the assumption that the additive effects are uncorrelated
-#' with the node covariates; if that assumption is doubtful the coefficient
-#' absorbs the covariate-correlated part of the additive heterogeneity.
+#' effect. As in \code{\link{ame}} and \code{\link{lame}}, its coefficient is
+#' the prior mean of the effects (a sender effect \eqn{a_i} has prior mean
+#' \eqn{\gamma' w_i}{gamma' w_i}, and likewise a receiver effect), and it is solved
+#' jointly with the intercept, the dyadic coefficients and the effects. At
+#' \code{R = 0} the reported effects \code{a} and \code{b} are the actors'
+#' deviations from that mean, \eqn{a_i - \gamma' w_i}{a_i - gamma' w_i}. With a
+#' latent rank they also carry what centring the positions over the actors moves
+#' out of the product, as the sampler stores its draws:
+#' \eqn{(u_i - \bar u)' \bar v}{(u_i - ubar)' vbar} for a sender and
+#' \eqn{(v_j - \bar v)' \bar u}{(v_j - vbar)' ubar} for a receiver (with the
+#' eigenvalues \code{L} between the two for a symmetric network), the intercept
+#' taking \eqn{\bar u' \bar v}{ubar' vbar}. A \code{lame_als()} fit also centres
+#' the effects at mean zero over the observed actors, the intercept taking the
+#' means. No constraint ties the effects to the covariates. The coefficients are named after the covariate with the suffix
+#' \code{_row} or \code{_col} (\code{_node} for a symmetric network).
 #' Time-varying node covariates are summarised by their per-actor mean; if a
 #' node covariate varies within actor over time the discarded within-actor
 #' variation triggers a warning.
@@ -4217,8 +4228,9 @@
 #' dyad missing in both is unobserved. The per-actor mean of a node covariate
 #' runs over the periods in which it is observed. An actor missing a node
 #' covariate in every period has no
-#' observed cell on that side: the fit leaves its effect there to the prior
-#' (zero when the actor has no cell on either side). A covariate that is
+#' observed cell on that side: the fit leaves its effect there to the prior,
+#' and an actor with no observed cell on either side is left out of the fit
+#' (see \code{Y}). A covariate that is
 #' missing everywhere stops the fit, as it does
 #' in \code{\link{ame}} and \code{\link{lame}}.
 #'
@@ -4270,6 +4282,10 @@
 #'   A cross-sectional \pkg{netify} object is also accepted and converted with
 #'   \code{netify::to_lame()}; when \code{family} or \code{mode} is omitted,
 #'   the value inferred by \pkg{netify} is used.
+#'   An actor with no observed cell (unipartite: none as sender and
+#'   none as receiver; bipartite: a row or a column with none), counting a cell
+#'   left unobserved by a missing covariate as unobserved, is left out of the fit:
+#'   a message names it and \code{fit$dropped_actors} lists it.
 #' @param Xdyad an \code{n_row x n_col} matrix or \code{n_row x n_col x pd}
 #'   array of dyadic covariates, or \code{NULL}. A 2-D matrix is wrapped as a
 #'   single slice named after the argument expression, so
@@ -4291,26 +4307,43 @@
 #'   Every dyadic covariate slice must be symmetric: an asymmetric one is an
 #'   error of class \code{lame_symmetric_xdyad} that names the slice (and, for a
 #'   panel, its first period), as in \code{\link{ame}} and \code{\link{lame}}.
-#' @param max_iter maximum number of block coordinate descent iterations
-#'   (default 200), and maximum number of outer reweighting steps for IRLS. A
+#' @param max_iter iteration budget (default 200): the maximum number of
+#'   reweighting steps of the posterior mode (a normal fit, whose first mode only
+#'   starts the variational stage, takes at most four there), and the base of the
+#'   other budgets below. A
 #'   fit that does not settle within it follows the rank rule of
 #'   \strong{Choosing the rank} in \code{\link{ame_als}} (a retired column, or a warning of class
 #'   \code{"lame_als_unsettled"}); with \code{max_iter} below 200 a stop at
 #'   the limit is not retired but continued, then returned at its last iterate with that warning. A reweighting step runs at most five
 #'   sweeps (it refreshes the weights, the Laplace correction and the variance
 #'   updates after them). The variational stage runs at most
-#'   \code{20 * max_iter} iterations (\code{2 * max_iter} with
-#'   \code{options(lame.eb_scale = "plugin")}). A fit whose iteration does
+#'   \code{20 * max_iter} iterations with a latent rank (\code{2 * max_iter} at
+#'   \code{R = 0} or with \code{options(lame.eb_scale = "plugin")}); a fit with
+#'   a dyadic correlation that reaches that budget is continued once by the same
+#'   number, a variational stage stopped at its limit is run again with five
+#'   times its budget, and a normal fit with a latent rank is solved again at its
+#'   updated noise variance up to five times, each with that budget. The refits
+#'   behind the uncertainty of the factor scale have their own budget of 200
+#'   iterations (800 on a retry). A fit whose iteration does
 #'   not settle retires its weakest latent column and fits the next rank down
 #'   when that fit's lower bound is at least as high
 #'   (see \strong{A rank the data do not support}); a \code{max_iter} below 200
 #'   disables that for an iteration that merely ran out of it.
-#' @param tol convergence tolerance on the relative change in residual sum of
-#'   squares (default \code{1e-6}). IRLS additionally requires the largest
-#'   penalized likelihood score, scaled by the square root of its Fisher
-#'   information plus penalty curvature, and the largest absolute log variance
-#'   update to be at most
-#'   \code{sqrt(tol)}.
+#' @param tol convergence tolerance (default \code{1e-6}). The posterior mode
+#'   is certified when the largest penalized likelihood score, scaled by the
+#'   square root of its Fisher information plus penalty curvature, the largest
+#'   change of a log variance, the changes of the effect covariance and the noise
+#'   variance, and the score of an unused latent column are each at most
+#'   \code{sqrt(tol)} (a normal fit uses at least \code{1e-4} there). The
+#'   variational stage stops when a full step moves the intercept and dyadic
+#'   coefficients, the additive effects and the observed product cells by less
+#'   than \code{tol} (in standard deviations of a normal response) and the
+#'   hyperparameters by less than \code{10 * tol} (\code{100 * tol} at
+#'   \code{R = 0} or with \code{options(lame.eb_scale = "plugin")}), or, along a
+#'   flat direction, moves them by less than \code{100 * tol} while raising the
+#'   objective by under 1e-8 of its size; that stage uses at least \code{1e-8}.
+#'   The sweeps inside a reweighting step stop on a relative change of the
+#'   penalized residual sum of squares below \code{min(tol, 1e-8)}.
 #' @param link link of a \code{binary} fit: \code{"probit"} (default; matches \code{\link{ame}}/\code{\link{lame}})
 #'   or \code{"logit"}. \code{poisson} always uses the log link;
 #'   ignored otherwise.
@@ -4325,7 +4358,8 @@
 #'   and \code{"full"} (8 starts) also try random low-rank starts and keep the
 #'   converged start with the lowest value of the criterion, evaluated at that
 #'   start's own scales: the Laplace marginal likelihood of the start, minus
-#'   twice its logarithm (\code{"Laplace marginal likelihood"}; see
+#'   twice its logarithm (four times for a symmetric network), so the kept start
+#'   has the highest marginal likelihood (\code{"Laplace marginal likelihood"}; see
 #'   \strong{Choosing the rank}), which integrates the effects and the factors
 #'   and does not move with the scale of a factor column the data do not use
 #'   (with the default variational stage every start is refined, and starts of
@@ -4365,7 +4399,7 @@
 #' @param verbose logical; print progress (default \code{TRUE}).
 #' @param seed random seed (default \code{6886}) for the random starts of
 #'   \code{multistart = "cheap"} / \code{"full"}; the caller's random number
-#'   state is restored afterwards. The block coordinate descent itself is
+#'   state is restored afterwards. The fit itself is
 #'   deterministic, so with \code{multistart = "none"} the point estimate does
 #'   not depend on it.
 #' @param dcor logical; whether a directed binary probit, Poisson or normal fit models the
@@ -4411,7 +4445,13 @@
 #'   estimates. When \code{R > 0} the fitted multiplicative surface is
 #'   exposed as \code{UVPM} (\code{U L U'} for symmetric fits, which also
 #'   carry it as \code{ULUPM}; \code{U V'} otherwise), matching the slot
-#'   names on MCMC fits.
+#'   names on MCMC fits. \code{fit$YPM} and \code{fit$fitted} hold the plug-in
+#'   fitted values, the response mean at the fitted predictor (for a binary fit
+#'   the plug-in probability), as a list with one matrix per period (a list of
+#'   one matrix for \code{ame_als()}); \code{fitted()} and \code{predict()}
+#'   return by default the predictive probability of a binary fit (the
+#'   expectation over the posterior of the predictor), as a single matrix for
+#'   \code{ame_als()}, as \code{\link{fitted.ame_als}} describes.
 #'   estimates \code{mu}, \code{beta}, \code{a}, \code{b}, \code{U}, \code{V}
 #'   (\code{L} for symmetric models), the linear predictor \code{EZ},
 #'   response-scale \code{fitted} values, working-scale \code{residuals},
@@ -4681,10 +4721,10 @@
 #'     and bipartite panels, and Student-t \code{dynamic_uv} for directed and
 #'     symmetric panels (bipartite t requests are refused).
 #'     \code{dynamic_uv_kind = "snap"} has no ALS route and is refused.
-#'     Node-covariate coefficients use the same orthogonal additive-effect
-#'     decomposition as \code{\link{lame_als}}; dynamic node coefficients use
-#'     period-specific node values when selected by \code{dynamic_beta}, while
-#'     static node coefficients use per-actor means. A dynamic normal fit whose latent product the
+#'     Node covariates enter with their values in each period, as in
+#'     \code{\link{lame}}, and their coefficients are prior means of the
+#'     effects, as in \code{\link{lame_als}}; a node coefficient selected by
+#'     \code{dynamic_beta} moves over the periods. A dynamic normal fit whose latent product the
 #'     data do not determine withholds it (\code{fit$eb$product_withheld}; see \strong{Choosing the rank of a
 #'     normal fit} in \code{\link{ame_als}}). Changing actor
 #'     composition requires row and column names on every slice so actors can
@@ -4778,6 +4818,14 @@ ame_als <- function(
 	}
 
 	mode <- match.arg(mode)
+	# an actor with no observed cell, once covariate missingness is carried into Y, leaves the fit
+	dropped <- .lame_fast_drop(Y, Xdyad, Xrow, Xcol, mode, symmetric, longitudinal = FALSE, R)
+	Y <- dropped$Y
+	Xdyad <- dropped$Xdyad
+	Xrow <- dropped$Xrow
+	Xcol <- dropped$Xcol
+	dropped_actors <- dropped$dropped
+	rm(dropped)
 	# a sparse or dense binary network warns (.lame_fast_binary_warn); a separated coefficient as the fit returns
 	.lame_fast_binary_warn(Y, family, mode, "ame")
 	on.exit(.ae_coef_separation_warn(returnValue()), add = TRUE)
@@ -4838,7 +4886,7 @@ ame_als <- function(
 			verbose
 		)
 	}
-	.ae_notes_attach(fit, notes_top)
+	.lame_with_dropped(.ae_notes_attach(fit, notes_top), dropped_actors)
 }
 
 
@@ -4846,10 +4894,8 @@ ame_als <- function(
 #'
 #' @description
 #' Fits an additive and multiplicative effects (AME) model to a longitudinal
-#' (replicated) network by \strong{iterative block coordinate descent},
-#' producing a fast fit without MCMC that reports a standard error for every
-#' estimate. For
-#' normal, binary and Poisson data it is an empirical-Bayes / variational
+#' (replicated) network without MCMC, producing a fast fit that reports a
+#' standard error for every estimate. It is an empirical-Bayes / variational
 #' estimator of the model that \code{\link{lame}} samples (see
 #' \code{\link{ame_als}}); its \code{vcov()} and \code{confint()} are Laplace
 #' approximations.
@@ -4871,6 +4917,10 @@ ame_als <- function(
 #'   positionally and must have one fixed layout. A longitudinal \pkg{netify}
 #'   object is also accepted and converted with
 #'   \code{netify::to_lame(lame = TRUE)}.
+#'   An actor with no observed cell in any period (unipartite: none as sender and
+#'   none as receiver; bipartite: a row or a column with none), counting a cell
+#'   left unobserved by a missing covariate as unobserved, is left out of the fit:
+#'   a message names it and \code{fit$dropped_actors} lists it.
 #' @param Xdyad a list of \code{T} dyadic covariate matrices/arrays, or \code{NULL}.
 #' @param Xrow a list of \code{T} row/sender covariate matrices, or \code{NULL}. In a symmetric model (\code{symmetric = TRUE}) each node covariate enters a dyad through both of its actors.
 #' @param Xcol a list of \code{T} column/receiver covariate matrices, or \code{NULL}. In a symmetric model a node covariate may be given in \code{Xrow}, in \code{Xcol} or in both, and each distinct covariate enters once, as \code{<name>_node}.
@@ -4894,8 +4944,14 @@ ame_als <- function(
 #'
 #' @inheritParams ame_als
 #'
-#' @return An object of class \code{"ame_als"}; see \code{\link{ame_als}},
-#'   including the per-start fields (\code{multistart_coefficients},
+#' @return An object of class \code{"ame_als"}; see \code{\link{ame_als}}.
+#'   \code{fit$YPM} and \code{fit$fitted} hold the plug-in fitted values (for a
+#'   binary fit the plug-in probability, the response mean at the fitted
+#'   predictor), as a list with one matrix per period; \code{fitted()} and
+#'   \code{predict()} return by default the predictive probability of a binary
+#'   fit (the expectation over the posterior of the predictor), as
+#'   \code{\link{fitted.ame_als}} describes. The fit carries the fields of
+#'   \code{ame_als()}, including the per-start fields (\code{multistart_coefficients},
 #'   \code{multistart_product_distance} and the others) that a fit with
 #'   \code{multistart} records. Named actors are returned sorted by name, as
 #'   \code{\link{lame}} returns them; covariates named with the same actors
@@ -4974,6 +5030,15 @@ lame_als <- function(
 	}
 
 	mode <- match.arg(mode)
+	# an actor with no observed cell in any period, once covariate missingness is carried into Y,
+	# leaves the fit
+	dropped <- .lame_fast_drop(Y, Xdyad, Xrow, Xcol, mode, symmetric, longitudinal = TRUE, R)
+	Y <- dropped$Y
+	Xdyad <- dropped$Xdyad
+	Xrow <- dropped$Xrow
+	Xcol <- dropped$Xcol
+	dropped_actors <- dropped$dropped
+	rm(dropped)
 	# a sparse or dense binary network warns (.lame_fast_binary_warn); a separated coefficient as the fit returns
 	.lame_fast_binary_warn(Y, family, mode, "lame")
 	on.exit(.ae_coef_separation_warn(returnValue()), add = TRUE)
@@ -5029,7 +5094,7 @@ lame_als <- function(
 			verbose
 		)
 	}
-	.ae_notes_attach(fit, notes_top)
+	.lame_with_dropped(.ae_notes_attach(fit, notes_top), dropped_actors)
 }
 
 # S3 methods for ame_als objects
@@ -5279,6 +5344,7 @@ predict.ame_als <- function(
 ) {
 	type <- match.arg(type)
 	plug_in <- .ae_resolve_plug_in(object, plug_in)
+	newdata <- .lame_newdata_kept(newdata, object$dropped_actors)
 	# refuse MCMC-only predict arguments such as `h`, which an ALS fit cannot use
 	dots <- list(...)
 	dot_names <- names(dots)
@@ -5426,9 +5492,11 @@ predict.ame_als <- function(
 #' Plot the convergence of a fast AME fit
 #'
 #' @description
-#' Plots the block coordinate descent deviance/SSE history -- a convergence
-#' diagnostic for an \code{\link{ame_als}} or \code{\link{lame_als}}
-#' fit. For substantive plots see \code{\link{uv_plot}}, \code{\link{ab_plot}}
+#' Plots the convergence history a fast fit stores -- for a fit of
+#' \code{\link{ame_als}} or \code{\link{lame_als}}, the penalized working
+#' residual sum of squares over the sweeps of the last reweighting step of its
+#' posterior mode. A fit that stores fewer than two values, such as a refit,
+#' stops with an error that names the substantive plots. For substantive plots see \code{\link{uv_plot}}, \code{\link{ab_plot}}
 #' and \code{\link{gof_plot}}.
 #'
 #' @param x an \code{ame_als} object.
@@ -5510,6 +5578,7 @@ print.ame_als <- function(x, digits = 4, ...) {
 		.ae_print_estimator(x, x$family, x$eb$estimator)
 		# a fit reporting no factor column (every column without product) has no product to describe
 		.ae_print_information(if (!identical(x$R, 0L)) x$eb$variational$information, x$eb$product_withheld)
+		if (!is.null(drop_line <- .lame_dropped_line(x$dropped_actors))) cli::cli_alert_info("{drop_line}")
 		# note that lame_als() is static even on a panel
 		if (!is.null(x$n_time) && x$n_time > 1L) {
 			cli::cli_alert_info(c(
@@ -5739,7 +5808,8 @@ summary.ame_als <- function(object, ...) {
 		bootstrap_R = object$meta$bootstrap_R,
 		bootstrap_type = object$meta$bootstrap_type,
 		bootstrap_withheld = if (have_bs) bs$withheld,
-		bootstrap_se_source = if (have_bs) bs$se_source
+		bootstrap_se_source = if (have_bs) bs$se_source,
+		dropped_line = .lame_dropped_line(object$dropped_actors)
 	)
 	class(out) <- "summary.ame_als"
 	out
@@ -5765,6 +5835,7 @@ print.summary.ame_als <- function(x, digits = 4, ...) {
 		.ae_print_unsettled(x$unsettled)
 		.ae_print_estimator(x, x$family, x$estimator)
 		.ae_print_information(x$information, x$product_withheld)
+		if (!is.null(x$dropped_line)) cli::cli_alert_info("{x$dropped_line}", wrap = TRUE)
 		if (!is.null(x$n_time) && x$n_time > 1L) {
 			cli::cli_alert_info(c(
 				"Static fit: {.code U}, {.code V}, {.code a} and {.code b} are shared across the {x$n_time} periods. ",

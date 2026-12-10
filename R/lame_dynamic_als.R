@@ -3059,6 +3059,15 @@ lame_dynamic_als <- function(
 	if (notes_top) on.exit(.ae_notes_close(), add = TRUE)
 	lowrank_user <- !missing(lowrank_method)
 	mode <- match.arg(mode)
+	# an actor with no observed cell in any period, once covariate missingness is carried into Y,
+	# leaves the fit, its restarts and its refits
+	dropped <- .lame_fast_drop(Y, Xdyad, Xrow, Xcol, mode, symmetric, longitudinal = TRUE, R)
+	Y <- dropped$Y
+	Xdyad <- dropped$Xdyad
+	Xrow <- dropped$Xrow
+	Xcol <- dropped$Xcol
+	dropped_actors <- dropped$dropped
+	rm(dropped)
 	dynamic_uv_kind <- match.arg(dynamic_uv_kind)
 	dynamic_beta_kind <- match.arg(dynamic_beta_kind)
 	link <- match.arg(link)
@@ -3494,7 +3503,7 @@ lame_dynamic_als <- function(
 		# keep the budget the fit used
 		eb_budget <- if (missing(max_iter)) 1000L else max_iter
 		call_args$max_iter <- eb_budget
-		return(.ae_notes_attach(
+		return(.lame_with_dropped(.ae_notes_attach(
 			.lde_dynamic_fit(
 				prep,
 				family,
@@ -3526,7 +3535,7 @@ lame_dynamic_als <- function(
 				beta_kind_by_block = if (!is.null(beta_kind_intercept)) c(intercept = beta_kind_intercept)
 			),
 			notes_top
-		))
+		), dropped_actors))
 	}
 	# the penalised routes honour none of these switches
 	.lda_warn_ignored_switches(names(Filter(
@@ -3591,7 +3600,7 @@ lame_dynamic_als <- function(
 			),
 			lame_fast_binary_density = function(w) invokeRestart("muffleWarning")
 		)
-		return(.ae_notes_attach(.ae_actor_order_kept(fit), notes_top))
+		return(.lame_with_dropped(.ae_notes_attach(.ae_actor_order_kept(fit), notes_top), dropped_actors))
 	}
 	# a static fit informs from its own preparation, a dynamic one here
 	.lame_inform_cov_na(prep$cov_na$n)
@@ -5003,7 +5012,7 @@ lame_dynamic_als <- function(
 			call_args = call_args
 		)
 	}
-	.ae_notes_attach(fit_out, notes_top)
+	.lame_with_dropped(.ae_notes_attach(fit_out, notes_top), dropped_actors)
 }
 
 #' @export
@@ -5021,6 +5030,7 @@ predict.lame_dynamic_als <- function(
 	# a withheld product (.ae_withhold_product) is restored to its variational means, which this reads
 	object <- .ae_product_restore(object)
 	type <- match.arg(type)
+	newdata <- .lame_newdata_kept(newdata, object$dropped_actors)
 	# a future horizon passed through ... must not return training-period fitted
 	# values: this method changes covariates on the fitted grid only and does not
 	# propagate dynamic paths beyond it
@@ -5110,6 +5120,7 @@ print.lame_dynamic_als <- function(x, digits = 4, ...) {
 		cli::cli_text("Network: {x$dims$n_row} x {x$dims$n_col}, {x$n_time} time slices")
 		cli::cli_text("Dynamic UV: {.val {isTRUE(x$dynamic_uv)}} | Dynamic additive effects: {.val {isTRUE(x$dynamic_ab)}} | Dynamic beta: {.val {isTRUE(x$dynamic_beta)}}")
 		cli::cli_text("Converged: {.val {x$converged}} in {x$iterations} iteration{?s}")
+		if (!is.null(drop_line <- .lame_dropped_line(x$dropped_actors))) cli::cli_alert_info("{drop_line}")
 		objective_label <- x$objective_label %||% "objective"
 		if (!is.null(x$objective) && is.finite(x$objective)) {
 			cli::cli_text("Reported {objective_label}: {round(x$objective, digits)} (lower is better)")
@@ -5155,7 +5166,8 @@ summary.lame_dynamic_als <- function(object, ...) {
 		iterations = object$iterations,
 		objective = .ae_default(object$objective, object$deviance),
 		objective_label = object$objective_label,
-		diagnostics = object$diagnostics
+		diagnostics = object$diagnostics,
+		dropped_line = .lame_dropped_line(object$dropped_actors)
 	)
 	class(out) <- "summary.lame_dynamic_als"
 	out
@@ -5172,6 +5184,7 @@ print.summary.lame_dynamic_als <- function(x, digits = 4, ...) {
 		objective_label <- x$objective_label %||%
 			(x$diagnostics$reported_objective_label %||% "objective")
 		cli::cli_text("Converged: {.val {x$converged}} ({x$iterations} iteration{?s}); {objective_label} = {round(x$objective, digits)}")
+		if (!is.null(x$dropped_line)) cli::cli_alert_info("{x$dropped_line}", wrap = TRUE)
 		monitor_label <- x$diagnostics$objective_label %||% "objective"
 		if (!identical(monitor_label, objective_label)) {
 			cli::cli_text(

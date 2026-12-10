@@ -17,8 +17,9 @@
 
 \item{include}{character; which parameter blocks to include. Default
 \code{c("beta", "vc")}; can also include \code{"rho_uv"}, \code{"rho_ab"}
-for dynamic LAME fits, and \code{"rho_path"} (the per-period residual
-correlation draws) for \code{dynamic_rho = TRUE} fits.}
+for dynamic LAME fits, and \code{"rho_path"} and \code{"ve_path"} (the
+per-period residual correlation and error variance draws) for
+\code{dynamic_rho = TRUE} fits.}
 
 \item{...}{ignored.}
 }

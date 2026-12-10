@@ -865,6 +865,7 @@
 	fit$refit_options$sampler <- "tempered"
 	fit$refit_options$prior <- requested_prior
 	fit$refit_data <- e$.lame_refit_data
+	if (!is.null(e$dropped_actors)) fit$dropped_actors <- e$dropped_actors
 	fit$seed <- args$seed
 	fit$checkpoint_path <- args$checkpoint_path
 	fit$burn <- args$burn; fit$nscan <- args$nscan; fit$odens <- args$odens

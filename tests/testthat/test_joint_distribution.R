@@ -1,4 +1,4 @@
-# joint-distribution test (geweke 2004) of the compiled sampler over seven configurations
+# joint-distribution test (geweke 2004) of the compiled sampler over twelve configurations
 skip_on_cran()
 
 test_that("every step of the compiled sampler leaves the joint distribution of state and data invariant", {

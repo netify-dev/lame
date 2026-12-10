@@ -17,8 +17,9 @@
 #' @param x an \code{ame} or \code{lame} fit.
 #' @param include character; which parameter blocks to include. Default
 #'   \code{c("beta", "vc")}; can also include \code{"rho_uv"}, \code{"rho_ab"}
-#'   for dynamic LAME fits, and \code{"rho_path"} (the per-period residual
-#'   correlation draws) for \code{dynamic_rho = TRUE} fits.
+#'   for dynamic LAME fits, and \code{"rho_path"} and \code{"ve_path"} (the
+#'   per-period residual correlation and error variance draws) for
+#'   \code{dynamic_rho = TRUE} fits.
 #' @param ... ignored.
 #' @return A \code{posterior::draws_array} (when \pkg{posterior} is
 #'   available) or otherwise a plain 3-D array with named dimnames.
@@ -29,7 +30,7 @@ as_draws.ame <- function(x, include = c("beta", "vc"), ...) {
 	if (is.null(x$BETA) || dim(x$BETA)[1] == 0L) {
 		cli::cli_abort("Fit has no stored posterior draws (BETA is empty).")
 	}
-	include <- intersect(include, c("beta", "vc", "rho_uv", "rho_ab", "rho_path"))
+	include <- intersect(include, c("beta", "vc", "rho_uv", "rho_ab", "rho_path", "ve_path"))
 	# flatten dynamic_beta draws to [iter x (p*t)] with combined names
 	beta_is_dyn <- length(dim(x$BETA)) == 3L
 	beta_mat <- if (beta_is_dyn) {
@@ -75,9 +76,16 @@ as_draws.ame <- function(x, include = c("beta", "vc"), ...) {
 		blocks$rho_uv <- matrix(x$rho_uv, ncol = 1, dimnames = list(NULL, "rho_uv"))
 	if ("rho_ab" %in% include && !is.null(x$rho_ab))
 		blocks$rho_ab <- matrix(x$rho_ab, ncol = 1, dimnames = list(NULL, "rho_ab"))
+	# a period with no data (dynamic_rho) has no draws and is left out
 	if ("rho_path" %in% include && isTRUE(x$dynamic_rho)) {
-		blocks$rho_path <- x$RHO
-		colnames(blocks$rho_path) <- paste0("rho[", seq_len(ncol(x$RHO)), "]")
+		has <- colSums(!is.na(x$RHO)) > 0L
+		blocks$rho_path <- x$RHO[, has, drop = FALSE]
+		colnames(blocks$rho_path) <- paste0("rho[", which(has), "]")
+	}
+	if ("ve_path" %in% include && isTRUE(x$dynamic_rho) && is.matrix(x$VE)) {
+		has <- colSums(!is.na(x$VE)) > 0L
+		blocks$ve_path <- x$VE[, has, drop = FALSE]
+		colnames(blocks$ve_path) <- paste0("ve[", which(has), "]")
 	}
 	# column-bind the blocks; each has one row per stored draw
 	wide <- do.call(cbind, blocks)

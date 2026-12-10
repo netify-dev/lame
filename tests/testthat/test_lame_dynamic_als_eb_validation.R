@@ -520,16 +520,15 @@ test_that("a converged moving-position fit is within the tolerance of its fixed 
 	}
 })
 
-test_that("moving positions: an actor without an observed cell has the prior's sd and zero means", {
+test_that("moving positions: an actor without an observed cell is left out of the fit", {
 	skip_on_cran()
 	d = vsim(n = 12, Tt = 4, seed = 83, mu = -0.8, R = 1, dyn_uv = TRUE, sigma_uv = 0.4)
 	for (t in seq_along(d$Y)) { d$Y[[t]][3, ] = NA; d$Y[[t]][, 3] = NA }
-	f = eb_run(d, R = 1, dynamic_uv = TRUE)
+	f = suppressMessages(eb_run(d, R = 1, dynamic_uv = TRUE))
 	expect_true(f$converged)
-	expect_true(all(f$U[3, , ] == 0) && all(f$V[3, , ] == 0))
-	expect_equal(unique(as.vector(f$U_sd[3, , ])), sqrt(f$eb$uv_dynamics$stationary_variance))
-	expect_equal(unique(as.vector(f$V_sd[3, , ])), sqrt(f$eb$uv_dynamics$stationary_variance))
-	expect_true(all(f$U_sd[-3, , ] < sqrt(f$eb$uv_dynamics$stationary_variance)))
+	expect_identical(f$dropped_actors, rownames(d$Y[[1]])[3])
+	expect_identical(dim(f$U), c(11L, 1L, 4L))
+	expect_true(all(f$U_sd < sqrt(f$eb$uv_dynamics$stationary_variance)))
 })
 
 test_that("moving positions: an undirected panel with a changing composition is fitted and restarts at the fixed point", {

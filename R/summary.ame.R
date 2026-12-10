@@ -159,6 +159,7 @@ summary.ame <- function(object, ...) {
 		dynamic_ab = isTRUE(fit$dynamic_ab),
 		diagnostics = diag_block,
 		unsettled_line = .lame_chain_unsettled_line(fit$auto_extend),
+		dropped_line = .lame_dropped_line(fit$dropped_actors),
 		latent_strength = .lame_dim_strength(fit),
 		rank_text = .lame_rank_text(fit)
 	)
@@ -215,6 +216,7 @@ print.summary.ame <- function(x, digits = 3, ...) {
 		.lame_print_latent_lines(x)
 		# why va and cab are not estimated, or the prior they are reported under
 		for (st_ in .lame_ab_statements(x)) cli::cli_alert_info("{st_}", wrap = TRUE)
+		if (!is.null(x$dropped_line)) cli::cli_alert_info("{x$dropped_line}", wrap = TRUE)
 		if (!is.null(x$unsettled_line)) cli::cli_alert_warning("{x$unsettled_line}", wrap = TRUE)
 		.lame_print_gate_verdict(x$diagnostics)
 	})

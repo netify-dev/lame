@@ -314,18 +314,21 @@
 #' Refit a fast AME model with a warm start
 #'
 #' @description
-#' Refits an AME model by iterative block coordinate descent, initialised
-#' (\dQuote{warm-started}) from an existing \code{ame_als} fit. This is the
+#' Refits the model of an existing \code{ame_als} fit with that fit's own
+#' estimator, initialised (\dQuote{warm-started}) from its estimates. This is the
 #' workhorse of \code{\link{ame_als_bootstrap}}: every bootstrap replicate
 #' is refit from the original point estimate rather than from a cold random
 #' start, which prevents replicates from converging to different local optima
 #' or rotations and is essential for meaningful bootstrap standard errors.
 #'
 #' @details
-#' The estimation algorithm is the iterative block coordinate descent estimator
-#' of the Social Influence Regression model of Hoff & Minhas
-#' (\code{sir::sir_alsfit()}), adapted to the AME model, with each bootstrap
-#' replicate warm-started from the original point estimate.
+#' A fit of \code{\link{ame_als}} or \code{\link{lame_als}} is refit with the
+#' empirical-Bayes estimator of \code{\link{ame_als}}: its variational iteration
+#' starts at the fit's own variational state, on the same actors and at the same
+#' rank, without a new posterior mode (a count fit first finds the noise variance
+#' of the new data by a local search of the Laplace marginal likelihood of its
+#' mode about the fit's value). Each bootstrap replicate is warm-started from the
+#' original point estimate.
 #'
 #' A fit from one of the dynamic ALS routes (\code{lame(..., method = "als")}
 #' with \code{dynamic_uv}, \code{dynamic_ab} or \code{dynamic_beta}) stores
@@ -347,8 +350,10 @@
 #'   refit on. Defaults to \code{object$Y}.
 #' @param X_new optional canonical design array \code{[n_row, n_col, p, T]}.
 #'   Defaults to \code{object$X}.
-#' @param max_iter maximum block coordinate descent iterations (default 30;
-#'   fewer are needed than for a cold start). On the dynamic route, left
+#' @param max_iter iteration budget (default 30), used as
+#'   \code{max(max_iter, 50)} in the budgets of the variational stage that
+#'   \code{\link{ame_als}} describes; the posterior modes of a count fit take at
+#'   most \code{max_iter} reweighting steps. On the dynamic route, left
 #'   unset it keeps the original fit's iteration budget.
 #' @param tol convergence tolerance (default \code{1e-5}). On the dynamic
 #'   route, left unset it keeps the original fit's tolerance.

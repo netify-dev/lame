@@ -35,7 +35,11 @@ composition; every slice must carry row and column names so actors can be
 aligned to the union panel. Unnamed lists and arrays are treated
 positionally and must have one fixed layout. A longitudinal \pkg{netify}
 object is also accepted and converted with
-\code{netify::to_lame(lame = TRUE)}.}
+\code{netify::to_lame(lame = TRUE)}.
+An actor with no observed cell in any period (unipartite: none as sender and
+none as receiver; bipartite: a row or a column with none), counting a cell
+left unobserved by a missing covariate as unobserved, is left out of the fit:
+a message names it and \code{fit$dropped_actors} lists it.}
 
 \item{Xdyad}{a list of \code{T} dyadic covariate matrices/arrays, or \code{NULL}.}
 
@@ -61,27 +65,44 @@ Every dyadic covariate slice must be symmetric: an asymmetric one is an
 error of class \code{lame_symmetric_xdyad} that names the slice (and, for a
 panel, its first period), as in \code{\link{ame}} and \code{\link{lame}}.}
 
-\item{max_iter}{maximum number of block coordinate descent iterations
-(default 200), and maximum number of outer reweighting steps for IRLS. A
+\item{max_iter}{iteration budget (default 200): the maximum number of
+reweighting steps of the posterior mode (a normal fit, whose first mode only
+starts the variational stage, takes at most four there), and the base of the
+other budgets below. A
 fit that does not settle within it follows the rank rule of
 \strong{Choosing the rank} in \code{\link{ame_als}} (a retired column, or a warning of class
 \code{"lame_als_unsettled"}); with \code{max_iter} below 200 a stop at
 the limit is not retired but continued, then returned at its last iterate with that warning. A reweighting step runs at most five
 sweeps (it refreshes the weights, the Laplace correction and the variance
 updates after them). The variational stage runs at most
-\code{20 * max_iter} iterations (\code{2 * max_iter} with
-\code{options(lame.eb_scale = "plugin")}). A fit whose iteration does
+\code{20 * max_iter} iterations with a latent rank (\code{2 * max_iter} at
+\code{R = 0} or with \code{options(lame.eb_scale = "plugin")}); a fit with
+a dyadic correlation that reaches that budget is continued once by the same
+number, a variational stage stopped at its limit is run again with five
+times its budget, and a normal fit with a latent rank is solved again at its
+updated noise variance up to five times, each with that budget. The refits
+behind the uncertainty of the factor scale have their own budget of 200
+iterations (800 on a retry). A fit whose iteration does
 not settle retires its weakest latent column and fits the next rank down
 when that fit's lower bound is at least as high
 (see \strong{A rank the data do not support}); a \code{max_iter} below 200
 disables that for an iteration that merely ran out of it.}
 
-\item{tol}{convergence tolerance on the relative change in residual sum of
-squares (default \code{1e-6}). IRLS additionally requires the largest
-penalized likelihood score, scaled by the square root of its Fisher
-information plus penalty curvature, and the largest absolute log variance
-update to be at most
-\code{sqrt(tol)}.}
+\item{tol}{convergence tolerance (default \code{1e-6}). The posterior mode
+is certified when the largest penalized likelihood score, scaled by the
+square root of its Fisher information plus penalty curvature, the largest
+change of a log variance, the changes of the effect covariance and the noise
+variance, and the score of an unused latent column are each at most
+\code{sqrt(tol)} (a normal fit uses at least \code{1e-4} there). The
+variational stage stops when a full step moves the intercept and dyadic
+coefficients, the additive effects and the observed product cells by less
+than \code{tol} (in standard deviations of a normal response) and the
+hyperparameters by less than \code{10 * tol} (\code{100 * tol} at
+\code{R = 0} or with \code{options(lame.eb_scale = "plugin")}), or, along a
+flat direction, moves them by less than \code{100 * tol} while raising the
+objective by under 1e-8 of its size; that stage uses at least \code{1e-8}.
+The sweeps inside a reweighting step stop on a relative change of the
+penalized residual sum of squares below \code{min(tol, 1e-8)}.}
 
 \item{link}{link of a \code{binary} fit: \code{"probit"} (default; matches \code{\link{ame}}/\code{\link{lame}})
 or \code{"logit"}. \code{poisson} always uses the log link;
@@ -99,7 +120,8 @@ well-conditioned designs.}
 and \code{"full"} (8 starts) also try random low-rank starts and keep the
 converged start with the lowest value of the criterion, evaluated at that
 start's own scales: the Laplace marginal likelihood of the start, minus
-twice its logarithm (\code{"Laplace marginal likelihood"}; see
+twice its logarithm (four times for a symmetric network), so the kept start
+has the highest marginal likelihood (\code{"Laplace marginal likelihood"}; see
 \strong{Choosing the rank}), which integrates the effects and the factors
 and does not move with the scale of a factor column the data do not use
 (with the default variational stage every start is refined, and starts of
@@ -171,7 +193,7 @@ fit uses \code{seed}).}
 
 \item{seed}{random seed (default \code{6886}) for the random starts of
 \code{multistart = "cheap"} / \code{"full"}; the caller's random number
-state is restored afterwards. The block coordinate descent itself is
+state is restored afterwards. The fit itself is
 deterministic, so with \code{multistart = "none"} the point estimate does
 not depend on it.}
 
@@ -216,8 +238,14 @@ multiplicative effects of a directed network is the samplers' default (\code{\li
 and \code{kappa0}).}
 }
 \value{
-An object of class \code{"ame_als"}; see \code{\link{ame_als}},
-including the per-start fields (\code{multistart_coefficients},
+An object of class \code{"ame_als"}; see \code{\link{ame_als}}.
+\code{fit$YPM} and \code{fit$fitted} hold the plug-in fitted values (for a
+binary fit the plug-in probability, the response mean at the fitted
+predictor), as a list with one matrix per period; \code{fitted()} and
+\code{predict()} return by default the predictive probability of a binary
+fit (the expectation over the posterior of the predictor), as
+\code{\link{fitted.ame_als}} describes. The fit carries the fields of
+\code{ame_als()}, including the per-start fields (\code{multistart_coefficients},
 \code{multistart_product_distance} and the others) that a fit with
 \code{multistart} records. Named actors are returned sorted by name, as
 \code{\link{lame}} returns them; covariates named with the same actors
@@ -225,10 +253,8 @@ are matched to them by name.
 }
 \description{
 Fits an additive and multiplicative effects (AME) model to a longitudinal
-(replicated) network by \strong{iterative block coordinate descent},
-producing a fast fit without MCMC that reports a standard error for every
-estimate. For
-normal, binary and Poisson data it is an empirical-Bayes / variational
+(replicated) network without MCMC, producing a fast fit that reports a
+standard error for every estimate. It is an empirical-Bayes / variational
 estimator of the model that \code{\link{lame}} samples (see
 \code{\link{ame_als}}); its \code{vcov()} and \code{confint()} are Laplace
 approximations.

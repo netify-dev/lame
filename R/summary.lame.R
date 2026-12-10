@@ -362,7 +362,8 @@ summary.lame <- function(object, ...) {
 		dynamic_uv_kind = fit$dynamic_uv_kind,
 		refusal_share = fit$refusal_share,
 		bound_line = .lame_bound_share_line(fit),
-		unsettled_line = .lame_chain_unsettled_line(fit$auto_extend)
+		unsettled_line = .lame_chain_unsettled_line(fit$auto_extend),
+		dropped_line = .lame_dropped_line(fit$dropped_actors)
 	)
 
 	class(sum_obj) <- "summary.lame"
@@ -516,6 +517,7 @@ print.summary.lame <- function(x, digits = 3, ...) {
 		cli::cli_bullets(model_info)
 		.lame_print_latent_lines(x)
 		if (!is.null(x$bound_line)) cli::cli_alert_info("{x$bound_line}", wrap = TRUE)
+		if (!is.null(x$dropped_line)) cli::cli_alert_info("{x$dropped_line}", wrap = TRUE)
 		if (!is.null(x$unsettled_line)) cli::cli_alert_warning("{x$unsettled_line}", wrap = TRUE)
 		if (isTRUE(x$dynamic_uv)) {
 			uv_parts <- c(

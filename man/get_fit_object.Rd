@@ -41,6 +41,7 @@ get_fit_object(
   SIGMA_BETA = NULL,
   dynamic_rho = FALSE,
   RHO = NULL,
+  VE = NULL,
   rho_path = NULL,
   L_dyn = NULL,
   period_exposure = NULL
@@ -131,6 +132,9 @@ cols = dynamic block).}
 varies by period.}
 
 \item{RHO}{matrix of per-iteration, per-period dyadic reciprocity draws.}
+
+\item{VE}{matrix of per-iteration, per-period error variance draws
+(\code{dynamic_rho = TRUE}).}
 
 \item{rho_path}{numeric vector of period-specific dyadic reciprocity values.}
 

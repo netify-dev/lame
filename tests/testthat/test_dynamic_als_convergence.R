@@ -32,7 +32,7 @@ dc_unobserved = function(n = 10L, Tt = 4L, seed = 7) {
 	list(Y = Y, X = X)
 }
 
-test_that("an actor that is present but has no observed cell does not stall the penalised fit: it is not part of the gauge", {
+test_that("an actor that is present but has no observed cell is left out of the penalised fit", {
 	d = dc_unobserved()
 	drop3 = function(L) lapply(L, function(m) if (length(dim(m)) == 3L) m[-3, -3, , drop = FALSE] else m[-3, -3])
 	# (the observed-dyad graph of such a panel has an isolated actor: the fit says so, and it is not the subject here)
@@ -48,10 +48,8 @@ test_that("an actor that is present but has no observed cell does not stall the 
 	expect_true(fit$converged)
 	expect_true(fit$diagnostics$stationarity$pass)
 	expect_lt(fit$iterations, 20L)
-	# its path is held at zero, which is the minimiser of its penalty
-	expect_true(all(fit$a_dynamic[3, ] == 0))
-	expect_true(all(fit$b_dynamic[3, ] == 0))
-	# and the others are what they are without it
+	expect_identical(fit$dropped_actors, rownames(d$Y[[1]])[3])
+	# the others are what they are without it
 	ref = quiet(lame:::lame_dynamic_als(
 		drop3(d$Y),
 		drop3(d$X),
@@ -81,7 +79,7 @@ test_that("an actor that is present but has no observed cell does not stall the 
 		verbose = FALSE
 	))
 	expect_true(fs$converged)
-	expect_true(all(fs$a_dynamic[3, ] == 0))
+	expect_identical(fs$dropped_actors, rownames(d$Y[[1]])[3])
 })
 
 # a binary panel with strong rank-2 structure and a sparse symmetric count panel, both fit at rank 2

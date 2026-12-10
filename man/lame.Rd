@@ -82,7 +82,17 @@ may have changing actor composition; actors are aligned by row and column
 names. A longitudinal \pkg{netify} object is also accepted and converted with
 \code{netify::to_lame(lame = TRUE)}. When \code{family} or \code{mode} is
 omitted, the value inferred by \pkg{netify} is used. See family below for
-data types.}
+data types. An actor with no observed cell in any period (unipartite: none
+as sender and none as receiver; bipartite: a row or a column with none),
+counting a cell left unobserved by a missing covariate as unobserved,
+carries no information and is left out of the fit before anything is
+sampled: a message names it and \code{fit$dropped_actors} lists it.
+An actor observed on one side only in every period (unipartite: only as
+sender or only as receiver) stays in the fit; the effect and position of its
+other side are drawn from their distribution given the rest of the model, and
+a message names it. An actor absent in some periods, and a period with no
+observed cell, need nothing further: their cells are drawn with the other
+missing cells.}
 
 \item{Xdyad}{a T length list of n x n x pd arrays of covariates. A lagged-tie covariate absorbs latent structure the model does not capture (moving positions fitted as static or not at all, or a multiplicative term too weak to be recovered on a sparse network), which biases the same-direction lag coefficient upward on both routes, more on the fast route.}
 
@@ -417,22 +427,32 @@ innovation variance integrated out, then the innovation variance.
 With \code{method = "als"}, selected intercept, dyadic, row-node, and
 column-node coefficients are supported on normal, binary, and Poisson panels,
 including named panels where actors enter or exit. Dynamic ALS uses
-period-specific \code{Xrow} or
-\code{Xcol} values for selected dynamic node coefficients; static node
-coefficients still use per-actor means. The ALS estimator fits the same
+period-specific \code{Xrow} and
+\code{Xcol} values for every node coefficient, dynamic or static. The ALS estimator fits the same
 long-run means (\code{fit$mu_beta}), as random effects under the static
 coefficient prior, with Laplace standard errors in \code{fit$eb$mu_beta_se}.
 \code{dynamic_beta} cannot name the intercept when \code{family = "ordinal"}.
 Default FALSE.}
 
-\item{dynamic_rho}{logical. For directed unipartite normal models, allow the
-residual dyadic reciprocity parameter \eqn{\rho_t} to vary by period instead
-of using one pooled dyadic correlation across the whole panel. It requires
+\item{dynamic_rho}{logical. For directed unipartite normal models, give each
+period its own residual covariance: the dyadic reciprocity \eqn{\rho_t} and
+the error variance \eqn{\sigma^2_t} are estimated per period, each
+\eqn{\sigma^2_t} under the inverse-gamma prior of the pooled variance,
+instead of one pair for the whole panel. A period whose residuals are
+smaller or larger than the others' then keeps its reciprocity at the
+correlation of its own residuals. It requires
 static latent positions (\code{dynamic_uv = FALSE}) and combines with
 \code{dynamic_beta}, whose paths are filtered under each period's
-\eqn{\rho_t}. MCMC fits store
-per-draw paths in \code{fit$RHO} and the posterior mean path in
-\code{fit$rho_path}. This option is not supported with \code{method = "als"};
+\eqn{\rho_t} and \eqn{\sigma^2_t}. MCMC fits store
+per-draw paths in \code{fit$RHO} and \code{fit$VE} (draws x periods), the
+posterior mean paths in \code{fit$rho_path} and \code{fit$ve_path}, and
+the per-draw means over the periods in \code{fit$VC[, "rho"]} and
+\code{fit$VC[, "ve"]}. A period with no observed cell has no reciprocity or
+error variance to report: its entries of \code{fit$RHO}, \code{fit$VE},
+\code{fit$rho_path} and \code{fit$ve_path} are \code{NA}, and it is left out
+of the means in \code{fit$VC}, of the convergence checks, of \code{as_draws()}
+and \code{trace_plot()} and of \code{simulate()}.
+This option is not supported with \code{method = "als"};
 use a supported MCMC configuration for period-specific reciprocity.
 Dynamic ALS fits use one pooled correlation, \code{fit$VC["rho"]}, and
 report period-specific residual diagnostics in \code{fit$residual_rho_path}.
@@ -544,24 +564,32 @@ This option is refused on the Gibbs route. See Details.}
 \item{Sab0}{Prior scale matrix for the additive-effects covariance. A 2x2
 matrix where Sab0\[1,1\] is the prior variance for row effects,
 Sab0\[2,2\] is the prior variance for column effects, and off-diagonals
-control correlation between row and column effects. For the
-\code{"normal"} and \code{"poisson"} families, and for unipartite
-\code{"binary"} and \code{"ordinal"},
-this defaults to \code{diag(2)} scaled to the observed
-sender/receiver heterogeneity in \code{Y} (for the ordinal
-family, of its probit-moment scores) rather than to a
-fixed \code{diag(2)}; see \code{\link{ame}} for the rationale. Bipartite
-fits of the probit-scale families use \code{diag(2)}. Pass
+control correlation between row and column effects. The default
+is read from \code{Y}, in one-mode and two-mode fits alike: for
+\code{"normal"}, \code{diag(2)} times the mean of the variances of
+the centred row means and column means of \code{Y}; for
+\code{"binary"}, \code{diag(2)} times the same moment of the probit
+residual of the first period (\code{diag(2)} when that period holds
+one value only); for \code{"ordinal"}, \code{diag(2)} times the
+probit-moment scale of its scores. A \code{"poisson"} fit given no
+effects prior is centred at the effects covariance the fast route
+(\code{\link{lame_als}}) estimates for the same panel (\code{va},
+\code{cab}, \code{vb}; \code{va} and \code{vb} for a two-mode fit,
+\code{va} for a symmetric one), or at \code{diag(2)} times the
+variance of the centred log row and column rates where that fit
+fails; given only \code{eta0} or \code{etaab}, it takes that
+log-rate scale. See \code{\link{ame}} for the rationale. Pass
 \code{diag(2)} explicitly for a fixed unit-scale prior.}
 \item{eta0}{Prior degrees of freedom for the additive-effects covariance
-\eqn{\Sigma_{ab}} (default: round(4 \\* vdfmlt) for unipartite
-\code{"binary"} and \code{"ordinal"}
-fits, where vdfmlt is a probit-moment variance multiplier estimated
-from \code{Y}, and round(4 + 3 \\* n/100) otherwise, where n is the
-number of actors; 1 for a \code{"poisson"} fit, whose default
-\code{Sab0} is the effects covariance the fast route
-(\code{\link{lame_als}}) estimates for the same panel, or the
-log-rate scale where that fit fails; see \code{\link{ame}}). Higher
+\eqn{\Sigma_{ab}} (default: round(4 \\* vdfmlt) for every
+\code{"binary"} fit, one-mode and two-mode,
+where vdfmlt is a probit-moment variance multiplier estimated from
+the first period of \code{Y} (round(4 + 3 \\* n/100)
+when that period holds one value only); 4 for an \code{"ordinal"}
+fit; 1 for a \code{"poisson"}
+fit given no effects prior (see \code{Sab0}); round(4 + 3 \\* n/100)
+otherwise, where n is the number of actors (of row actors in a
+two-mode fit)). Higher
 values impose stronger shrinkage of the
 row/column effects toward the prior scale. The multiplicative-effects
 static unipartite prior is the one of \code{\link{ame}}: an
@@ -574,7 +602,8 @@ factors are shared by the periods). \code{Suv0} and
 error of class \code{"lame_prior_unused"}: a bipartite network (the interaction matrix carries the scale), a
 symmetric one (it has its own position prior), moving positions (AR(1) paths) and \code{R = 0}.}
 \item{etaab}{Prior degrees of freedom for covariance of additive effects
-(default: 4 + 3 \\* n/100). Controls shrinkage of row/column random effects.}
+(default: the value of \code{eta0}; when both are given, \code{etaab} is
+the one used). Controls shrinkage of row/column random effects.}
 \item{ab_min_observed}{Observation count used to shrink sparse actor
 initial values (default: max(10, T)). Subsequent actor updates use
 the specified Gaussian prior without deterministic shrinkage.}
@@ -814,7 +843,9 @@ density. Set a value to override it.}
 variance of an additive-effect path, in the same units as
 \code{uv_var_cap}; the innovation scale is then drawn so that
 \code{sigma_ab^2 / (1 - rho_ab^2)} stays at or below it. Default
-\code{Inf} (no bound). Set it, for example to 4, only when the additive
+\code{Inf} (no bound). For the normal family it is a multiple of the
+observation variance (with \code{dynamic_rho}, of the mean of the
+period variances). Set it, for example to 4, only when the additive
 effects themselves are running away; on a near-separable panel a bound
 here pushes the separation into the interaction matrix instead.}
 \item{binary_scale_move}{For \code{"binary"} fits (every mode, not with
@@ -1256,10 +1287,10 @@ are the variances of the actor \emph{levels}, as in an MCMC fit, estimated
 by EM (\code{fit$eb$sab}).
 The dense algebra of the dynamic route runs on the threads of
 \code{options(lame.als_threads)}; its results do not depend on them.
-Node-covariate coefficients use the same orthogonal additive-effect
-decomposition as \code{\link{lame_als}}; dynamic node coefficients use
-period-specific node values when selected by \code{dynamic_beta}, while
-static node coefficients use per-actor means. Named changing-composition
+Node covariates enter with their values in each period, as in an MCMC fit,
+and their coefficients are prior means of the effects, as in
+\code{\link{lame_als}}; a node coefficient selected by \code{dynamic_beta}
+moves over the periods. Named changing-composition
 panels are aligned to the union actor set; the fit treats an absent
 actor-period as a free AR state. Posterior draws and
 the ordinal family
@@ -1401,6 +1432,12 @@ explicit latent-coordinate prior and supported options.}
 the flagged quantities of each extension), \code{settled} (\code{FALSE} when
 the chain was still moving after the last extension) and the thresholds used.}
 
+\item{dropped_actors}{present when actors with no observed cell in
+any period were left out of the fit (see \code{Y}): their names, a
+character vector, or for \code{mode = "bipartite"} a list with the row
+actors in \code{row} and the column actors in \code{col}. Every other
+element is the fit of the remaining actors.}
+
 \item{BETA}{posterior samples of regression coefficients. A
 2-dimensional matrix \code{[n_stored, p]} when all coefficients are
 static. When \code{dynamic_beta} flags any coefficient as time-varying,
@@ -1424,7 +1461,12 @@ events per actor-period, the draws of \code{va} and \code{vb} are kept
 here but \code{summary()}, \code{print()} and \code{confint()} report
 them as not estimated, with the measured coverage. Under a supplied
 effects prior the variance draws are reported under it (see
-\code{prior_supplied})}
+\code{prior_supplied}). With \code{dynamic_rho = TRUE}, \code{rho} and
+\code{ve} are the means over the periods of each draw's \eqn{\rho_t} and
+\eqn{\sigma^2_t}}
+\item{RHO, VE}{with \code{dynamic_rho = TRUE}: the draws of each period's
+reciprocity and error variance (draws x periods, columns named by period);
+\code{rho_path} and \code{ve_path} hold their posterior means}
 \item{events_per_actor_period}{for the families with an event rate
 (binary, poisson) on a panel of at least two periods, the mean
 over periods of the events per row actor; the rate the reporting methods
@@ -2098,7 +2140,15 @@ drawn by an independence Metropolis step from the Gaussian at the mode of that
 target. Centred effects are moved in the compensated form that keeps their sum
 at zero. Given the latent array alone the intercept and the levels of actors
 whose cells hold few events would move by small steps; with the shift they
-cross their posterior in a few sweeps. Every sweep also moves the dyadic
+cross their posterior in a few sweeps. The static regression coefficients move the
+same way, jointly with the intercept (its whole path under \code{dynamic_ab})
+and with the latent array along their covariates; the shift is drawn from the
+Gaussian of a Newton step at the current state and accepted with the
+Metropolis ratio that includes the reverse proposal. Under \code{dynamic_ab}
+every sweep also moves each actor's effect deviation in a period with the
+latent values it enters and the period's intercept, and scales all deviations
+together with their innovation standard deviation, with the same exact
+acceptance. Every sweep also moves the dyadic
 variance and correlation with the latent residuals carried along their
 conditional law: given the counts the residuals of a dyad are close to a
 Gaussian with mean \eqn{m} and covariance \eqn{V} (the Gaussian prior times the

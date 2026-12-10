@@ -253,7 +253,7 @@ combine_ame_chains <- function(chain_list, diagnostics = TRUE) {
 			unlist(xs, use.names = FALSE)
 	}
 	for (nm in c(
-		"RHO", "RHO_BETA", "SIGMA_BETA", "MU_BETA", "RHO_ACTOR", "SIGMA_ACTOR",
+		"RHO", "VE", "RHO_BETA", "SIGMA_BETA", "MU_BETA", "RHO_ACTOR", "SIGMA_ACTOR",
 		"snap_draws", "snap_draws_v", "THETA_ACTOR", "ALPHA", "log_lik", "UV_MEAN"
 	)) {
 		xs <- lapply(chain_list, `[[`, nm)

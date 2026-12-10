@@ -26,7 +26,9 @@
 counterfactual in-sample predictions; \code{NULL} returns the training-data
 predictions. With \code{h > 0}, a list of \code{h} arrays for the future
 periods; \code{NULL} reuses the last fitted period's covariates, which
-scores the forecast against stale covariates whenever they vary over time.}
+scores the forecast against stale covariates whenever they vary over time.
+Named rows and columns of actors the fit left out
+(\code{fit$dropped_actors}) are removed first.}
 
 \item{type}{Character; \code{"response"} (default) or \code{"link"}.}
 

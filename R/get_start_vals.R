@@ -59,6 +59,8 @@ get_start_vals <- function(
 			if (family == "ordinal") {Z[, , t] <- matrix(zscores(Y[, , t]), nrow(Y[, , t]), ncol(Y[, , t]))}
 			if (family == "binary") {
 				Z[, , t] <- matrix(zscores(Y[, , t]), nrow(Y[, , t]), nrow(Y[, , t]))
+				# a period with no observed cell keeps its scores uncentred (they are all missing)
+				if (!any(is.finite(Y[, , t]))) next
 				zy_max <- if (sum(Y[, , t] == 0, na.rm = TRUE) > 0) {
 					max(Z[, , t][Y[, , t] == 0], na.rm = TRUE)
 				} else {
@@ -82,6 +84,8 @@ get_start_vals <- function(
 		ZA <- Z
 		for (t in 1:N) {
 			mu <- mean(Z[, , t], na.rm = TRUE)
+			# a period with no observed cell starts at zero
+			if (!is.finite(mu)) mu <- 0
 			a <- rowMeans(Z[, , t], na.rm = TRUE) ; b <- colMeans(Z[, , t], na.rm = TRUE)
 			a[is.na(a)] <- 0 ; b[is.na(b)] <- 0
 			ZA[, , t] <- mu + outer(a, b, "+")

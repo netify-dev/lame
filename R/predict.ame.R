@@ -10,6 +10,8 @@
 #'   covariates the model was fit with (same order; do not include the
 #'   intercept or nodal-covariate slices). Nodal covariates cannot be
 #'   changed at prediction time -- their fitted contribution is reused.
+#'   Named rows and columns of actors the fit left out
+#'   (\code{fit$dropped_actors}) are removed first.
 #'   When omitted, the fitted design is used. Explicit ordinal response predictions
 #'   average numeric category expectations over matched predictor and cutpoint
 #'   draws. Newdata predictions require saved draws for enabled additive and
@@ -70,6 +72,7 @@ predict.ame <- function(
 	.lame_require_draws(object, "predict")
 
 	type <- match.arg(type)
+	newdata <- .lame_newdata_kept(newdata, object$dropped_actors)
 
 	# network dimensions
 	n <- ifelse(object$mode == "bipartite", object$nA, nrow(object$YPM))
@@ -308,6 +311,8 @@ residuals.ame <- function(object, type = c("response", "pearson"), ...) {
 #'   predictions. With \code{h > 0}, a list of \code{h} arrays for the future
 #'   periods; \code{NULL} reuses the last fitted period's covariates, which
 #'   scores the forecast against stale covariates whenever they vary over time.
+#'   Named rows and columns of actors the fit left out
+#'   (\code{fit$dropped_actors}) are removed first.
 #' @param type Character; \code{"response"} (default) or \code{"link"}.
 #' @param ... Additional arguments (not used).
 #'
@@ -431,6 +436,7 @@ predict.lame <- function(
 	type <- match.arg(type)
 	interval <- match.arg(interval)
 	family <- object$family %||% "normal"
+	newdata <- .lame_newdata_kept(newdata, object$dropped_actors)
 
 	# h > 0 forecasts the AR(1)/rw1 state forward through .forecast_lame(); negative h is refused
 	if (!is.null(h) && length(h) == 1L && is.finite(h) && h < 0L) {

@@ -120,12 +120,14 @@
 .lame_core_response <- function(Y, family) {
 	N <- dim(Y)[3L]
 	yc <- yv <- array(-1L, dim(Y))
+	yn <- array(-1, dim(Y))
 	for (t in seq_len(N)) {
 		r <- .ame_core_response(Y[, , t], family)
 		yc[, , t] <- r$yc
 		yv[, , t] <- r$yv
+		yn[, , t] <- r$yn
 	}
-	list(yc = as.integer(yc), yv = as.integer(yv))
+	list(yc = as.integer(yc), yv = as.integer(yv), yn = as.numeric(yn))
 }
 
 # whether the core draws the moving coefficients by its own path step: every dynamic_beta fit
@@ -187,6 +189,7 @@
 		R2 = R2,
 		yc = resp$yc,
 		yv = resp$yv,
+		yn = resp$yn,
 		X = x,
 		one = one,
 		dyn_ab = dyn_ab,
@@ -394,7 +397,7 @@
 		a = as.numeric(e$a),
 		b = as.numeric(e$b),
 		Sab = unname(as.matrix(e$Sab)),
-		s2 = as.numeric(e$s2),
+		s2 = if (dat$dyn_rho) as.numeric(.lame_expand_s2(e$s2, N)) else as.numeric(e$s2),
 		rho = if (dat$dyn_rho) as.numeric(.lame_expand_rho(e$rho, N)) else if (dat$dcor) as.numeric(.lame_rho_scalar(e$rho)) else 0,
 		U = mat0(if (length(dim(e$U)) == 3L) e$U[, , 1L] else e$U, nr, R1),
 		V = mat0(if (length(dim(e$V)) == 3L) e$V[, , 1L] else e$V, nc, R2),

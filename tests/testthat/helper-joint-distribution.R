@@ -1,5 +1,5 @@
-# joint-distribution test (geweke 2004) of the compiled sampler, restart form
-# a configuration is a list of side, family, R, uv, ab, kind, cf, ex and joint
+# joint-distribution test (geweke 2004) of the compiled sampler, restart form; a configuration lists
+# side, family, R, uv, ab, kind, cf, ex, joint, dr, cap, xmean, pr (prior entries) and pattern
 
 jd_setup = function(conf) {
 	side = conf$side; family = conf$family
@@ -7,30 +7,32 @@ jd_setup = function(conf) {
 	icpt = family != "ordinal"
 	dyn_ab = isTRUE(conf$ab); dyn_uv = isTRUE(conf$uv)
 	ex = isTRUE(conf$ex)
+	dr = isTRUE(conf$dr)
 	R = if (is.null(conf$R)) 0L else as.integer(conf$R)
 	moving = identical(conf$kind, "ar1")
 	has_s2 = family %in% c("normal", "poisson")
 	dcor = one
-	TT = if (dyn_ab || dyn_uv || moving) 4L else 1L
+	TT = if (dyn_ab || dyn_uv || moving || dr || any(conf$pattern %in% c("absent", "once", "period"))) 4L else 1L
 	nr = if (two) 6L else 7L
 	nc = if (two) 8L else nr
 	ra = TRUE
 	ca = !sym && !isTRUE(conf$cf)
 	off1 = one && !ca
 	# design: intercept, dyadic covariate, row and column covariates (node covariate if symmetric)
+	xm = if (is.null(conf$xmean)) 0 else conf$xmean
 	sl = list()
 	if (icpt) sl$intercept = rep(list(matrix(1, nr, nc)), TT)
 	sl$xd = lapply(seq_len(TT), function(t) {
-		m = matrix(stats::rnorm(nr * nc), nr, nc)
+		m = matrix(stats::rnorm(nr * nc, xm), nr, nc)
 		if (sym) (m + t(m)) / 2 else m
 	})
 	if (!sym) {
-		sl$xr = lapply(seq_len(TT), function(t) matrix(stats::rnorm(nr), nr, nc))
-		xcv = stats::rnorm(nc)
+		sl$xr = lapply(seq_len(TT), function(t) matrix(stats::rnorm(nr, xm), nr, nc))
+		xcv = stats::rnorm(nc, xm)
 		sl$xc = rep(list(matrix(xcv, nr, nc, byrow = TRUE)), TT)
 	} else {
 		sl$xn = lapply(seq_len(TT), function(t) {
-			cv = stats::rnorm(nr)
+			cv = stats::rnorm(nr, xm / 2)
 			outer(cv, cv, "+")
 		})
 	}
@@ -52,6 +54,20 @@ jd_setup = function(conf) {
 	lam = rep(0.5, nd)
 	miss = array(FALSE, c(nr, nc, TT))
 	if (!two) for (t in seq_len(TT)) diag(miss[, , t]) = TRUE
+	pat = if (is.null(conf$pattern)) "none" else conf$pattern
+	if (pat == "sender") miss[2, , ] = TRUE
+	if (pat == "receiver") miss[, 2, ] = TRUE
+	if (pat == "absent") for (t in 1:2) {
+		if (conf$side == "two" && isTRUE(conf$colside)) miss[, 2, t] = TRUE else miss[2, , t] = TRUE
+		if (conf$side != "two") miss[, 2, t] = TRUE
+	}
+	# actor 2 seen in the last period only
+	if (pat == "once") for (t in 1:3) {
+		miss[2, , t] = TRUE
+		if (!two) miss[, 2, t] = TRUE
+	}
+	if (pat == "period") miss[, , 2] = TRUE
+	if (pat %in% c("absent", "once", "period") && family == "ordinal") stop("pattern for normal, binary and poisson only")
 	obs = !miss[, , 1]
 	if (sym) obs = upper.tri(matrix(0, nr, nc))
 	yc = ifelse(miss, -1L, if (family == "binary") 0L else 1L)
@@ -76,7 +92,8 @@ jd_setup = function(conf) {
 		rvar = ra,
 		cvar = ca,
 		dcor = dcor,
-		sym = sym
+		sym = sym,
+		dyn_rho = dr
 	)
 	if (nd > 0) {
 		dat$dk = as.integer(dk - 1L); dat$dgrp = as.integer(dgrp - 1L); dat$gkind = rep(0L, ng); dat$lam = lam
@@ -131,6 +148,7 @@ jd_setup = function(conf) {
 		pr$rb_mean = 0.6; pr$rb_sd = 0.3; pr$rb_lo = 0; pr$rb_up = 0.999
 		pr$sg_shape = 3; pr$sg_scale = if (family == "poisson") 0.05 else 0.2
 	}
+	if (isTRUE(conf$cap)) { pr$cap_s2 = TRUE; pr$ab_cap = 0.5 }
 	if (sym) { pr$Suv0 = pr$kappa0 = NULL; pr$l_var = 1; pr$shrink_after = .Machine$integer.max; pr$uv_split_sym = FALSE }
 	if (one && R > 0 && !dyn_uv) pr$uv_gauge_static = TRUE
 	if (family == "binary") pr$scale_every = if (dyn_ab) 0L else 1L
@@ -140,6 +158,7 @@ jd_setup = function(conf) {
 		pr$box = Inf; pr$sig_cap = Inf; pr$gauge_moves = TRUE
 		if (family == "poisson") { pr$w_shape = 4; pr$w_scale = 0.3 }
 	}
+	if (!is.null(conf$pr)) pr[names(conf$pr)] = conf$pr
 	ctl = list(
 		burn = 0L,
 		nscan = 0L,
@@ -191,7 +210,9 @@ jd_prior = function(e) with(e, {
 	}
 	cen = function(x) if (icpt) x - mean(x) else x
 	cenc = function(m) if (icpt) sweep(m, 2, colMeans(m)) else m
-	s2 = if (has_s2) rig(pr$nu0 / 2, pr$nu0 * pr$s20 / 2) else 1
+	draw_s2 = function() if (!has_s2) 1 else if (dr) replicate(TT, rig(pr$nu0 / 2, pr$nu0 * pr$s20 / 2)) else
+		rig(pr$nu0 / 2, pr$nu0 * pr$s20 / 2)
+	s2 = draw_s2()
 	beta = rep(0, p)
 	Ps = if (nd > 0) pr$iVs else pr$iV0
 	beta[sk] = stats::rnorm(length(sk), 0, sqrt((if (two) s2 else 1) / diag(Ps)))
@@ -211,7 +232,7 @@ jd_prior = function(e) with(e, {
 		sb2 = rig(pr$sb_shape, pr$sb_scale)
 		b0 = cumsum(c(stats::rnorm(1, 0, sqrt(pr$b0_var)), stats::rnorm(TT - 1, 0, sqrt(sb2))))
 	}
-	rho = if (dcor) stats::runif(1, -1, 1) else 0
+	rho = if (dr) stats::runif(TT, -1, 1) else if (dcor) stats::runif(1, -1, 1) else 0
 	alpha = if (ex) sort(stats::runif(2, 0, abox)) else NULL
 	a = rep(0, nr); b = rep(0, nc)
 	Sab = diag(c(0.5, 0.5))
@@ -236,10 +257,12 @@ jd_prior = function(e) with(e, {
 	rab = s2ab = NA
 	da = matrix(0, nr, TT); db = matrix(0, nc, TT)
 	if (dyn_ab) {
+		# a cap in units of the error variance (their mean per period) bounds (s2, rho_ab, sigma_ab) jointly
 		repeat {
+			if (isTRUE(pr$cap_s2)) s2 = draw_s2()
 			rab = rtn(pr$rab_mean, pr$rab_sd, -0.99, 0.99)
 			s2ab = rig(pr$sab_shape, pr$sab_scale)
-			if (s2ab / (1 - rab^2) <= pr$ab_cap) break
+			if (s2ab / (1 - rab^2) <= pr$ab_cap * (if (isTRUE(pr$cap_s2)) mean(s2) else 1)) break
 		}
 		da = cenc(ar_paths(nr, rab, s2ab / (1 - rab^2)))
 		db = if (sym) da else cenc(ar_paths(nc, rab, s2ab / (1 - rab^2)))
@@ -315,12 +338,13 @@ jd_prior = function(e) with(e, {
 })
 
 # positions of period t as U M V'
-jd_pos = function(e, st, t) with(e, {
-	U = if (dyn_uv) matrix(st$Ud[, , t], nr, R) else st$U
-	V = if (sym) U else if (dyn_uv) matrix(st$Vd[, , t], nc, R) else st$V
-	M = if (two) st$G else if (sym) diag(st$L, R) else diag(R)
+jd_pos = function(e, st, t) {
+	R = e$R
+	U = if (e$dyn_uv) matrix(st$Ud[, , t], e$nr, R) else st$U
+	V = if (e$sym) U else if (e$dyn_uv) matrix(st$Vd[, , t], e$nc, R) else st$V
+	M = if (e$two) st$G else if (e$sym) diag(st$L, R) else diag(R)
 	list(U = U, V = V, M = M)
-})
+}
 
 # the statistics of a draw: coefficients, effects, variances, cutpoints and products of positions
 jd_stats = function(e, beta, bd, mu, rg, sg, b0s, Sab, rho, alpha, s2, abh, a, At, b, Bt, pos, ruv, wuv, L) with(e, {
@@ -357,9 +381,9 @@ jd_stats = function(e, beta, bd, mu, rg, sg, b0s, Sab, rho, alpha, s2, abh, a, A
 		),
 		if (dyn_b0) stats::setNames(b0s, c("b0_1", paste0("b0_", TT), "sig_b")),
 		vc,
-		if (dcor) c(rho = rho),
+		if (dcor) if (length(rho) > 1L) stats::setNames(rho, paste0("rho_", seq_along(rho))) else c(rho = rho),
 		if (ex) stats::setNames(alpha, c("alpha_2", "alpha_3")),
-		if (has_s2) c(s2 = s2),
+		if (has_s2) if (length(s2) > 1L) stats::setNames(s2, paste0("s2_", seq_along(s2))) else c(s2 = s2),
 		if (dyn_ab) stats::setNames(abh, c("rho_ab", "sig_ab")),
 		eff("a", a, At),
 		if (ca) eff("b", b, Bt),
@@ -390,9 +414,9 @@ jd_chain_stats = function(e, o, s) with(e, {
 		if (nd > 0) pn$sig_g[s, ],
 		if (dyn_b0) c(pn$b0[s, 1], pn$b0[s, TT], H[8]),
 		Sab,
-		H[4],
+		if (dr) pn$rhot[s, ] else H[4],
 		if (ex) o$ALPHA[s, -1],
-		H[5],
+		if (dr) pn$s2t[s, ] else H[5],
 		H[6:7],
 		pn$a[, s],
 		if (dyn_ab) matrix(pn$a_t[, , s], nr, TT),
@@ -408,8 +432,9 @@ jd_chain_stats = function(e, o, s) with(e, {
 # data and latent start of a replicate, drawn from the model given the state
 jd_start = function(e, st) with(e, {
 	Z = array(0, c(nr, nc, TT)); yc1 = yc; yv1 = yv
-	sdz = sqrt(st$s2)
 	for (t in seq_len(TT)) {
+		sdz = sqrt(if (dr) st$s2[t] else st$s2)
+		rt = if (dr) st$rho[t] else st$rho
 		E = matrix(st$b0[t], nr, nc)
 		for (k in sk) E = E + st$beta[k] * X[, , k, t]
 		for (m in seq_len(nd)) E = E + st$bd[m, t] * X[, , dk[m], t]
@@ -426,14 +451,14 @@ jd_start = function(e, st) with(e, {
 			z = E + sdz * u
 			diag(z) = diag(E)
 		} else {
-			cc = 0.5 * (sqrt(1 + st$rho) + sqrt(1 - st$rho)); dd = 0.5 * (sqrt(1 + st$rho) - sqrt(1 - st$rho))
+			cc = 0.5 * (sqrt(1 + rt) + sqrt(1 - rt)); dd = 0.5 * (sqrt(1 + rt) - sqrt(1 - rt))
 			e1 = matrix(stats::rnorm(nr * nc), nr); e2 = matrix(stats::rnorm(nr * nc), nr)
 			u = matrix(0, nr, nc)
 			up = upper.tri(u)
 			u[up] = cc * e1[up] + dd * e2[up]
 			u = t(u); u[up] = cc * e2[up] + dd * e1[up]; u = t(u)
 			z = E + sdz * u
-			diag(z) = diag(E) + sdz * sqrt(1 + st$rho) * stats::rnorm(nr)
+			diag(z) = diag(E) + sdz * sqrt(1 + rt) * stats::rnorm(nr)
 		}
 		Z[, , t] = z
 		if (family == "binary") {
@@ -442,14 +467,17 @@ jd_start = function(e, st) with(e, {
 		}
 		if (family %in% c("ordinal", "poisson")) {
 			m = matrix(-1L, nr, nc)
-			idx = which(obs)
+			# counts on the cells observed in period t (symmetric: upper cells)
+			idx = which(if (family != "poisson") obs else if (sym) obs & !miss[, , t] else !miss[, , t])
 			m[idx] = if (family == "poisson") stats::rpois(length(idx), exp(z[idx])) else if (ex) findInterval(z[idx], c(0, st$alpha)) else
 				rep(0:3, ord_count[[t]])[rank(z[idx], ties.method = "first")]
 			if (sym) m[lower.tri(m)] = t(m)[lower.tri(m)]
 			yv1[, , t] = m
 		}
 	}
-	d1 = dat; d1$yc = as.integer(yc1); d1$yv = as.integer(yv1)
+	d1 = dat; d1$yc = as.integer(yc1)
+	# counts go in as doubles, exact beyond the integer range
+	if (family == "poisson") d1$yn = as.numeric(yv1) else d1$yv = as.integer(yv1)
 	i1 = list(
 		Z = as.numeric(Z),
 		beta = st$beta,
@@ -507,7 +535,7 @@ jd_z = function(conf, seed, reps, sweeps, thin, ncut = 1000L) {
 	stats::setNames(z, c(paste0("u.", nm), paste0("q.", nm)))
 }
 
-# the seven configurations of test_joint_distribution.R
+# the twelve configurations of test_joint_distribution.R
 jd_configs = function() list(
 	normal_static = list(side = "one", family = "normal", R = 1, cf = TRUE),
 	ordinal_explicit = list(side = "one", family = "ordinal", R = 1, ex = TRUE),
@@ -515,7 +543,12 @@ jd_configs = function() list(
 	binary_effects_positions = list(side = "one", family = "binary", R = 1, uv = TRUE, ab = TRUE),
 	poisson_symmetric_positions = list(side = "sym", family = "poisson", R = 1, uv = TRUE),
 	ordinal_effects_coefficients = list(side = "one", family = "ordinal", kind = "ar1", ab = TRUE),
-	binary_positions_joint = list(side = "one", family = "binary", R = 1, uv = TRUE, ab = TRUE, joint = TRUE)
+	binary_positions_joint = list(side = "one", family = "binary", R = 1, uv = TRUE, ab = TRUE, joint = TRUE),
+	normal_dynamic_rho = list(side = "one", family = "normal", R = 1, ab = TRUE, dr = TRUE, cap = TRUE),
+	normal_effects_positions = list(side = "one", family = "normal", R = 2, uv = TRUE, ab = TRUE),
+	normal_symmetric_positions = list(side = "sym", family = "normal", R = 1, uv = TRUE, ab = TRUE),
+	normal_twomode_positions = list(side = "two", family = "normal", R = 1, uv = TRUE, ab = TRUE),
+	poisson_effects_covariates = list(side = "one", family = "poisson", R = 0, ab = TRUE, xmean = 1.5)
 )
 
 # the z of every configuration, each with its own chain seed

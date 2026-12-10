@@ -78,3 +78,21 @@ test_that("public conditional simulation retains square bipartite observations",
 		for (y in ys) {expect_true(all(is.finite(y)));if (family == 'poisson') expect_gt(max(y), 1.2e6)}
 	}
 })
+
+test_that("counts beyond the integer range reach the sampler exactly and fit", {
+	set.seed(4)
+	n = 7
+	Y = lapply(1:3, function(t) {
+		y = matrix(round(10^stats::runif(n * n, 3, 9)), n, n)
+		diag(y) = NA
+		y
+	})
+	Y[[1]][1, 2] = 3e9
+	r = lame:::.lame_core_response(simplify2array(Y), "poisson")
+	expect_equal(max(r$yn), 3e9)
+	expect_true(all(r$yv == -1L))
+	fit = lame(Y, R = 0, family = "poisson", dynamic_ab = TRUE, seed = 6, burn = 200, nscan = 800, odens = 4,
+		verbose = FALSE, plot = FALSE, gof = FALSE, prior = list(chain_extensions = 0))
+	expect_true(all(is.finite(fit$BETA)))
+	expect_true(all(is.finite(fit$VC)))
+})

@@ -28,7 +28,7 @@
 #'   snap positions (\code{pi_snap}), the per-group persistence and innovation
 #'   of dynamic coefficients (\code{rho_beta}, \code{sigma_beta}), the
 #'   long-run mean of each AR(1) coefficient path (\code{mu_beta}) and the
-#'   per-period dyadic correlation of \code{dynamic_rho} fits
+#'   per-period dyadic correlation and error variance of \code{dynamic_rho} fits
 #'
 #' A quantity the model fixes draws no panel: the error variance of the
 #' binary and ordinal families (fixed at 1), the dyadic correlation
@@ -44,7 +44,8 @@
 #'
 #' A quantity with one value per period (a coefficient under
 #' \code{dynamic_beta}, including the intercept path of a \code{dynamic_ab}
-#' fit, and the per-period dyadic correlation of a \code{dynamic_rho} fit)
+#' fit, and the per-period dyadic correlation and error variance of a
+#' \code{dynamic_rho} fit)
 #' draws one panel, named \code{"<name> by period"}, holding the traces and
 #' densities of every period, each labelled with its period at the right of
 #' the trace and above the peak of the density. A single period is selected
@@ -269,21 +270,24 @@ trace_plot <- function(
 			kd <- .keep_draws(length(x))
 			plot_data <- rbind(plot_data, .series_frame(kd, as.numeric(x)[kd$idx], v, "Dynamic"))
 		}
-		# per-group coefficient hyperparameters, long-run means and per-period dyadic correlations
-		for (v in c("RHO_BETA", "SIGMA_BETA", "MU_BETA", "RHO")) {
+		# per-group coefficient hyperparameters, long-run means, per-period dyadic correlations and
+		# error variances
+		for (v in c("RHO_BETA", "SIGMA_BETA", "MU_BETA", "RHO", "VE")) {
 			# skip blocks whose persistence is 1 by construction (rw1, rw2, matern32)
 			M <- if (identical(v, "RHO_BETA")) .lame_rho_beta_ar1(fit) else fit[[v]]
 			if (!is.numeric(M) || length(M) < 2L) next
 			M <- as.matrix(M)
 			kd <- .keep_draws(nrow(M))
-			base <- if (v == "RHO") vc_labels[["rho"]] else dyn_labels[[tolower(v)]]
+			base <- if (v == "RHO") vc_labels[["rho"]] else if (v == "VE") vc_labels[["ve"]] else dyn_labels[[tolower(v)]]
 			grp <- colnames(M) %||% paste0("g", seq_len(ncol(M)))
 			for (j in seq_len(ncol(M))) {
-				param_name <- if (ncol(as.matrix(fit[[v]])) > 1L || v %in% c("RHO", "MU_BETA")) {
+				# a period with no data (dynamic_rho) has no draws
+				if (all(is.na(M[, j]))) next
+				param_name <- if (ncol(as.matrix(fit[[v]])) > 1L || v %in% c("RHO", "VE", "MU_BETA")) {
 					paste0(base, "[", grp[j], "]")
 				} else base
-				# the per-period dyadic correlations share one panel
-				if (v == "RHO") {
+				# the per-period dyadic correlations share one panel, as do the error variances
+				if (v %in% c("RHO", "VE")) {
 					plot_data <- rbind(
 						plot_data,
 						.series_frame(

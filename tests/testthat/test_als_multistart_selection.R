@@ -166,6 +166,27 @@ test_that("the warning of different optima is raised from the reported coefficie
 	expect_true(is.na(r$max_se_difference))
 })
 
+test_that("the warning of different optima states the direction of its criterion", {
+	nm = c("intercept", "x")
+	out = list(coefficients = setNames(c(-1, 0.5), nm), eb = list(vcov = matrix(c(0.04, 0, 0, 0.01), 2, dimnames = list(nm, nm))))
+	cmp = lame:::.ae_multistart_compare
+	far = setNames(c(-1, 0.55), nm)
+	# the marginal likelihood is compared as minus twice its log: the others are lower on the log scale
+	lml = list(start = 3L, coefficients = far, distance = 7, excess = 2.5, n_far = 1L, n_cmp = 3L, criterion = "Laplace marginal likelihood", gap = 2.5, gap_log = 1.25)
+	w = tryCatch(cmp(out, lml), warning = function(x) x)
+	expect_s3_class(w, "lame_als_multistart")
+	msg = conditionMessage(w)
+	expect_match(msg, "log marginal likelihood is lower by up to 1.2")
+	expect_match(msg, "with the highest Laplace marginal likelihood is kept")
+	expect_no_match(msg, "higher by up to|lowest Laplace")
+	# the empirical-Bayes objective is minimised: the others are higher
+	eb = modifyList(lml, list(criterion = "empirical-Bayes objective", gap_log = NA_real_))
+	w = tryCatch(cmp(out, eb), warning = function(x) x)
+	msg = conditionMessage(w)
+	expect_match(msg, "empirical-Bayes objective is higher by up to 2.5")
+	expect_match(msg, "with the lowest empirical-Bayes objective is kept")
+})
+
 test_that("a multistart fit keeps the coefficients of every start and the distance of their products", {
 	d = ms_network(6040, n = 20)
 	xr = matrix(seq_len(20) %% 3, ncol = 1, dimnames = list(rownames(d$Y), "xr"))

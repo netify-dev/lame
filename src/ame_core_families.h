@@ -334,11 +334,14 @@ inline void ord_relabel(cdata& D, const cstate& S, fwork& F) {
 	for (int t = 0; t < D.T; t++) {
 		const double* Z = S.Z.slice(t).memptr();
 		int* yv = D.yv.data() + (size_t) t * D.ncell;
+		const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
 		v.clear();
 		for (size_t c = 0; c < D.ncell; c++) {
 			if (!D.two && (int) (c % nr) == (int) (c / nr)) continue;
 			// symmetric: each pair once (upper cell), its category written to both cells
 			if (D.sym && (int) (c % nr) > (int) (c / nr)) continue;
+			// missing cells stay missing
+			if (D.sym ? pair_y(yc, c, (c % nr) * nr + c / nr) < 0 : yc[c] < 0) continue;
 			v.push_back(std::make_pair(Z[c], (int) c));
 		}
 		std::sort(v.begin(), v.end());
@@ -697,22 +700,22 @@ template <class RNG> void ord_moves(const cdata& D, const cprior& P, cstate& S, 
 inline double pois_off(const cdata& D, int t) { return D.loff.empty() ? 0.0 : D.loff[t]; }
 
 // log density of a latent cell up to a constant, N(m, v) times Poisson(y | exp(z)), ez = exp(z)
-inline double pois_lf_e(double z, double ez, double m, double iv, int y) {
+inline double pois_lf_e(double z, double ez, double m, double iv, double y) {
 	const double d = z - m;
 	return -0.5 * d * d * iv + y * z - ez;
 }
 
 // y log y of a count (a count of 0 counts as 0.5), from the table of the data's counts
-inline double pois_ylogy(const fwork& F, int y) {
-	if (y >= 0 && (size_t) y < F.ylogy.size()) return F.ylogy[y];
-	const double ye = y > 0 ? (double) y : 0.5;
+inline double pois_ylogy(const fwork& F, double y) {
+	if (y >= 0 && y < (double) F.ylogy.size()) return F.ylogy[(size_t) y];
+	const double ye = y > 0 ? y : 0.5;
 	return ye * std::log(ye);
 }
 
 inline void pois_ylogy_build(const cdata& D, fwork& F) {
-	int ymax = 0;
-	for (int y : D.yv) ymax = std::max(ymax, y);
-	ymax = std::min(ymax, 1 << 20);
+	double ym = 0.0;
+	for (double y : D.yn) ym = std::max(ym, y);
+	const int ymax = (int) std::min(ym, (double) (1 << 20));
 	F.ylogy.assign((size_t) ymax + 1, 0.0);
 	for (int y = 0; y <= ymax; y++) {
 		const double ye = y > 0 ? (double) y : 0.5;
@@ -736,11 +739,11 @@ inline void pois_cache_fill(const cdata& D, const cstate& S, fwork& F) {
 
 // independence Metropolis-Hastings from the gaussian approximation at a deterministic point;
 // exz holds exp(z) of the current value and returns that of the kept one
-template <class RNG> inline double pois_imh(RNG& g, const fwork& F, double z, double m, double v, int y, double& exz) {
+template <class RNG> inline double pois_imh(RNG& g, const fwork& F, double z, double m, double v, double y, double& exz) {
 	const double iv = 1.0 / v;
 	// start at the precision-weighted mean of the prior and the likelihood approximation at log y
 	// (a zero count as 0.5), then two Newton steps on the log density
-	const double ye = y > 0 ? (double) y : 0.5;
+	const double ye = y > 0 ? y : 0.5;
 	double x = (m * iv + pois_ylogy(F, y)) / (iv + ye);
 	double ex = std::exp(x);
 	x += (-(x - m) * iv + y - ex) / (iv + ex);
@@ -761,21 +764,21 @@ template <class RNG> inline double pois_imh(RNG& g, const fwork& F, double z, do
 
 // one cell given its conditional N(m, v): missing cells exactly, observed cells by pois_imh
 // (exz: exp of the observed cell's value, in and out)
-template <class RNG> inline double pois_cell(RNG& g, const fwork& F, double z, double m, double v, int yc, int y, double& exz) {
+template <class RNG> inline double pois_cell(RNG& g, const fwork& F, double z, double m, double v, int yc, double y, double& exz) {
 	if (yc < 0) return m + std::sqrt(v) * g.norm();
 	return pois_imh(g, F, z, m, v, y, exz);
 }
 
 // one-mode dyad (z1 = z_ij, z2 = z_ji); ex1, ex2: exp of the observed cells' values, in and out
 template <class RNG> inline void pois_pair(RNG& g, const fwork& F, double& z1, double& z2, double ez1, double ez2, int y1c, int y2c,
-	int n1, int n2, double rho, double s2, double& ex1, double& ex2) {
+	double n1, double n2, double rho, double s2, double& ex1, double& ex2) {
 	const double v = s2 * (1.0 - rho * rho);
 	z1 = pois_cell(g, F, z1, ez1 + rho * (z2 - ez2), v, y1c, n1, ex1);
 	z2 = pois_cell(g, F, z2, ez2 + rho * (z1 - ez1), v, y2c, n2, ex2);
 }
 
 // two-mode cell (exz as in pois_cell)
-template <class RNG> inline double pois_one(RNG& g, const fwork& F, double z, double ez, int yc, int y, double s2, double& exz) {
+template <class RNG> inline double pois_one(RNG& g, const fwork& F, double z, double ez, int yc, double y, double s2, double& exz) {
 	return pois_cell(g, F, z, ez, s2, yc, y, exz);
 }
 
@@ -814,7 +817,7 @@ template <class RNG> void pois_var_move(const cdata& D, const cprior& P, cstate&
 		const double* Z = S.Z.slice(t).memptr();
 		const double* EZ = EZc.slice(t).memptr();
 		const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
-		const int* yn = D.yv.data() + (size_t) t * D.ncell;
+		const double* yn = D.yn.data() + (size_t) t * D.ncell;
 		const double* xz = F.exz.data() + (size_t) t * D.ncell;
 		const double lo = pois_off(D, t);
 		size_t q = ubeg[u];
@@ -822,7 +825,7 @@ template <class RNG> void pois_var_move(const cdata& D, const cprior& P, cstate&
 			e[q] = Z[c] - EZ[c];
 			const bool obs = yc[c] >= 0;
 			w[q] = obs ? std::exp(EZ[c] + lo) : 0.0;
-			yv[q] = obs ? (double) yn[c] : 0.0;
+			yv[q] = obs ? yn[c] : 0.0;
 			ex[q] = obs ? xz[c] : 0.0;
 			q++;
 		};
@@ -832,7 +835,7 @@ template <class RNG> void pois_var_move(const cdata& D, const cprior& P, cstate&
 				e[q] = Z[c] - EZ[c];
 				const bool obs = pair_y(yc, c, ct) >= 0;
 				w[q] = obs ? std::exp(EZ[c] + lo) : 0.0;
-				yv[q] = obs ? (double) pair_v(yc, yn, c, ct) : 0.0;
+				yv[q] = obs ? pair_v(yc, yn, c, ct) : 0.0;
 				ex[q] = obs ? xz[c] : 0.0;
 				q++;
 			}
@@ -1029,7 +1032,7 @@ template <class RNG> void pois_level_move(const cdata& D, const cprior& P, cstat
 	vec SR(nr, arma::fill::zeros), YR(nr, arma::fill::zeros), SC(nc, arma::fill::zeros), YC(nc, arma::fill::zeros);
 	for (int t = 0; t < T; t++) {
 		const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
-		const int* yn = D.yv.data() + (size_t) t * D.ncell;
+		const double* yn = D.yn.data() + (size_t) t * D.ncell;
 		double* ex = F.ex.data() + (size_t) t * D.ncell;
 		const double* xz = F.exz.data() + (size_t) t * D.ncell;
 		const bool fin = std::isfinite(pois_off(D, t));
@@ -1136,7 +1139,7 @@ template <class RNG> void pois_level_move_sym(const cdata& D, const cprior& P, c
 	double Ytot = 0.0;
 	for (int t = 0; t < T; t++) {
 		const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
-		const int* yn = D.yv.data() + (size_t) t * D.ncell;
+		const double* yn = D.yn.data() + (size_t) t * D.ncell;
 		double* ex = F.ex.data() + (size_t) t * D.ncell;
 		const double* xz = F.exz.data() + (size_t) t * D.ncell;
 		const bool fin = std::isfinite(pois_off(D, t));
@@ -1218,6 +1221,348 @@ template <class RNG> void pois_level_move_sym(const cdata& D, const cprior& P, c
 			if (fin && (yc[c] >= 0 || yc[(size_t) i * n + j] >= 0)) xz[c] = std::exp(Z[c] + lo);
 		}
 	});
+}
+
+// sums over the poisson terms by (period, column) unit: f(t, c, y, exp(z), acc) adds into the unit's
+// nacc accumulators for each observed cell (symmetric: each observed pair at its upper cell, none
+// at zero exposure); units are added in order, so the sums do not depend on threads
+template <class Fn> inline std::vector<double> pois_sum(const cdata& D, const fwork& F, int threads, int nacc, Fn&& f) {
+	const int nr = D.nr, nc = D.nc, T = D.T;
+	const bool one = !D.two;
+	std::vector<double> part((size_t) T * nc * nacc, 0.0);
+	core_for(T * nc, threads, [&](int u) {
+		const int t = u / nc, j = u % nc;
+		if (!std::isfinite(pois_off(D, t))) return;
+		double* acc = part.data() + (size_t) u * nacc;
+		const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
+		const double* yn = D.yn.data() + (size_t) t * D.ncell;
+		const double* xz = F.exz.data() + (size_t) t * D.ncell;
+		if (D.sym) {
+			for (int i = 0; i < j; i++) {
+				const size_t c = (size_t) j * nr + i, ct = (size_t) i * nr + j;
+				if (pair_y(yc, c, ct) < 0) continue;
+				f(t, c, pair_v(yc, yn, c, ct), xz[c], acc);
+			}
+			return;
+		}
+		for (int i = 0; i < nr; i++) {
+			const size_t c = (size_t) j * nr + i;
+			if (yc[c] < 0 || (one && i == j)) continue;
+			f(t, c, yn[c], xz[c], acc);
+		}
+	});
+	std::vector<double> tot(nacc, 0.0);
+	for (size_t u = 0; u < (size_t) T * nc; u++)
+		for (int k = 0; k < nacc; k++) tot[k] += part[u * nacc + k];
+	return tot;
+}
+
+// Z and EZ move together by u(t, i, j, c) on every cell; exp(z) of the observed cells afresh
+template <class Fn> inline void pois_shift(const cdata& D, cstate& S, arma::cube& EZc, fwork& F, int threads, Fn&& u) {
+	const int nr = D.nr, nc = D.nc;
+	core_for(D.T * nc, threads, [&](int w) {
+		const int t = w / nc, j = w % nc;
+		double* Z = S.Z.slice(t).memptr();
+		double* E = EZc.slice(t).memptr();
+		const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
+		double* xz = F.exz.data() + (size_t) t * D.ncell;
+		const double lo = pois_off(D, t);
+		const bool fin = std::isfinite(lo);
+		for (int i = 0; i < nr; i++) {
+			const size_t c = (size_t) j * nr + i;
+			const double sh = u(t, i, j, c);
+			Z[c] += sh;
+			E[c] += sh;
+			if (fin && (yc[c] >= 0 || (D.sym && yc[(size_t) i * nr + j] >= 0))) xz[c] = std::exp(Z[c] + lo);
+		}
+	});
+}
+
+// log density of x under the gaussian with mean m and precision L L', up to a constant
+inline double pois_lq(const vec& x, const vec& m, const mat& H, const mat& L) {
+	const vec e = x - m;
+	return -0.5 * arma::as_scalar(e.t() * H * e) + arma::accu(arma::log(L.diag()));
+}
+
+// static coefficients (and a moving intercept's whole path) with the latent array: beta + d and
+// Z + X d, so Z - EZ is unchanged and only the coefficient prior and the poisson terms move;
+// gaussian proposal at a newton step from the current state, the reverse one from the proposed
+// state, exact metropolis-hastings acceptance
+template <class RNG> void pois_coef_move(const cdata& D, const cprior& P, cstate& S, arma::cube& EZc, fwork& F, RNG& g,
+	int threads) {
+	const int p = D.p, T = D.T;
+	if (p == 0 || D.nd > 0 || D.pa >= 0) return;
+	std::vector<int> sl;
+	if (D.dyn_ab) sl = D.xk;
+	else
+		for (int k = 0; k < p; k++) sl.push_back(k);
+	const bool path = D.dyn_ab && D.dyn_b0;
+	const int ns = (int) sl.size(), K = ns + (path ? 1 : 0);
+	if (K == 0) return;
+	// prior precision over the directions and the current value less the prior mean
+	mat Pk(K, K, arma::fill::zeros);
+	vec bc(K, arma::fill::zeros);
+	if (ns > 0) {
+		const mat& P0 = D.dyn_ab ? P.iV0x : P.iV0;
+		if ((int) P0.n_rows != ns || (int) P0.n_cols != ns) return;
+		Pk.submat(0, 0, ns - 1, ns - 1) = P.beta_s2 ? mat(P0 / S.s2) : P0;
+		for (int q = 0; q < ns; q++) bc(q) = S.beta(sl[q]) - (D.dyn_ab ? 0.0 : P.m0(sl[q]));
+	}
+	if (path) {
+		Pk(ns, ns) = 1.0 / P.b0_var;
+		bc(ns) = S.b0(0) - P.b0_mean;
+	}
+	// the directions' values in each period (a constant-one slice and the intercept path: 1)
+	std::vector<const double*> xs((size_t) T * K, nullptr);
+	for (int t = 0; t < T; t++)
+		for (int q = 0; q < ns; q++)
+			if (!D.one[sl[q]]) xs[(size_t) t * K + q] = D.xp(t, sl[q]);
+	auto xv = [&](int t, int q, size_t c) {
+		const double* x = xs[(size_t) t * K + q];
+		return x ? x[c] : 1.0;
+	};
+	// accumulators: gradient (K), lower triangle of the precision, log likelihood ratio
+	const int nh = K * (K + 1) / 2, nacc = K + nh + 1;
+	auto unpack = [&](const std::vector<double>& v, vec& gr, mat& H) {
+		int h = K;
+		for (int a = 0; a < K; a++) {
+			gr(a) += v[a];
+			for (int b = 0; b <= a; b++) {
+				H(a, b) += v[h];
+				if (b != a) H(b, a) += v[h];
+				h++;
+			}
+		}
+	};
+	// gradient and precision of the log target at the current state
+	vec g0 = -Pk * bc;
+	mat H0 = Pk;
+	unpack(pois_sum(D, F, threads, nacc, [&](int t, size_t c, double y, double ex, double* acc) {
+		const double r = y - ex;
+		int h = K;
+		for (int a = 0; a < K; a++) {
+			const double xa = xv(t, a, c);
+			acc[a] += xa * r;
+			for (int b = 0; b <= a; b++) acc[h++] += xa * xv(t, b, c) * ex;
+		}
+	}), g0, H0);
+	mat L0;
+	if (!chol_small(H0, L0)) return;
+	const vec m0 = arma::solve(arma::trimatu(L0.t()), arma::solve(arma::trimatl(L0), g0));
+	vec z(K);
+	for (int q = 0; q < K; q++) z(q) = g.norm();
+	const vec d = m0 + arma::solve(arma::trimatu(L0.t()), z);
+	const double lq_f = pois_lq(d, m0, H0, L0);
+	// log target ratio, gradient and precision at the proposed state
+	const vec bn = bc + d;
+	vec g1 = -Pk * bn;
+	mat H1 = Pk;
+	const std::vector<double> s1 = pois_sum(D, F, threads, nacc, [&](int t, size_t c, double y, double ex, double* acc) {
+		double u = 0.0;
+		for (int q = 0; q < K; q++) u += d(q) * xv(t, q, c);
+		const double en = std::exp(S.Z.slice(t).memptr()[c] + u + pois_off(D, t));
+		const double r = y - en;
+		int h = K;
+		for (int a = 0; a < K; a++) {
+			const double xa = xv(t, a, c);
+			acc[a] += xa * r;
+			for (int b = 0; b <= a; b++) acc[h++] += xa * xv(t, b, c) * en;
+		}
+		acc[nacc - 1] += y * u - (en - ex);
+	});
+	unpack(s1, g1, H1);
+	const double ll = s1[nacc - 1] - 0.5 * arma::as_scalar(bn.t() * Pk * bn) + 0.5 * arma::as_scalar(bc.t() * Pk * bc);
+	mat L1;
+	if (!std::isfinite(ll) || !chol_small(H1, L1)) return;
+	const vec m1 = arma::solve(arma::trimatu(L1.t()), arma::solve(arma::trimatl(L1), g1));
+	const double lq_r = pois_lq(vec(-d), m1, H1, L1);
+	const double la = ll + lq_r - lq_f;
+	if (!(la >= 0.0 || std::log(g.unif()) < la)) return;
+	for (int q = 0; q < ns; q++) S.beta(sl[q]) += d(q);
+	if (path) S.b0 += d(ns);
+	const vec dd = d;
+	pois_shift(D, S, EZc, F, threads, [&](int t, int i, int j, size_t c) {
+		double u = path ? dd(ns) : 0.0;
+		for (int q = 0; q < ns; q++) {
+			const int k = sl[q];
+			u += dd(q) * (D.one[k] ? 1.0 : D.xp(t, k)[c]);
+		}
+		return u;
+	});
+}
+
+// moving effects with an intercept path: each deviation with its row (column) of the latent array
+// in its period, the other deviations of the period and the intercept path keeping the sum at zero;
+// exact draws along each translation (pois_trans_draw)
+template <class RNG> void pois_dev_move(const cdata& D, const cprior& P, cstate& S, arma::cube& EZc, fwork& F, RNG& g,
+	int threads) {
+	if (!D.dyn_ab || !D.dyn_b0 || D.T < 2 || !(S.sig_ab > 0.0) || !(S.sig_b > 0.0)) return;
+	const int nr = D.nr, nc = D.nc, T = D.T;
+	const double v = S.sig_ab * S.sig_ab, r = S.rho_ab, sb2 = S.sig_b * S.sig_b;
+	vec fv, qv;
+	ab_trans(D, r, fv, qv);
+	// deviations' path precision at unit variance: diagonal at t and row t times a path
+	auto qtt = [&](int t) {
+		double q = t == 0 ? 1.0 - r * r : 1.0 / qv(t);
+		if (t + 1 < T) q += fv(t + 1) * fv(t + 1) / qv(t + 1);
+		return q;
+	};
+	auto qx = [&](const mat& dm, int i, int t) {
+		double s = t == 0 ? (1.0 - r * r) * dm(i, 0) : (dm(i, t) - fv(t) * dm(i, t - 1)) / qv(t);
+		if (t + 1 < T) s -= fv(t + 1) * (dm(i, t + 1) - fv(t + 1) * dm(i, t)) / qv(t + 1);
+		return s;
+	};
+	// intercept path's prior at t: precision and gradient of the log density
+	auto btt = [&](int t) {
+		double q = t == 0 ? 1.0 / P.b0_var : 0.0;
+		if (t > 0) q += 1.0 / (sb2 * D.gap[t - 1]);
+		if (t + 1 < T) q += 1.0 / (sb2 * D.gap[t]);
+		return q;
+	};
+	auto bgr = [&](int t) {
+		double s = t == 0 ? -(S.b0(0) - P.b0_mean) / P.b0_var : 0.0;
+		if (t > 0) s -= (S.b0(t) - S.b0(t - 1)) / (sb2 * D.gap[t - 1]);
+		if (t + 1 < T) s += (S.b0(t + 1) - S.b0(t)) / (sb2 * D.gap[t]);
+		return s;
+	};
+	F.ex = F.exz;
+	mat dr(nr, T, arma::fill::zeros), dc(nc, T, arma::fill::zeros);
+	// one side: deviation m(i, t) + d, the others of period t - d / n, intercept path at t + c0 d
+	auto side = [&](mat& dm, int n, double c0, int t, const vec& SS, const vec& YY, int i) {
+		double cq = 0.0;
+		for (int k = 0; k < n; k++) cq += qx(dm, k, t);
+		const double A = qtt(t) * (1.0 - 1.0 / n) / v + c0 * c0 * btt(t);
+		const double B = -(qx(dm, i, t) - cq / n) / v + c0 * bgr(t);
+		const double d = pois_trans_draw(g, A, B, YY(i), SS(i));
+		if (d == 0.0) return 0.0;
+		dm.col(t) -= d / n;
+		dm(i, t) += d;
+		S.b0(t) += c0 * d;
+		return d;
+	};
+	for (int t = 0; t < T; t++) {
+		double* ex = F.ex.data() + (size_t) t * D.ncell;
+		const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
+		const double* yn = D.yn.data() + (size_t) t * D.ncell;
+		const bool fin = std::isfinite(pois_off(D, t));
+		if (D.sym) {
+			if (!D.rvar) continue;
+			vec SR(nr, arma::fill::zeros), YR(nr, arma::fill::zeros);
+			for (int j = 0; j < nr; j++)
+				for (int i = 0; i < j; i++) {
+					const size_t c = (size_t) j * nr + i, ct = (size_t) i * nr + j;
+					if (!fin || pair_y(yc, c, ct) < 0) continue;
+					SR(i) += ex[c];
+					SR(j) += ex[c];
+					const double y = pair_v(yc, yn, c, ct);
+					YR(i) += y;
+					YR(j) += y;
+				}
+			for (int i = 0; i < nr; i++) {
+				const double d = side(S.da, nr, 2.0 / nr, t, SR, YR, i);
+				if (d == 0.0) continue;
+				dr(i, t) += d;
+				const double ed = std::exp(d);
+				for (int k = 0; k < nr; k++) {
+					if (k == i) continue;
+					const size_t c = (size_t) k * nr + i;
+					const size_t cu = k > i ? c : (size_t) i * nr + k;
+					const size_t cl = k > i ? (size_t) i * nr + k : c;
+					if (!fin || pair_y(yc, cu, cl) < 0) continue;
+					const double nv = ex[cu] * ed;
+					SR(k) += nv - ex[cu];
+					ex[cu] = nv;
+				}
+				SR(i) *= ed;
+			}
+			continue;
+		}
+		const bool one = !D.two;
+		if (D.rvar) {
+			vec SR(nr, arma::fill::zeros), YR(nr, arma::fill::zeros);
+			for (int j = 0; fin && j < nc; j++)
+				for (int i = 0; i < nr; i++) {
+					const size_t c = (size_t) j * nr + i;
+					if (yc[c] < 0 || (one && i == j)) continue;
+					SR(i) += ex[c];
+					YR(i) += yn[c];
+				}
+			for (int i = 0; i < nr; i++) {
+				const double d = side(S.da, nr, 1.0 / nr, t, SR, YR, i);
+				if (d == 0.0) continue;
+				dr(i, t) += d;
+				const double ed = std::exp(d);
+				for (int j = 0; j < nc; j++) ex[(size_t) j * nr + i] *= ed;
+			}
+		}
+		if (D.cvar) {
+			vec SC(nc, arma::fill::zeros), YC(nc, arma::fill::zeros);
+			for (int j = 0; fin && j < nc; j++)
+				for (int i = 0; i < nr; i++) {
+					const size_t c = (size_t) j * nr + i;
+					if (yc[c] < 0 || (one && i == j)) continue;
+					SC(j) += ex[c];
+					YC(j) += yn[c];
+				}
+			for (int j = 0; j < nc; j++) {
+				const double d = side(S.db, nc, 1.0 / nc, t, SC, YC, j);
+				if (d == 0.0) continue;
+				dc(j, t) += d;
+				const double ed = std::exp(d);
+				double* exj = ex + (size_t) j * nr;
+				for (int i = 0; i < nr; i++) exj[i] *= ed;
+			}
+		}
+	}
+	if (D.sym) {
+		S.db = S.da;
+		pois_shift(D, S, EZc, F, threads, [&](int t, int i, int j, size_t) { return dr(i, t) + dr(j, t); });
+	} else
+		pois_shift(D, S, EZc, F, threads, [&](int t, int i, int j, size_t) { return dr(i, t) + dc(j, t); });
+}
+
+// moving effects with an intercept path: every deviation and sig_ab times e^s with the latent array
+// carried along; the deviations' prior is invariant up to its scale, so the target in s is the
+// prior of sig_ab^2 (with the cap), its jacobian and the poisson terms; proposals as in
+// pois_coef_move, exact acceptance
+template <class RNG> void pois_dsc_move(const cdata& D, const cprior& P, cstate& S, arma::cube& EZc, fwork& F, RNG& g,
+	int threads) {
+	if (!D.dyn_ab || !D.dyn_b0 || !(S.sig_ab > 0.0)) return;
+	const int nr = D.nr;
+	const double v = S.sig_ab * S.sig_ab, a = P.sab_shape, bv = P.sab_scale / v;
+	const double cap = P.ab_cap * (P.cap_s2 ? S.s2 : 1.0);
+	const double smax = cap < inf_d ? 0.5 * std::log(cap * (1.0 - S.rho_ab * S.rho_ab) / v) : inf_d;
+	auto del = [&](int t, size_t c) { return S.da(c % nr, t) + S.db(c / nr, t); };
+	// gradient and curvature of the log target in s at the current state (s = 0)
+	const std::vector<double> s0 = pois_sum(D, F, threads, 2, [&](int t, size_t c, double y, double ex, double* acc) {
+		const double dl = del(t, c), r = y - ex;
+		acc[0] += r * dl;
+		acc[1] += ex * dl * dl - r * dl;
+	});
+	const double G0 = -2.0 * a + 2.0 * bv + s0[0], H0 = 4.0 * bv + s0[1];
+	if (!(H0 > 0.0)) return;
+	const double m0 = G0 / H0, s = m0 + g.norm() / std::sqrt(H0);
+	const double lq_f = -0.5 * (s - m0) * (s - m0) * H0 + 0.5 * std::log(H0);
+	if (!(s < smax)) return;
+	const double es = std::exp(s), e2 = std::exp(-2.0 * s);
+	const std::vector<double> s1 = pois_sum(D, F, threads, 3, [&](int t, size_t c, double y, double ex, double* acc) {
+		const double dl = del(t, c), u = (es - 1.0) * dl, du = es * dl;
+		const double en = std::exp(S.Z.slice(t).memptr()[c] + u + pois_off(D, t)), r = y - en;
+		acc[0] += y * u - (en - ex);
+		acc[1] += r * du;
+		acc[2] += en * du * du - r * du;
+	});
+	const double ll = -2.0 * a * s - bv * (e2 - 1.0) + s1[0];
+	const double G1 = -2.0 * a + 2.0 * bv * e2 + s1[1], H1 = 4.0 * bv * e2 + s1[2];
+	if (!std::isfinite(ll) || !(H1 > 0.0)) return;
+	const double m1 = G1 / H1;
+	const double lq_r = -0.5 * (-s - m1) * (-s - m1) * H1 + 0.5 * std::log(H1);
+	const double la = ll + lq_r - lq_f;
+	if (!(la >= 0.0 || std::log(g.unif()) < la)) return;
+	pois_shift(D, S, EZc, F, threads, [&](int t, int i, int j, size_t) { return (es - 1.0) * (S.da(i, t) + S.db(j, t)); });
+	S.da *= es;
+	S.db *= es;
+	S.sig_ab *= es;
 }
 
 #endif

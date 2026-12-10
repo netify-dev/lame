@@ -147,7 +147,7 @@ trace_plot(fit); gof_plot(fit)                   # mcmc mixing; goodness of fit
 
 ## Fast (MCMC-free) estimation
 
-`ame_als()` / `lame_als()` fit the same model by iterative block coordinate descent (alternating least squares / IRLS) -- a port of the Social Influence Regression estimator of Minhas & Hoff (2025), implemented in the [`sir`](https://github.com/netify-dev/sir) package. They cover the `normal`, `binary` and `poisson` families, and the fit is an empirical-Bayes / variational estimator of the model the samplers fit (see `vignette("fast_estimation")`). They return point estimates with standard errors rather than posterior draws.
+`ame_als()` / `lame_als()` fit the same model without MCMC. They cover the `normal`, `binary` and `poisson` families, and the fit is an empirical-Bayes / variational estimator of the model the samplers fit (see `vignette("fast_estimation")`); its iteration, which updates the coefficients and effects and the latent factors in turn, adapts the Social Influence Regression estimator of Minhas & Hoff (2025), implemented in the [`sir`](https://github.com/netify-dev/sir) package. They return point estimates with standard errors rather than posterior draws.
 
 - **Binary density:** a binary network or panel whose density is below 0.2 or above 0.8 is fitted with a warning; there the sampler (`ame()` or `lame()`) is the better choice.
 - **Dynamic fits:** `lame(..., method = "als")` fits dynamic additive effects, selected dynamic coefficients, AR(1) latent factors (directed, symmetric, bipartite) and Student-t ones (directed, symmetric). Normal, binary and Poisson panels are fitted by a dynamic empirical-Bayes estimator, with standard errors for the coefficients, the effects and their paths, the variance components and the product cells. The persistence and innovation scale of moving effects and positions are reported as estimates (without standard errors) only when the data carry enough signal to determine them (`fit$eb$ab_dynamics`, `fit$eb$uv_dynamics`, flag `estimated`); otherwise they are working values of the fast route's search and `method = "mcmc"` estimates them. Tune with `als_max_iter`, `als_tol`, `als_stability`. The snap-shift kind (`dynamic_uv_kind = "snap"`) is fitted by the MCMC on directed, bipartite and symmetric panels.
@@ -177,7 +177,7 @@ sessionInfo()          # or pin the toolchain with an renv.lock / a @<commit-sha
   title  = {lame: Longitudinal Additive and Multiplicative Effects Models for Networks},
   author = {Cassy Dorff and Shahryar Minhas and Tosin Salau},
   year   = {2026},
-  note   = {R package version 1.4.3},
+  note   = {R package version 1.4.4},
   url    = {https://github.com/netify-dev/lame},
 }
 ```

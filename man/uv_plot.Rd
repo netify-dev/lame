@@ -58,10 +58,12 @@ dimension and takes no \code{dims}.}
 \item{nodes}{Which side to draw: \code{"both"} (default), \code{"row"}
 (row actors; senders in a one-mode network) or \code{"col"} (column
 actors; receivers). A symmetric fit has one set of positions: the maps
-take only \code{"both"}, and the heatmap takes \code{"row"} or
-\code{"col"} (the same similarity of its nodes) or \code{"both"}.}
+draw each actor once and take only \code{"both"}, and the heatmap takes
+\code{"row"} or \code{"col"} (the same similarity of its nodes) or
+\code{"both"}.}
 
-\item{vscale}{Scaling factor for V positions relative to U (default 0.8)}
+\item{vscale}{Scaling factor for V positions relative to U (default 0.8). It
+does nothing for a symmetric fit, which has one set of positions.}
 
 \item{show.edges}{Logical; if TRUE, show network edges (default FALSE)}
 
@@ -75,11 +77,15 @@ take only \code{"both"}, and the heatmap takes \code{"row"} or
 
 \item{show.usernames}{Which nodes to label: an integer (that many nodes, ranked by latent magnitude when available, else by degree), \code{TRUE} for all, a character vector of actor names, or \code{NULL} for the default}
 
-\item{sender.color}{Color for sender/row nodes (default "darkred")}
+\item{sender.color}{Color for sender/row nodes, and for the nodes of a
+symmetric fit (default "darkred")}
 
 \item{receiver.color}{Color for receiver/column nodes (default "darkblue")}
 
-\item{colors}{Optional vector of colors for nodes (e.g., for communities)}
+\item{colors}{Optional vector with one value per drawn node: a group label,
+such as a community. Nodes are coloured by group through the default
+palette and a legend names the groups; add
+\code{ggplot2::scale_colour_manual()} to the plot to set the colours.}
 
 \item{title}{Optional title for the plot}
 
@@ -141,7 +147,9 @@ them as panels of one plot. When a side has more than 50 nodes and
 position vectors in the plotted dimensions are labelled and the rest are
 drawn as small light points. The biplot of a bipartite fit rescales the
 row positions for display so that their root-mean-square radius equals
-that of the column positions, and says so in the caption.
+that of the column positions, and says so in the caption. A symmetric fit
+has one set of positions, so its maps draw each actor once, with no
+node-type legend.
 
 Interpretation (this is an eigenmodel, not a latent-distance model):
 \itemize{

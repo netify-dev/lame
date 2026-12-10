@@ -114,6 +114,7 @@
 		else isTRUE(z$stationarity$pass)
 	}, logical(1))
 	criterion <- "empirical-Bayes objective"
+	log_marginal <- rep(NA_real_, length(irs))
 	# an empirical-Bayes start with a latent rank is rated by its Laplace marginal
 	# likelihood when every converged start has one
 	if (any(converged) &&
@@ -122,6 +123,10 @@
 		if (all(is.finite(ev[converged]))) {
 			value <- ev
 			criterion <- "Laplace marginal likelihood"
+			log_marginal <- vapply(irs, function(z) {
+				lm <- z$fit$eb_vcov$evidence$log_marginal
+				if (is.numeric(lm) && length(lm) == 1L) lm else NA_real_
+			}, numeric(1))
 		}
 	}
 	best <- .ae_multistart_choose(value, converged)
@@ -135,7 +140,8 @@
 		distance = distance,
 		different = different,
 		material = any(different),
-		criterion = criterion
+		criterion = criterion,
+		log_marginal = log_marginal
 	)
 }
 
@@ -174,11 +180,22 @@
 			dd <- signif(rec$max_se_difference, 2)
 			"Refined as the kept start was, the best of them (start {j}) reports coefficients up to {dd} standard error{?s} from the kept fit's (largest for {.val {worst}})."
 		} else "The best of them (start {j}) could not be refined and assembled to compare its reported coefficients with the kept fit's."
+		# the marginal likelihood is compared as minus 2 / nu times its log: smaller is better
+		lml <- identical(crit, "Laplace marginal likelihood")
+		gap_log <- signif(alt$gap_log %||% NA_real_, 2)
+		far_txt <- "{n_far} of the {n_cmp} other converged start{?s} ended at a fitted predictor more than one deviance unit from the kept start's"
+		cmp_txt <- if (!lml) {
+			"; their {crit} is higher by up to {gap}."
+		} else if (is.finite(gap_log)) {
+			"; their log marginal likelihood is lower by up to {gap_log}."
+		} else "; their Laplace marginal likelihood is lower."
+		keep_txt <- if (lml) "The converged start with the highest {crit} is kept" else
+			"The converged start with the lowest {crit} is kept"
 		cli::cli_warn(c(
 			"Multi-start found materially different local optima.",
-			"i" = "{n_far} of the {n_cmp} other converged start{?s} ended at a fitted predictor more than one deviance unit from the kept start's; their {crit} is higher by up to {gap}.",
+			"i" = paste0(far_txt, cmp_txt),
 			"i" = how,
-			"i" = "The converged start with the lowest {crit} is kept; inspect {.code fit$multistart_alternative}, {.code fit$multistart_sse} and {.code fit$multistart_distance}."
+			"i" = paste0(keep_txt, "; inspect {.code fit$multistart_alternative}, {.code fit$multistart_sse} and {.code fit$multistart_distance}.")
 		), class = "lame_als_multistart")
 	}
 	rec

@@ -190,17 +190,19 @@
 	list(X = x, one = one, p = p)
 }
 
-# codes (binary 0 / 1, other 1, missing -1) and values (ordinal category from 0, count)
+# codes (binary 0 / 1, other 1, missing -1), ordinal categories from 0 and counts (as doubles,
+# exact beyond the integer range)
 .ame_core_response <- function(Y, family) {
 	miss <- is.na(Y)
 	yc <- if (identical(family, "binary")) ifelse(miss, -1L, as.integer(Y > 0)) else ifelse(miss, -1L, 1L)
 	yv <- rep(-1L, length(Y))
+	yn <- rep(-1, length(Y))
 	if (identical(family, "ordinal")) {
 		lv <- sort(unique(Y[!miss]))
 		yv <- ifelse(miss, -1L, match(Y, lv) - 1L)
 	}
-	if (identical(family, "poisson")) yv <- ifelse(miss, -1L, as.integer(round(Y)))
-	list(yc = as.integer(yc), yv = as.integer(yv))
+	if (identical(family, "poisson")) yn <- ifelse(miss, -1, round(as.numeric(Y)))
+	list(yc = as.integer(yc), yv = as.integer(yv), yn = as.numeric(yn))
 }
 
 # categories and cumulative shares of the observed ordinal values (simY_ord)
@@ -393,6 +395,7 @@
 		R2 = as.integer(R),
 		yc = resp$yc,
 		yv = resp$yv,
+		yn = resp$yn,
 		X = des$X,
 		one = des$one,
 		dyn_ab = FALSE,
@@ -555,6 +558,7 @@
 		R2 = if (uv) as.integer(R_col) else 0L,
 		yc = resp$yc,
 		yv = resp$yv,
+		yn = resp$yn,
 		X = des$X,
 		one = des$one,
 		dyn_ab = FALSE,

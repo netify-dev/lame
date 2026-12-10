@@ -207,7 +207,7 @@ simulate.lame <- function(
 	}
 
 	n_mcmc <- .dim1(BETA)
-	rho_period <- NULL
+	rho_period <- ve_period <- NULL
 	if (isTRUE(fit$dynamic_rho) && !bip && !symmetric) {
 		if (is.matrix(fit$RHO) && nrow(fit$RHO) == dim(fit$BETA)[1L]) {
 			rho_period <- fit$RHO[stored_index, , drop = FALSE]
@@ -216,8 +216,16 @@ simulate.lame <- function(
 		} else cli::cli_abort("Period-specific reciprocity requires saved RHO draws or a rho_path summary.")
 		if (ncol(rho_period) < n_time)
 			cli::cli_abort("Simulation beyond the fitted reciprocity periods requires a future reciprocity model.")
-		if (any(!is.finite(rho_period) | abs(rho_period) > 1))
+		# a period with no data has NA throughout and gives no replicate
+		rho_has <- colSums(!is.na(rho_period)) > 0L
+		if (any(!is.finite(rho_period[, rho_has]) | abs(rho_period[, rho_has]) > 1))
 			cli::cli_abort("Period-specific reciprocity must be finite and between -1 and 1.")
+		# the error variance of each period, drawn with its reciprocity
+		ve_period <- if (is.matrix(fit$VE) && nrow(fit$VE) == dim(fit$BETA)[1L]) {
+			fit$VE[stored_index, , drop = FALSE]
+		} else if (is.numeric(fit$ve_path) && length(fit$ve_path)) {
+			matrix(rep(fit$ve_path, each = n_mcmc), nrow = n_mcmc)
+		}
 	}
 	# per-period coefficients exist for the fitted periods only
 	if (beta_is_dyn && n_time > dim(BETA)[3L]) {
@@ -510,6 +518,7 @@ simulate.lame <- function(
 		for (t in 1:n_time) {
 			X_t <- Xlist[[t]]
 			if (!is.null(rho_period)) rho <- rho_period[s, t]
+			if (!is.null(ve_period)) s2 <- ve_period[s, t]
 
 			# dynamic additive effects: AR(1) on the deviation from the level; without a
 			# stored innovation sd, the effect variance sets it through the stationary form
@@ -601,8 +610,11 @@ simulate.lame <- function(
 				EZ <- (EZ + t(EZ)) / 2
 			}
 
-			# simulate Y
-			if (family == "binary") {
+			# simulate Y; a dynamic_rho period with no data has no reciprocity or error variance
+			no_rho <- !is.null(rho_period) && is.na(rho)
+			if (no_rho) {
+				Y_sim <- matrix(NA_real_, nrow(EZ), ncol(EZ), dimnames = dimnames(EZ))
+			} else if (family == "binary") {
 				Y_sim <- simY_bin(EZ, rho, bipartite = bip)
 			} else if (family == "normal") {
 				Y_sim <- simY_nrm(EZ, rho, s2, bipartite = bip)
@@ -649,7 +661,12 @@ simulate.lame <- function(
 			# on its own actors; the draw is returned on the same grid
 			Y_t_list[[t]] <- .sim_period_grid(Y_sim, fit, t, bip)
 			if (return_latent) {
-				Z_t_list[[t]] <- .sim_period_grid(simZ(EZ, rho, s2, bipartite = bip), fit, t, bip)
+				Z_t_list[[t]] <- .sim_period_grid(
+					if (no_rho) Y_sim else simZ(EZ, rho, s2, bipartite = bip),
+					fit,
+					t,
+					bip
+				)
 			}
 		}
 

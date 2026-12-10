@@ -1,3 +1,11 @@
+# lame 1.4.4
+
+* Actors with no observed tie are dropped before fitting and listed in `fit$dropped_actors`.
+* Panels with one-sided actors, absent actors or empty periods fit without stalling.
+* `dynamic_rho = TRUE` estimates an error variance for each period.
+* Poisson fits on sparse counts settle faster, and counts above the 32-bit integer range are accepted.
+* `uv_plot()` draws each actor of a symmetric fit once.
+
 # lame 1.4.3
 
 * Performance improvements to the sampling loops.
