@@ -32,6 +32,9 @@ Prints recorded prior settings and the coefficient-prior specification
 saved by the fitting build. Older fits without that specification are
 identified explicitly; their prior is not inferred from the current build. For \code{ame_als} fits it describes the empirical-Bayes
 priors of the fast fit, whose variances are estimated from the data.
+A plain list with exactly one such fit among its elements, such as a saved
+record \code{list(fit = fit, seed = seed)}, gives the summary of that fit,
+after a message naming the element used.
 }
 \examples{
 set.seed(1)

@@ -19,7 +19,12 @@
 #' \describe{
 #'   \item{Circular layout}{Default layout placing nodes on a circle with
 #'         latent positions shown as deviations}
-#'   \item{Biplot layout}{Shows U and V positions directly in latent space}
+#'   \item{Biplot layout}{Shows U and V positions in latent space on one
+#'         common scale: every shown dimension of both sides is divided by
+#'         the same number (the largest standard deviation of a shown
+#'         dimension on either side), and the column positions are then
+#'         multiplied by \code{vscale}. Directions, angles and relative
+#'         lengths can be read from it as those of the positions.}
 #'   \item{Heatmap layout}{Uses every fitted dimension. With
 #'         \code{nodes = "row"} or \code{"col"} it shows the similarity of
 #'         the nodes of that side (see \code{\link{latent_similarity}}),
@@ -40,7 +45,8 @@
 #' position vectors in the plotted dimensions are labelled and the rest are
 #' drawn as small light points. The biplot of a bipartite fit rescales the
 #' row positions for display so that their root-mean-square radius equals
-#' that of the column positions, and says so in the caption. A symmetric fit
+#' that of the column positions, and says so in the caption; directions and
+#' the relative lengths within each side are kept. A symmetric fit
 #' has one set of positions, so its maps draw each actor once, with no
 #' node-type legend.
 #'
@@ -343,23 +349,19 @@ uv_plot <- function(
 		if (length(pr) == 1L) cbind(A[, pr, drop = FALSE], 0) else A[, pr, drop = FALSE]
 	}
 
-	# biplot coordinates: each dimension scaled by the larger sd of its two sides
+	# biplot coordinates: the positions times one constant, the inverse of the largest sd of a
+	# shown dimension on either side, so that directions and relative lengths are those of U and V
 	rescaled <- FALSE
 	if (layout == "biplot") {
-		U_s <- U[, dims, drop = FALSE]
-		V_s <- V[, dims, drop = FALSE] * vscale
-		V_r <- V[, dims, drop = FALSE]
-		for (j in seq_along(dims)) {
-			d <- dims[j]
-			u_sd <- sd(U[, d], na.rm = TRUE)
-			v_sd <- sd(V[, d], na.rm = TRUE)
-			if (u_sd > 1e-10 && v_sd > 1e-10) {
-				scale_factor <- max(u_sd, v_sd)
-				U_s[, j] <- U[, d] / scale_factor
-				V_s[, j] <- V[, d] * vscale / scale_factor
-				V_r[, j] <- V[, d] / scale_factor
-			}
-		}
+		sds <- c(
+			apply(U[, dims, drop = FALSE], 2L, sd, na.rm = TRUE),
+			apply(V[, dims, drop = FALSE], 2L, sd, na.rm = TRUE)
+		)
+		sds <- sds[is.finite(sds)]
+		scale_factor <- if (length(sds) && max(sds) > 1e-10) max(sds) else 1
+		U_s <- U[, dims, drop = FALSE] / scale_factor
+		V_r <- V[, dims, drop = FALSE] / scale_factor
+		V_s <- V_r * vscale
 		# bipartite sides differ in size, so the row cloud is rescaled for display
 		if (is_bip && show_row && show_col) {
 			rms_u <- sqrt(mean(rowSums(U_s^2), na.rm = TRUE))
@@ -637,6 +639,17 @@ uv_plot <- function(
 		p <- p + ggplot2::labs(x = paste("Latent dimension", dims[1]), y = paste("Latent dimension", d2))
 	} else {
 		p <- p + ggplot2::theme(axis.title = ggplot2::element_blank())
+	}
+	# a biplot keeps one unit on both axes; a narrow side of the cloud is widened to at least 3/4 of the
+	# other so that the panel leaves room for the labels
+	if (layout == "biplot" && nrow(node_data) > 0L) {
+		xr <- range(node_data$x, finite = TRUE)
+		yr <- range(node_data$y, finite = TRUE)
+		span <- max(diff(xr), diff(yr))
+		if (is.finite(span) && span > 0) {
+			widen <- function(r) mean(r) + c(-1, 1) * max(diff(r), 0.75 * span) / 2
+			p <- p + ggplot2::expand_limits(x = widen(xr), y = widen(yr))
+		}
 	}
 	p <- p + ggplot2::coord_fixed(clip = "off")
 

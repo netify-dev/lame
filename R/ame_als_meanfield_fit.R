@@ -162,7 +162,7 @@
 		record$uncertainty_terms <- c(record$uncertainty_terms, scale = st$path)
 		su <- st$term
 		if (!is.null(su)) {
-			extra <- list(J = su$J, var = su$sd_log^2, J_fold = su$J_fold, J_cells = su$J_cells)
+			extra <- list(J = su$J, var = su$sd_log^2, J_fold = su$J_fold, J_cells = su$J_cells, what = "factor scale")
 			record$scale$sd_log <- su$sd_log
 		}
 	}
@@ -381,7 +381,7 @@
 				eta = pd$vcov$eta,
 				link = pd$link,
 				vb = pd$vcov$vb,
-				extra = c(if (!is.null(su)) list(list(J = su$J, var = su$sd_log^2, J_fold = su$J_fold)), if (!is.null(vt)) list(vt), vct),
+				extra = c(if (!is.null(su)) list(list(J = su$J, var = su$sd_log^2, J_fold = su$J_fold, what = "factor scale")), if (!is.null(vt)) list(vt), vct),
 				report = FALSE,
 				inverse = inv
 			),
@@ -394,6 +394,7 @@
 			f$eb_vcov$vcov <- vc$vcov
 			f$eb_vcov$vcov_centred <- vc$vcov_centred
 			f$eb_vcov$vcov_population <- vc$vcov_population
+			f$eb_vcov$vcov_includes <- vc$vcov_includes
 			# the product cells respond to the scale of the factor prior too
 			cells <- f$eb_vcov$report_se$cells
 			if (!is.null(su) && !is.null(cells) && identical(dim(su$J_cells), dim(cells))) {
@@ -649,7 +650,8 @@
 			J_s = as.vector(Jsm %*% q),
 			J_fold = sum(Jfm * q),
 			J_cells = if (!is.null(fd[[1L]]$J_cells)) Reduce(`+`, Map(function(x, w) w * x$J_cells, fd, q)),
-			var = 1 / eg$values[i]
+			var = 1 / eg$values[i],
+			what = comp
 		)
 	})
 }
@@ -709,7 +711,8 @@
 		J = (up$theta - dn$theta) / (2 * h),
 		J_s = (up$s - dn$s) / (2 * h),
 		J_fold = (up$gm - dn$gm) / (2 * h),
-		var = sdl^2
+		var = sdl^2,
+		what = "ve"
 	)
 	if (!(up$ok && dn$ok) || !length(out$J) || !all(is.finite(c(out$J, out$J_fold)))) return(NULL)
 	out

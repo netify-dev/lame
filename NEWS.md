@@ -1,3 +1,11 @@
+# lame 1.4.5
+
+* `fitted()`, `predict()` and `residuals()` of a fast binary or count fit that kept fewer latent dimensions than requested count the latent term once (they counted it twice), and `confint()` of such a fit with a bootstrap no longer stops.
+* `gof_plot()` and `gof()` on a fast fit draw their replicate networks with the uncertainty of the estimates, as the sampler's check does; `simulate(fit, posterior = TRUE)` returns such replicates.
+* `summary()` of a fast fit says which estimated quantities its standard errors account for.
+* Fast fits with moving effects or positions carry an estimated persistence in `fit$rho_ab` and `fit$rho_uv`.
+* `uv_plot(layout = "biplot")` draws senders and receivers on one common scale, and `prior_summary()` accepts a list that holds one fit.
+
 # lame 1.4.4
 
 * Actors with no observed tie are dropped before fitting and listed in `fit$dropped_actors`.

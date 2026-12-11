@@ -1897,6 +1897,12 @@ ame_als_bootstrap <- function(
 		out$se_U <- cols(out$se_U, nr); out$se_U_raw <- cols(out$se_U_raw, nr)
 		out$se_V <- cols(out$se_V, nc); out$se_V_raw <- cols(out$se_V_raw, nc)
 		for (k in c("point_U", "point_V")) if (is.matrix(out[[k]])) out[[k]] <- out[[k]][, keep, drop = FALSE]
+		# so do the replicate positions (one row per replicate) and the separation flags of the columns,
+		# which confint() reads beside the reported positions
+		draws <- function(x, n) if (!is.matrix(x) || ncol(x) != n * Rf) x else x[, as.vector(outer(seq_len(n), (keep - 1L) * n, "+")), drop = FALSE]
+		out$U_aligned <- draws(out$U_aligned, nr); out$U_raw <- draws(out$U_raw, nr)
+		out$V_aligned <- draws(out$V_aligned, nc); out$V_raw <- draws(out$V_raw, nc)
+		if (length(out$sv_separation$resolved) == Rf) out$sv_separation$resolved <- out$sv_separation$resolved[keep]
 	}
 	class(out) <- "boot_ame"
 

@@ -494,7 +494,10 @@ test_that("moving effects report persistence and scale as estimates when the dat
 	expect_identical(sm$role, lame:::.lde_dynamics_role(TRUE))
 	expect_lt(abs(sm$persistence - 0.95), 0.15)
 	expect_lt(abs(sm$innovation_sd / 0.3 - 1), 0.25)
-	expect_false(any(c("ab_smoother", "uv_smoother", "rho_ab", "sigma_ab") %in% c(names(f), names(f$eb))))
+	expect_false(any(c("ab_smoother", "uv_smoother", "sigma_ab") %in% c(names(f), names(f$eb))))
+	# an estimated persistence is also carried under the sampler's name, at the top level only
+	expect_identical(f$rho_ab, sm$persistence)
+	expect_false("rho_ab" %in% names(f$eb))
 	txt = paste(capture.output(print(f)), collapse = " ")
 	expect_match(txt, "are estimates under the lame\\(\\) hyperprior", fixed = FALSE)
 	expect_true(grepl(format(round(sm$persistence, 4)), txt, fixed = TRUE))

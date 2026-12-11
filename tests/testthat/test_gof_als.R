@@ -1,4 +1,4 @@
-# gof() of an ALS fit: replicates at the point estimate, the ones gof_plot() draws
+# gof() of an ALS fit: replicates drawn from its approximate posterior, the ones gof_plot() draws
 
 skip_on_cran()
 
@@ -20,14 +20,14 @@ gal_panel = function(n = 10L, N = 3L, seed = 12, changing = FALSE) {
 	list(Y = Y, X = X)
 }
 
-test_that('gof() of a cross-sectional ALS fit uses its point-estimate replicates', {
+test_that('gof() of a cross-sectional ALS fit uses its approximate posterior replicates', {
 	d = gal_panel(N = 1L)
 	fit = suppressWarnings(suppressMessages(ame_als(d$Y[[1]], Xdyad = d$X[[1]], R = 0, verbose = FALSE)))
 	G = gof(fit, nsim = 8, verbose = FALSE)
 	expect_identical(dim(G), c(9L, 5L))
-	expect_identical(attr(G, 'replication_method'), 'point estimate')
+	expect_identical(attr(G, 'replication_method'), 'approximate posterior')
 	expect_equal(G[1, ], gof_stats(d$Y[[1]], mode = 'unipartite'), tolerance = 1e-12)
-	sims = simulate(fit, nsim = 8, seed = 6886)
+	sims = simulate(fit, nsim = 8, seed = 6886, posterior = TRUE)
 	manual = t(vapply(sims$Y, function(y) {
 		y = if (is.list(y)) y[[1]] else y
 		y[!is.finite(d$Y[[1]])] = NA

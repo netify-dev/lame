@@ -25,8 +25,9 @@ Wald confidence intervals for every regression coefficient of an
 }
 \details{
 The intervals use the Laplace covariance of the empirical-Bayes fit, which
-propagates the uncertainty of the actor effects and the latent factors and
-covers the node-covariate coefficients too. A fit carrying a bootstrap
+propagates the uncertainty of the actor effects, the latent factors and the
+estimated hyperparameters that \code{fit$eb$vcov_includes} names (see
+\code{\link{vcov.ame_als}}), and covers the node-covariate coefficients too. A fit carrying a bootstrap
 returns the bootstrap intervals of \code{\link{confint.boot_ame}} instead,
 with analytic Wald intervals for the quantities the bootstrap gives none.
 }

@@ -31,22 +31,47 @@ nobs.ame_als <- function(object, ...) {
 #' \code{"ame.sim"} so it is compatible with \code{plot_ppc_*}-style consumers
 #' (where applicable).
 #'
-#' \code{simulate.ame_als} holds \code{mu, beta, a, b, U, V} at their
-#' estimates and resamples the noise, so the replicates do not carry the
-#' uncertainty of the estimates; their standard errors are in
-#' \code{vcov()}, \code{confint()} and \code{summary()}, and
-#' \code{\link{ame_als_bootstrap}} gives bootstrap ones.
+#' With \code{posterior = FALSE} (the default) \code{simulate.ame_als} holds
+#' \code{mu, beta, a, b, U, V} at their estimates and draws only the noise.
+#' With \code{posterior = TRUE} each replicate first draws the linear
+#' predictor from the fit's approximate posterior and then draws the noise
+#' around it, as a posterior predictive replicate of the sampler does: the
+#' intercept, the dyadic coefficients and the sender and receiver effects
+#' are drawn jointly from their Laplace covariance (the one
+#' \code{predict()} integrates over), and the rows of the latent factors
+#' independently from their variational covariances
+#' (\code{fit$eb$factor_posterior}). One draw serves every period of a
+#' longitudinal fit, whose effects and positions are static. The variance
+#' components and the dyadic correlation stay at their estimates. This holds
+#' for every fit without moving terms (\code{ame_als()}, \code{lame_als()},
+#' and \code{ame()} or \code{lame()} with \code{method = "als"}); a fit with
+#' moving effects, positions or coefficients (\code{dynamic_ab},
+#' \code{dynamic_uv}, \code{dynamic_beta}) stores the posterior standard
+#' deviations of its estimates but not their joint posterior, and its
+#' replicates are drawn at the estimates. Element \code{method} of the result
+#' says which (\code{"approximate posterior"} or \code{"point estimate"}).
+#' The parameter draws take a random number stream of their own, started
+#' from \code{seed}, so for the same seed the noise is the noise of
+#' \code{posterior = FALSE}.
 #'
 #' @param object an \code{ame_als} fit.
 #' @param nsim integer; number of replicates to simulate (default 1).
 #' @param seed optional RNG seed.
+#' @param posterior logical; draw each replicate's linear predictor from the
+#'   approximate posterior of the estimates (\code{TRUE}) or hold it at the
+#'   estimates (\code{FALSE}, the default).
 #' @param ... ignored.
 #' @return An object of class \code{"ame.sim"} with element \code{Y} -- a list
 #'   of \code{nsim} simulated outcome arrays (one matrix for a cross-section,
-#'   one list-of-matrices per slice for a longitudinal fit).
+#'   one list-of-matrices per slice for a longitudinal fit) -- and
+#'   \code{note}, what the replicates are; with \code{posterior = TRUE} also
+#'   \code{method}.
 #' @method simulate ame_als
 #' @export
-simulate.ame_als <- function(object, nsim = 1, seed = NULL, ...) {
+simulate.ame_als <- function(object, nsim = 1, seed = NULL, posterior = FALSE, ...) {
+	if (!isTRUE(posterior) && !isFALSE(posterior)) {
+		cli::cli_abort("{.arg posterior} must be {.val TRUE} or {.val FALSE}.")
+	}
 	if (!is.null(seed)) {
 		.had_seed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
 		.old_seed <- if (.had_seed) get(".Random.seed", envir = globalenv()) else NULL
@@ -59,6 +84,13 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, ...) {
 		}, add = TRUE)
 		set.seed(seed)
 	}
+	.ae_sim_replicates(object, nsim, posterior)
+}
+
+# the replicates of simulate.ame_als() from the current random number state; `draws` (from
+# .ae_sim_posterior(), built here when `posterior` and not given) is the posterior the
+# linear predictor is drawn from, NULL for replicates at the estimates
+.ae_sim_replicates <- function(object, nsim, posterior = FALSE, draws = NULL) {
 	nr <- object$dims$n_row; nc <- object$dims$n_col
 	Tt <- object$n_time
 	family <- object$family
@@ -105,11 +137,15 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, ...) {
 	# z ~ N(EZ, ve)
 	pois_latent_sd <- if (identical(family, "poisson") &&
 			identical(object$link, "log")) sigma_e else 0
+	if (isTRUE(posterior) && is.null(draws)) draws <- .ae_sim_posterior(object)
+	side <- if (!is.null(draws)) .ae_sim_side_stream()
 	sim_list <- vector("list", nsim)
 	for (s in seq_len(nsim)) {
+		# a draw of the linear predictor of every period, on the stream of the parameter draws
+		EZ_s <- if (is.null(draws)) EZ_list else side(function() .ae_sim_predictor_draw(draws, EZ_list))
 		Yt_list <- vector("list", Tt)
 		for (t in seq_len(Tt)) {
-			EZ_t <- EZ_list[[t]]
+			EZ_t <- EZ_s[[t]]
 			Yt <- switch(
 				family,
 				normal = EZ_t + draw_error(sigma_e),
@@ -151,15 +187,138 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, ...) {
 		mode = object$mode %||% "unipartite",
 		symmetric = isTRUE(object$symmetric),
 		n_time = Tt,
-		note = "Conditional on point-estimate parameters; resampling only the noise. For full uncertainty use ame_als_bootstrap()."
+		note = if (!is.null(draws)) {
+			"Linear predictor drawn from the approximate posterior of the estimates (coefficients with the actor effects, and the latent factors), then the noise; variance components at their estimates."
+		} else "Conditional on point-estimate parameters; resampling only the noise. For full uncertainty use ame_als_bootstrap()."
 	)
+	if (isTRUE(posterior)) out$method <- if (!is.null(draws)) "approximate posterior" else "point estimate"
 	class(out) <- c("ame_als.sim", "ame.sim")
 	out
 }
 
+# the approximate posterior of a fit without moving terms, in the coordinates it is stored in, ready
+# for draws of the linear predictor; NULL for a fit that stores no joint posterior to draw from (moving
+# effects, positions or coefficients), whose replicates stay at the estimates
+.ae_sim_posterior <- function(object) {
+	if (.ae_is_dynamic_als(object) || !.ae_fit_eb(object) || !identical(object$eb$estimator, "variational")) {
+		return(NULL)
+	}
+	tryCatch(.ae_sim_posterior_parts(object), error = function(e) NULL)
+}
+
+# the blocks the variational posterior factorises into (R/ame_als_meanfield.R): the intercept and dyadic
+# coefficients jointly with the sender and receiver effects, at the Laplace covariance that predict()
+# integrates over (.ae_mf_predictive()), and each row of the latent factors. the rows are taken in the
+# fitted state their covariances refer to (fit$eb$report_fold), so a draw of the predictor is the
+# fitted predictor plus the change the drawn quantities make to it
+.ae_sim_posterior_parts <- function(object) {
+	obj <- .ae_product_restore(object)
+	# the additive part alone: the records that put the factors back are left out
+	add <- obj
+	add$R <- 0L
+	add$U <- NULL
+	add[["V"]] <- NULL
+	add$L <- NULL
+	add$eb$retirement$dropped <- NULL
+	add$eb$product_withheld <- NULL
+	lp <- .ae_eb_laplace_state(add)
+	jp <- lp$jp
+	idx <- unique(c(jp$ctx$i_th, jp$lay$ia, jp$lay$ib))
+	prep <- lp$prep
+	nr <- prep$nr
+	nc <- prep$nc
+	p <- prep$p_dyad
+	out <- list(
+		root = .ae_sim_root(.ae_ji_sub(jp$S, idx, idx)),
+		th = match(jp$ctx$i_th, idx),
+		ia = match(jp$lay$ia, idx),
+		ib = match(jp$lay$ib, idx),
+		X = lapply(seq_len(prep$Tt), function(t) cbind(rep(1, nr * nc), if (p > 0L) matrix(prep[["X"]][, , , t], nr * nc, p))),
+		nr = nr,
+		nc = nc
+	)
+	post <- obj$eb$factor_posterior
+	if (isTRUE(obj$R > 0L) && !is.null(post)) {
+		if (identical(post$kind, "symmetric")) {
+			# an undirected product F diag(sg) F'
+			out$F <- post$F
+			out$sg <- post$sg
+			out$F_root <- .ae_sim_rows_root(post$Sig)
+		} else {
+			out$U <- unname(obj$U)
+			out[["V"]] <- unname(obj[["V"]])
+			out$U_root <- .ae_sim_rows_root(post$Sig)
+			out$V_root <- .ae_sim_rows_root(post$Om)
+		}
+	}
+	out
+}
+
+# a matrix W with W W' = A, for a covariance A
+.ae_sim_root <- function(A) {
+	A <- (A + t(A)) / 2
+	ch <- tryCatch(chol(A), error = function(e) NULL)
+	if (!is.null(ch)) return(t(ch))
+	e <- eigen(A, symmetric = TRUE)
+	sweep(e$vectors, 2L, sqrt(pmax(e$values, 0)), "*")
+}
+
+# the root of each R x R row covariance of an [R, R, n] array
+.ae_sim_rows_root <- function(S) {
+	out <- array(0, dim(S))
+	for (i in seq_len(dim(S)[3L])) out[, , i] <- .ae_sim_root(matrix(S[, , i], dim(S)[1L], dim(S)[2L]))
+	out
+}
+
+# rows of `M` drawn around their means with the row roots `root`
+.ae_sim_rows <- function(M, root) {
+	R <- ncol(M)
+	z <- matrix(stats::rnorm(length(M)), nrow(M), R)
+	for (r in seq_len(R)) {
+		for (s in seq_len(R)) M[, r] <- M[, r] + root[r, s, ] * z[, s]
+	}
+	M
+}
+
+# a draw of the linear predictor of every period: the fitted predictor `EZ_list` plus the change that a
+# draw of the coefficients, effects and factor rows from `pd` (.ae_sim_posterior()) makes to it
+.ae_sim_predictor_draw <- function(pd, EZ_list) {
+	d <- as.vector(pd$root %*% stats::rnorm(ncol(pd$root)))
+	shift <- outer(d[pd$ia], d[pd$ib], "+")
+	if (!is.null(pd$F)) {
+		Fd <- .ae_sim_rows(pd$F, pd$F_root)
+		shift <- shift + (tcrossprod(sweep(Fd, 2L, pd$sg, "*"), Fd) - tcrossprod(sweep(pd$F, 2L, pd$sg, "*"), pd$F))
+	} else if (!is.null(pd$U)) {
+		shift <- shift + (tcrossprod(.ae_sim_rows(pd$U, pd$U_root), .ae_sim_rows(pd[["V"]], pd$V_root)) - tcrossprod(pd$U, pd[["V"]]))
+	}
+	lapply(seq_along(EZ_list), function(t) EZ_list[[t]] + (matrix(pd$X[[t]] %*% d[pd$th], pd$nr, pd$nc) + shift))
+}
+
+# a random number stream of its own for the parameter draws, started from the current state without
+# advancing it, so that each replicate's noise is the noise of the replicates at the estimates;
+# `side(f)` evaluates f() on that stream
+.ae_sim_side_stream <- function() {
+	env <- globalenv()
+	if (!exists(".Random.seed", envir = env, inherits = FALSE)) stats::runif(1L)
+	main <- get(".Random.seed", envir = env)
+	s <- sample.int(.Machine$integer.max, 1L)
+	set.seed(s)
+	state <- get(".Random.seed", envir = env)
+	assign(".Random.seed", main, envir = env)
+	function(f) {
+		main <- get(".Random.seed", envir = env)
+		assign(".Random.seed", state, envir = env)
+		out <- f()
+		state <<- get(".Random.seed", envir = env)
+		assign(".Random.seed", main, envir = env)
+		out
+	}
+}
+
 #' Goodness-of-fit check for an ame_als fit
 #'
-#' Bootstrap-style analogue of the MCMC \code{\link{gof_plot}}: draws
+#' The fast-fit counterpart of the posterior predictive check that
+#' \code{\link{gof_plot}} draws for a sampler fit: draws
 #' \code{nsim} simulated networks from the fitted ALS model, computes the
 #' standard network statistics (\code{sd.rowmean}, \code{sd.colmean},
 #' \code{dyad.dep}, \code{cycle.dep}, \code{trans.dep} for unipartite;
@@ -174,10 +333,13 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, ...) {
 #' statistic, the observed value in each period against the median and the
 #' central 95 percent of the simulated values in that period.
 #'
-#' Uses \code{\link{simulate.ame_als}} for the replicates and is therefore
-#' conditional on the fitted estimates: the noise is resampled, but
-#' \code{mu, beta, a, b, U, V} are held fixed. The MCMC \code{gof_plot.ame}
-#' also averages over posterior movement in those parameters.
+#' The replicates are those of \code{\link{simulate.ame_als}} with
+#' \code{posterior = TRUE}: each draws the coefficients, the sender and
+#' receiver effects and the latent factors from the fit's approximate
+#' posterior and then the noise, so that, as in the sampler's check, the
+#' replicates carry the uncertainty of the estimates. A fit with moving
+#' effects, positions or coefficients stores no joint posterior of them; its
+#' replicates are drawn at the estimates, and the subtitle says so.
 #'
 #' @param fit an \code{ame_als} fit.
 #' @param nsim integer; number of replicates (default 100).
@@ -202,7 +364,8 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 	}
 	mode_arg <- fit$mode %||% "unipartite"
 	Tt <- fit$n_time %||% 1L
-	sims <- simulate(fit, nsim = nsim, seed = seed)
+	sims <- simulate(fit, nsim = nsim, seed = seed, posterior = TRUE)
+	drawn <- identical(sims$method, "approximate posterior")
 	# slice t of an outcome stored as a matrix, a 3-D array or a list of slices
 	slice_of <- function(Y, t) {
 		if (is.list(Y)) Y[[t]] else if (length(dim(Y)) == 3L) Y[, , t] else Y
@@ -223,7 +386,7 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 		m
 	})
 	if (Tt > 1L) {
-		return(.ae_gof_plot_slices(obs, rep_stats, nsim, bipartite = identical(mode_arg, "bipartite")))
+		return(.ae_gof_plot_slices(obs, rep_stats, nsim, bipartite = identical(mode_arg, "bipartite"), drawn = drawn))
 	}
 	obs <- obs[[1L]]
 	rep_stats <- rep_stats[[1L]]
@@ -238,7 +401,7 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 	# observed cue drawn with both colour and linetype
 	ggplot2::ggplot(df, ggplot2::aes(x = .data$value)) +
 		ggplot2::geom_histogram(
-			ggplot2::aes(fill = "Bootstrap replicates"),
+			ggplot2::aes(fill = "Replicates"),
 			bins = 30
 		) +
 		ggplot2::geom_vline(
@@ -251,7 +414,7 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 		) +
 		ggplot2::scale_fill_manual(
 			NULL,
-			values = c("Bootstrap replicates" = "grey60")
+			values = c("Replicates" = "grey60")
 		) +
 		ggplot2::scale_colour_manual(
 			NULL,
@@ -267,8 +430,8 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 			labeller = ggplot2::as_labeller(function(x) gof_label(x, identical(mode_arg, "bipartite")))
 		) +
 		ggplot2::labs(
-			title = "Goodness of fit (bootstrap-based)",
-			subtitle = paste0(nsim, " parametric draws; dashed line = observed"),
+			title = "Goodness of fit",
+			subtitle = paste0(nsim, .ae_gof_replicate_text(drawn), "; dashed line = observed"),
 			x = NULL,
 			y = "Count"
 		) +
@@ -284,9 +447,14 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 		)
 }
 
+# what the replicates of a fast fit's check are, for the plot subtitle
+.ae_gof_replicate_text <- function(drawn) {
+	if (isTRUE(drawn)) " approximate posterior predictive replicates" else " replicates at the estimates"
+}
+
 # per-period GOF of a longitudinal ame_als fit, drawn as gof_plot() draws a lame
 # fit: observed value against the median and central 95 percent of the replicates
-.ae_gof_plot_slices <- function(obs, rep_stats, nsim, bipartite = FALSE) {
+.ae_gof_plot_slices <- function(obs, rep_stats, nsim, bipartite = FALSE, drawn = FALSE) {
 	stat_names <- names(obs[[1L]])
 	plot_data <- do.call(rbind, lapply(seq_along(obs), function(t) {
 		do.call(rbind, lapply(stat_names, function(nm) {
@@ -352,8 +520,8 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 		) +
 		ggplot2::facet_wrap(~ .data$statistic, scales = "free_y", ncol = 2) +
 		ggplot2::labs(
-			title = "Goodness of fit over time (bootstrap-based)",
-			subtitle = paste0(nsim, " parametric draws per period; band = central 95%"),
+			title = "Goodness of fit over time",
+			subtitle = paste0(nsim, .ae_gof_replicate_text(drawn), " per period; band = central 95%"),
 			x = "Period",
 			y = "Value"
 		) +
@@ -509,6 +677,9 @@ ab_plot.ame_als <- function(
 #' saved by the fitting build. Older fits without that specification are
 #' identified explicitly; their prior is not inferred from the current build. For \code{ame_als} fits it describes the empirical-Bayes
 #' priors of the fast fit, whose variances are estimated from the data.
+#' A plain list with exactly one such fit among its elements, such as a saved
+#' record \code{list(fit = fit, seed = seed)}, gives the summary of that fit,
+#' after a message naming the element used.
 #'
 #' @param object a fitted \code{ame}, \code{lame}, or \code{ame_als} object.
 #' @param ... ignored.
@@ -527,6 +698,29 @@ prior_summary <- function(object, ...) UseMethod("prior_summary")
 #' @method prior_summary default
 #' @export
 prior_summary.default <- function(object, ...) {
+	# a plain list that holds one fit, as a saved record does, gives that fit's summary
+	if (is.list(object) && is.null(attr(object, "class")) && length(object)) {
+		is_fit <- vapply(object, function(el) {
+			any(vapply(class(el), function(k) !is.null(utils::getS3method("prior_summary", k, optional = TRUE)), logical(1)))
+		}, logical(1))
+		if (sum(is_fit) == 1L) {
+			k <- which(is_fit)
+			nm <- names(object)[k]
+			# a record passed by value (do.call) has no short expression to show
+			where <- deparse(substitute(object), width.cutoff = 500L)
+			if (length(where) != 1L || nchar(where) > 60L) where <- "object"
+			where <- if (is.null(nm) || is.na(nm) || !nzchar(nm)) {
+				paste0(where, "[[", k, "]]")
+			} else if (identical(make.names(nm), nm)) {
+				paste0(where, "$", nm)
+			} else {
+				paste0(where, "[[\"", nm, "\"]]")
+			}
+			cli::cli_inform("Using the fit in {.code {where}}.")
+			prior_summary(object[[k]], ...)
+			return(invisible(object))
+		}
+	}
 	cli::cli_abort("No {.fn prior_summary} method for an object of class {.cls {class(object)[1]}}.")
 }
 

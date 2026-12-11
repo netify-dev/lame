@@ -2346,7 +2346,7 @@
 			if (R > 0) " and the latent factors (a Gaussian variational posterior)" else "",
 			", the coefficients, the variance of the noise and the variance components by empirical Bayes",
 			if (!is.null(fit$eb_mf$record$pair)) "; the two cells of a dyad are a bivariate normal pair with the dyadic correlation rho" else "",
-			". For posterior summaries use ame()/lame() (MCMC)."
+			". Posterior draws come from ame()/lame() (MCMC)."
 		)
 	} else if (family == "normal") {
 		if (R > 0) {
@@ -2379,7 +2379,7 @@
 					" pair with the dyadic correlation rho"
 				)
 			} else "",
-			". For posterior summaries use ",
+			". Posterior draws come from ",
 			"ame()/lame() (MCMC)."
 		)
 	} else if (eb) {
@@ -2391,7 +2391,7 @@
 			link,
 			" link) with a Gaussian prior ",
 			"on the actor effects, its covariance estimated by EM, and ",
-			"Laplace-marginal coefficients. For posterior summaries use ",
+			"Laplace-marginal coefficients. Posterior draws come from ",
 			"ame()/lame() (MCMC)."
 		)
 	} else {
@@ -2519,6 +2519,8 @@
 			} else {
 				"laplace (penalised expected information at the variational posterior, factor second moments included)"
 			},
+			# the estimated hyperparameters whose uncertainty vcov carries
+			vcov_includes = ev$vcov_includes,
 			vcov_error = if (is.null(ev$vcov)) attr(ev, "message") else NULL,
 			vcov_singular = ev$singular,
 			estimator = if (is.null(fit$eb_mf)) "laplace" else "variational"
@@ -4038,7 +4040,12 @@
 #' curvature is not positive), they are run once more at half the step with four
 #' times the iteration budget; a term whose second refits fail too is left out, with
 #' the warning of class \code{"lame_als_numerical_fallback"}. Which of these gave each
-#' term is recorded in \code{fit$eb$variational$uncertainty_terms}.
+#' term is recorded in \code{fit$eb$variational$uncertainty_terms}. A count fit's
+#' standard errors carry the uncertainty of its noise variance \code{ve} in the same way,
+#' from refits at \code{ve} times \eqn{e^{\pm 0.1}} and the variance of \eqn{\log v_e} that the
+#' curve of its search gives (\code{options(lame.eb_scale_uncertainty = FALSE)} leaves it out
+#' too). \code{fit$eb$vcov_includes} names the terms a fit's standard errors carry, and
+#' \code{print()} and \code{summary()} state them.
 #'
 #' \strong{A rank the data do not support.} A sparse count network at a rank above
 #' what it supports (or a network with no signal at all) leaves the iteration at that rank
@@ -4133,7 +4140,7 @@
 #' \eqn{\Phi(m / \sqrt{1 + v})} for a probit link and
 #' \eqn{\mathrm{plogis}(m / \sqrt{1 + \pi v / 8})} for a logit link.
 #' \code{plug_in = TRUE} returns the link applied to the fitted predictor (what
-#' \code{fit$fitted} holds and \code{simulate()} uses). Forming the covariance
+#' \code{fit$fitted} holds and \code{simulate()} uses by default). Forming the covariance
 #' costs one dense inverse, of the size of the one behind \code{vcov()}, per
 #' call.
 #'
@@ -4511,7 +4518,13 @@
 #'   \code{vcov} and \code{vcov_cond}, the Laplace covariance of the
 #'   coefficients (intercept, dyadic and node-covariate) jointly with the
 #'   effects and the latent factors and conditional on the factors, \code{se},
-#'   the square roots of the diagonal of \code{vcov}, \code{se_method} and
+#'   the square roots of the diagonal of \code{vcov}, \code{se_method},
+#'   \code{vcov_includes}, the estimated hyperparameters whose uncertainty
+#'   \code{vcov} carries (\code{"factor scale"}, the scale of the factor prior;
+#'   the variance components \code{"va"}, \code{"cab"}, \code{"vb"} and
+#'   \code{"rho"} of a binary fit; \code{"ve"}, the noise variance of a count
+#'   fit; empty when it carries none, the other hyperparameters being held at
+#'   their estimates), and
 #'   \code{vcov_error}, the reason when the covariance could not be computed
 #'   (the fit is then an error of class \code{"lame_als_vcov"}),
 #'   \code{population}, the population intercept and its covariance beside the
@@ -5139,7 +5152,7 @@ coef.ame_als <- function(object, ...) {
 #' predictor gives, \eqn{e^{m + (v + v_e) / 2}}{exp(m + (v + ve) / 2)}, and
 #' \code{plug_in = TRUE} the plug-in values of a binary fit (the response mean
 #' at the fitted predictor); the plug-in values are what \code{fit$fitted} and
-#' \code{fit$YPM} hold and \code{simulate()} uses. \code{residuals()} follows
+#' \code{fit$YPM} hold and \code{simulate()} uses by default. \code{residuals()} follows
 #' \code{fitted()}. The mean of a normal response is its
 #' predictor, so a normal fit's fitted values are the posterior means of the
 #' predictor, with or without \code{plug_in}.
@@ -5314,7 +5327,7 @@ residuals.ame_als <- function(
 #' finite everywhere. \code{plug_in = FALSE} returns, for a count, the mean that
 #' integrates the predictor, \eqn{e^{m + (v + v_e) / 2}}{exp(m + (v + ve) / 2)},
 #' and \code{plug_in = TRUE}, for a binary fit, the link applied to the fitted
-#' predictor, which is what \code{fit$fitted} and \code{simulate()} hold.
+#' predictor, which is what \code{fit$fitted} holds and \code{simulate()} uses by default.
 #' \code{type = "link"} returns the posterior mean \eqn{m} of the predictor.
 #' A normal fit's response is its predictor plus Gaussian noise: its
 #' predictions are the posterior mean of the predictor, with or without
@@ -5605,7 +5618,8 @@ print.ame_als <- function(x, digits = 4, ...) {
 		}
 		if (!is.null(x$eb$se)) {
 			cli::cli_text("")
-			cli::cli_text("{.strong Laplace standard errors} (penalised Fisher information, empirical-Bayes actor-effect prior):")
+			se_txt <- paste(c("penalised Fisher information, empirical-Bayes actor-effect prior", .ae_se_clause(x$eb$vcov_includes)), collapse = ", ")
+			cli::cli_text("{.strong Laplace standard errors} ({se_txt}):")
 			cli::cli_verbatim(utils::capture.output(print(round(x$eb$se, digits))))
 		}
 		.ae_print_effect_sd(x)
@@ -5732,6 +5746,34 @@ print.ame_als <- function(x, digits = 4, ...) {
 	invisible(NULL)
 }
 
+# the estimated hyperparameters whose uncertainty the coefficient standard errors of a fast fit carry
+# (`includes`, fit$eb$vcov_includes) in words, or NULL when there are none
+.ae_se_including <- function(includes) {
+	if (!length(includes)) return(NULL)
+	comps <- intersect(c("va", "cab", "vb", "rho", "ve"), includes)
+	n <- length(comps)
+	what <- c(
+		if ("factor scale" %in% includes) "factor scale",
+		if (n) paste0(
+			"variance component", if (n > 1L) "s", " ",
+			if (n > 1L) paste(paste(comps[-n], collapse = ", "), "and", comps[n]) else comps
+		)
+	)
+	paste("including the uncertainty of the estimated", paste(what, collapse = " and of the "))
+}
+
+# what the coefficient standard errors of a fast fit carry: the uncertainty of the hyperparameters in
+# `includes` and, unless the effect covariance is among them (every variance component of the model
+# then enters), conditional on the variance components held at their estimates. NULL for a fit that
+# does not record `includes`
+.ae_se_clause <- function(includes) {
+	if (is.null(includes)) return(NULL)
+	held <- if (!"va" %in% includes) {
+		paste0("conditional on the ", if (any(c("cab", "vb", "rho", "ve") %in% includes)) "other ", "variance components")
+	}
+	paste(c(.ae_se_including(includes), held), collapse = ", ")
+}
+
 #' Summarize an ame_als object
 #'
 #' @param object an \code{ame_als} object.
@@ -5807,6 +5849,7 @@ summary.ame_als <- function(object, ...) {
 		uncertainty_source = object$meta$uncertainty_source,
 		bootstrap_R = object$meta$bootstrap_R,
 		bootstrap_type = object$meta$bootstrap_type,
+		vcov_includes = object$eb$vcov_includes,
 		bootstrap_withheld = if (have_bs) bs$withheld,
 		bootstrap_se_source = if (have_bs) bs$se_source,
 		dropped_line = .lame_dropped_line(object$dropped_actors)
@@ -5868,9 +5911,8 @@ print.summary.ame_als <- function(x, digits = 4, ...) {
 			))
 			.ae_print_withheld(list(withheld = x$bootstrap_withheld, se_source = x$bootstrap_se_source, type = x$bootstrap_type))
 		} else if ("Std.Error" %in% colnames(x$coefficients)) {
-			cli::cli_text(
-				cli::col_grey("Standard errors: Laplace approximation (penalised Fisher information), conditional on the variance components; intervals are Wald +/- 1.96 se.")
-			)
+			se_txt <- paste(c("Standard errors: Laplace approximation (penalised Fisher information)", .ae_se_clause(x$vcov_includes)), collapse = ", ")
+			cli::cli_text(cli::col_grey(paste0(se_txt, "; intervals are Wald +/- 1.96 se.")))
 		}
 		if (!is.null(x$VC_table)) {
 			# a bipartite model has no cab or rho

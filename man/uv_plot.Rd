@@ -126,7 +126,12 @@ The visualization can show:
 \describe{
 \item{Circular layout}{Default layout placing nodes on a circle with
 latent positions shown as deviations}
-\item{Biplot layout}{Shows U and V positions directly in latent space}
+\item{Biplot layout}{Shows U and V positions in latent space on one
+common scale: every shown dimension of both sides is divided by
+the same number (the largest standard deviation of a shown
+dimension on either side), and the column positions are then
+multiplied by \code{vscale}. Directions, angles and relative
+lengths can be read from it as those of the positions.}
 \item{Heatmap layout}{Uses every fitted dimension. With
 \code{nodes = "row"} or \code{"col"} it shows the similarity of
 the nodes of that side (see \code{\link{latent_similarity}}),
@@ -147,7 +152,8 @@ them as panels of one plot. When a side has more than 50 nodes and
 position vectors in the plotted dimensions are labelled and the rest are
 drawn as small light points. The biplot of a bipartite fit rescales the
 row positions for display so that their root-mean-square radius equals
-that of the column positions, and says so in the caption. A symmetric fit
+that of the column positions, and says so in the caption; directions and
+the relative lengths within each side are kept. A symmetric fit
 has one set of positions, so its maps draw each actor once, with no
 node-type legend.
 

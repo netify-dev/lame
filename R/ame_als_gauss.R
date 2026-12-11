@@ -206,6 +206,8 @@
 	if (!is.null(dr)) {
 		for (k in setdiff(names(dr), "report")) object[k] <- list(dr[[k]])
 		if (!is.null(object$eb$report_fold) && !is.null(dr$report)) object$eb$report_fold$report <- dr$report
+		# restored once: a second restore, or a copy without the factors, does not put them back
+		object$eb$retirement$dropped <- NULL
 	}
 	pw <- object$eb$product_withheld
 	if (!is.null(pw) && !is.null(pw$means)) {

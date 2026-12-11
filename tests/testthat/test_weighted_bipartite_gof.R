@@ -105,7 +105,7 @@ test_that('ALS weighted GOF compares the same observed cells', {
 	set.seed(116273);Y = matrix(rnorm(42), 6, 7, dimnames = list(paste0('r', 1:6), paste0('c', 1:7)));Y[1, 1] = NA
 	f = ame_als(Y, mode = 'bipartite', R = 0, family = 'normal', verbose = FALSE)
 	p = gof_plot(f, nsim = 5, seed = 92736)
-	sims = simulate(f, nsim = 5, seed = 92736)$Y
+	sims = simulate(f, nsim = 5, seed = 92736, posterior = TRUE)$Y
 	expected = vapply(sims, function(y) {y[!is.finite(Y)] = NA_real_;.weighted_cycle_reference(y)}, numeric(1))
 	z = p$data[p$data$statistic == 'four.cycle.dep', ]
 	expect_equal(z$value, unname(expected), tolerance = 1e-12)

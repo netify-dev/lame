@@ -332,6 +332,24 @@ test_that("gof with custom_gof works for lame", {
 	expect_true("density" %in% colnames(result))
 })
 
+# the fit check of a fast fit draws its replicates from the approximate posterior
+
+test_that("gof_plot and gof of a fast fit run silently on posterior replicates", {
+	set.seed(6886)
+	n = 12
+	Y = matrix(rbinom(n * n, 1, 0.3), n, n)
+	diag(Y) = NA
+	rownames(Y) = colnames(Y) = paste0("n", 1:n)
+	fit = suppressWarnings(ame_als(Y, R = 1, family = "binary", verbose = FALSE))
+	expect_silent(p <- gof_plot(fit, nsim = 10, seed = 1))
+	expect_s3_class(p, "ggplot")
+	expect_equal(nrow(p$data), 10L * 5L)
+	expect_silent(G <- gof(fit, nsim = 10, verbose = FALSE))
+	expect_identical(dim(G), c(11L, 5L))
+	expect_identical(attr(G, "replication_method"), "approximate posterior")
+	expect_identical(simulate(fit, nsim = 2, seed = 1, posterior = TRUE)$method, "approximate posterior")
+})
+
 # procrustes_align with a bipartite dynamic model
 
 test_that("procrustes_align works for bipartite dynamic model", {
@@ -365,4 +383,129 @@ test_that("procrustes_align works for bipartite dynamic model", {
 	expect_equal(length(dim(aligned$V)), 3)
 	expect_equal(dim(aligned$U)[1], nA)
 	expect_equal(dim(aligned$V)[1], nB)
+})
+
+# fast fits: what the standard-error lines say, the persistence fields, the biplot scale and a
+# prior summary of a saved record
+
+fast_panel = function(n = 14, Tt = 1, family = "binary", seed = 6886) {
+	set.seed(seed)
+	one = function() {
+		x = matrix(rnorm(n * n), n, n)
+		a = rnorm(n, 0, 0.5)
+		z = 0.5 * x + outer(a, a, "+") + matrix(rnorm(n * n), n, n)
+		Y = switch(family, binary = 1 * (z > 0), normal = z, poisson = matrix(rpois(n * n, exp(z / 2)), n, n))
+		diag(Y) = NA
+		dimnames(Y) = dimnames(x) = list(paste0("n", 1:n), paste0("n", 1:n))
+		list(Y = Y, X = array(x, c(n, n, 1), list(rownames(x), colnames(x), "x")))
+	}
+	d = lapply(seq_len(Tt), function(t) one())
+	if (Tt == 1L) return(d[[1]])
+	list(Y = lapply(d, `[[`, "Y"), X = lapply(d, `[[`, "X"))
+}
+footer = function(fit) gsub("\\s+", " ", paste(capture.output(print(summary(fit))), collapse = " "))
+
+test_that("the standard-error lines of a fast fit name the hyperparameters its standard errors include", {
+	d = fast_panel(family = "normal")
+	fit = suppressWarnings(ame_als(d$Y, Xdyad = d$X, family = "normal", verbose = FALSE))
+	# a normal fit without factors carries no hyperparameter term
+	expect_identical(fit$eb$vcov_includes, character(0))
+	expect_identical(fit$eb$vcov, fit$eb$vcov_cond)
+	expect_match(footer(fit), "Standard errors: Laplace approximation (penalised Fisher information), conditional on the variance components; intervals are Wald +/- 1.96 se.", fixed = TRUE)
+	expect_match(fit$meta$approximation_note, "Posterior draws come from ame()/lame() (MCMC).", fixed = TRUE)
+	expect_false(grepl("For posterior summaries", fit$meta$approximation_note))
+
+	d = fast_panel(family = "binary")
+	fit = suppressWarnings(ame_als(d$Y, Xdyad = d$X, family = "binary", verbose = FALSE))
+	inc = fit$eb$vcov_includes
+	expect_true(all(c("va", "cab", "vb") %in% inc))
+	# the term is in the covariance: without it the covariance is the conditional one
+	expect_gt(max(abs(fit$eb$vcov - fit$eb$vcov_cond)), 0)
+	old = options(lame.eb_scale_uncertainty = FALSE)
+	fit0 = suppressWarnings(ame_als(d$Y, Xdyad = d$X, family = "binary", verbose = FALSE))
+	options(old)
+	expect_identical(fit0$eb$vcov_includes, character(0))
+	expect_identical(fit0$eb$vcov, fit0$eb$vcov_cond)
+	comps = intersect(c("va", "cab", "vb", "rho"), inc)
+	txt = footer(fit)
+	expect_match(txt, paste0("Standard errors: Laplace approximation (penalised Fisher information), including the uncertainty of the estimated variance components ",
+		paste(comps[-length(comps)], collapse = ", "), " and ", comps[length(comps)], "; intervals are Wald +/- 1.96 se."), fixed = TRUE)
+	expect_false(grepl("conditional on the variance components", txt))
+	expect_match(footer(fit0), "conditional on the variance components; intervals", fixed = TRUE)
+	expect_match(gsub("\\s+", " ", paste(capture.output(print(fit)), collapse = " ")), "including the uncertainty of the estimated variance components", fixed = TRUE)
+
+	# a dynamic count fit carries the uncertainty of its noise variance and holds the others
+	d = fast_panel(family = "poisson", Tt = 3)
+	fit = suppressWarnings(lame(d$Y, Xdyad = d$X, family = "poisson", dynamic_ab = TRUE, method = "als", verbose = FALSE))
+	inc = fit$eb$vcov_includes
+	expect_true(all(inc %in% c("factor scale", "ve")))
+	pr = gsub("\\s+", " ", paste(capture.output(print(fit)), collapse = " "))
+	if ("ve" %in% inc) {
+		expect_match(pr, "including the uncertainty of the estimated variance component ve, conditional on the other variance components", fixed = TRUE)
+		expect_match(footer(fit), "including the uncertainty of the estimated variance component ve, given the other empirical-Bayes hyperparameters", fixed = TRUE)
+	} else {
+		expect_match(pr, "conditional on the variance components", fixed = TRUE)
+	}
+	expect_match(fit$meta$approximation_note, "Posterior draws come from lame() with method = \"mcmc\".", fixed = TRUE)
+})
+
+test_that("a fast fit with moving terms carries an estimated persistence as rho_ab and rho_uv", {
+	# the field is there exactly when the record calls the persistence an estimate
+	carries = function(fit, field, rec) {
+		if (isTRUE(rec$estimated)) {
+			expect_identical(fit[[field]], rec$persistence)
+			expect_length(fit[[field]], 1L)
+		} else {
+			expect_false(field %in% names(fit))
+		}
+	}
+	d = fast_panel(family = "binary", Tt = 3)
+	fit = suppressWarnings(lame(d$Y, Xdyad = d$X, family = "binary", dynamic_ab = TRUE, method = "als", verbose = FALSE))
+	carries(fit, "rho_ab", fit$eb$ab_dynamics)
+	expect_false("rho_uv" %in% names(fit))
+	expect_false(any(c("sigma_ab", "sigma_uv") %in% names(fit)))
+	# a sampler started from the fit starts its persistence at the record's value either way
+	expect_identical(als_start_vals(fit)$rho_ab, fit$eb$ab_dynamics$persistence)
+
+	d = fast_panel(n = 10, family = "normal", Tt = 3)
+	fit = suppressWarnings(lame(d$Y, Xdyad = d$X, R = 1, family = "normal", dynamic_uv = TRUE, method = "als", verbose = FALSE))
+	carries(fit, "rho_uv", fit$eb$uv_dynamics)
+	expect_false("rho_ab" %in% names(fit))
+
+	# a static fit has neither
+	fit = suppressWarnings(lame_als(d$Y, Xdyad = d$X, R = 1, family = "normal", verbose = FALSE))
+	expect_false(any(c("rho_ab", "rho_uv") %in% names(fit)))
+})
+
+test_that("the biplot draws the positions times one constant", {
+	d = fast_panel(n = 15, family = "normal")
+	fit = suppressWarnings(ame_als(d$Y, Xdyad = d$X, R = 2, family = "normal", verbose = FALSE))
+	U = fit$U[, 1:2]; V = fit$V[, 1:2]
+	for (vs in c(0.8, 1)) {
+		pd = suppressMessages(uv_plot(fit, layout = "biplot", vscale = vs))$data
+		rows = pd[pd$type == "Sender", ]
+		cols = pd[pd$type == "Receiver", ]
+		Ur = cbind(rows$x, rows$y)[match(rownames(U), rows$name), ]
+		Vr = cbind(cols$x, cols$y)[match(rownames(V), cols$name), ]
+		k = sum(Ur * U) / sum(U^2)
+		expect_gt(k, 0)
+		expect_equal(Ur, unname(k * U), tolerance = 1e-12)
+		expect_equal(Vr, unname(vs * k * V), tolerance = 1e-12)
+	}
+})
+
+test_that("prior_summary() takes a plain list that holds one fit", {
+	d = fast_panel(family = "normal")
+	fit = suppressWarnings(ame_als(d$Y, Xdyad = d$X, family = "normal", verbose = FALSE))
+	rec = list(fit = fit, seed = 6886, secs = 1)
+	expect_message(out_rec <- capture.output(prior_summary(rec)), "Using the fit in `rec$fit`.", fixed = TRUE)
+	expect_identical(out_rec, capture.output(prior_summary(fit)))
+	expect_message(capture.output(prior_summary(list(fit, 1))), "list(fit, 1)[[1]]", fixed = TRUE)
+	# a record passed by value is named without printing it
+	expect_message(capture.output(do.call(prior_summary, list(rec))), "Using the fit in `object$fit`.", fixed = TRUE)
+	# any other list keeps the error
+	msg = "No `prior_summary()` method for an object of class <list>."
+	expect_error(prior_summary(list(a = fit, b = fit)), msg, fixed = TRUE)
+	expect_error(prior_summary(list(seed = 1)), msg, fixed = TRUE)
+	expect_error(prior_summary(1), "No `prior_summary()` method for an object of class <numeric>.", fixed = TRUE)
 })

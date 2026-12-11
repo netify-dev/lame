@@ -309,7 +309,13 @@ the posterior mode (see \strong{Choosing the rank} in Details),
 \code{vcov} and \code{vcov_cond}, the Laplace covariance of the
 coefficients (intercept, dyadic and node-covariate) jointly with the
 effects and the latent factors and conditional on the factors, \code{se},
-the square roots of the diagonal of \code{vcov}, \code{se_method} and
+the square roots of the diagonal of \code{vcov}, \code{se_method},
+\code{vcov_includes}, the estimated hyperparameters whose uncertainty
+\code{vcov} carries (\code{"factor scale"}, the scale of the factor prior;
+the variance components \code{"va"}, \code{"cab"}, \code{"vb"} and
+\code{"rho"} of a binary fit; \code{"ve"}, the noise variance of a count
+fit; empty when it carries none, the other hyperparameters being held at
+their estimates), and
 \code{vcov_error}, the reason when the covariance could not be computed
 (the fit is then an error of class \code{"lame_als_vcov"}),
 \code{population}, the population intercept and its covariance beside the
@@ -1022,7 +1028,12 @@ out as well. When the refits of either term fail (one does not converge, or the
 curvature is not positive), they are run once more at half the step with four
 times the iteration budget; a term whose second refits fail too is left out, with
 the warning of class \code{"lame_als_numerical_fallback"}. Which of these gave each
-term is recorded in \code{fit$eb$variational$uncertainty_terms}.
+term is recorded in \code{fit$eb$variational$uncertainty_terms}. A count fit's
+standard errors carry the uncertainty of its noise variance \code{ve} in the same way,
+from refits at \code{ve} times \eqn{e^{\pm 0.1}} and the variance of \eqn{\log v_e} that the
+curve of its search gives (\code{options(lame.eb_scale_uncertainty = FALSE)} leaves it out
+too). \code{fit$eb$vcov_includes} names the terms a fit's standard errors carry, and
+\code{print()} and \code{summary()} state them.
 
 \strong{A rank the data do not support.} A sparse count network at a rank above
 what it supports (or a network with no signal at all) leaves the iteration at that rank
@@ -1117,7 +1128,7 @@ weights) plus the variance of the product. The probability is
 \eqn{\Phi(m / \sqrt{1 + v})} for a probit link and
 \eqn{\mathrm{plogis}(m / \sqrt{1 + \pi v / 8})} for a logit link.
 \code{plug_in = TRUE} returns the link applied to the fitted predictor (what
-\code{fit$fitted} holds and \code{simulate()} uses). Forming the covariance
+\code{fit$fitted} holds and \code{simulate()} uses by default). Forming the covariance
 costs one dense inverse, of the size of the one behind \code{vcov()}, per
 call.
 

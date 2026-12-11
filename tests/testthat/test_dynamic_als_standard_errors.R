@@ -240,3 +240,33 @@ test_that("the innovation scale of a moving coefficient has a standard error whe
 	expect_true(is.finite(inner) && inner > 0)
 	expect_lt(abs(log(edge / inner)), log(2))
 })
+
+test_that("a dynamic fit names the factor scale among what its standard errors carry exactly when a reported error does", {
+	skip_on_cran()
+	d = dse_panel("normal")
+	scale_off = function(expr) {
+		old = options(lame.eb_scale_uncertainty = FALSE)
+		on.exit(options(old))
+		expr
+	}
+	# with a covariate the scale reaches its coefficient; the intercept of a normal fit is reported at
+	# its variance given the factors
+	f1 = dse_fit(d, R = 1, dynamic_ab = TRUE)
+	f0 = scale_off(dse_fit(d, R = 1, dynamic_ab = TRUE))
+	expect_true("factor scale" %in% f1$eb$vcov_includes)
+	expect_false("factor scale" %in% f0$eb$vcov_includes)
+	expect_gt(max(abs(diag(f1$eb$vcov) - diag(f0$eb$vcov))), 0)
+	expect_identical(f1$eb$vcov[1L, 1L], f0$eb$vcov[1L, 1L])
+	expect_match(paste(capture.output(print(f1)), collapse = " "), "uncertainty of the estimated factor scale")
+	# without one the only reported coefficient is that intercept, and nothing is named
+	g1 = suppressWarnings(suppressMessages(lame(d$Y, R = 1, family = "normal", dynamic_ab = TRUE, method = "als", verbose = FALSE)))
+	g0 = scale_off(suppressWarnings(suppressMessages(lame(d$Y, R = 1, family = "normal", dynamic_ab = TRUE, method = "als", verbose = FALSE))))
+	expect_false("factor scale" %in% g1$eb$vcov_includes)
+	expect_identical(g1$eb$vcov, g0$eb$vcov)
+	expect_false(grepl("uncertainty of the estimated factor scale", paste(capture.output(print(g1)), collapse = " ")))
+	# a binary fit carries the scale in its intercept
+	db = dse_panel("binary")
+	h1 = suppressWarnings(suppressMessages(lame(db$Y, R = 1, family = "binary", dynamic_ab = TRUE, method = "als", verbose = FALSE)))
+	h0 = scale_off(suppressWarnings(suppressMessages(lame(db$Y, R = 1, family = "binary", dynamic_ab = TRUE, method = "als", verbose = FALSE))))
+	expect_identical("factor scale" %in% h1$eb$vcov_includes, !identical(h1$eb$vcov, h0$eb$vcov))
+})

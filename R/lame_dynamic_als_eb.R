@@ -2679,6 +2679,15 @@
 			beta_sigma = if (lay$any) stats::setNames(sqrt(hb$s2), lay$groups) else NULL,
 			mu_beta_se = mu_beta_se,
 			se_method = if (dyn_uv) "laplace (penalised Fisher information of the paths, levels and coefficients, at the mean-field mean of the positions with the position noise in the weights)" else if (R > 0L) "laplace (penalised Fisher information of the paths, levels, coefficients and positions)" else "laplace (penalised Fisher information of the paths, levels and coefficients)",
+			# the estimated hyperparameters whose uncertainty vcov carries (.lde_fac_joint(), .lde_ve_sens());
+			# an intercept reported at its variance given the factors (.lde_centre_report()) does not
+			# carry the scale, so there the scale is named only when another coefficient does
+			vcov_includes = c(
+				if (!is.null(fac_scale) && length(fac_scale$J) == ctx$mth && isTRUE(is.finite(fac_scale$var) && fac_scale$var > 0) &&
+						(!isTRUE(cen$icpt_cond) || nrow(vc) > 1L)) "factor scale",
+				if (!is.null(ve_sens)) "ve",
+				character(0)
+			),
 			coef_prior = ctx$coef_prior,
 			coef_separation = coef_sep,
 			hyper_gap = ev$cert$scale_change
@@ -2692,7 +2701,7 @@
 				if (nrm) "Gaussian cells with the residual variance as a hyperparameter" else if (pln) "Poisson-lognormal cells with the noise variance as a hyperparameter" else paste0("binary, ", link, " link"),
 				") with Gaussian priors on the actor levels and zero-mean AR(1) deviation paths, ",
 				"the level covariance estimated by EM from posterior second moments (the persistence and innovation scale of the paths are reported as estimates only where the data carry enough signal to determine them: fit$eb$ab_dynamics), ",
-				"and Laplace-marginal coefficients. For posterior summaries use lame() with method = \"mcmc\"."
+				"and Laplace-marginal coefficients. Posterior draws come from lame() with method = \"mcmc\"."
 			)
 		)
 	)
@@ -2749,6 +2758,10 @@
 	out <- .lde_uv_dynamics_signal(out)
 	# a weak static product keeps the variational spread of its rows (lame_dynamic_als_eb_se.R)
 	out <- .lde_widen_weak_positions(out, .lde_gauge_weights(ctx))
+	# the persistence of moving effects and moving positions under the sampler's names, where it is an
+	# estimate; a working value of the search stays in its own record only
+	if (isTRUE(out$eb$ab_dynamics$estimated)) out$rho_ab <- out$eb$ab_dynamics$persistence
+	if (isTRUE(out$eb$uv_dynamics$estimated)) out$rho_uv <- out$eb$uv_dynamics$persistence
 	out
 }
 
@@ -3345,7 +3358,8 @@
 		cli::cli_text("Long-run means of the AR(1) coefficient paths, with Laplace standard errors: {mu_txt}.")
 	}
 	if (!is.null(eb$se) && isTRUE(se_block)) {
-		cli::cli_text("Laplace standard errors (coefficients, marginal over the paths, levels{if (!is.null(eb$factor_scale)) ' and factors' else ''}{if (!is.null(eb$factor_scale) && is.finite(eb$factor_scale$sd_log)) ', with the uncertainty of the factor scale' else ''}, conditional on the variance components):")
+		se_txt <- paste(c(paste0("coefficients, marginal over the paths, levels", if (!is.null(eb$factor_scale)) " and factors"), .ae_se_clause(eb$vcov_includes)), collapse = ", ")
+		cli::cli_text("Laplace standard errors ({se_txt}):")
 		cli::cli_verbatim(utils::capture.output(print(round(eb$se, digits))))
 	}
 	invisible(NULL)

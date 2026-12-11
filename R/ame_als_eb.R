@@ -1010,8 +1010,10 @@
 	# the grand mean of the product respond too
 	terms <- if (is.null(extra)) list() else if (is.null(extra$var)) extra else list(extra)
 	idx <- c(ctx$i_th, ctx$i_g)
-	# each term as var J J' on the coefficients and effects (J of length m0)
+	# each term as var J J' on the coefficients and effects (J of length m0); `includes` names the
+	# hyperparameters whose terms enter
 	added <- list()
+	includes <- character(0)
 	for (ex in terms) {
 		if (!isTRUE(is.finite(ex$var) && ex$var > 0)) next
 		if (!is.null(report_se$cells) && identical(dim(ex$J_cells), dim(report_se$cells))) {
@@ -1029,6 +1031,7 @@
 		Jm <- numeric(m0)
 		Jm[jx] <- Jx
 		added[[length(added) + 1L]] <- list(J = Jm, var = ex$var)
+		includes <- union(includes, ex$what)
 		if (!is.null(fold) && isTRUE(is.finite(ex$J_fold))) {
 			fold$cross[jx] <- fold$cross[jx] + ex$var * Jx * ex$J_fold
 			fold$var <- fold$var + ex$var * ex$J_fold^2
@@ -1085,6 +1088,7 @@
 		vcov_centred = wrap(joint, Tm, fold, added),
 		vcov_cond_centred = wrap(cond),
 		vcov_population = wrap(joint, Tp, add = added),
+		vcov_includes = includes,
 		report_se = report_se,
 		singular = c(attr(cond, "ae_singular"), attr(Sf, "ae_singular"))[1L],
 		evidence = evidence,

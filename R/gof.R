@@ -125,12 +125,16 @@
 #' present in each period, as the sampler's own goodness of fit is; an actor
 #' absent from a period has no observed cell there.
 #'
-#' An ALS fit has no posterior draws: its replicates are
-#' drawn from \code{\link{simulate.ame_als}} at the estimate, with the noise
-#' resampled (attribute \code{replication_method} \code{"point estimate"}), the
-#' replicates \code{\link{gof_plot}} draws for it. The parameters are held at
-#' the estimate; the posterior predictive check, which also draws them, is the
-#' one of an \code{\link{ame}} or \code{\link{lame}} (MCMC) fit.
+#' An ALS fit has no posterior draws: its replicates are those of
+#' \code{\link{simulate.ame_als}} with \code{posterior = TRUE}, the
+#' replicates \code{\link{gof_plot}} draws for it. Each draws the
+#' coefficients, the sender and receiver effects and the latent factors from
+#' the fit's approximate posterior and then the noise (attribute
+#' \code{replication_method} \code{"approximate posterior"}), so the check
+#' carries the uncertainty of the estimates as the sampler's posterior
+#' predictive check does. A fit with moving effects, positions or coefficients
+#' stores no joint posterior of them, and its replicates are drawn at the
+#' estimates (\code{"point estimate"}).
 #'
 #' For a sampler fit this function requires joint posterior replication and refuses fits that
 #' lack aligned saved draws; it never substitutes conditional mean trajectories.
@@ -202,7 +206,7 @@ gof <- function(
 		}
 	}
 
-	# an ALS fit has no draws: its replicates are drawn at the estimate, as in gof_plot()
+	# an ALS fit has no draws: its replicates are drawn from its approximate posterior, as in gof_plot()
 	is_als <- inherits(fit, "ame_als")
 	if (!is_als) {
 		if (is.null(fit$BETA) || is.null(fit$VC)) {
@@ -227,7 +231,7 @@ gof <- function(
 	network_mode <- if (is_bipartite) "bipartite" else "unipartite"
 
 	sims <- if (is_als) {
-		simulate(fit, nsim = nsim, seed = 6886)
+		simulate(fit, nsim = nsim, seed = 6886, posterior = TRUE)
 	} else simulate(fit, nsim = nsim, seed = 6886, type = "posterior")
 
 	# each period on the actors present in it, as in the sampler's own GOF
@@ -352,7 +356,7 @@ gof <- function(
 
 	.maybe_warn_custom_gof(.cg_tracker, where = "GOF simulation")
 
-	attr(GOF, "replication_method") <- if (is_als) "point estimate" else sims$method
+	attr(GOF, "replication_method") <- sims$method
 	attr(GOF, "draw_index") <- sims$draw_index
 	return(GOF)
 }

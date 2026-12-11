@@ -57,7 +57,7 @@ the factors for a cell the data do not inform), and the plug-in mean is
 finite everywhere. \code{plug_in = FALSE} returns, for a count, the mean that
 integrates the predictor, \eqn{e^{m + (v + v_e) / 2}}{exp(m + (v + ve) / 2)},
 and \code{plug_in = TRUE}, for a binary fit, the link applied to the fitted
-predictor, which is what \code{fit$fitted} and \code{simulate()} hold.
+predictor, which is what \code{fit$fitted} holds and \code{simulate()} uses by default.
 \code{type = "link"} returns the posterior mean \eqn{m} of the predictor.
 A normal fit's response is its predictor plus Gaussian noise: its
 predictions are the posterior mean of the predictor, with or without

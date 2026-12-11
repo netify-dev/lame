@@ -42,7 +42,7 @@ returns the predictive mean of a count that the integration over the
 predictor gives, \eqn{e^{m + (v + v_e) / 2}}{exp(m + (v + ve) / 2)}, and
 \code{plug_in = TRUE} the plug-in values of a binary fit (the response mean
 at the fitted predictor); the plug-in values are what \code{fit$fitted} and
-\code{fit$YPM} hold and \code{simulate()} uses. \code{residuals()} follows
+\code{fit$YPM} hold and \code{simulate()} uses by default. \code{residuals()} follows
 \code{fitted()}. The mean of a normal response is its
 predictor, so a normal fit's fitted values are the posterior means of the
 predictor, with or without \code{plug_in}.

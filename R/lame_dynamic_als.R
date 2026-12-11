@@ -5225,13 +5225,21 @@ print.summary.lame_dynamic_als <- function(x, digits = 4, ...) {
 		if (!is.null(x$rho_note)) cli::cli_text("{x$rho_note}")
 		.ae_print_estimator(x, x$family)
 		.lde_print_eb(x, digits, se_block = FALSE)
-		if (!is.null(x$eb$se) && !is.null(x$hyper_table)) {
-			cli::cli_text(
-				cli::col_grey("Standard errors and 95% intervals from the Laplace posterior given the empirical-Bayes hyperparameters; those of the variance components and of the innovation scales of the coefficient paths by Louis' identity ({.code fit$eb$vc_se}, {.code fit$eb$hyper_se}); effects in {.code fit$a_sd}, {.code fit$b_sd} and their paths, product cells in {.code fit$UVPM_sd}.")
+		if (!is.null(x$eb$se)) {
+			# the hyperparameters the standard errors carry the uncertainty of, given the others
+			inc <- x$eb$vcov_includes
+			given <- if (is.null(inc)) "" else paste0(
+				if (length(inc)) paste0(", ", .ae_se_including(inc), ",") else "",
+				" given the ", if (length(inc)) "other ", "empirical-Bayes hyperparameters"
 			)
-		} else if (!is.null(x$eb$se)) {
+			hyper <- !is.null(x$hyper_table)
 			cli::cli_text(
-				cli::col_grey("Standard errors and 95% intervals from the Laplace posterior given the empirical-Bayes hyperparameters; those of the variance components by Louis' identity ({.code fit$eb$vc_se}); effects in {.code fit$a_sd}, {.code fit$b_sd} and their paths, product cells in {.code fit$UVPM_sd}.")
+				cli::col_grey(paste0(
+					"Standard errors and 95% intervals from the Laplace posterior", given, "; those of the variance components",
+					if (hyper) " and of the innovation scales of the coefficient paths",
+					" by Louis' identity ({.code fit$eb$vc_se}", if (hyper) ", {.code fit$eb$hyper_se}",
+					"); effects in {.code fit$a_sd}, {.code fit$b_sd} and their paths, product cells in {.code fit$UVPM_sd}."
+				))
 			)
 		}
 	})

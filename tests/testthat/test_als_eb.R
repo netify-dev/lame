@@ -60,7 +60,7 @@ test_that("a binary irls fit is empirical Bayes by default", {
 			"sab", "Sab0", "eta0", "coef_prior", "gamma", "sab_change",
 			"sig2_u", "sig2_v", "mu_int", "a_raw", "b_raw",
 			"log_marginal", "vcov", "vcov_cond", "se",
-			"se_method", "vcov_error", "vcov_singular", "estimator", "coef_separation", "population", "variational", "laplace", "pair",
+			"se_method", "vcov_includes", "vcov_error", "vcov_singular", "estimator", "coef_separation", "population", "variational", "laplace", "pair",
 			"vc_information", "df_effective", "df_linear"
 		)
 	)

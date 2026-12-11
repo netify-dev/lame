@@ -27,10 +27,18 @@ its covariance is the Laplace covariance: the inverse of the penalised
 Fisher information of all the parameters (the coefficients, the actor
 effects, the node-covariate coefficients and the latent factors) at the
 final weights (for a normal fit the exact information of the Gaussian cell,
-whose Laplace approximation is exact for the coefficients and the effects),
-with the actor effects' covariance \code{fit$eb$sab} and the factor scales
-held at their estimates. It propagates the uncertainty of the actor effects
-and the factors. The covariance conditional on the factors is
+whose Laplace approximation is exact for the coefficients and the effects).
+It propagates the uncertainty of the actor effects and the factors, and
+adds that of the estimated hyperparameters that \code{fit$eb$vcov_includes}
+names: the scale of the factor prior (a fit with latent factors), the
+variance components of a binary fit (the covariance of the actor effects
+and, when it is estimated, the dyadic correlation) and the noise variance
+\code{ve} of a count fit (see \strong{Standard errors} in
+\code{\link{ame_als}}); the other hyperparameters are held at their
+estimates. A dynamic fit (\code{\link{lame}} with \code{method = "als"})
+adds the scale of the prior of its static factors and the \code{ve} of a
+count panel. \code{print()} and \code{summary()} say which. The covariance
+conditional on the factors is
 \code{fit$eb$vcov_cond}. A fit an earlier release made with a setting
 this release no longer has stops with an error of class
 \code{lame_als_removed_setting}; refit it with \code{\link{ame_als}} or

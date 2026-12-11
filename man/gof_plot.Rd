@@ -45,9 +45,10 @@ longitudinal plots (default 0.95)}
 
 \item{...}{Additional arguments forwarded to the ALS-specific
 \code{\link{gof_plot.ame_als}} when \code{fit} inherits from
-\code{ame_als} (\code{nsim}, \code{seed}). Its simulations condition on the
-fitted parameter estimates and resample outcome noise; they do not include
-parameter uncertainty. See \code{\link{ame_als_bootstrap}} for refit draws.}
+\code{ame_als} (\code{nsim}, \code{seed}). Its replicates draw the
+estimates from the fit's approximate posterior and then the noise (see
+\code{\link{simulate.ame_als}}); a fit with moving terms is simulated at
+its estimates.}
 }
 \value{
 A ggplot2 object that can be further customized

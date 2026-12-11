@@ -4,7 +4,7 @@
 \alias{simulate.ame_als}
 \title{Simulate networks from a fitted ame_als model}
 \usage{
-\method{simulate}{ame_als}(object, nsim = 1, seed = NULL, ...)
+\method{simulate}{ame_als}(object, nsim = 1, seed = NULL, posterior = FALSE, ...)
 }
 \arguments{
 \item{object}{an \code{ame_als} fit.}
@@ -13,12 +13,18 @@
 
 \item{seed}{optional RNG seed.}
 
+\item{posterior}{logical; draw each replicate's linear predictor from the
+approximate posterior of the estimates (\code{TRUE}) or hold it at the
+estimates (\code{FALSE}, the default).}
+
 \item{...}{ignored.}
 }
 \value{
 An object of class \code{"ame.sim"} with element \code{Y} -- a list
 of \code{nsim} simulated outcome arrays (one matrix for a cross-section,
-one list-of-matrices per slice for a longitudinal fit).
+one list-of-matrices per slice for a longitudinal fit) -- and
+\code{note}, what the replicates are; with \code{posterior = TRUE} also
+\code{method}.
 }
 \description{
 Draws \code{nsim} replicates of \code{Y} from the fitted ALS mean structure:
@@ -33,9 +39,26 @@ object has class
 (where applicable).
 }
 \details{
-\code{simulate.ame_als} holds \code{mu, beta, a, b, U, V} at their
-estimates and resamples the noise, so the replicates do not carry the
-uncertainty of the estimates; their standard errors are in
-\code{vcov()}, \code{confint()} and \code{summary()}, and
-\code{\link{ame_als_bootstrap}} gives bootstrap ones.
+With \code{posterior = FALSE} (the default) \code{simulate.ame_als} holds
+\code{mu, beta, a, b, U, V} at their estimates and draws only the noise.
+With \code{posterior = TRUE} each replicate first draws the linear
+predictor from the fit's approximate posterior and then draws the noise
+around it, as a posterior predictive replicate of the sampler does: the
+intercept, the dyadic coefficients and the sender and receiver effects
+are drawn jointly from their Laplace covariance (the one
+\code{predict()} integrates over), and the rows of the latent factors
+independently from their variational covariances
+(\code{fit$eb$factor_posterior}). One draw serves every period of a
+longitudinal fit, whose effects and positions are static. The variance
+components and the dyadic correlation stay at their estimates. This holds
+for every fit without moving terms (\code{ame_als()}, \code{lame_als()},
+and \code{ame()} or \code{lame()} with \code{method = "als"}); a fit with
+moving effects, positions or coefficients (\code{dynamic_ab},
+\code{dynamic_uv}, \code{dynamic_beta}) stores the posterior standard
+deviations of its estimates but not their joint posterior, and its
+replicates are drawn at the estimates. Element \code{method} of the result
+says which (\code{"approximate posterior"} or \code{"point estimate"}).
+The parameter draws take a random number stream of their own, started
+from \code{seed}, so for the same seed the noise is the noise of
+\code{posterior = FALSE}.
 }

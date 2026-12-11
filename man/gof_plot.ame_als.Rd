@@ -19,7 +19,8 @@ gof_plot.ame_als(fit, nsim = 100, seed = NULL, ...)
 A \code{ggplot} (or \code{patchwork}) object.
 }
 \description{
-Bootstrap-style analogue of the MCMC \code{\link{gof_plot}}: draws
+The fast-fit counterpart of the posterior predictive check that
+\code{\link{gof_plot}} draws for a sampler fit: draws
 \code{nsim} simulated networks from the fitted ALS model, computes the
 standard network statistics (\code{sd.rowmean}, \code{sd.colmean},
 \code{dyad.dep}, \code{cycle.dep}, \code{trans.dep} for unipartite;
@@ -35,10 +36,13 @@ an MCMC \code{lame} fit, the statistics of \emph{every} time slice: for each
 statistic, the observed value in each period against the median and the
 central 95 percent of the simulated values in that period.
 
-Uses \code{\link{simulate.ame_als}} for the replicates and is therefore
-conditional on the fitted estimates: the noise is resampled, but
-\code{mu, beta, a, b, U, V} are held fixed. The MCMC \code{gof_plot.ame}
-also averages over posterior movement in those parameters.
+The replicates are those of \code{\link{simulate.ame_als}} with
+\code{posterior = TRUE}: each draws the coefficients, the sender and
+receiver effects and the latent factors from the fit's approximate
+posterior and then the noise, so that, as in the sampler's check, the
+replicates carry the uncertainty of the estimates. A fit with moving
+effects, positions or coefficients stores no joint posterior of them; its
+replicates are drawn at the estimates, and the subtitle says so.
 }
 \examples{
 \donttest{

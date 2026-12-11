@@ -1603,7 +1603,11 @@ the per-actor levels behind the effect paths; \code{predict()} and
 effect paths (actors by periods), with \code{a_dynamic_sd} /
 \code{b_dynamic_sd} their posterior sds}
 \item{rho_ab, sigma_ab, rho_uv, sigma_uv}{draws of the AR(1) persistence and
-innovation scale of the dynamic effects and positions, when fitted}
+innovation scale of the dynamic effects and positions, when fitted. A fast
+fit (\code{method = "als"}) with moving effects or moving positions carries
+\code{rho_ab} or \code{rho_uv} only, one number, when the persistence in
+\code{fit$eb$ab_dynamics} or \code{fit$eb$uv_dynamics} is an estimate
+(\code{estimated = TRUE})}
 \item{start_vals}{Final parameter values from MCMC, can be used as the input
 for a future model run.}
 \item{model.name}{Name of the model (if provided)}
@@ -2195,14 +2199,19 @@ hyperprior, without standard errors, only when the data carry enough signal
 to determine them (\code{estimated = TRUE}; the signal statistic is the data
 share of the information about the persistence for the effects and the
 product signal per loading for the positions, with the threshold in the
-record); otherwise they are working values of the fast route's search,
+record), and the fit then carries the persistence as \code{fit$rho_ab} or
+\code{fit$rho_uv} too (one number, where a sampler fit holds draws);
+otherwise they are working values of the fast route's search,
 \code{print()} and \code{summary()} say so and do not show them as
 estimates, and \code{method = "mcmc"} estimates them;
 \code{als_start_vals()} starts the sampler at them either way; the
 innovation scales of moving coefficients (\code{fit$sigma_beta}) are
 estimated by EM with standard errors; the coefficients have Laplace standard errors (\code{vcov()},
 \code{confint()}, \code{fit$eb$se}, \code{fit$eb$se_path} for moving
-coefficients; exact for a normal response); the additive effects, their
+coefficients; exact for a normal response), which carry the uncertainty of
+the scale of the prior of static factors and of the noise variance of a
+count panel (\code{fit$eb$vcov_includes}) and hold the other
+hyperparameters at their estimates; the additive effects, their
 paths and levels have posterior standard deviations (\code{fit$a_sd},
 \code{fit$b_sd}, \code{fit$a_dynamic_sd}, \code{fit$b_dynamic_sd},
 \code{fit$a_level_sd}, \code{fit$b_level_sd}), the variance components
@@ -2226,7 +2235,9 @@ correlation (\code{dcor}).
 
 A normal response has an exact Gaussian cell: the posterior of the
 coefficients, the levels and the paths at the hyperparameters is exact,
-the standard errors are the marginal ones given the hyperparameters, the
+the standard errors are the marginal ones given the hyperparameters (with
+the uncertainty of the scale of the prior of static factors added, as
+\code{fit$eb$vcov_includes} records), the
 dyadic correlation is an exact bivariate normal pair, and the reported
 intercept is the level of the effects centred over the actors in each
 period, as in the samplers. A Poisson response is the
