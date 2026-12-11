@@ -9,7 +9,7 @@ distributions to assess model fit."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -110,9 +110,10 @@ longitudinal plots (default 0.95)</p></dd>
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>Additional arguments forwarded to the ALS-specific
 <code><a href="gof_plot.ame_als.html">gof_plot.ame_als</a></code> when <code>fit</code> inherits from
-<code>ame_als</code> (<code>nsim</code>, <code>seed</code>). Its simulations condition on the
-fitted parameter estimates and resample outcome noise; they do not include
-parameter uncertainty. See <code><a href="ame_als_bootstrap.html">ame_als_bootstrap</a></code> for refit draws.</p></dd>
+<code>ame_als</code> (<code>nsim</code>, <code>seed</code>). Its replicates draw the
+estimates from the fit's approximate posterior and then the noise (see
+<code><a href="simulate.ame_als.html">simulate.ame_als</a></code>); a fit with moving terms is simulated at
+its estimates.</p></dd>
 
 </dl></div>
     <div class="section level2">

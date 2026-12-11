@@ -13,7 +13,7 @@ or when you want to evaluate custom GOF statistics without re-running the model.
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -118,12 +118,16 @@ dyadic and triadic dependence).</p>
 <p>A panel whose actor set changes is checked period by period on the actors
 present in each period, as the sampler's own goodness of fit is; an actor
 absent from a period has no observed cell there.</p>
-<p>An ALS fit has no posterior draws: its replicates are
-drawn from <code><a href="simulate.ame_als.html">simulate.ame_als</a></code> at the estimate, with the noise
-resampled (attribute <code>replication_method</code> <code>"point estimate"</code>), the
-replicates <code><a href="gof_plot.html">gof_plot</a></code> draws for it. The parameters are held at
-the estimate; the posterior predictive check, which also draws them, is the
-one of an <code><a href="ame.html">ame</a></code> or <code><a href="lame.html">lame</a></code> (MCMC) fit.</p>
+<p>An ALS fit has no posterior draws: its replicates are those of
+<code><a href="simulate.ame_als.html">simulate.ame_als</a></code> with <code>posterior = TRUE</code>, the
+replicates <code><a href="gof_plot.html">gof_plot</a></code> draws for it. Each draws the
+coefficients, the sender and receiver effects and the latent factors from
+the fit's approximate posterior and then the noise (attribute
+<code>replication_method</code> <code>"approximate posterior"</code>), so the check
+carries the uncertainty of the estimates as the sampler's posterior
+predictive check does. A fit with moving effects, positions or coefficients
+stores no joint posterior of them, and its replicates are drawn at the
+estimates (<code>"point estimate"</code>).</p>
 <p>For a sampler fit this function requires joint posterior replication and refuses fits that
 lack aligned saved draws; it never substitutes conditional mean trajectories.
 This function requires that the model was estimated with posterior sampling

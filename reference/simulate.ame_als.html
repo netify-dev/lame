@@ -25,7 +25,7 @@ object has class
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -73,7 +73,7 @@ object has class
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="co"># S3 method for class 'ame_als'</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate</a></span><span class="op">(</span><span class="va">object</span>, nsim <span class="op">=</span> <span class="fl">1</span>, seed <span class="op">=</span> <span class="cn">NULL</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate</a></span><span class="op">(</span><span class="va">object</span>, nsim <span class="op">=</span> <span class="fl">1</span>, seed <span class="op">=</span> <span class="cn">NULL</span>, posterior <span class="op">=</span> <span class="cn">FALSE</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -92,6 +92,12 @@ object has class
 <dd><p>optional RNG seed.</p></dd>
 
 
+<dt id="arg-posterior">posterior<a class="anchor" aria-label="anchor" href="#arg-posterior"></a></dt>
+<dd><p>logical; draw each replicate's linear predictor from the
+approximate posterior of the estimates (<code>TRUE</code>) or hold it at the
+estimates (<code>FALSE</code>, the default).</p></dd>
+
+
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>ignored.</p></dd>
 
@@ -100,15 +106,34 @@ object has class
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>An object of class <code>"ame.sim"</code> with element <code>Y</code> – a list
 of <code>nsim</code> simulated outcome arrays (one matrix for a cross-section,
-one list-of-matrices per slice for a longitudinal fit).</p>
+one list-of-matrices per slice for a longitudinal fit) – and
+<code>note</code>, what the replicates are; with <code>posterior = TRUE</code> also
+<code>method</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p><code>simulate.ame_als</code> holds <code>mu, beta, a, b, U, V</code> at their
-estimates and resamples the noise, so the replicates do not carry the
-uncertainty of the estimates; their standard errors are in
-<code><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov()</a></code>, <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code> and <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code>, and
-<code><a href="ame_als_bootstrap.html">ame_als_bootstrap</a></code> gives bootstrap ones.</p>
+    <p>With <code>posterior = FALSE</code> (the default) <code>simulate.ame_als</code> holds
+<code>mu, beta, a, b, U, V</code> at their estimates and draws only the noise.
+With <code>posterior = TRUE</code> each replicate first draws the linear
+predictor from the fit's approximate posterior and then draws the noise
+around it, as a posterior predictive replicate of the sampler does: the
+intercept, the dyadic coefficients and the sender and receiver effects
+are drawn jointly from their Laplace covariance (the one
+<code><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict()</a></code> integrates over), and the rows of the latent factors
+independently from their variational covariances
+(<code>fit$eb$factor_posterior</code>). One draw serves every period of a
+longitudinal fit, whose effects and positions are static. The variance
+components and the dyadic correlation stay at their estimates. This holds
+for every fit without moving terms (<code><a href="ame_als.html">ame_als()</a></code>, <code><a href="lame_als.html">lame_als()</a></code>,
+and <code><a href="ame.html">ame()</a></code> or <code><a href="lame.html">lame()</a></code> with <code>method = "als"</code>); a fit with
+moving effects, positions or coefficients (<code>dynamic_ab</code>,
+<code>dynamic_uv</code>, <code>dynamic_beta</code>) stores the posterior standard
+deviations of its estimates but not their joint posterior, and its
+replicates are drawn at the estimates. Element <code>method</code> of the result
+says which (<code>"approximate posterior"</code> or <code>"point estimate"</code>).
+The parameter draws take a random number stream of their own, started
+from <code>seed</code>, so for the same seed the noise is the noise of
+<code>posterior = FALSE</code>.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

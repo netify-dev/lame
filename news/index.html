@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -38,6 +38,18 @@
       <small>Source: <a href="https://github.com/netify-dev/lame/blob/main/NEWS.md" class="external-link"><code>NEWS.md</code></a></small>
     </div>
 
+    <div class="section level2">
+<h2 class="pkg-version" data-toc-text="1.4.5" id="lame-145">lame 1.4.5<a class="anchor" aria-label="anchor" href="#lame-145"></a></h2>
+<ul><li>
+<code><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted()</a></code>, <code><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict()</a></code> and <code><a href="https://rdrr.io/r/stats/residuals.html" class="external-link">residuals()</a></code> of a fast binary or count fit that kept fewer latent dimensions than requested count the latent term once (they counted it twice), and <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code> of such a fit with a bootstrap no longer stops.</li>
+<li>
+<code><a href="../reference/gof_plot.html">gof_plot()</a></code> and <code><a href="../reference/gof.html">gof()</a></code> on a fast fit draw their replicate networks with the uncertainty of the estimates, as the sampler’s check does; <code>simulate(fit, posterior = TRUE)</code> returns such replicates.</li>
+<li>
+<code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> of a fast fit says which estimated quantities its standard errors account for.</li>
+<li>Fast fits with moving effects or positions carry an estimated persistence in <code>fit$rho_ab</code> and <code>fit$rho_uv</code>.</li>
+<li>
+<code>uv_plot(layout = "biplot")</code> draws senders and receivers on one common scale, and <code><a href="../reference/prior_summary.html">prior_summary()</a></code> accepts a list that holds one fit.</li>
+</ul></div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="1.4.4" id="lame-144">lame 1.4.4<a class="anchor" aria-label="anchor" href="#lame-144"></a></h2>
 <ul><li>Actors with no observed tie are dropped before fitting and listed in <code>fit$dropped_actors</code>.</li>

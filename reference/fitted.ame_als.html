@@ -11,7 +11,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -97,7 +97,7 @@ returns the predictive mean of a count that the integration over the
 predictor gives, \(e^{m + (v + v_e) / 2}\), and
 <code>plug_in = TRUE</code> the plug-in values of a binary fit (the response mean
 at the fitted predictor); the plug-in values are what <code>fit$fitted</code> and
-<code>fit$YPM</code> hold and <code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code> uses. <code><a href="https://rdrr.io/r/stats/residuals.html" class="external-link">residuals()</a></code> follows
+<code>fit$YPM</code> hold and <code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code> uses by default. <code><a href="https://rdrr.io/r/stats/residuals.html" class="external-link">residuals()</a></code> follows
 <code><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted()</a></code>. The mean of a normal response is its
 predictor, so a normal fit's fitted values are the posterior means of the
 predictor, with or without <code>plug_in</code>.</p>

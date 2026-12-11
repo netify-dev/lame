@@ -15,7 +15,7 @@ clustering, transitivity, and other higher-order dependencies."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -230,7 +230,12 @@ of network structure through latent factors:</p><dl><dt>U matrix</dt>
 latent positions shown as deviations</p></dd>
 
 <dt>Biplot layout</dt>
-<dd><p>Shows U and V positions directly in latent space</p></dd>
+<dd><p>Shows U and V positions in latent space on one
+common scale: every shown dimension of both sides is divided by
+the same number (the largest standard deviation of a shown
+dimension on either side), and the column positions are then
+multiplied by <code>vscale</code>. Directions, angles and relative
+lengths can be read from it as those of the positions.</p></dd>
 
 <dt>Heatmap layout</dt>
 <dd><p>Uses every fitted dimension. With
@@ -255,7 +260,8 @@ them as panels of one plot. When a side has more than 50 nodes and
 position vectors in the plotted dimensions are labelled and the rest are
 drawn as small light points. The biplot of a bipartite fit rescales the
 row positions for display so that their root-mean-square radius equals
-that of the column positions, and says so in the caption. A symmetric fit
+that of the column positions, and says so in the caption; directions and
+the relative lengths within each side are kept. A symmetric fit
 has one set of positions, so its maps draw each actor once, with no
 node-type legend.</p>
 <p>Interpretation (this is an eigenmodel, not a latent-distance model):</p><ul><li><p>The latent contribution to a tie i -&gt; j is the inner product u_i' v_j:

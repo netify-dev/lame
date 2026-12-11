@@ -19,7 +19,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -61,7 +61,7 @@
                         <h4 data-toc-skip class="author">Cassy Dorff,
 Shahryar Minhas, and Tosin Salau</h4>
             
-            <h4 data-toc-skip class="date">2026-12-10</h4>
+            <h4 data-toc-skip class="date">2026-12-11</h4>
       
       <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/vignettes/fast_estimation.Rmd" class="external-link"><code>vignettes/fast_estimation.Rmd</code></a></small>
       <div class="d-none name"><code>fast_estimation.Rmd</code></div>
@@ -172,9 +172,10 @@ country covariates enter as <code>Xrow</code> for exporters and
 <span><span class="co">#&gt; <span style="color: #555555;">effects and the latent factors (a Gaussian variational posterior), the</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">coefficients, the variance of the noise and the variance components by</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">empirical Bayes; the two cells of a dyad are a bivariate normal pair with the</span></span></span>
-<span><span class="co">#&gt; <span style="color: #555555;">dyadic correlation rho. For posterior summaries use ame()/lame() (MCMC).</span></span></span>
+<span><span class="co">#&gt; <span style="color: #555555;">dyadic correlation rho. Posterior draws come from ame()/lame() (MCMC).</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">Standard errors: Laplace approximation (penalised Fisher information),</span></span></span>
-<span><span class="co">#&gt; <span style="color: #555555;">conditional on the variance components; intervals are Wald +/- 1.96 se.</span></span></span>
+<span><span class="co">#&gt; <span style="color: #555555;">including the uncertainty of the estimated factor scale, conditional on the</span></span></span>
+<span><span class="co">#&gt; <span style="color: #555555;">variance components; intervals are Wald +/- 1.96 se.</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">Variance components: the inverse Fisher information of the marginal likelihood</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">with the effects integrated out for va, cab and vb, the inverse-gamma posterior</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">less the effective number of mean parameters (normal) or the</span></span></span>
@@ -185,7 +186,7 @@ country covariates enter as <code>Xrow</code> for exporters and
 <span><span class="co">#&gt; <span style="color: #555555;">Posterior sds of the reported actor effects, positions and product cells (delta</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">method under the joint Laplace covariance): `fit$a_sd`, `fit$b_sd`, `fit$U_sd`,</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">`fit$V_sd`, `fit$UVPM_sd`; `latent_positions()` reports them as `posterior_sd`.</span></span></span></code></pre></div>
-<p>The fit took 3.7 seconds. The coefficient table gives each estimate
+<p>The fit took 3.4 seconds. The coefficient table gives each estimate
 with its standard error and 95% interval. Exports fall with distance and
 rise with the GDP of the exporter and of the importer.
 <code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code>, <code><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov()</a></code> and <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code>

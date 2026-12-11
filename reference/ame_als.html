@@ -31,7 +31,7 @@ adaptation, not original lame methodology."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -433,7 +433,13 @@ the posterior mode (see <strong>Choosing the rank</strong> in Details),
 <code>vcov</code> and <code>vcov_cond</code>, the Laplace covariance of the
 coefficients (intercept, dyadic and node-covariate) jointly with the
 effects and the latent factors and conditional on the factors, <code>se</code>,
-the square roots of the diagonal of <code>vcov</code>, <code>se_method</code> and
+the square roots of the diagonal of <code>vcov</code>, <code>se_method</code>,
+<code>vcov_includes</code>, the estimated hyperparameters whose uncertainty
+<code>vcov</code> carries (<code>"factor scale"</code>, the scale of the factor prior;
+the variance components <code>"va"</code>, <code>"cab"</code>, <code>"vb"</code> and
+<code>"rho"</code> of a binary fit; <code>"ve"</code>, the noise variance of a count
+fit; empty when it carries none, the other hyperparameters being held at
+their estimates), and
 <code>vcov_error</code>, the reason when the covariance could not be computed
 (the fit is then an error of class <code>"lame_als_vcov"</code>),
 <code>population</code>, the population intercept and its covariance beside the
@@ -1117,7 +1123,12 @@ out as well. When the refits of either term fail (one does not converge, or the
 curvature is not positive), they are run once more at half the step with four
 times the iteration budget; a term whose second refits fail too is left out, with
 the warning of class <code>"lame_als_numerical_fallback"</code>. Which of these gave each
-term is recorded in <code>fit$eb$variational$uncertainty_terms</code>.</p>
+term is recorded in <code>fit$eb$variational$uncertainty_terms</code>. A count fit's
+standard errors carry the uncertainty of its noise variance <code>ve</code> in the same way,
+from refits at <code>ve</code> times \(e^{\pm 0.1}\) and the variance of \(\log v_e\) that the
+curve of its search gives (<code>options(lame.eb_scale_uncertainty = FALSE)</code> leaves it out
+too). <code>fit$eb$vcov_includes</code> names the terms a fit's standard errors carry, and
+<code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> and <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> state them.</p>
 <p><strong>A rank the data do not support.</strong> A sparse count network at a rank above
 what it supports (or a network with no signal at all) leaves the iteration at that rank
 with no stationary point the data determine: a column the data barely inform keeps a
@@ -1208,7 +1219,7 @@ weights) plus the variance of the product. The probability is
 \(\Phi(m / \sqrt{1 + v})\) for a probit link and
 \(\mathrm{plogis}(m / \sqrt{1 + \pi v / 8})\) for a logit link.
 <code>plug_in = TRUE</code> returns the link applied to the fitted predictor (what
-<code>fit$fitted</code> holds and <code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code> uses). Forming the covariance
+<code>fit$fitted</code> holds and <code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code> uses by default). Forming the covariance
 costs one dense inverse, of the size of the one behind <code><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov()</a></code>, per
 call.</p>
 <p><strong>Choosing the rank.</strong> <code>fit$eb$log_marginal</code> is the Laplace

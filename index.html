@@ -21,7 +21,7 @@
 
     <a class="navbar-brand me-2" href="index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -235,7 +235,7 @@
 <li>
 <strong>Binary density:</strong> a binary network or panel whose density is below 0.2 or above 0.8 is fitted with a warning; there the sampler (<code><a href="reference/ame.html">ame()</a></code> or <code><a href="reference/lame.html">lame()</a></code>) is the better choice.</li>
 <li>
-<strong>Dynamic fits:</strong> <code>lame(..., method = "als")</code> fits dynamic additive effects, selected dynamic coefficients, AR(1) latent factors (directed, symmetric, bipartite) and Student-t ones (directed, symmetric). Normal, binary and Poisson panels are fitted by a dynamic empirical-Bayes estimator, with standard errors for the coefficients, the effects and their paths, the variance components and the product cells. The persistence and innovation scale of moving effects and positions are reported as estimates (without standard errors) only when the data carry enough signal to determine them (<code>fit$eb$ab_dynamics</code>, <code>fit$eb$uv_dynamics</code>, flag <code>estimated</code>); otherwise they are working values of the fast route’s search and <code>method = "mcmc"</code> estimates them. Tune with <code>als_max_iter</code>, <code>als_tol</code>, <code>als_stability</code>. The snap-shift kind (<code>dynamic_uv_kind = "snap"</code>) is fitted by the MCMC on directed, bipartite and symmetric panels.</li>
+<strong>Dynamic fits:</strong> <code>lame(..., method = "als")</code> fits dynamic additive effects, selected dynamic coefficients, AR(1) latent factors (directed, symmetric, bipartite) and Student-t ones (directed, symmetric). Normal, binary and Poisson panels are fitted by a dynamic empirical-Bayes estimator, with standard errors for the coefficients, the effects and their paths, the variance components and the product cells. The persistence and innovation scale of moving effects and positions are reported as estimates (without standard errors) only when the data carry enough signal to determine them (<code>fit$eb$ab_dynamics</code>, <code>fit$eb$uv_dynamics</code>, flag <code>estimated</code>), and an estimated persistence is also in <code>fit$rho_ab</code> / <code>fit$rho_uv</code>; otherwise they are working values of the fast route’s search and <code>method = "mcmc"</code> estimates them. Tune with <code>als_max_iter</code>, <code>als_tol</code>, <code>als_stability</code>. The snap-shift kind (<code>dynamic_uv_kind = "snap"</code>) is fitted by the MCMC on directed, bipartite and symmetric panels.</li>
 <li>
 <strong>Uncertainty:</strong> <code><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov()</a></code> / <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code> report Laplace standard errors for every coefficient, and every fit carries standard errors for its variance components, sender and receiver effects and latent positions. On static fits, <code><a href="reference/ame_als_bootstrap.html">ame_als_bootstrap()</a></code>, or <code>ame_als(..., bootstrap = N)</code>, adds block/parametric bootstrap intervals, and <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code> uses them when present.</li>
 </ul>
@@ -283,7 +283,7 @@
 <span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a>  <span class="dt">title</span>  = {lame: Longitudinal Additive and Multiplicative Effects Models for Networks},</span>
 <span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a>  <span class="dt">author</span> = {Cassy Dorff and Shahryar Minhas and Tosin Salau},</span>
 <span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a>  <span class="dt">year</span>   = {2026},</span>
-<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a>  <span class="dt">note</span>   = {R package version 1.4.4},</span>
+<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a>  <span class="dt">note</span>   = {R package version 1.4.5},</span>
 <span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a>  <span class="dt">url</span>    = {https://github.com/netify-dev/lame},</span>
 <span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a>}</span></code></pre></div>
 <p>The dynamic effects draw on Sewell &amp; Chen (2015, <a href="https://doi.org/10.1080/01621459.2014.988214" class="external-link">doi:10.1080/01621459.2014.988214</a>) and Durante &amp; Dunson (2014, <a href="https://doi.org/10.1093/biomet/asu040" class="external-link">doi:10.1093/biomet/asu040</a>); the fast estimator adapts Minhas &amp; Hoff (2025, <em>Political Analysis</em>).</p>

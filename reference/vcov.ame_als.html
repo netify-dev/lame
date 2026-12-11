@@ -11,7 +11,7 @@ dyadic coefficients and the node-covariate coefficients."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -80,10 +80,18 @@ its covariance is the Laplace covariance: the inverse of the penalised
 Fisher information of all the parameters (the coefficients, the actor
 effects, the node-covariate coefficients and the latent factors) at the
 final weights (for a normal fit the exact information of the Gaussian cell,
-whose Laplace approximation is exact for the coefficients and the effects),
-with the actor effects' covariance <code>fit$eb$sab</code> and the factor scales
-held at their estimates. It propagates the uncertainty of the actor effects
-and the factors. The covariance conditional on the factors is
+whose Laplace approximation is exact for the coefficients and the effects).
+It propagates the uncertainty of the actor effects and the factors, and
+adds that of the estimated hyperparameters that <code>fit$eb$vcov_includes</code>
+names: the scale of the factor prior (a fit with latent factors), the
+variance components of a binary fit (the covariance of the actor effects
+and, when it is estimated, the dyadic correlation) and the noise variance
+<code>ve</code> of a count fit (see <strong>Standard errors</strong> in
+<code><a href="ame_als.html">ame_als</a></code>); the other hyperparameters are held at their
+estimates. A dynamic fit (<code><a href="lame.html">lame</a></code> with <code>method = "als"</code>)
+adds the scale of the prior of its static factors and the <code>ve</code> of a
+count panel. <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> and <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> say which. The covariance
+conditional on the factors is
 <code>fit$eb$vcov_cond</code>. A fit an earlier release made with a setting
 this release no longer has stops with an error of class
 <code>lame_als_removed_setting</code>; refit it with <code><a href="ame_als.html">ame_als</a></code> or

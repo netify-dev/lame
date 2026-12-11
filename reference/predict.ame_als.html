@@ -13,7 +13,7 @@ the default)."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -117,7 +117,7 @@ the factors for a cell the data do not inform), and the plug-in mean is
 finite everywhere. <code>plug_in = FALSE</code> returns, for a count, the mean that
 integrates the predictor, \(e^{m + (v + v_e) / 2}\),
 and <code>plug_in = TRUE</code>, for a binary fit, the link applied to the fitted
-predictor, which is what <code>fit$fitted</code> and <code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code> hold.
+predictor, which is what <code>fit$fitted</code> holds and <code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code> uses by default.
 <code>type = "link"</code> returns the posterior mean \(m\) of the predictor.
 A normal fit's response is its predictor plus Gaussian noise: its
 predictions are the posterior mean of the predictor, with or without

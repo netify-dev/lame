@@ -9,7 +9,7 @@ ame_als fit, from its covariance (vcov.ame_als)."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">lame</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.4</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.4.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -80,8 +80,9 @@ ame_als fit, from its covariance (vcov.ame_als)."></head><body>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>The intervals use the Laplace covariance of the empirical-Bayes fit, which
-propagates the uncertainty of the actor effects and the latent factors and
-covers the node-covariate coefficients too. A fit carrying a bootstrap
+propagates the uncertainty of the actor effects, the latent factors and the
+estimated hyperparameters that <code>fit$eb$vcov_includes</code> names (see
+<code><a href="vcov.ame_als.html">vcov.ame_als</a></code>), and covers the node-covariate coefficients too. A fit carrying a bootstrap
 returns the bootstrap intervals of <code><a href="confint.boot_ame.html">confint.boot_ame</a></code> instead,
 with analytic Wald intervals for the quantities the bootstrap gives none.</p>
     </div>
