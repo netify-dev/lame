@@ -79,15 +79,16 @@ test_that("the posterior mode of a two-mode fit holds the scale of its smaller s
 		expect_identical(m$sv, rep(1, 2))
 		expect_true(all(is.finite(m$su) & m$su > 0))
 	}
-	# a table with more columns than rows holds the sender scale instead, the scale of the side with fewer actors
+	# a table with more columns than rows is fitted transposed (R/ame_als_orientation.R), so its stage holds the
+	# same side, the scale of the side with fewer actors
 	modes = list()
 	fit_t = suppressMessages(ame_als(t(Y), R = 2, family = "binary", mode = "bipartite"))
 	expect_identical(fit_t$R, 2L)
 	expect_true(length(modes) >= 1L)
 	for (m in modes) {
 		expect_true(m$pass)
-		expect_identical(m$su, rep(1, 2))
-		expect_true(all(is.finite(m$sv) & m$sv > 0))
+		expect_identical(m$sv, rep(1, 2))
+		expect_true(all(is.finite(m$su) & m$su > 0))
 	}
 	# a directed one-mode fit keeps a receiver scale of its own
 	n = 40L

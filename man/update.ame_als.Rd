@@ -12,45 +12,48 @@
 \arguments{
 \item{object}{A fitted \code{ame_als} / \code{lame_als} object.}
 
-\item{...}{Named arguments. See \code{\link{ame_als_refit}} for
-the warm-start argument list and \code{\link{ame_als}} for the
-cold-start argument list.}
+\item{...}{Named arguments of the fitting call (see \code{\link{ame_als}}). An
+argument given as \code{NULL} is taken out of the call, so that its default
+applies (\code{seed = NULL} is passed on).}
 
 \item{evaluate}{Logical: if \code{TRUE} (default), evaluate the
 updated call and return the new fit; if \code{FALSE}, return the
-unevaluated call (cold-start path only).}
+unevaluated call.}
 }
 \value{
 A new fitted \code{ame_als} object, or (when
-\code{evaluate = FALSE} on the cold-start path) the modified
-call.
+\code{evaluate = FALSE}) the modified call.
 }
 \description{
-S3 method for \code{\link[stats]{update}} that re-fits an ALS fit
-with modified arguments. Two routes:
-\itemize{
-\item if \code{...} contains only the warm-start refit knobs
-(\code{Y_new}, \code{X_new}, \code{max_iter}, \code{tol},
-\code{verbose}), it delegates to
-\code{\link{ame_als_refit}} for a fast warm-started refit (a
-dynamic fit is refit through its own fitter and comes back dynamic);
-\item otherwise (e.g. changing \code{R}, \code{family},
-\code{bootstrap}) it re-evaluates the original
-\code{object$call} with the overrides, matching the
-\code{\link{update.ame}} semantics on the MCMC side.
-}
-The split exists because \code{ame_als_refit()} is a genuinely
-warm-started single-fit refit (faster, narrower argument set),
-while changing \code{R} / \code{family} requires a cold-start
-refit through \code{\link{ame_als}}.
+S3 method for \code{\link[stats]{update}} that re-fits a fast fit with
+modified arguments: \code{update(fit, ...)} is the evaluation of the call
+\code{update(fit, ..., evaluate = FALSE)} returns, the stored
+\code{object$call} with the overrides, as \code{\link{update.ame}} does on
+the sampler side. \code{Y_new} and \code{X_new} (the names of
+\code{\link{ame_als_refit}}) are the call's \code{Y} and \code{Xdyad};
+\code{max_iter} and \code{tol} on a fit of \code{lame()} (method \code{"als"})
+are its \code{als_max_iter} and \code{als_tol}; \code{ame()} has no
+iteration budget, so on a fit of \code{ame()} they are refused (refit with
+\code{ame_als()}, which takes them). With no argument,
+\code{update(fit)} returns the same fit.
+The call is evaluated in the frame \code{update()} is called from, so data
+local to a function are found there; what that frame does not hold is taken
+from the arguments the fit carries (\code{object$call_values}, the
+arguments of its call as given), so a fit made inside a function, an
+\code{lapply()} or \code{\link{lame_multi}} updates anywhere. A data
+argument (\code{Y}, \code{Xdyad}, \code{Xrow}, \code{Xcol}) not given anew
+whose name now holds other data is refitted on the data the fit carries.
+\code{\link{ame_als_refit}} is the warm-started refit on new data.
 }
 \examples{
 \donttest{
-Y <- matrix(rnorm(400), 20, 20); diag(Y) <- NA
+# a network with two multiplicative dimensions
+set.seed(1)
+U <- matrix(rnorm(40), 20, 2); V <- matrix(rnorm(40), 20, 2)
+Y <- U \%*\% t(V) + matrix(rnorm(400), 20, 20); diag(Y) <- NA
 fit <- ame_als(Y, R = 1, family = "normal", verbose = FALSE)
-# warm-start refit with the same arguments (fast)
+# the same call with another iteration limit, and with a different R
 fit_w <- update(fit, max_iter = 50)
-# cold-start refit with a different R (full restart)
 fit_R2 <- update(fit, R = 2)
 }
 

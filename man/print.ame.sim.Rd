@@ -5,14 +5,16 @@
 \alias{print.lame.sim}
 \title{Print methods for AME and LAME simulation objects}
 \usage{
-\method{print}{ame.sim}(x, ...)
+\method{print}{ame.sim}(x, digits = 3, ...)
 
-\method{print}{lame.sim}(x, ...)
+\method{print}{lame.sim}(x, digits = 3, ...)
 }
 \arguments{
 \item{x}{simulation object of class "ame.sim" or "lame.sim"}
 
-\item{...}{additional arguments (not used)}
+\item{digits}{number of digits of the printed means (default 3).}
+
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 the simulation object invisibly

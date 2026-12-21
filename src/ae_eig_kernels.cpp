@@ -12,8 +12,10 @@
 #include <cfloat>
 #include <cmath>
 #include <vector>
+#include "ae_kernel_args.h"
 
 using namespace Rcpp;
+using namespace lame_ae;
 
 namespace {
 
@@ -82,26 +84,6 @@ void orthonormal(int n, int p, std::vector<double>& x, int& next_probe) {
 			probe(n, next_probe++, xj);
 		}
 	}
-}
-
-// eigenpairs of a small symmetric matrix, ascending; false on failure
-bool small_eigen(int p, std::vector<double>& h, std::vector<double>& val, std::vector<double>& vec) {
-	char jobv = 'V', range = 'A', uplo = 'L';
-	int lda = p, il = 0, iu = 0, m = 0, ldz = p, lwork = -1, liwork = -1, info = 0, itmp = 0;
-	double vl = 0.0, vu = 0.0, abstol = 0.0, tmp = 0.0;
-	std::vector<int> isuppz(2 * (std::size_t) p);
-	val.assign((std::size_t) p, 0.0);
-	vec.assign((std::size_t) p * p, 0.0);
-	F77_CALL(dsyevr)(&jobv, &range, &uplo, &p, h.data(), &lda, &vl, &vu, &il, &iu, &abstol, &m, val.data(),
-                   vec.data(), &ldz, isuppz.data(), &tmp, &lwork, &itmp, &liwork, &info FCONE FCONE FCONE);
-	if (info != 0) return false;
-	lwork = std::max(1, (int) tmp);
-	liwork = std::max(1, itmp);
-	std::vector<double> work((std::size_t) lwork);
-	std::vector<int> iwork((std::size_t) liwork);
-	F77_CALL(dsyevr)(&jobv, &range, &uplo, &p, h.data(), &lda, &vl, &vu, &il, &iu, &abstol, &m, val.data(),
-                   vec.data(), &ldz, isuppz.data(), work.data(), &lwork, iwork.data(), &liwork, &info FCONE FCONE FCONE);
-	return info == 0 && m == p;
 }
 
 } // namespace

@@ -22,7 +22,7 @@
 .lame_forecast_negative_rho <- function(rho, gaps, what, head) {
 	frac <- abs(gaps - round(gaps)) > 1e-10
 	if (!any(frac) || !any(rho < 0, na.rm = TRUE)) return(invisible(NULL))
-	cli::cli_abort(
+	.lame_abort(
 		c(
 			head,
 			"i" = "A negative {.code {what}} draw has no transition over the fractional gap {.val {gaps[frac][1L]}}."
@@ -92,7 +92,8 @@
 #'   component active.
 #' @param h Number of periods to forecast (must be a positive integer).
 #' @param newdata Optional list of \code{h} dyadic covariate arrays for the
-#'   future periods. If \code{NULL}, the covariates at the last fitted
+#'   future periods (one array or matrix, not in a list, is used for every
+#'   future period). If \code{NULL}, the covariates at the last fitted
 #'   period are reused (which assumes covariates are constant or that the
 #'   user just wants a "baseline" forecast).
 #' @param type One of \code{"link"} or \code{"response"}. \code{"response"}
@@ -138,24 +139,17 @@
 	predictive = FALSE,
 	seed = NULL,
 	newdesign = NULL,
-	future_gaps = NULL
+	future_gaps = NULL,
+	scored = NULL
 ) {
-	# a withheld product (.ae_withhold_product) is restored to its variational means
+	# the fitted state behind the report (.ae_product_restore)
 	object <- .ae_product_restore(object)
-	type <- match.arg(type)
+	type <- .chk_choice(type)
 	h <- as.integer(h)
 	if (!is.null(seed)) set.seed(seed)
-	if (h < 1L) cli::cli_abort("`h` must be at least 1.")
+	if (h < 1L) .lame_abort("`h` must be at least 1.")
 
-	# forecasting needs at least one dynamic component
-	has_dyn <- isTRUE(object$dynamic_beta) || isTRUE(object$dynamic_ab) ||
-		isTRUE(object$dynamic_uv)
-	if (!has_dyn) {
-		cli::cli_warn(c(
-			"Forecasting from a fit with no dynamic components produces a constant path.",
-			"i" = "Refit with one of {.code dynamic_beta}, {.code dynamic_ab}, {.code dynamic_uv} for time-varying forecasts."
-		))
-	}
+	# a fit with no moving term forecasts the constant path: the fitted values repeated
 
 	# actor-union sizes (APM/BPM), since with changing composition period 1 can hold fewer actors
 	n_a <- if (!is.null(object$nA)) object$nA
@@ -180,45 +174,23 @@
 	if (is.null(n_draws)) n_draws <- length(available)
 	if (!is.numeric(n_draws) || length(n_draws) != 1L || !is.finite(n_draws) ||
 			n_draws < 1 || n_draws != floor(n_draws)) {
-		cli::cli_abort("{.arg n_draws} must be a positive integer.")
+		.lame_abort("{.arg n_draws} must be a positive integer.")
 	}
+	if (n_draws > length(available)) .warn_more_than_stored(n_draws, length(available))
 	n_draws <- min(n_draws, length(available))
 	state_idx <- sample.int(length(available), n_draws)
 	idx <- available[state_idx]
 
+
 	# warn once per fit when the rho_beta of an ar1 block is near the unit root
-	rho_ar1 <- .lame_rho_beta_ar1(object)
-	if (!is.null(rho_ar1) && length(rho_ar1) > 0L) {
-		q <- stats::quantile(rho_ar1, probs = c(0.025, 0.975), na.rm = TRUE)
-		if (q[2L] >= 0.99) {
-			warned <- .lame_state$forecast_unit_root_warned %||% character()
-			fit_key <- if (requireNamespace("digest", quietly = TRUE)) {
-				digest::digest(object$RHO_BETA)
-			} else {
-				paste(
-					length(object$RHO_BETA),
-					signif(sum(object$RHO_BETA, na.rm = TRUE), 12),
-					sep = "_"
-				)
-			}
-			if (!fit_key %in% warned) {
-				msgs <- c(
-					"!" = "Posterior 95% interval for {.code rho_beta} reaches {.val {round(q[2], 3)}}.",
-					"i" = "Under AR(1) the {.arg h}-step forecast variance saturates at the stationary level {.code sigma_beta^2 / (1 - rho_beta^2)}, which itself explodes as {.code rho_beta -> 1}; horizons beyond {.val 3} become uninformative in this regime.",
-					"i" = "Consider refitting with {.code dynamic_beta_kind = \"rw1\"} if the underlying process is genuinely unit-root."
-				)
-				cli::cli_warn(msgs)
-				.lame_state$forecast_unit_root_warned <- c(warned, fit_key)
-			}
-		}
-	}
+	.forecast_unit_root_warning(object)
 
 	# forecast gaps of time_index: the caller's, else the last fitted gap (1 without time_index);
 	# coefficient paths always move per unit of time_index, positions and effects where the fit's did
 	ti <- as.numeric(object$time_index)
 	last_gap <- if (length(ti) >= 2L) ti[length(ti)] - ti[length(ti) - 1L] else 1
 	fc_gaps <- rep_len(future_gaps %||% last_gap, h)
-	if (any(!is.finite(fc_gaps) | fc_gaps <= 0)) cli::cli_abort("Future time gaps must be positive and finite.")
+	if (any(!is.finite(fc_gaps) | fc_gaps <= 0)) .lame_abort("Future time gaps must be positive and finite.")
 
 	# last-period state for each draw
 	beta_is_dyn <- length(dim(object$BETA)) == 3L
@@ -247,48 +219,8 @@
 	)
 
 	# canonical full designs keep nodal roles, symmetric merging and actor order
-	last_X <- if (length(object$Xlist)) utils::tail(object$Xlist, 1L)[[1L]] else NULL
 	beta_names <- dimnames(object$BETA)[[2L]]
-	X_future <- if (!is.null(newdesign)) newdesign else if (!is.null(newdata)) newdata else
-		replicate(h, last_X, simplify = FALSE)
-	if (length(X_future) < h) X_future <- X_future[((seq_len(h) - 1L) %% length(X_future)) + 1L]
-	X_future <- lapply(X_future, function(Xk) {
-		if (is.null(Xk)) return(Xk)
-		if (!is.null(newdata) && is.null(newdesign)) {
-			Xk <- .lame_forecast_design(Xk, NULL, row_actors, col_actors, n_a, n_b)
-			Xk <- .build_full_design(Xk, beta_names, last_X, n_a, n_b)
-		}
-		Xk <- .lame_forecast_design(Xk, beta_names, row_actors, col_actors, n_a, n_b)
-		.lame_tempered_prediction_design(object, Xk)
-	})
-
-	# aligned transition rows at the same retained state index
-	get_rho_sigma_beta <- function(i) {
-		list(
-			rho = object$RHO_BETA[i, , drop = TRUE],
-			sigma = object$SIGMA_BETA[i, , drop = TRUE]
-		)
-	}
-
-	get_rho_sigma_ab <- function(i) {
-		rho_a <- if (!is.null(object$rho_ab)) {
-			if (is.numeric(object$rho_ab) && length(object$rho_ab) >= i) object$rho_ab[i] else mean(object$rho_ab)
-		} else 0
-		sig_a <- if (!is.null(object$sigma_ab)) {
-			if (is.numeric(object$sigma_ab) && length(object$sigma_ab) >= i) object$sigma_ab[i] else mean(object$sigma_ab)
-		} else 0.1
-		list(rho = rho_a, sigma = sig_a)
-	}
-
-	get_rho_sigma_uv <- function(i) {
-		rho_u <- if (!is.null(object$rho_uv)) {
-			if (is.numeric(object$rho_uv) && length(object$rho_uv) >= i) object$rho_uv[i] else mean(object$rho_uv)
-		} else 0
-		sig_u <- if (!is.null(object$sigma_uv)) {
-			if (is.numeric(object$sigma_uv) && length(object$sigma_uv) >= i) object$sigma_uv[i] else mean(object$sigma_uv)
-		} else 0.1
-		list(rho = rho_u, sigma = sig_u)
-	}
+	X_future <- .forecast_lame_designs(object, h, newdata, newdesign, beta_names, row_actors, col_actors, n_a, n_b, scored)
 
 	# multiplicative term, skipped when there are no latent factors (R = 0)
 	R_fit <- max(c(
@@ -322,13 +254,13 @@
 	ab_moves <- isTRUE(object$dynamic_ab) &&
 		(!isFALSE(object$rvar) || (!isTRUE(object$symmetric) && !isFALSE(object$cvar)))
 	if (ab_moves) .lame_forecast_negative_rho(
-		vapply(idx, function(i) get_rho_sigma_ab(i)$rho, numeric(1)),
+		vapply(idx, function(i) .forecast_rho_sigma_ab(object, i)$rho, numeric(1)),
 		ab_fc_gaps,
 		"rho_ab",
 		"This forecast requires equally spaced periods."
 	)
 	if (uv_is_dynamic) .lame_forecast_negative_rho(
-		vapply(idx, function(i) get_rho_sigma_uv(i)$rho, numeric(1)),
+		vapply(idx, function(i) .forecast_rho_sigma_uv(object, i)$rho, numeric(1)),
 		uv_fc_gaps,
 		"rho_uv",
 		"This forecast requires equally spaced periods."
@@ -373,133 +305,16 @@
 		}
 
 		# beta path forward
-		if (beta_is_dyn) {
-			beta_T <- object$BETA[i, , dim(object$BETA)[3L]]
-			rs <- get_rho_sigma_beta(i)
-			# expand block-level (rho, sigma) to per-coefficient values
-			groups <- object$beta_dynamic_groups
-			if (is.null(groups)) groups <- rep("dyad", length(beta_T))
-			if (is.null(names(rs$rho))) {
-				rho_by_coef <- rep(rs$rho, length(beta_T))
-				sig_by_coef <- rep(rs$sigma, length(beta_T))
-			} else {
-				# every dynamic coefficient needs its block's transition draws
-				dyn_coef <- if (!is.null(object$beta_dynamic_mask)) {
-					object$beta_dynamic_mask
-				} else {
-					rep(TRUE, length(beta_T))
-				}
-				has_draws <- groups %in% names(rs$rho) & groups %in% names(rs$sigma)
-				missing_groups <- unique(groups[dyn_coef & !has_draws])
-				if (length(missing_groups)) {
-					cli::cli_abort(
-						c(
-							"Dynamic coefficient block{?s} {.val {missing_groups}} {?has/have} no transition draws in {.code fit$RHO_BETA} and {.code fit$SIGMA_BETA}.",
-							"i" = "The forecast needs the rho and sigma draws of every dynamic coefficient block."
-						),
-						class = "lame_forecast_block_missing"
-					)
-				}
-				# per-block values broadcast to coefficients by group label
-				rho_by_coef <- ifelse(
-					groups %in% names(rs$rho),
-					rs$rho[groups],
-					0
-				)
-				sig_by_coef <- ifelse(
-					groups %in% names(rs$sigma),
-					rs$sigma[groups],
-					0
-				)
-			}
-			# static coefficients do not evolve: rho = 1, sigma = 0
-			static_mask <- if (!is.null(object$beta_dynamic_mask))
-				!object$beta_dynamic_mask else rep(FALSE, length(beta_T))
-			rho_by_coef[static_mask] <- 1
-			sig_by_coef[static_mask] <- 0
-			sig_by_coef <- sig_by_coef * beta_transition$sd
-
-			# an ar1 coefficient reverts to its long-run mean and an rw1 path keeps its last level
-			if (is.null(object$MU_BETA)) {
-				beta_path <- .propagate_per_coef(beta_T, rho_by_coef, sig_by_coef, h, fc_gaps)
-			} else {
-				mu_by_coef <- .lame_beta_mean_row(object, i, names(beta_T) %||% beta_names)
-				beta_path <- .lame_beta_add_mean(
-					.propagate_per_coef(beta_T - mu_by_coef, rho_by_coef, sig_by_coef, h, fc_gaps),
-					mu_by_coef
-				)
-			}
-			if (!is.null(beta_smooth)) {
-				path_i <- matrix(object$BETA[i, , ], dim(object$BETA)[2L], dim(object$BETA)[3L])
-				beta_path <- .lame_beta_smooth_forecast_draw(beta_path, path_i, sig_by_coef, beta_smooth)
-			}
-		} else {
-			# static beta repeated across the h periods
-			beta_T <- object$BETA[i, ]
-			beta_path <- matrix(rep(beta_T, h), nrow = h, byrow = TRUE)
-		}
+		beta_path <- .forecast_lame_beta_path(object, i, h, fc_gaps, beta_is_dyn, beta_transition, beta_smooth, beta_names)
 
 		# keep the posterior dependence between terminal states and parameters
-		a_T <- joint$a[, state_i]
-		b_T <- joint$b[, state_i]
-		if (isTRUE(object$dynamic_ab)) {
-			a_lev <- joint$a_level[, state_i]
-			b_lev <- joint$b_level[, state_i]
-			rs_ab <- get_rho_sigma_ab(i)
-			center_ab <- object$intercept %||%
-				object$start_vals$checkpoint_state$layout$intercept %||%
-				("intercept" %in% dimnames(object$BETA)[[2L]])
-			a_path <- if (isFALSE(object$rvar)) matrix(0, h, length(a_T)) else
-				.propagate_ar1_vec(a_T - a_lev, rs_ab$rho, rs_ab$sigma, h, center_ab, ab_fc_gaps) +
-				matrix(a_lev, h, length(a_lev), byrow = TRUE)
-			b_path <- if (isTRUE(object$symmetric)) a_path else if (isFALSE(object$cvar)) {
-				matrix(0, h, length(b_T))
-			} else .propagate_ar1_vec(b_T - b_lev, rs_ab$rho, rs_ab$sigma, h, center_ab, ab_fc_gaps) +
-				matrix(b_lev, h, length(b_lev), byrow = TRUE)
-		} else {
-			a_path <- matrix(a_T, h, length(a_T), byrow = TRUE)
-			b_path <- matrix(b_T, h, length(b_T), byrow = TRUE)
-		}
+		ab_path <- .forecast_lame_ab_path(object, joint, i, state_i, h, ab_fc_gaps)
+		a_path <- ab_path$a
+		b_path <- ab_path$b
 
-		if (uv_is_dynamic) {
-			rs_uv <- get_rho_sigma_uv(i)
-			kind <- object$dynamic_uv_kind %||% "ar1"
-			pi_i <- if (!is.null(object$pi_snap)) object$pi_snap[i] else NULL
-			# snap: the reset scale (fixed, or linked to the stationary sd of the unit-gap transition)
-			kappa_i <- if (identical(kind, "snap")) .lame_snap_kappa(object$prior$snap_kappa, rs_uv$rho, rs_uv$sigma)
-			U_path <- array(NA_real_, c(dim(U_T), h))
-			V_path <- array(NA_real_, c(dim(V_T), h))
-			cur_U <- U_T; cur_V <- V_T
-			for (k in seq_len(h)) {
-				uv_step <- .lame_uv_gap_step(rs_uv$rho, uv_fc_gaps[k])
-				cur_U <- .lame_forecast_uv_step(
-					cur_U,
-					uv_step$f,
-					rs_uv$sigma * sqrt(uv_step$q),
-					kind,
-					pi_i,
-					kappa_i,
-					object$prior$t_nu %||% 4,
-					uv_fc_gaps[k]
-				)
-				cur_V <- if (sym_uv) cur_U else .lame_forecast_uv_step(
-					cur_V,
-					uv_step$f,
-					rs_uv$sigma * sqrt(uv_step$q),
-					kind,
-					pi_i,
-					kappa_i,
-					object$prior$t_nu %||% 4,
-					uv_fc_gaps[k]
-				)
-				U_path[, , k] <- cur_U; V_path[, , k] <- cur_V
-			}
-		} else if (has_uv) {
-			U_path <- array(rep(U_T, h), c(dim(U_T), h))
-			V_path <- array(rep(V_T, h), c(dim(V_T), h))
-		} else {
-			U_path <- V_path <- NULL
-		}
+		uv_path <- .forecast_lame_uv_path(object, i, U_T, V_T, h, uv_fc_gaps, has_uv, uv_is_dynamic, sym_uv)
+		U_path <- uv_path$U
+		V_path <- uv_path$V
 
 		# the slopes' path forward
 		th_path <- if (!is.null(pa_kind)) .lame_forecast_actor_path(
@@ -531,13 +346,7 @@
 						matrix(th_path[, k], n_a, n_b, byrow = TRUE))
 			}
 			if (!is.null(U_path) && !is.null(V_path)) {
-				Uk <- if (length(dim(U_path)) == 3L)
-					matrix(U_path[, , k], dim(U_path)[1L], dim(U_path)[2L])
-				else U_path
-				Vk <- if (length(dim(V_path)) == 3L)
-					matrix(V_path[, , k], dim(V_path)[1L], dim(V_path)[2L])
-				else V_path
-				prod_k <- uv_product(Uk, Vk)
+				prod_k <- uv_product(.lame_forecast_slice(U_path, k), .lame_forecast_slice(V_path, k))
 				# the reported intercept carries the term's average at the last fitted period (fit$UV_MEAN)
 				prod_k <- prod_k - .lame_uv_mean_at(object, i, Inf)
 				eta <- eta + prod_k
@@ -547,14 +356,269 @@
 		}
 	}
 
-	# response scale by family; Poisson multiplies by the future exposure, defaulting
-	# to the last observed exposure, else 1
+	.forecast_no_self(.forecast_lame_response(out, object, h, type, predictive, newexposure, by_draw, idx, n_draws, n_a, n_b,
+		row_actors, col_actors), !bip && n_a == n_b)
+}
+
+# a one-mode network has no cell from an actor to itself: its forecast is NA there, as its fitted values are
+.forecast_no_self <- function(res, one_mode) {
+	if (!isTRUE(one_mode)) return(res)
+	blank <- function(x) {
+		d <- dim(x)
+		if (length(d) < 2L || d[1L] != d[2L]) return(x)
+		x[rep(as.vector(diag(d[1L]) == 1), length(x) / (d[1L] * d[2L]))] <- NA_real_
+		x
+	}
+	if (is.list(res)) lapply(res, blank) else blank(res)
+}
+
+# a warning, once per fit, when the posterior interval of the rho_beta of an ar1 block reaches the unit root
+.forecast_unit_root_warning <- function(object) {
+	rho_ar1 <- .lame_rho_beta_ar1(object)
+	if (!is.null(rho_ar1) && length(rho_ar1) > 0L) {
+		q <- stats::quantile(rho_ar1, probs = c(0.025, 0.975), na.rm = TRUE)
+		if (q[2L] >= 0.99) {
+			warned <- .lame_state$forecast_unit_root_warned %||% character()
+			fit_key <- if (.lame_has_pkg("digest")) {
+				digest::digest(object$RHO_BETA)
+			} else {
+				paste(
+					length(object$RHO_BETA),
+					signif(sum(object$RHO_BETA, na.rm = TRUE), 12),
+					sep = "_"
+				)
+			}
+			if (!fit_key %in% warned) {
+				msgs <- c(
+					"!" = "Posterior 95% interval for {.code rho_beta} reaches {.val {round(q[2], 3)}}.",
+					"i" = "Under AR(1) the {.arg h}-step forecast variance saturates at the stationary level {.code sigma_beta^2 / (1 - rho_beta^2)}, which itself explodes as {.code rho_beta -> 1}; horizons beyond {.val 3} become uninformative in this regime.",
+					"i" = "Consider refitting with {.code dynamic_beta_kind = \"rw1\"} if the underlying process is genuinely unit-root."
+				)
+				cli::cli_warn(msgs)
+				.lame_state$forecast_unit_root_warned <- c(warned, fit_key)
+			}
+		}
+	}
+}
+
+# the covariate design of each of the h forecast periods on the actor grid (n_a x n_b, actors
+# row_actors and col_actors): newdesign (one array is every period's), else newdata built into the
+# fit's full design, else the last fitted design; recycled to h periods. `scored` (forecast_pit()) is
+# the actors of each scored period: a fitted actor in neither them nor that period's newdata has left
+.forecast_lame_designs <- function(object, h, newdata, newdesign, beta_names, row_actors, col_actors, n_a, n_b, scored = NULL) {
+	last_X <- if (length(object$Xlist)) utils::tail(object$Xlist, 1L)[[1L]] else NULL
+	# one future design given as an array is the design of every future period
+	if (!is.null(newdesign) && !is.list(newdesign)) newdesign <- list(newdesign)
+	# and so is one future covariate array
+	if (!is.null(newdata) && !is.list(newdata)) newdata <- list(newdata)
+	X_future <- if (!is.null(newdesign)) newdesign else if (!is.null(newdata)) newdata else
+		replicate(h, last_X, simplify = FALSE)
+	if (length(X_future) < h) X_future <- X_future[((seq_len(h) - 1L) %% length(X_future)) + 1L]
+	lapply(seq_along(X_future), function(k) {
+		Xk <- X_future[[k]]
+		if (is.null(Xk)) return(Xk)
+		if (!is.null(newdata) && is.null(newdesign)) {
+			if (k <= length(scored)) Xk <- .lame_forecast_pad_departed(Xk, row_actors, col_actors, scored[[k]])
+			Xk <- .lame_forecast_design(Xk, NULL, row_actors, col_actors, n_a, n_b, arg = "newdata")
+			# a slice of a covariate the fit left out is left out (decision R21)
+			Xk <- .lame_newdata_drop_covariates(Xk, object)
+			Xk <- .build_full_design(Xk, beta_names, last_X, n_a, n_b)
+		}
+		Xk <- .lame_forecast_design(Xk, beta_names, row_actors, col_actors, n_a, n_b)
+		.lame_tempered_prediction_design(object, Xk)
+	})
+}
+
+# a fitted actor that has left by a scored period is in neither that period's outcomes nor its named
+# covariates: it enters the covariates as a row and a column of NA, and its cells are not scored
+.lame_forecast_pad_departed <- function(X, rows, cols, held) {
+	if (!(is.numeric(X) || is.logical(X)) || !length(dim(X)) %in% 2:3 || is.null(rows) || is.null(cols)) return(X)
+	dn <- dimnames(X)
+	if (is.null(dn[[1L]]) || is.null(dn[[2L]]) || is.null(held$rows) || is.null(held$cols)) return(X)
+	gone_r <- setdiff(rows, c(dn[[1L]], held$rows))
+	gone_c <- setdiff(cols, c(dn[[2L]], held$cols))
+	if (!length(gone_r) && !length(gone_c)) return(X)
+	d <- c(dim(X), 1L)[1:3]
+	out <- array(
+		NA_real_,
+		c(d[1L] + length(gone_r), d[2L] + length(gone_c), d[3L]),
+		dimnames = list(c(dn[[1L]], gone_r), c(dn[[2L]], gone_c), if (length(dn) == 3L) dn[[3L]])
+	)
+	out[seq_len(d[1L]), seq_len(d[2L]), ] <- X
+	out
+}
+
+# the AR(1) persistence and innovation scale of the dynamic additive effects at stored draw i
+.forecast_rho_sigma_ab <- function(object, i) {
+	list(rho = .lame_forecast_draw_at(object$rho_ab, i, 0), sigma = .lame_forecast_draw_at(object$sigma_ab, i, 0.1))
+}
+
+# the AR(1) persistence and innovation scale of the dynamic positions at stored draw i
+.forecast_rho_sigma_uv <- function(object, i) {
+	list(rho = .lame_forecast_draw_at(object$rho_uv, i, 0), sigma = .lame_forecast_draw_at(object$sigma_uv, i, 0.1))
+}
+
+# the h x p coefficient path of stored draw i: a dynamic_beta draw moves forward from its last period
+# by its blocks' transitions over the gaps fc_gaps (reverting to its long-run mean when it has one),
+# a static draw is repeated
+.forecast_lame_beta_path <- function(object, i, h, fc_gaps, beta_is_dyn, beta_transition, beta_smooth, beta_names) {
+	if (beta_is_dyn) {
+		beta_T <- object$BETA[i, , dim(object$BETA)[3L]]
+		# aligned transition rows at the same retained state index
+		rs <- list(
+			rho = object$RHO_BETA[i, , drop = TRUE],
+			sigma = object$SIGMA_BETA[i, , drop = TRUE]
+		)
+		# expand block-level (rho, sigma) to per-coefficient values
+		groups <- object$beta_dynamic_groups
+		if (is.null(groups)) groups <- rep("dyad", length(beta_T))
+		if (is.null(names(rs$rho))) {
+			rho_by_coef <- rep(rs$rho, length(beta_T))
+			sig_by_coef <- rep(rs$sigma, length(beta_T))
+		} else {
+			# every dynamic coefficient needs its block's transition draws
+			dyn_coef <- if (!is.null(object$beta_dynamic_mask)) {
+				object$beta_dynamic_mask
+			} else {
+				rep(TRUE, length(beta_T))
+			}
+			has_draws <- groups %in% names(rs$rho) & groups %in% names(rs$sigma)
+			missing_groups <- unique(groups[dyn_coef & !has_draws])
+			if (length(missing_groups)) {
+				.lame_abort(
+					c(
+						"Dynamic coefficient block{?s} {.val {missing_groups}} {?has/have} no transition draws in {.code fit$RHO_BETA} and {.code fit$SIGMA_BETA}.",
+						"i" = "The forecast needs the rho and sigma draws of every dynamic coefficient block."
+					),
+					class = "lame_forecast_block_missing"
+				)
+			}
+			# per-block values broadcast to coefficients by group label
+			rho_by_coef <- ifelse(
+				groups %in% names(rs$rho),
+				rs$rho[groups],
+				0
+			)
+			sig_by_coef <- ifelse(
+				groups %in% names(rs$sigma),
+				rs$sigma[groups],
+				0
+			)
+		}
+		# static coefficients do not evolve: rho = 1, sigma = 0
+		static_mask <- if (!is.null(object$beta_dynamic_mask))
+			!object$beta_dynamic_mask else rep(FALSE, length(beta_T))
+		rho_by_coef[static_mask] <- 1
+		sig_by_coef[static_mask] <- 0
+		sig_by_coef <- sig_by_coef * beta_transition$sd
+
+		# an ar1 coefficient reverts to its long-run mean and an rw1 path keeps its last level
+		if (is.null(object$MU_BETA)) {
+			beta_path <- .propagate_per_coef(beta_T, rho_by_coef, sig_by_coef, h, fc_gaps)
+		} else {
+			mu_by_coef <- .lame_beta_mean_row(object, i, names(beta_T) %||% beta_names)
+			beta_path <- .lame_beta_add_mean(
+				.propagate_per_coef(beta_T - mu_by_coef, rho_by_coef, sig_by_coef, h, fc_gaps),
+				mu_by_coef
+			)
+		}
+		if (!is.null(beta_smooth)) {
+			path_i <- matrix(object$BETA[i, , ], dim(object$BETA)[2L], dim(object$BETA)[3L])
+			beta_path <- .lame_beta_smooth_forecast_draw(beta_path, path_i, sig_by_coef, beta_smooth)
+		}
+	} else {
+		# static beta repeated across the h periods
+		beta_T <- object$BETA[i, ]
+		beta_path <- matrix(rep(beta_T, h), nrow = h, byrow = TRUE)
+	}
+	beta_path
+}
+
+# the h x n paths of the sender and receiver effects (list a, b) of stored draw i (joint state state_i):
+# dynamic effects move by their AR(1) about the actor level over the gaps ab_fc_gaps, static ones repeat
+.forecast_lame_ab_path <- function(object, joint, i, state_i, h, ab_fc_gaps) {
+	a_T <- joint$a[, state_i]
+	b_T <- joint$b[, state_i]
+	if (isTRUE(object$dynamic_ab)) {
+		a_lev <- joint$a_level[, state_i]
+		b_lev <- joint$b_level[, state_i]
+		rs_ab <- .forecast_rho_sigma_ab(object, i)
+		center_ab <- object$intercept %||%
+			object$start_vals$checkpoint_state$layout$intercept %||%
+			("intercept" %in% dimnames(object$BETA)[[2L]])
+		a_path <- if (isFALSE(object$rvar)) matrix(0, h, length(a_T)) else
+			.propagate_ar1_vec(a_T - a_lev, rs_ab$rho, rs_ab$sigma, h, center_ab, ab_fc_gaps) +
+			matrix(a_lev, h, length(a_lev), byrow = TRUE)
+		b_path <- if (isTRUE(object$symmetric)) a_path else if (isFALSE(object$cvar)) {
+			matrix(0, h, length(b_T))
+		} else .propagate_ar1_vec(b_T - b_lev, rs_ab$rho, rs_ab$sigma, h, center_ab, ab_fc_gaps) +
+			matrix(b_lev, h, length(b_lev), byrow = TRUE)
+	} else {
+		a_path <- matrix(a_T, h, length(a_T), byrow = TRUE)
+		b_path <- matrix(b_T, h, length(b_T), byrow = TRUE)
+	}
+	list(a = a_path, b = b_path)
+}
+
+# the positions of stored draw i over the h forecast periods (list U, V of n x R x h arrays, NULL
+# without factors): dynamic positions step from U_T, V_T by the fit's kind over the gaps uv_fc_gaps,
+# static ones repeat; V mirrors U when sym_uv
+.forecast_lame_uv_path <- function(object, i, U_T, V_T, h, uv_fc_gaps, has_uv, uv_is_dynamic, sym_uv) {
+	if (uv_is_dynamic) {
+		rs_uv <- .forecast_rho_sigma_uv(object, i)
+		kind <- object$dynamic_uv_kind %||% "ar1"
+		pi_i <- if (!is.null(object$pi_snap)) object$pi_snap[i] else NULL
+		# snap: the reset scale (fixed, or linked to the stationary sd of the unit-gap transition)
+		kappa_i <- if (identical(kind, "snap")) .lame_snap_kappa(object$prior$snap_kappa, rs_uv$rho, rs_uv$sigma)
+		U_path <- array(NA_real_, c(dim(U_T), h))
+		V_path <- array(NA_real_, c(dim(V_T), h))
+		cur_U <- U_T; cur_V <- V_T
+		for (k in seq_len(h)) {
+			uv_step <- .lame_uv_gap_step(rs_uv$rho, uv_fc_gaps[k])
+			cur_U <- .lame_forecast_uv_step(
+				cur_U,
+				uv_step$f,
+				rs_uv$sigma * sqrt(uv_step$q),
+				kind,
+				pi_i,
+				kappa_i,
+				object$prior$t_nu %||% 4,
+				uv_fc_gaps[k]
+			)
+			cur_V <- if (sym_uv) cur_U else .lame_forecast_uv_step(
+				cur_V,
+				uv_step$f,
+				rs_uv$sigma * sqrt(uv_step$q),
+				kind,
+				pi_i,
+				kappa_i,
+				object$prior$t_nu %||% 4,
+				uv_fc_gaps[k]
+			)
+			U_path[, , k] <- cur_U; V_path[, , k] <- cur_V
+		}
+	} else if (has_uv) {
+		U_path <- array(rep(U_T, h), c(dim(U_T), h))
+		V_path <- array(rep(V_T, h), c(dim(V_T), h))
+	} else {
+		U_path <- V_path <- NULL
+	}
+	list(U = U_path, V = V_path)
+}
+
+# the forecast on the scale asked for, from the n_a x n_b x h x n_draws array of linear predictors
+# `out` at stored draws idx: outcome draws (predictive), ordinal and Poisson means or probit
+# probabilities on the response scale; Poisson multiplies by the future exposure, defaulting to the
+# last observed exposure, else 1. The array with its draw index when by_draw, else the mean of
+# each period
+.forecast_lame_response <- function(out, object, h, type, predictive, newexposure, by_draw, idx, n_draws, n_a, n_b,
+		row_actors, col_actors) {
 	family <- object$family %||% "normal"
 	# only families with observation noise on the response scale draw an outcome
 	explicit_ordinal <- identical(family, "ordinal") && identical(object$ordinal_cutpoints, "explicit")
 	predictive <- isTRUE(predictive) && (family %in% c("normal", "nrm", "poisson") || explicit_ordinal)
 	if (predictive && isTRUE(object$dynamic_rho)) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"Outcome forecasts are not implemented for period-specific reciprocity without a future reciprocity model.",
 				"i" = "Use conditional-mean forecasts, or simulate fitted periods with type = 'posterior'."
@@ -565,9 +629,9 @@
 	if (identical(family, "poisson") && type == "response") {
 		newexposure <- newexposure %||% rep(utils::tail(object$period_exposure %||% 1, 1L), h)
 		if (length(newexposure) != h)
-			cli::cli_abort("{.arg newexposure} must have length {.val {h}}.")
+			.lame_abort("{.arg newexposure} must have length {.val {h}}.")
 		if (any(!is.finite(newexposure) | newexposure < 0))
-			cli::cli_abort("{.arg newexposure} must be non-negative and finite.")
+			.lame_abort("{.arg newexposure} must be non-negative and finite.")
 	}
 	if (predictive) {
 		# observation variance and reciprocity at the selected posterior iteration;
@@ -586,12 +650,22 @@
 				.ordinal_saved_cutpoints(object, idx[d]),
 				object$ordinal_levels
 			)
+	} else if (identical(family, "ordinal") && type == "response") {
+		# data-induced cuts, as in sample (.predictive_mean_draws): the category shares of the last
+		# fitted period cut each replicate of the forecast field; a draw's mean averages replicates
+		obs <- object$Y_obs %||% object$Y
+		t_last <- if (is.list(obs)) length(obs) else if (length(dim(obs)) == 3L) dim(obs)[3L] else 1L
+		n_rep <- .predictive_replicates
+		for (d in seq_len(n_draws)) for (k in seq_len(h)) {
+			eta <- matrix(as.vector(out[, , k, d]), n_a * n_b, n_rep)
+			out[, , k, d] <- .predictive_mean_draws(eta, object, rep(idx[d], n_rep), t_last, n_a, n_b)
+		}
 	} else if (identical(family, "poisson") && type == "response") {
 		if (!is.matrix(object$VC) || !"ve" %in% colnames(object$VC))
-			cli::cli_abort("Poisson forecasts require saved observation variance draws.")
+			.lame_abort("Poisson forecasts require saved observation variance draws.")
 		s2_draw <- object$VC[idx, "ve"]
 		if (any(!is.finite(s2_draw) | s2_draw < 0))
-			cli::cli_abort("Poisson forecasts require finite nonnegative observation variance draws.")
+			.lame_abort("Poisson forecasts require finite nonnegative observation variance draws.")
 		# point forecast is the mean count at the mean linear predictor and variance
 		# (as .poisson_fitted_mean); by_draw keeps each draw's own mean
 		if (!isTRUE(by_draw)) {
@@ -601,7 +675,7 @@
 				mu <- if (newexposure[k] == 0) eta_bar * 0 else
 					exp(eta_bar + s2_bar / 2 + log(newexposure[k]))
 				if (any(!is.finite(mu[!is.na(eta_bar)])))
-					cli::cli_abort("The Poisson forecast mean overflowed; no clipped mean was substituted.")
+					.lame_abort("The Poisson forecast mean overflowed; no clipped mean was substituted.")
 				mu
 			}))
 		}
@@ -610,7 +684,7 @@
 			mu <- if (newexposure[k] == 0) matrix(0, n_a, n_b) else
 				exp(eta + s2_draw[d] / 2 + log(newexposure[k]))
 			if (any(!is.finite(mu[!is.na(eta)])))
-				cli::cli_abort("The Poisson forecast mean overflowed; no clipped mean was substituted.")
+				.lame_abort("The Poisson forecast mean overflowed; no clipped mean was substituted.")
 			mu[is.na(eta)] <- NA_real_
 			out[, , k, d] <- mu
 		}
@@ -623,4 +697,17 @@
 		return(out)
 	}
 	lapply(seq_len(h), function(k) apply(out[, , k, , drop = FALSE], c(1, 2), mean))
+}
+
+# draw i of a stored persistence or innovation scale, its mean when fewer draws are stored, or the
+# default when the fit has none
+.lame_forecast_draw_at <- function(x, i, default) {
+	if (!is.null(x)) {
+		if (is.numeric(x) && length(x) >= i) x[i] else mean(x)
+	} else default
+}
+
+# the positions of forecast period k (a static matrix is the same at every period)
+.lame_forecast_slice <- function(P, k) {
+	if (length(dim(P)) == 3L) matrix(P[, , k], dim(P)[1L], dim(P)[2L]) else P
 }

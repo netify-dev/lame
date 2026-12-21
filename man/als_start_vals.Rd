@@ -18,7 +18,7 @@ for multiple MCMC chains.}
 \item{seed}{optional integer seed used for the jitter.}
 }
 \value{
-A list that can be passed to \code{start_vals}. For a dynamic ALS
+A list (class \code{c("lame_start_vals", "lame_list")}, whose \code{$} matches names exactly) that can be passed to \code{start_vals}. For a dynamic ALS
 fit it also carries \code{rho_uv}, \code{sigma_uv}, \code{rho_ab}, and
 \code{sigma_ab}, so the MCMC run starts its AR(1) hyperparameters at the
 values the fast route's search ended with
@@ -43,6 +43,16 @@ Builds a \code{start_vals} list for \code{\link{ame}} or \code{\link{lame}}
 from the estimates of an ALS fit. This is useful when the ALS fit has already found
 a good latent-space solution and the MCMC chain should start near that
 solution rather than from diffuse random values.
+}
+\details{
+The start values have the rank \code{fit$R} of the fit (the rank it kept,
+which may be below the rank asked for, \code{fit$eb$retirement}), so
+\code{ame()} or \code{lame()} with \code{R = fit$R} takes them as they are.
+
+The sampler started from these values checks the data as for any call, and
+its messages concern the data, not the start: a sparse binary panel may
+report that \code{va} and \code{vb} are not estimated (or are reported
+under the supplied prior), with the events per actor-period it carries.
 }
 \examples{
 set.seed(1)

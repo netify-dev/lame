@@ -4,14 +4,16 @@
 \alias{print.lame_multi}
 \title{Print method for lame_multi}
 \usage{
-\method{print}{lame_multi}(x, digits = 3, ...)
+\method{print}{lame_multi}(x, compact = TRUE, digits = 3, ...)
 }
 \arguments{
 \item{x}{A \code{lame_multi} object.}
 
+\item{compact}{logical; the print has one form, which both values give.}
+
 \item{digits}{Number of significant digits.}
 
-\item{...}{Ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 \code{x}, invisibly. Called for its side effect of printing a

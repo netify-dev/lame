@@ -122,7 +122,7 @@ test_that("reporting, forecasts, simulation and resumption work on a symmetric s
 	expect_no_error(trace_plot(f, params = "dynamic"))
 	fc = predict(f, h = 2)
 	expect_length(fc, 2L)
-	expect_true(all(is.finite(unlist(fc))))
+	expect_true(all(is.finite(unlist(lapply(fc, function(m) m[row(m) != col(m)])))))
 	expect_true(isSymmetric(unname(fc[[1]])))
 	expect_no_error(simulate(f, nsim = 2, seed = 1))
 	expect_equal(dim(f$snap_draws), c(15L, 9L, 4L))

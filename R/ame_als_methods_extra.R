@@ -7,15 +7,19 @@
 #' accessor.
 #'
 #' @param object an \code{ame_als} fit.
-#' @param ... ignored.
-#' @return Integer: number of observed dyads.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
+#' @return Integer: the number of cells the likelihood uses: observed cells off the diagonal of a
+#'   one-mode network, each pair once on an undirected network, without the cells whose covariates
+#'   are missing. The same count as \code{nobs()} of \code{ame()} and \code{lame()} fits.
 #' @method nobs ame_als
 #' @export
 nobs.ame_als <- function(object, ...) {
+	.lame_refuse_dots(list(...), "nobs")
 	Y <- object$Y
-	if (is.null(Y)) cli::cli_abort("Cannot compute {.fn nobs}: {.field Y} not stored on the fit.")
-	if (is.list(Y)) sum(vapply(Y, function(y) sum(is.finite(y)), integer(1)))
-	else sum(is.finite(Y))
+	if (is.null(Y)) .lame_abort("Cannot compute {.fn nobs}: {.field Y} not stored on the fit.")
+	# one definition on every route: the cells the likelihood uses, observed, off a one-mode diagonal,
+	# an undirected pair once (a cell with a missing covariate is already missing in the stored Y)
+	.lame_observed_dyads(object, Y)
 }
 
 #' Simulate networks from a fitted ame_als model
@@ -54,13 +58,39 @@ nobs.ame_als <- function(object, ...) {
 #' from \code{seed}, so for the same seed the noise is the noise of
 #' \code{posterior = FALSE}.
 #'
+#' A binary replicate at the estimates (and every binary replicate of a fit
+#' with moving terms) draws each cell with the probability \code{fitted()}
+#' gives (the predictive probability of an empirical-Bayes fit), so the
+#' replicates' mean agrees with the fitted values; the dyadic correlation
+#' enters through the latent draw.
+#'
+#' With \code{newdata} the replicates are drawn at the linear predictor that
+#' \code{predict(object, newdata, type = "link")} returns (a binary replicate
+#' at the estimates at the probability of \code{type = "response"}), and with
+#' \code{posterior = TRUE} the coefficient draws enter through the new
+#' covariates. \code{newdata} is read as \code{\link{predict.ame_als}} reads
+#' it, with the same refusals.
+#'
+#' Replicates are complete networks: cells missing in the data are simulated
+#' as well (the diagonal of a one-mode network stays \code{NA}). The periods of
+#' a longitudinal replicate carry the data's period names, and a panel whose
+#' actors enter and leave gives each period on the actors present in it, as
+#' \code{simulate()} of a sampler fit of the same panel does.
+#'
 #' @param object an \code{ame_als} fit.
 #' @param nsim integer; number of replicates to simulate (default 1).
 #' @param seed optional RNG seed.
 #' @param posterior logical; draw each replicate's linear predictor from the
 #'   approximate posterior of the estimates (\code{TRUE}) or hold it at the
 #'   estimates (\code{FALSE}, the default).
-#' @param ... ignored.
+#' @param newdata optional dyadic covariates to simulate at, in the forms
+#'   \code{\link{predict.ame_als}} takes, or as \code{simulate()} of a
+#'   sampler fit takes them, a list with element \code{Xdyad} (read as the
+#'   bare array is read); new \code{Xrow} or \code{Xcol} are refused (class
+#'   \code{lame_newdata_covariates}). \code{NULL} (the default) for the
+#'   fitted design.
+#' @param ... not used; any argument is refused (class
+#'   \code{lame_unused_argument}).
 #' @return An object of class \code{"ame.sim"} with element \code{Y} -- a list
 #'   of \code{nsim} simulated outcome arrays (one matrix for a cross-section,
 #'   one list-of-matrices per slice for a longitudinal fit) -- and
@@ -68,29 +98,59 @@ nobs.ame_als <- function(object, ...) {
 #'   \code{method}.
 #' @method simulate ame_als
 #' @export
-simulate.ame_als <- function(object, nsim = 1, seed = NULL, posterior = FALSE, ...) {
+simulate.ame_als <- function(object, nsim = 1, seed = NULL, posterior = FALSE, newdata = NULL, ...) {
+	.lame_refuse_dots(list(...), "simulate")
+	# newdata read as predict() of the same fit reads it, the replicates drawn at the predictions it
+	# gives there (.ae_predict_full()); the samplers' list form gives its dyadic covariates
+	newdata <- .ae_read_newdata(object, .ae_sim_newdata_dyad(newdata))
+	# argument checks (R/check_args.R)
+	.chk_count(nsim, min = 1)
+	.chk_seed(seed, null_ok = TRUE)
+	.chk_flag(posterior)
 	if (!isTRUE(posterior) && !isFALSE(posterior)) {
-		cli::cli_abort("{.arg posterior} must be {.val TRUE} or {.val FALSE}.")
+		.lame_abort("{.arg posterior} must be {.val TRUE} or {.val FALSE}.")
 	}
-	if (!is.null(seed)) {
-		.had_seed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
-		.old_seed <- if (.had_seed) get(".Random.seed", envir = globalenv()) else NULL
-		on.exit({
-			if (.had_seed) {
-				assign(".Random.seed", .old_seed, envir = globalenv())
-			} else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
-				rm(".Random.seed", envir = globalenv())
-			}
-		}, add = TRUE)
-		set.seed(seed)
+	at <- NULL
+	if (!is.null(newdata)) {
+		Xn <- .ae_newdata_design(object, newdata)
+		at <- list(X = Xn, EZ = .ae_predict_full(object, Xn, "link"), fitted = .ae_predict_full(object, Xn, "response"))
 	}
-	.ae_sim_replicates(object, nsim, posterior)
+	if (!is.null(seed)) .local_seed(seed)
+	.ae_sim_replicates(object, nsim, posterior, at = at)
+}
+
+# newdata of simulate.ame_als() in the samplers' form (?simulate.ame, ?simulate.lame), a list with
+# entries named among Xdyad, Xrow and Xcol: its Xdyad, read as the bare array is read. A fast fit's
+# node coefficients are fitted on the actors' mean covariates (with moving node coefficients on a
+# dynamic fit), so new Xrow or Xcol are refused; any other newdata is returned as given
+.ae_sim_newdata_dyad <- function(newdata, call = parent.frame()) {
+	if (!is.list(newdata) || is.data.frame(newdata) || !length(newdata) || is.null(names(newdata)) ||
+			!all(names(newdata) %in% c("Xdyad", "Xrow", "Xcol"))) {
+		return(newdata)
+	}
+	node <- setdiff(names(Filter(Negate(is.null), newdata)), "Xdyad")
+	if (length(node)) {
+		.lame_abort(c(
+			"{.fn simulate} of a fast fit reads the dyadic covariates of {.arg newdata} ({.code newdata$Xdyad}); it does not read {.code {paste0('newdata$', node)}}.",
+			"i" = "Drop {.code {node}} from {.arg newdata}, or fit with {.code method = \"mcmc\"} to simulate at new node covariates."
+		), class = "lame_newdata_covariates", call = call)
+	}
+	newdata[["Xdyad"]]
 }
 
 # the replicates of simulate.ame_als() from the current random number state; `draws` (from
 # .ae_sim_posterior(), built here when `posterior` and not given) is the posterior the
-# linear predictor is drawn from, NULL for replicates at the estimates
-.ae_sim_replicates <- function(object, nsim, posterior = FALSE, draws = NULL) {
+# linear predictor is drawn from, NULL for replicates at the estimates. `at` (newdata): the design
+# `X`, the linear predictor `EZ` and the response `fitted` on the fit's grid to draw at in place of
+# the fitted ones
+.ae_sim_replicates <- function(object, nsim, posterior = FALSE, draws = NULL, plug_in = FALSE, at = NULL) {
+	# a two-mode fit transposed to the user's orientation: the replicates of its canonical orientation,
+	# drawn as they are drawn there, transposed back (R/ame_als_orientation.R)
+	if (!is.null(object$orientation) && is.null(draws)) {
+		out <- .ae_sim_replicates(.ae_orient_canonical(object), nsim, posterior, draws, plug_in, .ae_orient_t(at))
+		out$Y <- .ae_orient_t(out$Y)
+		return(out)
+	}
 	nr <- object$dims$n_row; nc <- object$dims$n_col
 	Tt <- object$n_time
 	family <- object$family
@@ -100,7 +160,7 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, posterior = FALSE, .
 		rho <- 0
 	}
 	if (.ae_rho_required(object)) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"Dyadic dependence is not estimated from the available reciprocal pairs.",
 				"i" = "Use {.fn ame} or {.fn lame} (MCMC) to integrate uncertainty in dyadic dependence."
@@ -131,6 +191,7 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, posterior = FALSE, .
 		if (is.list(EZ_t)) EZ_t <- EZ_t[[t]] else EZ_t <- EZ_t
 		EZ_list[[t]] <- EZ_t
 	}
+	if (!is.null(at)) EZ_list <- unname(at$EZ)
 	# residual sd for the Gaussian response
 	sigma_e <- sqrt(max(object$VC["ve"], 0, na.rm = TRUE))
 	# an IRLS Poisson fit reports EZ on the latent scale of y ~ Pois(exp(z)),
@@ -138,6 +199,25 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, posterior = FALSE, .
 	pois_latent_sd <- if (identical(family, "poisson") &&
 			identical(object$link, "log")) sigma_e else 0
 	if (isTRUE(posterior) && is.null(draws)) draws <- .ae_sim_posterior(object)
+	# the coefficient draws enter through the design of newdata
+	if (!is.null(draws) && !is.null(at)) {
+		p <- dim(at$X)[3L]
+		draws$X <- lapply(seq_len(Tt), function(t) cbind(rep(1, nr * nc), if (p > 0L) matrix(at$X[, , , t], nr * nc, p)))
+	}
+	# a binary replicate without parameter draws (at the estimates, or of a fit with moving terms,
+	# whose joint posterior is not stored) takes each cell's probability from fitted() (the predictive
+	# probability of an empirical-Bayes fit), so the replicates' mean is the fitted mean; on the probit
+	# scale, so the latent draw below gives that probability for either link. `plug_in` keeps the
+	# probability at the estimates (the replicates the posterior draws reduce to at zero covariance)
+	binary_probit <- FALSE
+	if (identical(family, "binary") && is.null(draws) && !isTRUE(plug_in)) {
+		fv <- if (!is.null(at)) unname(at$fitted) else if (inherits(object, "lame_dynamic_als")) .lde_fitted_full(object) else .ae_fitted_full(object)
+		if (is.matrix(fv)) fv <- list(fv)
+		if (is.list(fv) && length(fv) == Tt && all(vapply(fv, function(m) is.matrix(m) && all(dim(m) == c(nr, nc)), logical(1)))) {
+			EZ_list <- lapply(fv, function(m) stats::qnorm(pmin(pmax(m, 1e-12), 1 - 1e-12)))
+			binary_probit <- TRUE
+		}
+	}
 	side <- if (!is.null(draws)) .ae_sim_side_stream()
 	sim_list <- vector("list", nsim)
 	for (s in seq_len(nsim)) {
@@ -150,7 +230,7 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, posterior = FALSE, .
 				family,
 				normal = EZ_t + draw_error(sigma_e),
 				binary = {
-					threshold <- if (identical(object$link, "logit")) {
+					threshold <- if (identical(object$link, "logit") && !binary_probit) {
 						-stats::qnorm(stats::plogis(EZ_t, log.p = TRUE), log.p = TRUE)
 					} else -EZ_t
 					1 * (draw_error(1) > threshold)
@@ -177,8 +257,14 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, posterior = FALSE, .
 			dimnames(Yt) <- list(object$row_names, object$col_names)
 			Yt_list[[t]] <- Yt
 		}
-		# a cross-sectional fit returns one matrix per replicate
-		sim_list[[s]] <- if (Tt == 1L) Yt_list[[1]] else Yt_list
+		names(Yt_list) <- names(object$EZ) %||% object$time_names
+		# a panel whose actors enter and leave gives each period on the actors present in it, one-mode
+		# or two-mode, as simulate() of a sampler fit does
+		Yt_list <- .ae_period_cut(Yt_list, object)
+		# a cross-sectional fit returns one matrix per replicate; a panel fit, of one period too, a
+		# list of periods, as its fitted() does
+		panel <- isTRUE(object$longitudinal) || inherits(object, "lame_als")
+		sim_list[[s]] <- if (Tt == 1L && !panel) Yt_list[[1]] else Yt_list
 	}
 	out <- list(
 		Y = sim_list,
@@ -203,7 +289,7 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, posterior = FALSE, .
 	if (.ae_is_dynamic_als(object) || !.ae_fit_eb(object) || !identical(object$eb$estimator, "variational")) {
 		return(NULL)
 	}
-	tryCatch(.ae_sim_posterior_parts(object), error = function(e) NULL)
+	tryCatch(.ae_sim_posterior_parts(object), error = .lame_halt_through(function(e) NULL))
 }
 
 # the blocks the variational posterior factorises into (R/ame_als_meanfield.R): the intercept and dyadic
@@ -220,7 +306,6 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, posterior = FALSE, .
 	add[["V"]] <- NULL
 	add$L <- NULL
 	add$eb$retirement$dropped <- NULL
-	add$eb$product_withheld <- NULL
 	lp <- .ae_eb_laplace_state(add)
 	jp <- lp$jp
 	idx <- unique(c(jp$ctx$i_th, jp$lay$ia, jp$lay$ib))
@@ -257,7 +342,7 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, posterior = FALSE, .
 # a matrix W with W W' = A, for a covariance A
 .ae_sim_root <- function(A) {
 	A <- (A + t(A)) / 2
-	ch <- tryCatch(chol(A), error = function(e) NULL)
+	ch <- tryCatch(chol(A), error = .lame_halt_through(function(e) NULL))
 	if (!is.null(ch)) return(t(ch))
 	e <- eigen(A, symmetric = TRUE)
 	sweep(e$vectors, 2L, sqrt(pmax(e$values, 0)), "*")
@@ -315,52 +400,14 @@ simulate.ame_als <- function(object, nsim = 1, seed = NULL, posterior = FALSE, .
 	}
 }
 
-#' Goodness-of-fit check for an ame_als fit
-#'
-#' The fast-fit counterpart of the posterior predictive check that
-#' \code{\link{gof_plot}} draws for a sampler fit: draws
-#' \code{nsim} simulated networks from the fitted ALS model, computes the
-#' standard network statistics (\code{sd.rowmean}, \code{sd.colmean},
-#' \code{dyad.dep}, \code{cycle.dep}, \code{trans.dep} for unipartite;
-#' \code{sd.rowmean}, \code{sd.colmean}, \code{four.cycles} for bipartite,
-#' replacing the count with weighted \code{four.cycle.dep} for Gaussian
-#' outcomes) on
-#' each replicate, and compares the observed value with the replicates.
-#'
-#' A cross-sectional fit gives one histogram per statistic with the observed
-#' value overlaid. A longitudinal fit gives, as \code{\link{gof_plot}} does for
-#' an MCMC \code{lame} fit, the statistics of \emph{every} time slice: for each
-#' statistic, the observed value in each period against the median and the
-#' central 95 percent of the simulated values in that period.
-#'
-#' The replicates are those of \code{\link{simulate.ame_als}} with
-#' \code{posterior = TRUE}: each draws the coefficients, the sender and
-#' receiver effects and the latent factors from the fit's approximate
-#' posterior and then the noise, so that, as in the sampler's check, the
-#' replicates carry the uncertainty of the estimates. A fit with moving
-#' effects, positions or coefficients stores no joint posterior of them; its
-#' replicates are drawn at the estimates, and the subtitle says so.
-#'
-#' @param fit an \code{ame_als} fit.
-#' @param nsim integer; number of replicates (default 100).
-#' @param seed optional RNG seed.
-#' @param ... reserved.
-#' @return A \code{ggplot} (or \code{patchwork}) object.
-#' @examples
-#' \donttest{
-#' set.seed(1)
-#' n <- 12
-#' Y <- matrix(rnorm(n * n), n, n); diag(Y) <- NA
-#' fit <- ame_als(Y, R = 1, family = "normal", verbose = FALSE)
-#' gof_plot(fit, nsim = 20, seed = 1)
-#' }
-#' @export
-gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
+# the fast-route check; `statistics` (from gof_plot()) selects panels as on the sampler route
+.ae_gof_plot <- function(fit, nsim = 100, seed = NULL, statistics = NULL, ...) {
+	.lame_refuse_dots(list(...), "gof_plot", class = "lame_plot_argument")
+	# argument checks (R/check_args.R)
+	.chk_count(nsim, min = 1)
+	.chk_seed(seed, null_ok = TRUE)
 	if (!inherits(fit, "ame_als")) {
-		cli::cli_abort("{.arg fit} must be an {.cls ame_als} object.")
-	}
-	if (!requireNamespace("ggplot2", quietly = TRUE)) {
-		cli::cli_abort("Package {.pkg ggplot2} is required for {.fn gof_plot.ame_als}.")
+		.lame_abort("{.arg fit} must be an {.cls ame_als} object.")
 	}
 	mode_arg <- fit$mode %||% "unipartite"
 	Tt <- fit$n_time %||% 1L
@@ -378,6 +425,12 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 		Y_obs <- slice_of(fit$Y, t)
 		m <- vapply(sims$Y, function(Yr) {
 			Y1 <- slice_of(Yr, t)
+			# a period drawn on the actors present in it goes back on the grid of the data, by name
+			if (!identical(dim(Y1), dim(Y_obs)) && !is.null(rownames(Y1)) && !is.null(rownames(Y_obs))) {
+				full <- matrix(NA_real_, nrow(Y_obs), ncol(Y_obs), dimnames = dimnames(Y_obs))
+				full[rownames(Y1), colnames(Y1)] <- Y1
+				Y1 <- full
+			}
 			Y1[!is.finite(Y_obs)] <- NA_real_
 			gof_stats(Y1, mode = mode_arg, family = fit$family)
 		}, numeric(length(obs[[t]])))
@@ -385,8 +438,17 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 		rownames(m) <- names(obs[[t]])
 		m
 	})
+	# the statistics asked for, by the names gof_plot() takes on the sampler route
+	bip <- identical(mode_arg, "bipartite")
+	held <- names(obs[[1L]])
+	stat.names <- .gof_stat_table(bip, fit$family, held)
+	keep <- unname(stat.names[.gof_select_statistics(statistics, stat.names, held)])
+	obs <- lapply(obs, function(o) o[keep])
+	rep_stats <- lapply(rep_stats, function(m) m[keep, , drop = FALSE])
 	if (Tt > 1L) {
-		return(.ae_gof_plot_slices(obs, rep_stats, nsim, bipartite = identical(mode_arg, "bipartite"), drawn = drawn))
+		periods <- if (is.list(fit$Y)) names(fit$Y) else dimnames(fit$Y)[[3L]]
+		return(.ae_gof_plot_slices(obs, rep_stats, nsim, bipartite = identical(mode_arg, "bipartite"), drawn = drawn,
+			periods = periods))
 	}
 	obs <- obs[[1L]]
 	rep_stats <- rep_stats[[1L]]
@@ -412,18 +474,7 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 			),
 			linewidth = 1
 		) +
-		ggplot2::scale_fill_manual(
-			NULL,
-			values = c("Replicates" = "grey60")
-		) +
-		ggplot2::scale_colour_manual(
-			NULL,
-			values = c("Observed" = "black")
-		) +
-		ggplot2::scale_linetype_manual(
-			NULL,
-			values = c("Observed" = "dashed")
-		) +
+		.gof_legend_scales("Replicates") +
 		ggplot2::facet_wrap(
 			~ .data$statistic,
 			scales = "free",
@@ -435,16 +486,7 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 			x = NULL,
 			y = "Count"
 		) +
-		ggplot2::theme_bw() +
-		ggplot2::theme(
-			panel.border = ggplot2::element_blank(),
-			plot.caption = ggplot2::element_text(hjust = 0),
-			axis.ticks = ggplot2::element_blank(),
-			legend.position = "top",
-			strip.background = ggplot2::element_rect(fill = "black", color = "black"),
-			strip.text.x = ggplot2::element_text(color = "white", hjust = 0),
-			strip.text.y = ggplot2::element_text(color = "white", hjust = 0)
-		)
+		.plot_base_theme(strips = "xy")
 }
 
 # what the replicates of a fast fit's check are, for the plot subtitle
@@ -454,7 +496,7 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 
 # per-period GOF of a longitudinal ame_als fit, drawn as gof_plot() draws a lame
 # fit: observed value against the median and central 95 percent of the replicates
-.ae_gof_plot_slices <- function(obs, rep_stats, nsim, bipartite = FALSE, drawn = FALSE) {
+.ae_gof_plot_slices <- function(obs, rep_stats, nsim, bipartite = FALSE, drawn = FALSE, periods = NULL) {
 	stat_names <- names(obs[[1L]])
 	plot_data <- do.call(rbind, lapply(seq_along(obs), function(t) {
 		do.call(rbind, lapply(stat_names, function(nm) {
@@ -474,9 +516,10 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 		}))
 	}))
 	if (is.null(plot_data) || nrow(plot_data) == 0L) {
-		cli::cli_abort("No finite GOF values are available to plot.")
+		.lame_abort("No finite GOF values are available to plot.")
 	}
 	plot_data$statistic <- gof_label(plot_data$statistic, bipartite)
+	series <- .gof_series_rows(plot_data)
 	ggplot2::ggplot(plot_data, ggplot2::aes(x = .data$time)) +
 		ggplot2::geom_ribbon(
 			ggplot2::aes(
@@ -486,38 +529,28 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 			),
 			alpha = 0.3
 		) +
-		ggplot2::geom_line(
+		(if (nrow(series) > 0L) ggplot2::geom_line(
 			ggplot2::aes(
 				y = .data$median,
 				colour = "Simulated median",
 				linetype = "Simulated median"
 			),
+			data = series,
 			linewidth = 1
-		) +
-		ggplot2::geom_line(
+		)) +
+		(if (nrow(series) > 0L) ggplot2::geom_line(
 			ggplot2::aes(
 				y = .data$observed,
 				colour = "Observed",
 				linetype = "Observed"
 			),
+			data = series,
 			linewidth = 1
-		) +
+		)) +
+		.gof_single_period_layers(plot_data) +
+		.lame_period_axis(plot_data$time, periods) +
 		ggplot2::geom_point(ggplot2::aes(y = .data$observed, colour = "Observed"), size = 2) +
-		ggplot2::scale_fill_manual(NULL, values = c("Simulated 95%" = "grey60")) +
-		ggplot2::scale_colour_manual(
-			NULL,
-			values = c(
-				"Observed" = "black",
-				"Simulated median" = "grey25"
-			)
-		) +
-		ggplot2::scale_linetype_manual(
-			NULL,
-			values = c(
-				"Observed" = "solid",
-				"Simulated median" = "dashed"
-			)
-		) +
+		.gof_legend_scales("Simulated 95%", "Simulated median", lines = nrow(series) > 0L) +
 		ggplot2::facet_wrap(~ .data$statistic, scales = "free_y", ncol = 2) +
 		ggplot2::labs(
 			title = "Goodness of fit over time",
@@ -527,11 +560,7 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 		) +
 		gof_theme() +
 		ggplot2::theme(panel.spacing = ggplot2::unit(1, "lines")) +
-		ggplot2::guides(
-			fill = ggplot2::guide_legend(order = 1),
-			colour = ggplot2::guide_legend(order = 2),
-			linetype = ggplot2::guide_legend(order = 2)
-		)
+		.gof_legend_order()
 }
 
 #' Additive-effects plot for an ame_als fit
@@ -539,40 +568,35 @@ gof_plot.ame_als <- function(fit, nsim = 100, seed = NULL, ...) {
 #' Sender (a) and receiver (b) additive-effect estimates as a sorted
 #' lollipop chart. Mirrors \code{\link{ab_plot}}, with 95\% Wald intervals
 #' from the posterior standard deviations of the effects (\code{fit$a_sd},
-#' \code{fit$b_sd}) as error bars. If the fit was produced via
-#' \code{ame_als(..., bootstrap = N)}, the bootstrap 95\% intervals are drawn
-#' instead.
+#' \code{fit$b_sd}) as error bars, with or without a bootstrap on the fit (a
+#' bootstrap reports these same errors for the effects, see
+#' \code{\link{ame_als_bootstrap}}).
 #'
 #' @param fit an \code{ame_als} fit.
 #' @param effect \code{"sender"} (default), \code{"receiver"}, or \code{"both"}.
 #' @param top_n integer; show only the top / bottom \code{top_n} actors by
 #'   absolute effect (default \code{Inf}, show all).
-#' @param ... reserved.
+#' @param ... not used; any argument is refused (class \code{lame_plot_argument}).
 #' @return A \code{ggplot} object.
-#' @examples
-#' \donttest{
-#' set.seed(1)
-#' n <- 12
-#' Y <- matrix(rnorm(n * n), n, n); diag(Y) <- NA
-#' fit <- ame_als(Y, R = 1, family = "normal", verbose = FALSE)
-#' ab_plot(fit, effect = "sender")
-#' }
-#' @export
+#' @keywords internal
+#' @noRd
 ab_plot.ame_als <- function(
 	fit,
 	effect = c("sender", "receiver", "both"),
 	top_n = Inf,
 	...
 ) {
+	.lame_refuse_dots(list(...), "ab_plot", class = "lame_plot_argument")
+	# argument checks (R/check_args.R)
+	effect <- .chk_choice(effect)
+	.chk_count(top_n, min = 1, inf_ok = TRUE)
 	if (!inherits(fit, "ame_als")) {
-		cli::cli_abort("{.arg fit} must be an {.cls ame_als} object.")
+		.lame_abort("{.arg fit} must be an {.cls ame_als} object.")
 	}
-	if (!requireNamespace("ggplot2", quietly = TRUE)) {
-		cli::cli_abort("Package {.pkg ggplot2} is required for {.fn ab_plot.ame_als}.")
-	}
-	effect <- match.arg(effect)
+	effect <- .chk_choice(effect)
+	# a symmetric fit has one set of actor effects, on every route (R/ab_plot.R)
+	if (isTRUE(fit$symmetric) && !identical(fit$mode, "bipartite") && effect != "sender") .ab_refuse_no_receiver()
 	a <- fit$a; b <- fit$b
-	bt <- fit$bootstrap
 	mk <- function(vec, lbl) {
 		if (is.null(vec)) return(NULL)
 		nm <- names(vec) %||% paste0("a", seq_along(vec))
@@ -582,30 +606,15 @@ ab_plot.ame_als <- function(
 			effect = lbl,
 			stringsAsFactors = FALSE
 		)
-		# bootstrap intervals from the per-replicate a / b draws ([n_boot x n_actor],
-		# failed replicates are NA rows); none for an effect the bootstrap withholds
-		coef_mat <- if (!is.null(bt) &&
-				!c(sender = "a", receiver = "b")[[lbl]] %in% .ae_boot_withheld_names(bt, "effects")) {
-			if (lbl == "sender") bt$a_coefs else bt$b_coefs
-		} else NULL
-		if (!is.null(coef_mat) && ncol(coef_mat) == nrow(df)) {
-			q <- apply(
-				coef_mat,
-				2,
-				stats::quantile,
-				probs = .ae_boot_probs(bt, 0.95),
-				na.rm = TRUE
-			)
-			df$lo <- q[1, ]; df$hi <- q[2, ]
+		# the Wald interval of the posterior sd of the effect (fit$a_sd, fit$b_sd). a bootstrap has no
+		# interval of its own for an effect: a parametric replicate draws the effects afresh and a slice
+		# replicate holds the actors fixed (.ae_boot_withheld())
+		sdv <- if (lbl == "sender") fit$a_sd else fit$b_sd
+		if (length(sdv) == nrow(df)) {
+			df$lo <- df$value - stats::qnorm(0.975) * unname(sdv)
+			df$hi <- df$value + stats::qnorm(0.975) * unname(sdv)
 		} else {
-			# otherwise the Wald interval of the posterior sd of the effect (fit$a_sd, fit$b_sd)
-			sdv <- if (lbl == "sender") fit$a_sd else fit$b_sd
-			if (length(sdv) == nrow(df)) {
-				df$lo <- df$value - stats::qnorm(0.975) * unname(sdv)
-				df$hi <- df$value + stats::qnorm(0.975) * unname(sdv)
-			} else {
-				df$lo <- NA_real_; df$hi <- NA_real_
-			}
+			df$lo <- NA_real_; df$hi <- NA_real_
 		}
 		# top-n filtering
 		if (is.finite(top_n) && nrow(df) > top_n) {
@@ -615,30 +624,38 @@ ab_plot.ame_als <- function(
 		df$actor <- factor(df$actor, levels = df$actor[order(df$value)])
 		df
 	}
-	dfs <- list(); if (effect %in% c("sender", "both")) dfs$a <- mk(a, "sender")
-	if (effect %in% c("receiver", "both")) dfs$b <- mk(b, "receiver")
+	# a symmetric network has one nodal effect per actor, its sender and receiver effect alike
+	sym <- isTRUE(fit$symmetric)
+	dfs <- list(); if (sym || effect %in% c("sender", "both")) dfs$a <- mk(a, "sender")
+	if (!sym && effect %in% c("receiver", "both")) dfs$b <- mk(b, "receiver")
 	df_all <- do.call(rbind, dfs)
 	if (is.null(df_all) || nrow(df_all) == 0L) {
-		cli::cli_abort("No additive effects to plot for {.arg effect} = {.val {effect}}.")
+		.lame_abort("No additive effects to plot for {.arg effect} = {.val {effect}}.")
 	}
 	# a bipartite network has row and column actors, not senders and receivers
 	df_all$effect <- if (identical(fit$mode, "bipartite")) {
 		c(sender = "Row", receiver = "Column")[df_all$effect]
+	} else if (sym) {
+		c(sender = "Actor")[df_all$effect]
 	} else {
 		c(sender = "Sender", receiver = "Receiver")[df_all$effect]
 	}
-	ab_subtitle <- if (!all(is.na(df_all$lo)) && !is.null(bt) && !any(c("a", "b") %in% .ae_boot_withheld_names(bt, "effects"))) {
-		"With bootstrap 95% intervals"
-	} else if (!all(is.na(df_all$lo))) {
+	ab_subtitle <- if (!all(is.na(df_all$lo))) {
 		"With 95% intervals from the posterior sds of the effects"
 	} else {
 		"Estimates"
 	}
+	# y is a per-panel key so each panel orders its own actors (as ab_plot() of a sampler fit does); the
+	# axis maps the keys back to the actor names
+	df_all$key <- paste(df_all$effect, df_all$actor, sep = "\r")
+	df_all$key <- factor(df_all$key, levels = df_all$key[order(match(df_all$effect, unique(df_all$effect)), df_all$value)])
+	key_labels <- stats::setNames(as.character(df_all$actor), as.character(df_all$key))
 	p <- ggplot2::ggplot(
 		df_all,
-		ggplot2::aes(x = .data$value, y = .data$actor)
+		ggplot2::aes(x = .data$value, y = .data$key)
 	) +
-		ggplot2::geom_point()
+		ggplot2::geom_point() +
+		ggplot2::scale_y_discrete(labels = key_labels)
 	if (!all(is.na(df_all$lo))) {
 		p <- p + ggplot2::geom_errorbar(
 			ggplot2::aes(
@@ -658,16 +675,7 @@ ab_plot.ame_als <- function(
 			x = "Effect (linear-predictor scale)",
 			y = NULL
 		) +
-		ggplot2::theme_bw() +
-		ggplot2::theme(
-			panel.border = ggplot2::element_blank(),
-			plot.caption = ggplot2::element_text(hjust = 0),
-			axis.ticks = ggplot2::element_blank(),
-			legend.position = "top",
-			strip.background = ggplot2::element_rect(fill = "black", color = "black"),
-			strip.text.x = ggplot2::element_text(color = "white", hjust = 0),
-			strip.text.y = ggplot2::element_text(color = "white", hjust = 0)
-		)
+		.plot_base_theme(strips = "xy")
 }
 
 #' Print the priors used by an AME / LAME / ame_als fit
@@ -682,7 +690,7 @@ ab_plot.ame_als <- function(
 #' after a message naming the element used.
 #'
 #' @param object a fitted \code{ame}, \code{lame}, or \code{ame_als} object.
-#' @param ... ignored.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @return \code{object}, invisibly.
 #' @examples
 #' set.seed(1)
@@ -721,13 +729,14 @@ prior_summary.default <- function(object, ...) {
 			return(invisible(object))
 		}
 	}
-	cli::cli_abort("No {.fn prior_summary} method for an object of class {.cls {class(object)[1]}}.")
+	.lame_abort("No {.fn prior_summary} method for an object of class {.cls {class(object)[1]}}.")
 }
 
 #' @rdname prior_summary
 #' @method prior_summary ame
 #' @export
 prior_summary.ame <- function(object, ...) {
+	.lame_refuse_dots(list(...), "prior_summary")
 	.lame_cli_stdout({
 		fit_kind <- if (inherits(object, "lame")) "lame" else "ame"
 		cli::cli_h2("Recorded prior settings ({fit_kind} fit)")
@@ -835,6 +844,7 @@ prior_summary.lame <- function(object, ...) {
 #' @method prior_summary ame_als
 #' @export
 prior_summary.ame_als <- function(object, ...) {
+	.lame_refuse_dots(list(...), "prior_summary")
 	.lame_cli_stdout({
 		cli::cli_h2("Priors (ame_als fit)")
 		if (identical(object$non_normal_method, "irls") && object$R > 0L) {
@@ -853,7 +863,7 @@ prior_summary.ame_als <- function(object, ...) {
 .als_pois_rate <- function(EZ) {
 	lam <- exp(EZ)
 	if (any(!is.finite(lam[!is.na(EZ)]))) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"Poisson simulation rates exceed the finite numerical range.",
 				"i" = "Inspect the fitted predictor and latent variance before simulating."

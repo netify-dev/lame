@@ -12,17 +12,22 @@ ame_als_bootstrap(
   seed = NULL,
   verbose = TRUE,
   max_iter = 200L,
-  tol = 1e-06
+  tol = 1e-04,
+  ...
 )
 }
 \arguments{
 \item{object}{an \code{ame_als} object from \code{\link{ame_als}}
 or \code{\link{lame_als}}.}
 
-\item{R}{integer number of bootstrap replicates (default 200); at least 10.
+\item{R}{integer number of bootstrap replicates (default 200); at least 40, as
+the ends of a 95\\% interval from B replicates are the smallest and largest
+replicate unless B is at least 39 (a level that the valid replicates
+cannot support is refused by \code{confint()} and \code{tidy()}).
 A block bootstrap reads the ends of its interval from the tails of the
 replicates, so use 200 or more. The replicates run on forked workers on
-Unix, as many as the cores left free up to 8 (up to \code{k} with
+Unix, as many as the cores left free up to 8 and up to \code{OMP_NUM_THREADS}
+when that is a positive whole number (up to \code{k} with
 \code{options(lame.cores = k)}); the results do not depend on their number, and each
 worker holds the working memory of one fit.}
 
@@ -47,7 +52,12 @@ the lowest objective. A replicate that still has not
 converged is dropped, and more than 5 percent dropped is an error.}
 
 \item{tol}{positive convergence tolerance for each refit (default
-\code{1e-6}).}
+\code{1e-4}). A replicate within that of its limit is far inside the Monte
+Carlo error of the bootstrap, and a replicate whose latent factors are
+weakly determined comes to rest there, so a tighter value drops more
+replicates without changing an interval.}
+
+\item{...}{must be empty: an extra argument is refused.}
 }
 \value{
 An object of class \code{"boot_ame"} with components including
@@ -57,7 +67,10 @@ An object of class \code{"boot_ame"} with components including
 \code{se_a}, \code{se_b}; \code{U_aligned}, \code{V_aligned},
 \code{U_raw}, \code{V_raw}, \code{se_U}, \code{se_V} (when \code{R > 0}
 and the factors are static; the analytic ones of the fit for the columns
-whose singular values are not separated), \code{sv_separation} (the singular values of the point
+whose singular values are not separated; a symmetric fit has no
+\code{b} or \code{V} components and holds the eigenvalues in
+\code{L_coefs}, \code{point_L}, \code{se_L}, \code{ci_L_lo},
+\code{ci_L_hi}), \code{sv_separation} (the singular values of the point
 estimate, the gaps and their z-scores in bootstrap standard deviations, the
 threshold, and which columns are \code{resolved}) and \code{subspace} (the
 principal angles, in degrees, of the replicate factor spaces to the point
@@ -94,10 +107,9 @@ fits only, and only when the panel supplies at least
 \code{ceiling(T / block_length) >= 10} resampling blocks: below that the
 ends of the interval are the extreme replicates (a plain percentile
 interval covered the dyadic coefficient in 0.83 of the panels at five
-blocks), so the call says so and
-uses \code{parametric} instead. The returned object records the
-scheme actually used in \code{type} and the one asked for in
-\code{requested_type}. The interval end points are read at expanded
+blocks), so a block bootstrap of fewer blocks is refused (class
+\code{"lame_als_bootstrap_block_short"}) before any replicate is
+drawn. The interval end points are read at expanded
 percentile levels, and the parameters that vary over actors and not over
 time keep the analytic standard errors of the fit; see
 \emph{Block bootstrap} below.}
@@ -123,13 +135,14 @@ replicate count is checked. A fit saved by an earlier release with a
 fast-route estimator setting that this release no longer has stops with an
 error of class \code{"lame_als_removed_setting"}; refit the model first.
 Standard errors are replicate column standard deviations; confidence
-intervals use the percentile method.
+intervals use the percentile method, with each end point read at the
+\eqn{(B + 1) p}-th of the \eqn{B} ordered replicates (quantile type 6).
 
-\strong{Replicates.} At least 10 valid replicates are needed
-(\code{R} below 10 is an error of class
-\code{"lame_als_bootstrap_replicates"}; \code{bootstrap = N} in
-\code{\link{ame_als}} and \code{\link{lame_als}} needs 30, and a 95 percent
-percentile interval is best read from 200 or more). A replicate whose refit has
+\strong{Replicates.} At least 40 replicates are needed, here and through
+\code{bootstrap = N} (fewer is an error of class
+\code{"lame_als_bootstrap_replicates"}): the ends of a 95 percent interval
+from fewer than 39 are the smallest and largest replicate. A 95 percent
+percentile interval is best read from 200 or more. A replicate whose refit has
 not converged is retried on the same data with four times the budget and,
 failing that, dropped: it never enters an interval. A replicate that errors
 or returns non-finite values is dropped too, and every dropped replicate is counted
@@ -138,15 +151,18 @@ is usually an extreme one, so the nominal level of a percentile interval can
 move by at most the share dropped; more than 5 percent of the \code{R}
 replicates dropped is an error of class
 \code{"lame_als_bootstrap_convergence"}, raised at the replicate that crosses
-the cap, with no interval from the rest. Through \code{bootstrap = N} in
+the cap, with no interval from the rest. Where the dropped replicates leave
+fewer than the 39 valid ones a 95 percent interval needs (\code{R = 40} with
+two dropped), one more is drawn for each, and \code{n_total} counts them. Through \code{bootstrap = N} in
 \code{\link{ame_als}}, \code{\link{lame_als}}, \code{\link{ame}} and
 \code{\link{lame}} a bootstrap that stops with an error leaves the fit with its
 analytic standard errors and a message of class
 \code{"lame_als_bootstrap_not_run"}.
 
 \strong{One optimum per replicate.} Every replicate is refit from the
-variational state of the fit. A normal-family replicate whose warm refit
-does not converge is also refit from a cold spectral start and, with a
+variational state of the fit. A replicate whose warm refit does not converge
+or stops is also refit from a cold start, then from the posterior mode of
+the replicate (where a fit starts) and, for the normal family with a
 multiplicative term, from seven random starts, and the converged refit with
 the lowest objective is kept. The start each replicate kept is in
 \code{boot_refit_start}, and \code{optimum_check} says what was compared.
@@ -202,11 +218,42 @@ in 0.93 to 0.98, and the intercept in 0.03 to 0.13, the node-covariate
 coefficients in 0.05 to 0.10, \code{va}, \code{vb} and \code{cab} in 0.02
 to 0.18 and the additive effects in 0.27 to 0.39, which is why those take the
 analytic errors of the fit; \code{ve} covered 0.91 to 0.95 and has no
-interval. The variances \code{va} and \code{vb} are biased upward by an
-amount that does not scale with them, and their replicates reproduce the
-bias (a percentile interval covered 0.65 to 0.75 of the panels), so their
-parametric intervals are the basic (bias-corrected) interval (0.91 to 0.97
-at 20 and 30 actors).
+interval. The variances \code{va} and \code{vb} are estimated above a
+true variance of zero by an amount that does not scale with them (the
+prior of the model, as in the samplers, and the estimation error of the
+effects), and their replicates repeat that shift (a percentile interval
+covered 0.65 to 0.75 of the panels). Their parametric interval is, at each
+end, the wider of two: the percentile interval, and the interval with the
+shift removed, whose end point is \eqn{est\, m / q - (m - est)} with
+\eqn{m} the mean of the replicates and \eqn{q} a replicate quantile, and
+which is not below zero. On simulated networks of 10 to 40 actors (normal,
+binary and count, directed and undirected, one period to six, true
+variances of the actor effects from zero to 0.36; 200 to 300 networks
+each, 100 replicates) the 95 percent intervals held \code{va} and
+\code{vb} in 0.92 to 1.00 of the networks, also where the true variance
+is zero; the interval of the fit itself is the posterior interval under
+the prior of the model, as the samplers' is, and stays above zero. On the
+networks of 15 to 40 actors with a variance of 0.36 (normal and binary)
+the intervals held \code{ve} in 0.92 to 0.97, the intercept and the
+dyadic coefficient in 0.92 to 0.97, the actor effects and the positions in
+0.94 to 0.99 and the eigenvalues of an undirected fit in 0.96 to 1.00. The
+covariance \code{cab} was held in 0.95 to 0.97 of the normal networks and
+in 0.87 to 0.90 of the binary ones, where the correlation between the two
+effects of an actor is estimated low. The covariance \code{cab} and the
+dyadic correlation \code{rho} therefore take the same rule as the
+variances: at each end the wider of the percentile interval and the one with
+the shift of the replicates from the estimate removed, whose end point is
+\eqn{2\, est - q} (for \code{rho} on Fisher's z scale); the estimate is
+always inside. On simulated binary networks of 50 actors (200 a cell, 40
+replicates) the intervals of \code{va}, \code{cab}, \code{vb} and
+\code{rho} held the truth in 0.96 to 1.00 of the networks at rank 0, and at
+rank 2 with a strong product in 0.94 to 0.96 (\code{va}, \code{vb}), 0.90
+to 0.92 (\code{cab}) and 0.96 (\code{rho} at a dyadic correlation of 0.5)
+and 0.84 (at 0.8, where the percentile interval alone held it in 0.42 of the
+networks: the fit reads so strong a correlation low when the positions take
+up much of the network). With 200 replicates the same rank 2 cells gave 0.96
+(\code{va}, \code{vb}), 0.86 to 0.88 (\code{cab}) and 0.95 and 0.83
+(\code{rho}): more replicates do not change the coverage.
 }
 \details{
 \strong{Choice of inference.} Every fit already carries Laplace standard
@@ -236,8 +283,15 @@ reported for every fit with a multiplicative term, separated or not, is the
 uncertainty of the subspaces the factors span, which a rotation of the columns
 does not change: the principal angles, in degrees, between each replicate's
 row-factor (and column-factor) space and the point estimate's
-(\code{subspace}). For a symmetric model the eigenvalues \code{L} of the
-multiplicative term are aggregated and reported as well.
+(\code{subspace}). A symmetric model has one effect per actor (\code{a}),
+the variances \code{va} and \code{ve}, the positions \code{U} and the
+eigenvalues \code{L} of the multiplicative term: its bootstrap holds and
+reports exactly these (no \code{b}, \code{V}, \code{cab}, \code{vb} or
+\code{rho}). The eigenvalues take the standard error and interval of the
+fit (\code{fit$L_sd}, \code{fit$L_ci}; \code{se_L}, \code{ci_L_lo},
+\code{ci_L_hi}, rows \code{L_d1}, ... of \code{confint()}): a refit to a
+network drawn from the fit shrinks them a second time, so the replicates
+(\code{L_coefs}) are not centred on them.
 
 \strong{The parametric bootstrap} is a full parametric bootstrap of the AME
 model: each replicate draws fresh additive random effects \code{a}, \code{b}
@@ -245,30 +299,35 @@ from their fitted dispersion (\code{va}, \code{vb}, \code{cab}) and fresh
 residuals, holding \code{mu}, \code{beta} and the multiplicative term fixed.
 Regenerating the additive effects (rather than holding the fitted \code{a},
 \code{b} fixed) is what gives the intercept and node-covariate standard
-errors their actor-level sampling-variability component.
+errors their actor-level sampling-variability component. The effects of a
+replicate are therefore those of its own draw, so the standard errors and
+intervals of the actor effects (\code{se_a}, \code{se_b}, rows \code{a_},
+\code{b_} of \code{confint()}) are those of the fit (\code{fit$a_sd},
+\code{fit$b_sd}), named in \code{se_source}.
 
 \strong{Assumptions.} The block bootstrap treats the time slices as
 exchangeable replicates of the static-effects model --- appropriate for that
 model, but not for strongly trended or serially dependent series (use the
 dynamic \code{\link{lame}} there). The block bootstrap needs at least ten
-resampling blocks, so \code{parametric} (the default) is
-substituted, with a warning, on a panel that supplies fewer than ten
-blocks. The MCMC
+resampling blocks: on a panel that supplies fewer it is refused, and
+\code{parametric} (the default) is the scheme to use. The MCMC
 \code{\link{ame}} / \code{\link{lame}} path gives posterior summaries when
 that is the target.
 }
 \examples{
 \donttest{
 # twelve periods supply the ten resampling blocks the block scheme needs
-Y <- replicate(12, { m <- matrix(rnorm(225), 15, 15); diag(m) <- NA; m },
+set.seed(1)
+u <- rnorm(15); v <- rnorm(15)
+Y <- replicate(12, { m <- outer(u, v) + matrix(rnorm(225), 15, 15); diag(m) <- NA; m },
                simplify = FALSE)
 fit <- lame_als(Y, R = 1, family = "normal", verbose = FALSE)
 # post-hoc bootstrap of an existing fit:
-bt <- ame_als_bootstrap(fit, R = 50, type = "block",
+bt <- ame_als_bootstrap(fit, R = 40, type = "block",
                             seed = 1, verbose = FALSE)
-# equivalent one-shot call:
+# the same in one call (`bootstrap` takes 40 replicates or more):
 # fit_b <- lame_als(Y, R = 1, family = "normal", verbose = FALSE,
-#                   bootstrap = 50, bootstrap_type = "block",
+#                   bootstrap = 200, bootstrap_type = "block",
 #                   bootstrap_seed = 1)
 print(bt)
 }

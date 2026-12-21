@@ -58,7 +58,7 @@ nodes and nB is the number of column nodes. A cross-sectional
 \pkg{netify} object is also accepted and converted with
 \code{netify::to_lame()}; when \code{family} or \code{mode} is omitted,
 the value inferred by \pkg{netify} is used. See family below for data
-types. An actor with no observed cell (unipartite: none as sender and none
+types; a logical matrix is read as 1 (\code{TRUE}) and 0, and fitted as binary when \code{family} is not given (a message says so; class \code{lame_logical_binary}). An actor with no observed cell (unipartite: none as sender and none
 as receiver; bipartite: a row or a column with none), counting a cell left
 unobserved by a missing covariate as unobserved, carries no information and
 is left out of the fit before anything is sampled: a message names it and
@@ -66,26 +66,38 @@ is left out of the fit before anything is sampled: a message names it and
 An actor observed on one side only (unipartite: only as sender or only as
 receiver) stays in the fit; the effect and position of its other side are
 drawn from their distribution given the rest of the model, and a message
-names it.}
+names it.
+A network without row or column names is fitted in the order given, and
+its actors are named \code{a01}, \code{a02}, ... (bipartite:
+\code{row01}, ... and \code{col01}, ...), zero-padded to the width of the
+count, as on every route; every output of the fit and \code{fit$dropped_actors}
+carry those names, in that order. Unnamed \code{newdata} is read on the
+actors of the data as given, in that order (see \code{\link{predict.ame}}).}
 
 \item{Xdyad}{For unipartite: an n x n x pd array of dyadic covariates (e.g. distance, shared group). For
-bipartite: an nA x nB x pd array. A 2-D matrix (single dyadic covariate) must be wrapped as
-\code{array(x, dim = c(n, n, 1))}; \code{Inf}/\code{NaN} entries are rejected.}
+bipartite: an nA x nB x pd array. A 2-D matrix is read as a single dyadic covariate;
+\code{Inf}/\code{NaN} entries are rejected. A one-mode network has no cell on its diagonal: what a
+dyadic covariate holds there is not read. Coefficients are named after the slices
+(\code{distance_dyad}); a slice with no name, or an empty or missing one, takes the name of its
+place (\code{Xdyad2_dyad} for the second), as the columns of \code{Xrow} and \code{Xcol} do
+(\code{Xrow1_row}, \code{Xcol1_col}).}
 
 \item{Xrow}{For unipartite: an n x pr matrix of \strong{sender} (row) covariates (e.g. sender's age, group).
 For bipartite: an nA x pr matrix of row-node covariates. A \code{data.frame} is accepted and coerced
-to numeric matrix internally. In a symmetric model (\code{symmetric = TRUE}) each node covariate enters a dyad through both of its actors.}
+to numeric matrix internally; one text column of distinct actor names (the id column of a node table read
+from a file) is taken as its row names, and so is a first column of whole numbers that holds the
+actor names of the network (country codes, say; a note says so), here and in \code{Xcol}. In a symmetric model (\code{symmetric = TRUE}) each node covariate enters a dyad through both of its actors.}
 
 \item{Xcol}{For unipartite: an n x pc matrix of \strong{receiver} (column) covariates. For bipartite:
 an nB x pc matrix of column-node covariates. A \code{data.frame} is accepted and coerced internally. In a symmetric model a node covariate may be given in \code{Xrow}, in \code{Xcol} or in both, and each distinct covariate enters once, as \code{<name>_node}.}
 
-\item{rvar}{logical: fit row random effects (asymmetric case)? With one margin switched off, the coefficients are drawn with the other margin's effects integrated out, then those effects given them, as with both margins.}
+\item{rvar}{logical: fit row random effects (asymmetric case)? With one margin switched off, the coefficients are drawn with the other margin's effects integrated out, then those effects given them, as with both margins. The fast route (\code{method = "als"}) always fits the additive effects; a call that switches one off there is refused.}
 
-\item{cvar}{logical: fit column random effects (asymmetric case)?}
+\item{cvar}{logical: fit column random effects (asymmetric case)? See \code{rvar} for \code{method = "als"}.}
 
-\item{dcor}{logical: fit a dyadic correlation (asymmetric case)? Note: not used for bipartite networks. With \code{method = "als"} the argument goes to \code{\link{ame_als}}, whose directed binary probit, Poisson or normal fit then has the correlation in its likelihood. In a directed binary fit with a static \eqn{\rho} every 25th sweep also draws \eqn{\rho} with the two latent responses of each dyad integrated out (bivariate normal probabilities of the observed pairs), then those responses given it, both exactly; given the latent responses alone \eqn{\rho} moves by about one over the square root of the number of dyads per sweep.}
+\item{dcor}{logical: fit a dyadic correlation (asymmetric case)? Note: not used for bipartite networks. With \code{method = "als"} the argument goes to \code{\link{ame_als}}, whose directed binary probit, Poisson or normal fit then has the correlation in its likelihood. In a directed binary fit with a static \eqn{\rho} every 25th sweep also draws \eqn{\rho} with the two latent responses of each dyad integrated out (bivariate normal probabilities of the observed pairs), then those responses given it, both exactly; given the latent responses alone \eqn{\rho} moves by about one over the square root of the number of dyads per sweep. A directed binary network with fewer than 2 percent ties gives a warning when fitted with \code{dcor = TRUE}: few dyads are then mutual, so \eqn{\rho} is informed mainly by the absence of mutual ties, and the warning says how to compare its posterior with the prior.}
 
-\item{nvar}{logical: fit nodal random effects (symmetric case)?}
+\item{nvar}{logical: fit nodal random effects (symmetric case)? See \code{rvar} for \code{method = "als"}.}
 
 \item{R}{integer: dimension of the multiplicative effects (can be zero). For bipartite networks,
 this is used as the default for both R_row and R_col if they are not specified.
@@ -95,24 +107,35 @@ fit says so, and the signs and the fitted probabilities are what the data
 determine; a smaller \code{R} (down to zero for a panel whose ties barely
 change over time) reproduces them without saturating.}
 
-\item{R_row}{integer: for bipartite networks, dimension of row node multiplicative effects (defaults to R)}
+\item{R_row}{integer: for bipartite networks, dimension of row node multiplicative effects (defaults to R). When given, \code{R_row} and \code{R_col} decide the ranks and \code{R} fills only the one not given.}
 
-\item{R_col}{integer: for bipartite networks, dimension of column node multiplicative effects (defaults to R)}
+\item{R_col}{integer: for bipartite networks, dimension of column node multiplicative effects (defaults to R, or to \code{R_row} when only that one is given, and likewise for \code{R_row}). The product \code{U G t(V)} has rank \code{min(R_row, R_col)}; a static fit with \code{method = "als"} estimates it at that rank and says so in a message of class \code{"lame_als_rank_pair"}. With only one of the two positive, a sampler fit drops the multiplicative term and says so in a message of class \code{"lame_rank_pair_dropped"}.}
 
 \item{mode}{character: either "unipartite" (default) for square networks or "bipartite" for rectangular networks.
 Not all combinations of \code{family} and \code{mode} are supported -- see the table under \strong{Supported
 family x mode combinations} below.
 A bipartite fit with static positions draws, every sweep and exactly, the split of scale and direction between the positions and the interaction matrix (\eqn{U A}, \eqn{A^{-1} G B^{-T}}, \eqn{V B}), which leaves every product unchanged.}
 
-\item{family}{character: one of "normal","binary","ordinal","poisson". See the
+\item{family}{character: one of "normal","binary","ordinal","poisson"; not given, a
+logical \code{Y} is fitted as "binary" and any other \code{Y} as "normal". See the
 \strong{Supported family x mode combinations} table below for which combinations are valid; see \strong{Details}
 for the model assumptions behind each family.}
 
 \item{intercept}{logical: fit model with an intercept? An ordinal fit with data-induced
 cutpoints has none, as its cutpoints take its place: \code{intercept = TRUE} leaves it out with a
-warning.}
+warning. An ordinal fit with explicit cutpoints (anchored at zero) has one unless
+\code{intercept = FALSE} is given.
+With \code{intercept = TRUE}, a covariate constant over the observed cells (such as the first slice
+of \code{YX_bin$X}) is the intercept's: it is dropped before fitting, the fit is the fit without it,
+\code{fit$dropped_covariates} records it and \code{newdata} may still give it. A message (class
+\code{lame_constant_covariate}) says so unless the covariate is named \code{intercept} and equals one. A set of covariates that spans the constant is
+refused before fitting (class \code{lame_design_rank}) with the column to drop. With
+\code{intercept = FALSE} a constant covariate is the intercept under its own name.
+The intercept reported is the population intercept: the actor effects are not re-centred, so its
+interval also carries the uncertainty about the mean effect of the actors. \code{\link{lame}}
+reports the level of the observed actors (see its Details).}
 
-\item{symmetric}{logical: Is the sociomatrix symmetric by design?}
+\item{symmetric}{logical: Is the sociomatrix symmetric by design? A bipartite network is never symmetric, and \code{symmetric = TRUE} with \code{mode = "bipartite"} stops.}
 
 \item{prior}{a list containing hyperparameters for the prior distributions.
 Available options and their defaults:
@@ -135,18 +158,15 @@ Details); round(4 \\* vdfmlt) for a binary fit, where vdfmlt is a
 probit-moment variance multiplier estimated from \code{Y}, except 4
 for a unipartite binary fit with no design column; 4 for a unipartite
 ordinal fit; round(4 + 3 \\* n/100) otherwise (a normal fit, a
-bipartite ordinal fit), where n is the number of actors (of row actors
-in a bipartite fit, as in \code{\link{lame}})).
+bipartite ordinal fit), where n is the number of actors (of the larger
+mode in a bipartite fit, as in \code{\link{lame}})).
 Higher values impose stronger shrinkage of the row/column effects
 toward the prior scale. The multiplicative-effects degrees of
 freedom are controlled by \code{kappa0}, not \code{eta0}.}
 \item{etaab}{Prior degrees of freedom for covariance of additive effects
 (default: the value of \code{eta0}; when both are given, \code{etaab} is
 the one used). Controls shrinkage of row/column random effects.
-Larger values shrink effects toward zero. \emph{Used by the bipartite
-and longitudinal paths; ignored for a unipartite cross-sectional
-\code{ame()} fit, which controls the additive prior through
-\code{Sab0} and \code{eta0}.}}
+Larger values shrink effects toward zero.}
 \item{s20}{Fixed positive prior scale for the dyadic residual variance
 \eqn{v_e}. The prior has one degree of freedom. By default, normal
 fits use the variance of the observed responses, computed once before
@@ -158,8 +178,10 @@ bipartite cross-sectional \code{ame()} fit, \code{s20} also
 multiplies the coefficient prior variance (\code{g * s20}); its
 default there is the variance of the response for the normal family
 (so that the prior is the same in any unit of the response) and 1 on
-the latent scale of the other families; elsewhere that prior is
-controlled separately by \code{g}.}
+the latent scale of the other families, where a count fit can set it
+and a binary or ordinal fit, whose link fixes the scale, cannot (the
+entry is then one the model does not read, see below); elsewhere that
+prior is controlled separately by \code{g}.}
 \item{Suv0}{Inverse-Wishart (inverse) scale matrix for the
 multiplicative-effects covariance. The prior scale is
 \code{kappa0 * Suv0} and the prior mean is
@@ -176,11 +198,14 @@ the row and column means of the centred response (in the unit of the
 response, as the product \eqn{u_i'v_j} is). Every period of a
 \code{\link{lame}} panel enters, and a single period gives the value of
 \code{ame()}.
-\code{\link{lame}} has the same default. A bipartite network has no covariance of this kind
-(the rows of its factors have a unit-free N(0, I) prior and the interaction matrix carries the
-scale), and supplying \code{Suv0} or \code{kappa0} for one is an error of class
-\code{"lame_prior_unused"}, as for a symmetric network (its own position prior) and for
-\code{R = 0}.}
+\code{\link{lame}} has the same default. A bipartite network and a symmetric one have no
+covariance of this kind, and the priors of their static positions are fixed. Bipartite,
+\eqn{U G V'}: the rows of \eqn{U} and of \eqn{V} are N(0, I) and the entries of the interaction
+matrix \eqn{G} are independent N(0, w), where w is the variance of the observed response in a
+normal fit and 1 in the other families. Symmetric, \eqn{U L U'}: each weight \eqn{L_r} is
+N(0, w) with the same w, and each column of \eqn{U} is N(0, I / \eqn{\tau_r}) with
+\eqn{\tau_r} Gamma(1, rate 1/2). Supplying \code{Suv0} or \code{kappa0} for either, or for
+\code{R = 0}, is an error of class \code{"lame_prior_unused"}.}
 \item{kappa0}{Prior degrees of freedom for the multiplicative-effects
 covariance \eqn{\Sigma_{uv}}. The default when R > 0 is
 \code{round((2 * R + 2) * m)}: \eqn{2R + 2}, the smallest value for
@@ -217,7 +242,7 @@ each column and one for each shear \eqn{A = I + h e_k e_l'}; for symmetric fits
 each column of \eqn{U} is split against its eigen-weight. For position paths
 (\code{dynamic_uv = TRUE}) \code{lame()} draws, under the same switch, the mirror
 of the persistence and the gauge of the paths from each period on (see
-\code{\link{lame}}). Recorded in \code{fit$uv_split_move}.}
+\code{\link{lame}}).}
 \item{ordinal_scale_move}{Logical, default \code{TRUE}. For
 \code{"ordinal"} fits: each sweep also draws, exactly, the scale of the
 whole state (the coefficients, the additive effects and the latent
@@ -253,20 +278,37 @@ Common usage: prior = list(Sab0 = diag(c(2, 2)), eta0 = 10) for moderate
 shrinkage, or prior = list(Sab0 = diag(c(0.5, 0.5))) for tighter control.
 For a unipartite cross-sectional \code{ame()} fit the prior is controlled by
 \code{Sab0}, \code{eta0}, \code{Suv0} and \code{g}.
+An entry the model at hand does not read is an error of class \code{"lame_prior_unused"} that names it
+(the effects prior of a fit without additive effects, \code{s20} of a binary or ordinal fit, asking
+for a move the fit does not make; an entry set to \code{FALSE} switches a move off and is always taken).
 With \code{method = "als"} a prior entry other than \code{s20} (normal and Poisson) is an error of class
 \code{"lame_prior_unused"}: the fast route reads no other.}
 
-\item{g}{optional \strong{scalar} regression prior scale, independent of
+\item{g}{optional positive \strong{scalar} regression prior scale, independent of
 the residual variance. The unipartite Gaussian block uses precision
-\code{(XtX + 1e-6 * diag(diag(XtX))) / g}; an all-ones first column
-additionally receives intercept variance \code{100 * g / XtX[1,1]}.
+\code{(XtX + 1e-6 * diag(diag(XtX))) / g}, with \code{XtX} the cross product of the design over the
+cells that hold an outcome (what a covariate holds behind a missing tie does not enter it); an all-ones first column
+additionally receives intercept variance \code{100 * g / XtX[1,1]}. The intercept of a normal or count
+fit has a flat prior instead, in both modes, and the slopes keep the marginal of the prior above: a
+response measured from another zero gives the same fit with the intercept moved.
 If not specified, \code{g = n_observed_cells * var(Y)} for normal data
 and \code{g = n_observed_cells} otherwise, where observed cells exclude
 the diagonal (before covariate-missingness propagation). Per-coefficient (vector) \code{g} is not supported by the
 unipartite path. A bipartite fit has the prior \code{N(0, g s20)} on each
-coefficient, with default \code{g = nA * nB} over the mean square of the
-covariate for a slope, so the unit of a covariate only rescales its
-coefficient. A finite positive \code{g} is required when regression
+coefficient, with default \code{g = nA * nB} over the variance of the
+covariate (over the cells that hold an outcome) for a slope, so the unit of a
+covariate only rescales its coefficient (a \code{g} given in the call is per
+unit of the covariate as given). Its zero only moves the intercept: in
+both modes, and with \code{method = "als"}, the covariates enter measured from
+their mean over the cells that hold an outcome in units of their standard
+deviation there, and the coefficients are reported for the covariates as
+given. A covariate in dollars, a year or a logged size far from zero gives the
+fit of the standardised covariate with the slope per unit and the intercept
+moved, in every family (the ranks of an ordinal response carry the level; a
+model without a level keeps the zero and takes the root mean square as the
+unit), the design is tested for collinearity in those units, and the prior of
+the intercept of a binary fit applies to the level at the average
+covariates. A finite positive \code{g} is required when regression
 coefficients are fitted; invalid scales are not replaced or clipped.
 The default is a unit-information prior on the scale of a unit-variance
 Gaussian response. In a binary model a cell carries about a tenth of that
@@ -279,14 +321,21 @@ the intercept nearly flat, while \code{lame()} gives it the same unit
 information, so the two can differ on a covariate collinear with the intercept.
 \emph{Note:} \code{g} is a top-level argument to \code{ame()},
 \strong{not} an element of \code{prior = list(...)}; passing
-\code{prior = list(g = 0.1)} is a no-op (warned about).}
+\code{prior = list(g = 0.1)} is refused, as any name \code{prior} does
+not read is (class \code{lame_prior_unknown}).}
 
 \item{seed}{random seed for the MCMC sampler (default 6886). The sampler
-is seeded internally with this value, so results are reproducible by
-default and an external \code{set.seed()} call has \emph{no} effect on
-the chain -- pass a different \code{seed} here to vary the draws (e.g.
-when running multiple chains). The caller's \code{.Random.seed} is
-restored on exit, so fitting never perturbs your RNG stream.}
+is seeded internally with this value, so the same call gives the same
+draws in any session that uses the same random number generators
+(\code{RNGkind()}; R's defaults unless changed), and an external
+\code{set.seed()} call has \emph{no} effect on the chain -- pass a
+different \code{seed} here to vary the draws (e.g. when running multiple
+chains). The caller's \code{.Random.seed} is restored on exit, so fitting
+never perturbs your RNG stream.
+\code{seed = NULL} draws one seed from the session's random numbers (so a
+\code{set.seed()} before the call governs it, and the stream moves on by that
+one draw); the fit uses it and records it in its call, so \code{update()}
+reruns the same chain.}
 
 \item{nscan}{number of iterations of the Markov chain (beyond burn-in)}
 
@@ -294,7 +343,10 @@ restored on exit, so fitting never perturbs your RNG stream.}
 smaller than \code{nscan}; \code{burn > nscan} is allowed but warns.}
 
 \item{odens}{output density (thinning interval) for the Markov chain.
-\code{nscan / odens} samples are stored.}
+\code{nscan / odens} samples are stored. Each stored iteration also draws a
+posterior predictive replicate (for \code{YPM} and the goodness-of-fit
+statistics) from the chain's random numbers, so runs with one seed and
+different \code{odens} are different chains of the same posterior.}
 
 \item{verbose}{logical: print progress while running? Default TRUE.}
 
@@ -308,19 +360,27 @@ as input and return a numeric vector. If a single function is provided, it
 should return a named vector. If a list of functions is provided, each function
 should return a single value and will be named according to the list names.
 Custom statistics will be computed in addition to default statistics.
+Each function is called once on the observed network before any draw; an
+error there, or a value that is not numbers, stops the fit. On a draw, an
+error or a value that is not as many numbers as on the observed network
+leaves the draw's entries \code{NA}, and the fit warns once with their
+count. Random numbers a function draws come from a stream of its own, so
+the fit is the same whatever the function draws.
 Example: custom_gof = function(Y) c(density = mean(Y > 0, na.rm = TRUE))}
 
-\item{plot}{logical: with \code{chains > 1}, plot the pooled fit
-(\code{\link{plot.ame}}) once the chains have run. A single chain draws
-no live panels. Default \code{FALSE}.}
+\item{plot}{logical: plot the fit (\code{\link{plot.ame}}) when the run
+ends? Default \code{FALSE}.}
 
-\item{start_vals}{List from previous model run containing parameter starting values for new MCMC}
+\item{start_vals}{List from previous model run containing parameter starting values for new MCMC.
+Every slot holds finite numbers (\code{Z} may hold \code{NA} for cells started as in a cold
+start); other values are refused. The start values of a \code{lame()} fit, which hold one value
+per period, start the network at their means over the periods.}
 
-\item{periodic_save}{logical: indicating whether to periodically save MCMC results}
+\item{periodic_save}{logical: save the results so far to \code{out_file} during the run, at the fractions \code{save_interval} of the stored draws.}
 
-\item{out_file}{character vector indicating name and path in which file should be stored if periodic_save is selected. For example, on an Apple OS out_file="~/Desktop/ameFit.rda".}
+\item{out_file}{path of the file for the periodic save (with \code{periodic_save = TRUE}), an R data file read with \code{load()}; for example \code{out_file = "~/Desktop/ameFit.rda"}. It holds one object, \code{fit}: a list with the draws stored so far (\code{BETA}, \code{VC}), the posterior means so far (\code{APM}, \code{BPM}), \code{GOF}, the data and \code{start_vals}, the state of the chain at the save, from which a later call continues (\code{start_vals = fit$start_vals}). With several chains (the default) each chain writes its own file, named with \code{_chain1}, \code{_chain2}, ... before the extension. A directory that does not exist is created. Refused before sampling (class \code{lame_bad_argument}): a path that names a directory, a file whose directory cannot be created or written to, and a file that is there and may not be written to. Each save is written whole (to a temporary file beside the file, then renamed over it); a file that is there keeps its permissions, and a symbolic link is followed to the file it names. A save that fails later in the run warns once and the run goes on.}
 
-\item{save_interval}{quantile interval indicating when to save during the post-burn-in period.}
+\item{save_interval}{quantile interval indicating when to save during the post-burn-in period, a number in (0, 1].}
 
 \item{posterior_opts}{optional list of posterior draw-storage options,
 usually built with \code{\link{posterior_options}}. Recognised names
@@ -339,9 +399,12 @@ additive-effect draws on \code{fit$a_samples} / \code{fit$b_samples}
 \item{cores}{integer or \code{NULL}: workers for the chains. The chains run
 forked on Unix, at most one worker per chain; \code{NULL} uses
 \code{getOption("lame.cores")} if set and otherwise all cores but one.
+A forked chain whose R session ends (killed, say) stops at its next check
+of the time, within a second, and exits.
 Windows runs the chains one after the other. A chain samples on up to 4
 threads once its network has 10000 cells (its share of the free cores while
-chains run at once); \code{options(lame.cores = k)} caps chains and threads
+chains run at once, at most \code{OMP_NUM_THREADS} when that is a positive
+whole number and no option is set); \code{options(lame.cores = k)} caps chains and threads
 together at \code{k}, and while \code{R CMD check} runs (2 cores) or
 \code{OMP_THREAD_LIMIT} is a positive whole number the package stays within
 that limit. Inside a forked process (\code{parallel::mclapply()}) the chains
@@ -358,16 +421,19 @@ Recommended only for truly sparse networks (< 10\% non-zero entries).}
 
 \item{method}{character: \code{"mcmc"} (default, the Bayesian MCMC fit) or
 \code{"als"} (the fast, MCMC-free empirical-Bayes fit, which reports a
-standard error for every estimate). When \code{method = "als"}, MCMC-specific arguments (\code{nscan},
-\code{burn}, \code{odens}, ...) are warned about and ignored; the call
-forwards to \code{\link{ame_als}}, which uses \code{prior$s20}.
+standard error for every estimate). When \code{method = "als"}, the settings of the sampler (\code{nscan},
+\code{burn}, \code{odens}, \code{start_vals}, ...) are named in a message of class
+\code{"lame_als_ignored_args"} and not used, and an argument that asks for a model the fast fit does
+not fit (\code{g}, \code{rvar = FALSE}, \code{intercept = FALSE}, ...) is refused with class
+\code{"lame_als_model_argument"}; the call forwards to \code{\link{ame_als}}, which uses \code{prior$s20}.
 With \code{method = "als"}, a binary network whose observed density \eqn{d} has
 \eqn{\min(d, 1 - d) < 0.20} (ties among the observed cells, the diagonal of a one-mode network left out,
 pooled over periods) is fitted with a warning: there the sampler is the better choice.}
 
-\item{bootstrap}{integer (only used when \code{method = "als"}): number of
+\item{bootstrap}{integer (for \code{method = "als"}; a bootstrap, its settings or
+\code{multistart} asked of the sampler is an error of class \code{"lame_unused_argument"}): number of
 bootstrap replicates. \code{0} (default) skips the bootstrap: the fit
-already carries analytic standard errors. \code{N >= 30} runs \code{N}
+already carries analytic standard errors. \code{N >= 40} runs \code{N}
 replicates and attaches the result so that \code{vcov()},
 \code{\link{confint}} and \code{summary()} report bootstrap errors for the
 coefficients, with the analytic error kept where the bootstrap gives none
@@ -380,7 +446,9 @@ parametric scheme.}
 
 \item{bootstrap_block_length}{integer: block length for the block bootstrap.}
 
-\item{bootstrap_seed}{optional integer seed for the bootstrap.}
+\item{bootstrap_seed}{optional integer seed for the bootstrap; \code{NULL}
+(the default) uses \code{seed}, so the same call gives the same bootstrap.
+The seed used is kept in \code{fit$meta$bootstrap_seed}.}
 
 \item{multistart}{character (only used when \code{method = "als"} and
 \code{R > 0}): \code{"none"} (default), \code{"cheap"} (4 starts), or
@@ -396,25 +464,33 @@ prevents cellwise factorization. Default \code{FALSE}.}
 \item{ordinal_cutpoints}{character: cutpoint convention for
 \code{family = "ordinal"}. \code{"data_induced"} (default) uses the
 data-induced cutpoints; \code{"explicit"} samples ordered cutpoints with the first fixed at zero and unit latent residual
-variance. Independent directed and symmetric models use the Cowles (1996)
+variance, the free cutpoints under a flat prior on their ordered values. Independent directed and symmetric models use the Cowles (1996)
 marginal Metropolis-Hastings update. Directed models with \code{dcor = TRUE}
 use cutpoint Gibbs updates conditional on the correlated latent observations,
 each followed by a joint move of the cutpoint with the latent values of the
-two categories it bounds.
+two categories it bounds. A message reports a category with fewer than five
+observations, whose cutpoint the data identify only weakly.
+Under data-induced cutpoints a constant covariate has no level to explain,
+as the cutpoints take the place of an intercept: it is left out of the fit
+with a message that names it (class \code{lame_ordinal_constant_covariate});
+a symmetric fit leaves out a constant dyadic covariate the same way and
+refuses a constant nodal one (it pairs its row and column covariates by
+position), with the same class.
 Explicit cutpoints are supported for unipartite models; predictions retain
 the original numeric category labels and use each saved cutpoint draw.
 Ignored for other families.}
 
-\item{...}{reserved for future use. Passing \code{lame()}-only
-arguments (e.g. \code{dynamic_beta}, \code{period_exposure}) here
-triggers a clean abort directing you to \code{\link{lame}}; passing
-any other unrecognised name warns so typos are visible rather than
-silently dropped.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).
+A \code{lame()}-only argument (e.g. \code{dynamic_beta},
+\code{period_exposure}) is refused with a pointer to \code{\link{lame}}.}
 
 \item{log_lik_method}{\code{"observed_exact"} (default) supports normal,
 binary, Poisson-lognormal and explicit-cutpoint ordinal marginal scores.
-Poisson integration uses an adaptive log-integral with concavity tail
-bounds. Data-induced ordinal models are refused.
+Poisson scores are integrals over the latent count scale, computed for
+all cells of a draw at once: Gauss-Hermite rules at each cell's mode,
+and for cells those leave open trapezoid rules between cuts whose
+omitted tails concavity bounds; two rules must agree to 1e-10 or better.
+Data-induced ordinal models are refused.
 \code{"observed_approx"} retains the existing approximate diagnostic
 scores for them without claiming an observed likelihood.
 AME does not save latent Z draws for augmented scoring. Inspect
@@ -424,9 +500,23 @@ for observed-data LOO or WAIC.}
 \item{model.name}{optional string for model selection output}
 }
 \value{
+A list of class \code{"ame"} with the entries below. With \code{method = "als"}
+the value is the object of \code{\link{ame_als}} (class \code{"ame_als"}),
+described on that page: it holds estimates and standard errors in place of
+draws, and its \code{YPM} and \code{fitted} are lists with one matrix per
+period. \code{fitted()}, \code{predict()}, \code{coef()}, \code{confint()}
+and \code{summary()} read a fit of either route. Every fit carries
+\code{fit$record}, the one record of the model as fitted, its data, its chains
+and its files that \code{\link{combine_ame_chains}} and \code{update()} go by;
+\code{\link{lame}} describes it.
+
 \strong{Posterior Samples (full MCMC chains):}
 \item{BETA}{Regression coefficients (\code{nscan/odens} x p matrix; one
-row per stored draw)}
+row per stored draw). A fit of positive rank with both margins fitted (\code{rvar}
+and \code{cvar}; \code{nvar} of a symmetric fit) is reported with the positions centred
+over the actors: the row, column and overall means taken out of the product go to the
+additive effects and the intercept (to the additive effects alone without an
+intercept), and every fitted value is unchanged}
 \item{VC}{Variance components (\code{nscan/odens} x k matrix)}
 \item{dropped_actors}{present when actors with no observed cell were left
 out of the fit (see \code{Y}): their names, a character vector, or for
@@ -510,18 +600,13 @@ symmetric fit the same draws as \code{a_samples}}
 \strong{Note on the latent-scale matrices:}
 The posterior-mean multiplicative product is stored on the fit
 (\code{UVPM}, or \code{ULUPM} for symmetric fits); EZ (the expected
-latent network) is not stored, to save memory. Accessors:
-\itemize{
-\item \code{reconstruct_EZ(fit)} - Returns linear predictor (link scale, not response scale)
-\item \code{reconstruct_UVPM(fit)} - Returns the stored posterior-mean
-multiplicative product (\code{UVPM} / \code{ULUPM}) when present,
-otherwise U\\%\emph{\\%t(V) or U\\%}\\%L\\%*\\%t(U)
-}
+latent network) is not stored, to save memory. \code{reconstruct_EZ(fit)} returns the linear
+predictor (link scale, not response scale).
 
 \strong{Generating posterior distributions:}
-Use \code{simulate_posterior(fit, component="UV")} to generate posterior samples
-for components where only means are stored, or use \code{posterior_options()}
-during model fitting to save full posterior samples.
+Use \code{posterior_options()} during model fitting to save full posterior samples;
+\code{confint()}, \code{tidy()}, \code{as_draws()}, \code{latent_positions()} and
+\code{simulate()} summarise them.
 \item{model.name}{Name of the model (if provided)}
 }
 \description{
@@ -533,7 +618,7 @@ additive and multiplicative effects framework is due to Hoff (2005, 2021).
 }
 \details{
 This command provides posterior inference for parameters in AME models of
-cross-sectional relational data, assuming one of six possible data types/models.
+cross-sectional relational data under one of four families (normal, binary, ordinal, poisson).
 The function supports both unipartite networks (square adjacency matrices) and
 bipartite networks (rectangular adjacency matrices with distinct row and column
 node sets) for single time point analysis.
@@ -554,7 +639,8 @@ correlation \eqn{\rho} between \eqn{(i, j)} and \eqn{(j, i)}; for
 bipartite, dyad correlation is fixed at 0.
 
 \strong{Priors (in brief).} \eqn{\beta} has a Zellner-style g-prior
-(\code{g}); \eqn{(a_i, b_i)} are jointly Normal with covariance
+(\code{g}), with a flat prior on the intercept of a normal or count fit;
+\eqn{(a_i, b_i)} are jointly Normal with covariance
 \eqn{\Sigma_{ab}} (Inverse-Wishart prior \code{Sab0 / eta0});
 \eqn{u_i, v_j} are independent Normal with covariance
 \eqn{\Sigma_{uv}} (Inverse-Wishart prior with scale \code{kappa0 * Suv0}
@@ -617,10 +703,13 @@ and latent space models (Hoff et al. 2002) within a unified framework.
 
 The model uses conjugate and semi-conjugate priors where possible:
 \itemize{
-\item Regression coefficients: \eqn{\beta \sim N(0, g\sigma^2(X'X)^{-1})} (g-prior)
+\item Regression coefficients: \eqn{\beta \sim N(0, g(X'X)^{-1})}, a g-prior that does not involve the
+residual variance (see \code{g} for its ridge and the intercept's extra variance). The intercept
+of a normal or count fit has a flat prior, so the level of the response moves the intercept and
+nothing else, and the slopes keep the prior they had beside it
 \item Additive effects: \eqn{(a_i, b_i)' \sim N(0, \Sigma_{ab})} jointly
 \item Covariance: \eqn{\Sigma_{ab} \sim IW(\eta_0, \eta_0 S_{ab0})} (inverse-Wishart)
-\item Multiplicative effects: Hierarchical shrinkage via \eqn{\eta_0}
+\item Multiplicative effects: \eqn{\Sigma_{uv} \sim IW(\kappa_0, \kappa_0 S_{uv0})} (\code{kappa0} and \code{Suv0} of \code{prior})
 \item Dyadic correlation: flat prior on \eqn{(-1, 1)} (the prior of
 \code{\link{lame}}), with Metropolis updates
 }
@@ -638,7 +727,8 @@ the variances of the centred row means and column means of \code{Y}. For
 weight of one actor (\code{eta0 = 1}) and is centred at the effects covariance
 (\code{va}, \code{cab}, \code{vb}; \code{va} and \code{vb} for a bipartite
 fit, \code{va} for a symmetric one) that the fast route (\code{\link{ame_als}})
-estimates for the same network, design and rank; where that fit fails, and
+estimates for the same network, design and rank; where that fit fails or has
+three or fewer actors observed as senders, or as receivers, and
 when only \code{eta0} or \code{etaab} is supplied, the centre is the variance
 of the centred log row and column rates. The \code{"binary"} and
 \code{"ordinal"} families apply the same idea to a probit-moment residual.
@@ -693,7 +783,7 @@ The following data types/models are available:
 
 "ordinal": An ordinal probit AME model (cumulative probit link). An intercept
 is not identifiable with data-induced cutpoints. Explicit cutpoints anchored
-at zero support an intercept.
+at zero carry an intercept by default.
 
 "poisson": An overdispersed Poisson-lognormal model for counts (negative
 or non-integer observed values are an error):
@@ -735,13 +825,12 @@ unit-variance unordered-dyad samplers for either cutpoint convention,
 which mirror upper-triangle draws to the lower
 triangle so \eqn{Z = t(Z)} holds at every sweep.
 
-\strong{Symmetric input with one triangle missing.} When
-\code{symmetric = TRUE} and one triangle of \code{Y} is fully \code{NA}
-(the user stored only the lower or upper triangle), the symmetry check
-\code{any(is.finite(Y - t(Y)))} is \code{FALSE}, and the call stops with an
-error instead of mirroring the populated triangle. Symmetrize \code{Y}
-explicitly (for example \code{Y[lower.tri(Y)] <- t(Y)[lower.tri(Y)]})
-before calling; \code{lame()} applies the same check to every period.
+\strong{Symmetric input given as one triangle.} When
+\code{symmetric = TRUE}, a dyad observed in one cell only (the upper or
+lower triangle stored alone, or holes in either) takes that value in both
+cells, so one triangle gives the same fit as the full matrix. A dyad whose
+two observed cells differ is refused (class \code{lame_not_symmetric}).
+\code{lame()} and the fast routes apply the same rule to every period.
 }
 
 \section{Data preparation}{
@@ -765,11 +854,14 @@ under this prior); it does not certify propriety of other
 designs. For an undirected network,
 use \code{symmetric = TRUE}; to fix reciprocity at zero in a directed
 model, use \code{dcor = FALSE}. An exactly symmetric \code{Y} fitted with
-\code{symmetric = FALSE} is allowed: the two cells of a dyad are equal, so
-the residuals of reciprocal cells are equal and the posterior of the
-dyadic correlation concentrates near one (with \code{dcor = FALSE} the two
-cells count as two observations). A message says so and points at
-\code{symmetric = TRUE}, which fits the undirected model.
+\code{symmetric = FALSE} has equal reciprocal cells. A binary, ordinal or
+count model fits it, and so does a normal model with \code{dcor = FALSE}
+(the two cells of a dyad then count as two observations); the posterior of
+the dyadic correlation concentrates near one, and a message says so and
+points at \code{symmetric = TRUE}, which fits the undirected model. A
+normal model with \code{dcor = TRUE} goes through the check above: beyond
+its bound the fit is refused with the same pointer, and within it the
+model is fitted with the message.
 
 For an undirected/symmetric network, pass \code{symmetric = TRUE}; for a
 rectangular two-mode network (students x courses, donors x candidates), pass
@@ -788,7 +880,9 @@ networks alike: it is set to \code{NA} in \code{Y} before the design is
 built, the sampler augments it like any other missing cell, and the
 covariate coefficients are estimated from the complete cells. A message
 gives the number of such cells. A missing value is never modelled as 0,
-which would bias the coefficient of a covariate that is not centred. In an
+which would bias the coefficient of a covariate that is not centred: the
+fitted value of such a tie is computed at the covariate's average over the
+observed ties. In an
 undirected network (\code{symmetric = TRUE}) a dyad has one covariate value:
 a hole in one triangle of a dyadic covariate is filled from the other
 triangle (a message gives the number of values), so the slice stays
@@ -796,7 +890,12 @@ symmetric and the dyad stays observed, and a dyad missing in both triangles
 is unobserved. A missing node covariate removes the actor's row and column.
 A covariate that is missing everywhere stops the fit. \code{\link{lame}}
 (per period) and the ALS routes (\code{\link{ame_als}}) apply the same rule
-and give the same messages.
+and give the same messages. Where the network is missing and the covariate
+is not, the covariate's value is what the sampler imputes and predicts the
+tie from: a code for a missing value there (say -99) is to be given as
+\code{NA}. Far from the covariate's other values it holds the coefficient's
+chain in place, and the fit says so (a warning of class
+\code{lame_unobserved_leverage}).
 }
 
 \section{Collinear covariates}{
@@ -807,7 +906,8 @@ combination of others, counting the intercept and the sender and receiver
 covariates) is an error of class \code{lame_design_rank}. It names the
 aliased columns and the combination each equals: the data cannot separate
 their coefficients, so the posterior along that direction would be the
-prior's alone. A column is aliased when it is a combination of the columns
+prior's alone. A covariate constant over the observed cells is dropped instead
+(see \code{intercept}). A column is aliased when it is a combination of the columns
 before it to a relative 1.5e-7, the collinearity below which the cross products
 the coefficient updates work with keep fewer than two digits; a design that is
 only nearly collinear is fitted.
@@ -891,16 +991,32 @@ scripts under \code{dynamic_beta = TRUE}.
 
 \itemize{
 \item The regression-coefficient prior is a Zellner g-prior
-(\code{beta ~ N(0, g * sigma^2 * (XtX)^-1)} where \code{XtX} is
-the design cross-product). \code{g} is a \emph{top-level}
+(\code{beta ~ N(0, g * (XtX)^-1)} where \code{XtX} is
+the design cross-product; it does not involve the residual
+variance, see \code{g}). \code{g} is a \emph{top-level}
 argument of \code{ame()}, not an entry in \code{prior = list(...)}
-(a common slip).
+(a common slip). The intercept of a normal or count fit is left
+out of it (a flat prior): a response measured from another zero
+gives the same fit with the intercept moved.
 \item There is no per-coefficient prior knob. If you need student_t,
 horseshoe, or to centre a slope away from zero, AME does not
 currently expose it; the g-prior structure is the only knob.
-\item Unknown names in \code{prior = list(...)} are warned about (a typo
-like \code{Sab = ...} instead of \code{Sab0} would otherwise be
-silently dropped).
+\item An unknown name in \code{prior = list(...)} is an error of class
+\code{"lame_prior_unknown"} (a typo like \code{Sab = ...} instead of
+\code{Sab0} would otherwise be dropped without a word).
+\item The priors weigh more the less a network holds. The intervals were
+checked on simulated networks with a known truth (100 or 200 a
+design). In binary networks of 30 to 50 actors with ties on about a
+third of the dyads the 95 percent intervals held every coefficient
+and variance component in 0.90 to 0.98 of the networks. In sparse
+ones (ties on a tenth to a sixth of the dyads) the random parts are
+less determined and their priors draw them towards zero: the
+covariance of the sender and receiver effects was held in 0.79 to
+0.94 and their variances in 0.81 to 0.99, and at rank 2 with 40
+actors the dyadic coefficient in 0.87, read low by under one
+posterior standard deviation (chains six times longer gave the
+same). At rank 0 and 1 the coefficient was held in 0.91 to 0.99,
+and at rank 2 with 80 actors every interval in 0.92 to 0.96.
 }
 }
 
@@ -976,8 +1092,10 @@ a warning of class \code{lame_chain_not_compared} that names them and the
 \code{nscan} that would be enough, and \code{fit$rhat} marks them
 \code{informative = FALSE}; that fit, like one whose run stopped at
 \code{max_seconds}, has \code{fit$auto_extend$settled} \code{FALSE}, \code{print()}
-says that its chains were not compared, and \code{lame_resume(fit, nscan = )}
-continues every chain. \code{prior = list(chain_extensions = 0)} decides on
+says so with a call that continues every chain as printed:
+\code{lame_resume(fit, nscan_more = K, max_seconds = Inf)}, \code{K} the
+sweeps the stopped chains had left, or \code{lame_resume(fit, nscan_more = K)},
+\code{K} one more block, when the chains were not compared. \code{prior = list(chain_extensions = 0)} decides on
 the first block; \code{chains = 1} runs one chain with the drift check only. No
 chain that still drifts, or an R-hat still above its threshold, after the last
 extension is returned with its draws. The

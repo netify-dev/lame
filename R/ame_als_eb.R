@@ -16,8 +16,7 @@
 # the additive-effects prior lame() uses for binary data (probit-moment scale and degrees of
 # freedom), read from every period of the panel, so the penalty is the MCMC prior
 .ae_eb_hyperprior <- function(Yarr, bip) {
-	nact <- max(dim(Yarr)[1:2])
-	fallback <- list(Sab0 = diag(2), eta0 = 4 + 3 * nact / 100)
+	fallback <- list(Sab0 = diag(2), eta0 = .lame_ab_prior_df(dim(Yarr)[1L], dim(Yarr)[2L]))
 	ydist <- table(Yarr)
 	if (!length(ydist)) return(fallback)
 	ymode <- as.numeric(names(ydist)[ydist == max(ydist)])[1L]
@@ -25,10 +24,12 @@
 	ybar <- mean(YB, na.rm = TRUE)
 	if (!is.finite(ybar) || ybar <= 0 || ybar >= 1) return(fallback)
 	E <- (YB - ybar) / stats::dnorm(stats::qnorm(ybar))
-	if (!bip && dim(E)[1L] == dim(E)[2L]) for (t in seq_len(dim(E)[3L])) diag(E[, , t]) <- 0
+	# the zero diagonal of the probit moments belongs to a period that holds an observed cell: a period
+	# without one adds nothing to the scale
+	if (!bip && dim(E)[1L] == dim(E)[2L]) for (t in seq_len(dim(E)[3L])) if (any(is.finite(E[, , t]))) diag(E[, , t]) <- 0
 	a_tmp <- apply(E, 1L, mean, na.rm = TRUE); a_tmp[is.na(a_tmp)] <- 0
 	b_tmp <- apply(E, 2L, mean, na.rm = TRUE); b_tmp[is.na(b_tmp)] <- 0
-	vscale <- mean(c(stats::var(a_tmp), stats::var(b_tmp)))
+	vscale <- .lame_margin_var(a_tmp, b_tmp, mean(E^2, na.rm = TRUE), na.rm = FALSE)
 	if (!is.finite(vscale) || vscale <= 0) vscale <- 1
 	PHAT <- stats::pnorm(stats::qnorm(ybar) + outer(a_tmp, b_tmp, "+"))
 	vdfmlt <- 0.25 / mean(PHAT * (1 - PHAT))
@@ -59,6 +60,18 @@
 	if (n_act > eta0) 1 else eta0
 }
 
+# the least weight the effects prior can take. the EM update of Sab converges to an inverse-Wishart mean
+# (shift = -(d + 1), d = 2 for a directed fit and 1 otherwise), and of the actors that hold an observed
+# cell on a side one is spent on the level the intercept takes: with `m` such actors the mean exists only
+# when m + eta0 > d + 2. at or below that the update has no fixed point and the variance of that side
+# grows without bound (a count network of three actors, or one where all but three actors are never
+# observed as receiver), so the weight is raised to leave one degree of freedom
+.ae_eb_weight_floor <- function(eta0, kind, m_row, m_col) {
+	d <- if (identical(kind, "directed")) 2 else 1
+	m <- if (identical(kind, "symmetric")) max(m_row, m_col) else min(m_row, m_col)
+	max(eta0, d + 3 - m)
+}
+
 # the state of the actor-effect prior carried through the IRLS loop
 .ae_eb_prior <- function(prep, symmetric = FALSE, family = "binary", s20 = NULL, nu0 = NULL) {
 	kind <- if (symmetric) "symmetric" else if (prep$bip) "bipartite" else "directed"
@@ -72,6 +85,7 @@
 	cells <- rowSums(!is.na(prep$Yarr), dims = 2L)
 	cnt_r <- rowSums(cells); cnt_c <- colSums(cells)
 	act_a <- cnt_r > 0; act_b <- cnt_c > 0
+	hp$eta0 <- .ae_eb_weight_floor(hp$eta0, kind, sum(act_a), sum(act_b))
 	if (kind != "bipartite") act_a <- act_b <- act_a | act_b
 	centre <- function(W, active) {
 		if (is.null(W) || !ncol(W)) return(list(W = NULL, mean = numeric(0)))
@@ -119,7 +133,8 @@
 }
 
 # the Zellner prior of the sampler on the coefficients of a binary or count fit, .ae_eb_coef_weight of unit information:
-# precision .ae_eb_coef_weight X'X / g over the observed cells of the centred design, g = nr nc cells per period,
+# precision .ae_eb_coef_weight X'X / g over the observed cells of the centred design, g = nr nc cells per period
+# that holds an observed cell (a period without one adds nothing to the fit, the prior's weight included),
 # with the intercept flat (flat, the effects' equations still sum to the intercept's, so the effects of
 # a fit sum to zero as without the prior). the centred design leaves the slopes' prior free of the
 # intercept, and the node coefficients gamma take theirs from the cells their prior means reach (the
@@ -133,7 +148,7 @@
 	obs <- is.finite(prep$Yarr)
 	nobs <- sum(obs)
 	pa <- prep$p_dyad + 1L
-	cc <- .ae_eb_coef_weight / (prep$Tt * prep$nr * prep$nc)
+	cc <- .ae_eb_coef_weight / (max(sum(apply(obs, 3L, any)), 1L) * prep$nr * prep$nc)
 	S1 <- numeric(pa - 1L); S2 <- matrix(0, pa - 1L, pa - 1L)
 	if (pa > 1L) {
 		for (t in seq_len(prep$Tt)) {
@@ -184,25 +199,25 @@
 	if (pc) M[ab$nr + seq_len(ab$nc), pr + seq_len(pc)] <- ab$Wc
 	M
 }
+# a Cholesky factor `ch` (NULL when the factorisation failed) whose diagonal spans less than 1e6 in squares
+.ae_chol_ok <- function(ch) {
+	if (is.null(ch)) return(FALSE)
+	d <- diag(ch)
+	min(d)^2 > 1e-12 * max(d)^2
+}
 
 # inverse of a penalised information matrix: the Cholesky inverse, then the Cholesky
 # inverse of the equilibrated matrix (unit diagonal, so the conditioning does not depend on
 # the units of the parameters), or the minimum-norm pseudo-inverse when it is numerically
 # singular, marked by attr `ae_singular`
 .ae_eb_inverse <- function(H) {
-	ch <- tryCatch(chol(H), error = function(e) NULL)
-	if (!is.null(ch)) {
-		d <- diag(ch)
-		if (min(d)^2 > 1e-12 * max(d)^2) return(chol2inv(ch))
-	}
+	ch <- tryCatch(chol(H), error = .lame_halt_through(function(e) NULL))
+	if (.ae_chol_ok(ch)) return(chol2inv(ch))
 	h <- diag(H)
 	if (all(is.finite(h)) && all(h > 0)) {
 		sc <- outer(1 / sqrt(h), 1 / sqrt(h))
-		chs <- tryCatch(chol((H + t(H)) / 2 * sc), error = function(e) NULL)
-		if (!is.null(chs)) {
-			d <- diag(chs)
-			if (min(d)^2 > 1e-12 * max(d)^2) return(chol2inv(chs) * sc)
-		}
+		chs <- tryCatch(chol((H + t(H)) / 2 * sc), error = .lame_halt_through(function(e) NULL))
+		if (.ae_chol_ok(chs)) return(chol2inv(chs) * sc)
 	}
 	eg <- eigen((H + t(H)) / 2, symmetric = TRUE)
 	keep <- eg$values > max(eg$values) * 1e-10
@@ -223,7 +238,7 @@
 # complement of the block; two separate inverses when either factor is singular
 .ae_eb_inverse_pair <- function(H, s) {
 	D <- H[s, s, drop = FALSE]
-	chD <- tryCatch(chol(D), error = function(e) NULL)
+	chD <- tryCatch(chol(D), error = .lame_halt_through(function(e) NULL))
 	r <- seq_len(nrow(H))[-s]
 	apart <- function() list(S = .ae_eb_inverse(H), Sc = .ae_eb_inverse(D))
 	if (is.null(chD) || !length(r)) return(apart())
@@ -233,7 +248,7 @@
 	B <- H[r, s, drop = FALSE]
 	BD <- B %*% Dinv
 	Sg <- H[r, r, drop = FALSE] - tcrossprod(BD, B)
-	chS <- tryCatch(chol((Sg + t(Sg)) / 2), error = function(e) NULL)
+	chS <- tryCatch(chol((Sg + t(Sg)) / 2), error = .lame_halt_through(function(e) NULL))
 	if (is.null(chS)) return(apart())
 	d <- c(dD, diag(chS))
 	if (!(min(d)^2 > 1e-12 * max(d)^2)) return(apart())
@@ -352,6 +367,18 @@
 	Css
 }
 
+# the working response of the actor step less the multiplicative term `Omat` (NULL at R = 0), from the
+# BCD dyad-level sums `st`: list(g0, rs, cs) for the coefficients, the row sums and the column sums
+.ae_eb_rhs <- function(ctx, Omat, st) {
+	g0 <- st$xtz; rs <- st$szr; cs <- st$szc
+	if (!is.null(Omat)) {
+		g0 <- g0 - ae_bcd_gtc_cpp(numeric(ctx$nr), numeric(ctx$nc), Omat, st$gm)
+		wo <- ctx$wsum * Omat
+		rs <- rs - rowSums(wo); cs <- cs - colSums(wo)
+	}
+	list(g0 = g0, rs = rs, cs = cs)
+}
+
 # one penalised linear solve plus the EM update of Sab
 #   Omat : the multiplicative term (NULL at R = 0)
 #   st   : the BCD dyad-level sums (sz, szr, szc, xtz, gm, gr, gc)
@@ -362,12 +389,8 @@
 	Lam <- .ae_eb_precision(sab, ab)
 	inv <- .ae_eb_system_inverse(ctx, Lam, schur = !is.null(hpg))
 	# right-hand side: the working response less the multiplicative term
-	g0 <- st$xtz; rs <- st$szr; cs <- st$szc
-	if (!is.null(Omat)) {
-		g0 <- g0 - ae_bcd_gtc_cpp(numeric(nr), numeric(nc), Omat, st$gm)
-		wo <- ctx$wsum * Omat
-		rs <- rs - rowSums(wo); cs <- cs - colSums(wo)
-	}
+	r <- .ae_eb_rhs(ctx, Omat, st)
+	g0 <- r$g0; rs <- r$rs; cs <- r$cs
 	rhs_th <- nu * g0
 	rhs_s <- if (sym) nu * (rs + cs) else c(rs, cs)
 	s <- ctx$i_s
@@ -393,6 +416,13 @@
 		sab_new = .ae_eb_update_sab(ab, alpha, inv$css)
 	)
 }
+# the EB context (.ae_eb_context()) of the weights `Warr` (zero where a cell carries none), with the dyad
+# sums `st` and the weight totals `wsum` it is formed from
+.ae_eb_weighted_context <- function(prep, ab, Warr) {
+	st <- ae_bcd_stats_cpp(Warr, Warr, prep$X, prep$nr, prep$nc, prep$Tt, prep$p_dyad, .ae_threads())
+	wsum <- rowSums(Warr, dims = 2L)
+	list(ctx = .ae_eb_context(ab, st, wsum, prep$p_dyad), st = st, wsum = wsum)
+}
 
 # Laplace correction and EM image of Sab at a fitted iterate, from its own weights
 # `w` and predictor `eta`, so the equations are checked at the iterate itself
@@ -401,9 +431,8 @@
 	observed <- is.finite(prep$Yarr)
 	Warr <- w
 	Warr[!observed | !is.finite(Warr)] <- 0
-	st <- ae_bcd_stats_cpp(Warr, Warr, prep$X, nr, nc, Tt, p, .ae_threads())
-	wsum <- rowSums(Warr, dims = 2L)
-	ctx <- .ae_eb_context(ab, st, wsum, p)
+	wc <- .ae_eb_weighted_context(prep, ab, Warr)
+	st <- wc$st; ctx <- wc$ctx
 	Lam <- .ae_eb_precision(fit$sab, ab)
 	if (identical(link, "identity")) {
 		# a Gaussian cell: the Laplace approximation is exact and there is no correction
@@ -427,6 +456,11 @@
 		sab_new = .ae_eb_update_sab(ab, al, inv$css)
 	)
 }
+# the EM image of one effect variance (entry k of the prior Sab0): the prior and the posterior second
+# moments (means `al`, variances `cv`) of the actors `act`
+.ae_eb_sab_var <- function(ab, k, al, act, cv) {
+	(ab$eta0 * ab$Sab0[k, k] + sum(al[act]^2 + cv[act])) / (sum(act) + ab$eta0 + ab$shift)
+}
 
 # EM update of the additive-effect covariance from the posterior second moments; `css` holds
 # the diagonal of the covariance of alpha and its (a_i, b_i) entries (.ae_eb_system_inverse())
@@ -436,8 +470,7 @@
 	ia <- ab$act_a
 	ca <- css$dg[seq_len(nr)]
 	if (identical(ab$kind, "symmetric")) {
-		va <- (ab$eta0 * ab$Sab0[1L, 1L] + sum(al_a[ia]^2 + ca[ia])) /
-			(sum(ia) + ab$eta0 + ab$shift)
+		va <- .ae_eb_sab_var(ab, 1L, al_a, ia, ca)
 		va <- max(va, .ae_sab_floor(ab))
 		return(diag(va, 2L))
 	}
@@ -445,8 +478,8 @@
 	ib <- ab$act_b
 	cb <- css$dg[nr + seq_len(nc)]
 	if (identical(ab$kind, "bipartite")) {
-		va <- (ab$eta0 * ab$Sab0[1L, 1L] + sum(al_a[ia]^2 + ca[ia])) / (sum(ia) + ab$eta0 + ab$shift)
-		vb <- (ab$eta0 * ab$Sab0[2L, 2L] + sum(al_b[ib]^2 + cb[ib])) / (sum(ib) + ab$eta0 + ab$shift)
+		va <- .ae_eb_sab_var(ab, 1L, al_a, ia, ca)
+		vb <- .ae_eb_sab_var(ab, 2L, al_b, ib, cb)
 		fl <- .ae_sab_floor(ab)
 		return(diag(c(max(va, fl), max(vb, fl))))
 	}
@@ -462,14 +495,7 @@
 		2L,
 		2L
 	)
-	new <- (ab$eta0 * ab$Sab0 + S2) / (sum(act) + ab$eta0 + ab$shift)
-	new <- (new + t(new)) / 2
-	# keep the covariance positive definite
-	d <- sqrt(pmax(diag(new), .ae_sab_floor(ab)))
-	r <- max(min(new[1L, 2L] / (d[1L] * d[2L]), 0.99), -0.99)
-	new[1L, 2L] <- new[2L, 1L] <- r * d[1L] * d[2L]
-	diag(new) <- d^2
-	new
+	.fast_sab_image(S2, sum(act), ab$eta0, ab$Sab0, ab$shift, .ae_sab_floor(ab))
 }
 
 # actor-effect part of the penalised objective at `sab` (deviance scale); with
@@ -521,8 +547,8 @@
 	i_s <- ctx$i_s
 	if (identical(ab$kind, "symmetric")) {
 		R <- ncol(fit$U)
-		Fm <- if (is.null(vb)) sweep(fit$U, 2L, sqrt(abs(fit$L)), "*") else vb$S$F
-		sg <- if (is.null(vb)) ifelse(fit$L < 0, -1, 1) else vb$S$sg
+		sf <- .ae_eb_sym_factors(fit, vb)
+		Fm <- sf$F; sg <- sf$sg
 		H <- matrix(0, m0 + R * nr, m0 + R * nr)
 		H[seq_len(m0), seq_len(m0)] <- H0
 		jf <- function(r) m0 + (r - 1L) * nr + seq_len(nr)
@@ -621,15 +647,8 @@
 # the penalised information of everything at a fitted iterate and its inverse; `w` holds the
 # iterate's Fisher weights
 .ae_eb_joint <- function(prep, ab, fit, w, R, cross = NULL) {
-	nr <- prep$nr; nc <- prep$nc; p <- prep$p_dyad; Tt <- prep$Tt
-	Warr <- w; Warr[!is.finite(Warr)] <- 0
-	st <- ae_bcd_stats_cpp(Warr, Warr, prep$X, nr, nc, Tt, p, .ae_threads())
-	wsum <- rowSums(Warr, dims = 2L)
-	ctx <- .ae_eb_context(ab, st, wsum, p)
-	# the cross weights of the pairs of a fit with a dyadic correlation
-	if (!is.null(cross)) {
-		ctx <- .ae_pair_add_cross(ctx, .ae_pair_cross(list(nr = nr, Tt = Tt, p = p, X = prep[["X"]]), cross))
-	}
+	ec <- .fast_eb_context(prep, ab, w, cross)
+	ctx <- ec$ctx; st <- ec$st; wsum <- ec$wsum
 	use_f <- R > 0L && !is.null(fit$U)
 	sys <- .ae_jb_system(ctx, ab, fit, if (use_f) R else 0L)
 	out <- list(ctx = ctx, st = st, wsum = wsum, sys = sys, lay = .ae_eb_layout(ctx, ab, if (use_f) R else 0L))
@@ -646,8 +665,9 @@
 
 # the minimal prep, prior, fit and Fisher weights, rebuilt from a fitted object
 .ae_eb_state <- function(object) {
-	# restore a withheld product (.ae_withhold_product) to its variational means
-	object <- .ae_product_restore(object)
+	# the fitted state behind the report (.ae_product_restore), in the unit the estimator works in
+	# whatever the units of the covariates (.ae_fit_to_work(), R/ame_als_rescale.R)
+	object <- .ae_fit_to_work(.ae_product_restore(object))
 	sym <- isTRUE(object$symmetric)
 	prep <- .ae_prep_from_canonical(
 		object$Y,
@@ -751,9 +771,8 @@
 	obs_d <- which(wsum > 0 | hp != 0)
 	for (start in seq(1L, length(obs_d), by = chunk)) {
 		idx <- obs_d[start:min(start + chunk - 1L, length(obs_d))]
-		I <- (idx - 1L) %% nr + 1L; J <- (idx - 1L) %/% nr + 1L
-		P <- sl$pos(I, J)
-		g <- if (R > 0L) sl$grad(I, J, sl$Fu, sl$Fv) else matrix(1, length(I), 2L)
+		cells <- .fast_chunk_cells(idx, nr, sl, R, sl$Fu, sl$Fv)
+		I <- cells$I; J <- cells$J; P <- cells$P; g <- cells$g
 		sg <- matrix(0, length(I), k)
 		for (a in seq_len(k)) for (b in seq_len(k)) sg[, a] <- sg[, a] + .ae_ji_ent(Sz, P[, a], P[, b]) * g[, b]
 		v <- rowSums(sg * g)
@@ -776,12 +795,15 @@
 # the posterior mean and variance of the linear predictor of every cell of
 # the design `X` (the fit's own when NULL), as arrays [n_row, n_col, T]
 .ae_eb_predictive <- function(object, X = NULL, displace = TRUE) {
-	# restore a withheld product (.ae_withhold_product) to its variational means
+	# the fitted state behind the report (.ae_product_restore)
 	object <- .ae_product_restore(object)
 	# a variational fit has its own posterior (ame_als_meanfield_fit.R)
 	if (displace && identical(object$eb$estimator, "variational")) {
 		return(.ae_mf_predictive(object, X))
 	}
+	# the state and the covariates asked for, in the unit the estimator works in
+	object <- .ae_fit_to_work(object)
+	X <- .ae_x_to_work(X, object)
 	lp <- .ae_eb_laplace_state(object)
 	prep <- lp$prep; ab <- lp$ab; fit <- lp$fit; R <- lp$R; jp <- lp$jp
 	nr <- prep$nr; nc <- prep$nc; p <- prep$p_dyad; Tt <- prep$Tt
@@ -797,11 +819,11 @@
 		-.ae_ji_mult(jp$Sz, .ae_eb_logdet_grad(lp, sl, jp$Sz, chunk))
 	} else numeric(Sf$d)
 	# the posterior means of the parameters
-	get <- function(pos) shift[pos]
-	a_t <- fit$a + get(lay$ia); b_t <- fit$b + get(lay$ib)
+	shift_at <- function(pos) shift[pos]
+	a_t <- fit$a + shift_at(lay$ia); b_t <- fit$b + shift_at(lay$ib)
 	if (R > 0L) {
-		Ut <- Fu + vapply(seq_len(R), function(r) get(lay$iu(r)), numeric(nr))
-		Vt <- if (sym) Ut else Fv + vapply(seq_len(R), function(r) get(lay$iv(r)), numeric(nc))
+		Ut <- Fu + vapply(seq_len(R), function(r) shift_at(lay$iu(r)), numeric(nr))
+		Vt <- if (sym) Ut else Fv + vapply(seq_len(R), function(r) shift_at(lay$iv(r)), numeric(nc))
 	}
 	# the mean of the predictor apart from the coefficients' part: additive
 	# effects, product and the covariance of the two factor rows
@@ -820,9 +842,8 @@
 	all_d <- seq_len(nr * nc)
 	for (start in seq(1L, length(all_d), by = chunk)) {
 		idx <- all_d[start:min(start + chunk - 1L, length(all_d))]
-		I <- (idx - 1L) %% nr + 1L; J <- (idx - 1L) %/% nr + 1L
-		P <- sl$pos(I, J)
-		g <- if (R > 0L) sl$grad(I, J, Ut, Vt) else matrix(1, length(I), 2L)
+		cells <- .fast_chunk_cells(idx, nr, sl, R, Ut, Vt)
+		I <- cells$I; J <- cells$J; P <- cells$P; g <- cells$g
 		vz <- numeric(length(I))
 		for (a in seq_len(k)) for (b in seq_len(k)) vz <- vz + g[, a] * g[, b] * .ae_ji_ent(Sf, P[, a], P[, b])
 		var_core[idx] <- vz
@@ -889,12 +910,20 @@
 		logdet_joint = ld_joint / ab$nu
 	)
 }
+# the factors of a symmetric fit in the coordinates of .ae_eb_extend(): F = U |L|^(1/2) with the signs `sg`
+# of the eigenvalues, from the fit or from its variational state `vb`
+.ae_eb_sym_factors <- function(fit, vb) {
+	list(
+		F = if (is.null(vb)) sweep(fit$U, 2L, sqrt(abs(fit$L)), "*") else vb$S$F,
+		sg = if (is.null(vb)) ifelse(fit$L < 0, -1, 1) else vb$S$sg
+	)
+}
 
 # gradient of the grand mean of the latent product in the factor coordinates of .ae_eb_extend
 .ae_eb_fold_grad <- function(ab, fit, vb = NULL) {
 	if (identical(ab$kind, "symmetric")) {
-		Fm <- if (is.null(vb)) sweep(fit$U, 2L, sqrt(abs(fit$L)), "*") else vb$S$F
-		sg <- if (is.null(vb)) ifelse(fit$L < 0, -1, 1) else vb$S$sg
+		sf <- .ae_eb_sym_factors(fit, vb)
+		Fm <- sf$F; sg <- sf$sg
 		return(rep(2 * sg * colMeans(Fm) / nrow(Fm), each = nrow(Fm)))
 	}
 	U <- fit$U; V <- fit[["V"]]
@@ -920,15 +949,8 @@
 	keep_inverse = FALSE
 ) {
 	nr <- prep$nr; nc <- prep$nc; p <- prep$p_dyad; Tt <- prep$Tt
-	Warr <- Wobs; Warr[!is.finite(Warr)] <- 0
-	# dyad-level sums of the weights and the design (the weights stand in for the response)
-	st <- ae_bcd_stats_cpp(Warr, Warr, prep$X, nr, nc, Tt, p, .ae_threads())
-	wsum <- rowSums(Warr, dims = 2L)
-	ctx <- .ae_eb_context(ab, st, wsum, p)
-	# the cross weights of the pairs of a fit with a dyadic correlation
-	if (!is.null(vb$cross)) {
-		ctx <- .ae_pair_add_cross(ctx, .ae_pair_cross(list(nr = nr, Tt = Tt, p = p, X = prep[["X"]]), vb$cross))
-	}
+	ec <- .fast_eb_context(prep, ab, Wobs, vb$cross)
+	ctx <- ec$ctx; st <- ec$st; wsum <- ec$wsum; Warr <- ec$Warr
 	m0 <- ctx$m
 	pa <- ctx$pa; pg <- ctx$pg
 	use_f <- R > 0L && !is.null(fit$U)
@@ -946,10 +968,10 @@
 			.ae_jb_logdet_z(sysf),
 			.ae_ak_logdet(.ae_ak_build(ctx, sys0$Lam))
 		),
-		error = function(e) {
+		error = .lame_halt_through(function(e) {
 			.ae_note_failure("eb_evidence", "the Laplace evidence (log marginal likelihood)", e)
 			NULL
-		}
+		})
 	)
 	# the evidence alone needs the log determinants, not the inverse (.ae_gauss_evidence)
 	if (isTRUE(evidence_only)) return(list(vcov = NULL, vcov_cond = NULL, evidence = evidence_of(), elbo = NULL))
@@ -980,10 +1002,10 @@
 	if (!is.null(evidence) && is.null(vb) && !is.null(Sf) && identical(ab$family, "poisson")) {
 		evidence$second_order <- tryCatch(
 			.ae_pln_second_order(Sf, ctx, ab, fit, R, wsum),
-			error = function(e) {
+			error = .lame_halt_through(function(e) {
 				.ae_note_failure("eb_second_order", "the second-order term of the count evidence", e)
 				NULL
-			}
+			})
 		)
 	}
 	# sds of the reported effects, positions and product cells (ame_als_report_se.R)
@@ -999,10 +1021,10 @@
 			X = prep[["X"]],
 			w = .ae_eb_gauge_weights(prep, ab, R)
 		),
-		error = function(e) {
+		error = .lame_halt_through(function(e) {
 			.ae_note_failure("eb_report_se", "the standard errors of the actor effects and the latent product", e)
 			NULL
-		}
+		})
 	) else NULL
 	# the uncertainty of hyperparameters the coefficients respond to: `extra` is one term or a
 	# list of terms, each adding var J J' with J = d coefficients / d log hyperparameter (and

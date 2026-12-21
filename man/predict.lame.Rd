@@ -27,16 +27,42 @@ counterfactual in-sample predictions; \code{NULL} returns the training-data
 predictions. With \code{h > 0}, a list of \code{h} arrays for the future
 periods; \code{NULL} reuses the last fitted period's covariates, which
 scores the forecast against stale covariates whenever they vary over time.
-Named rows and columns of actors the fit left out
-(\code{fit$dropped_actors}) are removed first.}
+A list named with the fit's periods is placed by period name, an unnamed
+one by position (other names are refused, class \code{lame_newdata_periods}).
+One array (or matrix, or data frame) given instead of a list is used for
+every period, as a covariate given once is at fit time. Rows and
+columns without names are read on the actors of that period's data as given
+at fit time; named ones by name, and actors the fit left out
+(\code{fit$dropped_actors}) are removed first. The predictions at
+\code{h = 0} are named by period, and a one-mode network has \code{NA} on
+the diagonal, as without \code{newdata}. On the response scale a binary
+fit's probabilities are averaged over the stored draws, as the fit's own
+are, so the fit's own covariates return \code{predict(fit)}; a fit that
+kept no draws of its effects and positions moves its fitted probability
+along the probit scale by the change of the linear predictor, scaled by
+the slope of the fitted probit on the fitted predictor, so the fit's own
+covariates again return \code{predict(fit)}. A data-induced ordinal fit predicts the
+category by the rule of its own fitted values: at each stored draw, one
+network is replicated at the new predictor and cut at the observed
+category shares, and the categories are averaged over the draws. These predictions are
+simulated from the stored draws with the fit's seed, so a call repeats its
+values and leaves the session's stream unchanged; at the fit's own
+covariates they differ from \code{predict(fit)} by simulation error only.
+A Poisson fit gives the mean count at the posterior-mean predictor and
+variance, as its fitted values do (the mean count per draw has no finite
+posterior mean).}
 
 \item{type}{Character; \code{"response"} (default) or \code{"link"}.}
 
 \item{h}{Integer >= 0: forecast horizon. When \code{h = 0} (default),
 returns in-sample predictions as before. When \code{h > 0}, propagates
 the AR(1) (or RW1) state-space model forward by \code{h} periods and
-returns a list of \code{h} matrices (one per future period). Requires
-at least one dynamic component on the fit. Warns when posterior
+returns a list of \code{h} matrices (one per future period). For a fit
+with no dynamic component the forecast repeats the fitted values of the
+last period. On the response scale a data-induced ordinal forecast is the
+expected category, its outcomes replicated with the category shares of the
+last period, as \code{YPM} in sample. Warns
+when posterior
 \eqn{\rho_\beta} is near 1.
 Coefficient innovations retain the fitted design-based scale. An AR(1)
 coefficient reverts to its long-run mean and an RW1 coefficient keeps its
@@ -57,7 +83,12 @@ path (and the intercept path of \code{dynamic_ab}) with variance
 \eqn{\sigma^2 d}, RW2 and Matern 3/2 paths by their conditional at the
 future times; positions of kinds ar1, t and snap and the deviations of
 \code{dynamic_ab} likewise, a snap position resetting over gap \eqn{d}
-with probability \eqn{1 - (1 - \pi)^d}, \eqn{\pi} = \code{pi_snap}.}
+with probability \eqn{1 - (1 - \pi)^d}, \eqn{\pi} = \code{pi_snap}.
+In a model with an intercept the innovations of the \code{dynamic_ab}
+deviations are centred over the actors in each future period, as in the
+sampler: they sum to zero over the \eqn{n} actors (rows for the sender
+effects, columns for the receiver effects), and one actor's innovation
+has variance \eqn{(1 - 1/n)} times the one above.}
 
 \item{by_draw}{When \code{TRUE} and \code{h > 0}, returns an
 \code{n x n x h x n_draws} array of per-draw forecasts instead of
@@ -104,7 +135,7 @@ Default \code{NULL} uses all stored draws. Ignored for in-sample
 \item{seed}{Optional RNG seed for the \code{h > 0} forecast draws,
 making forecasts reproducible. Ignored when \code{h = 0}.}
 
-\item{...}{Additional arguments (not used).}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 With \code{interval = "none"} and \code{by_draw = FALSE}, a list of

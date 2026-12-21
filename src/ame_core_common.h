@@ -215,6 +215,17 @@ template <class RNG> inline double draw_z(RNG& g, int y, double m, double s, dou
 
 inline bool sign_ok(int y, double z) { return y == 1 ? z > 0.0 : (y == 0 ? z < 0.0 : true); }
 
+// ord as a uniform random order of 0, ..., ord.size() - 1 (Fisher-Yates from the last position)
+template <class RNG> inline void shuffle_order(RNG& g, std::vector<int>& ord) {
+	const int n = (int) ord.size();
+	for (int i = 0; i < n; i++) ord[i] = i;
+	for (int i = n - 1; i > 0; i--) {
+		int j = (int) std::floor(g.unif() * (i + 1));
+		if (j > i) j = i;
+		std::swap(ord[i], ord[j]);
+	}
+}
+
 // small dense helpers
 
 // lower cholesky factor of a small positive definite matrix; false if not positive definite
@@ -277,6 +288,14 @@ template <class RNG> inline mat rwish(RNG& g, const mat& S0, double nu) {
 }
 
 // entries g (diagonal) and d (off-diagonal) of Se^{-1/2}, Se = s2 [1 rho; rho 1]
+// the dyadic correlation stays inside |rho| < 1 - rho_edge. Nearer the edge the pair whitening
+// (1 - rho^2)^(-1/2) is so large that the terms it multiplies cancel below double precision (a data
+// set the model reproduces exactly, whose residual pairs are symmetric, drives rho there and the
+// coefficient and effect draws then fail); a proposal there is outside the support, an exact
+// restriction of the prior that no fit away from the edge meets (R113)
+constexpr double rho_edge = 1e-8;
+inline bool rho_inside(double r) { return std::fabs(r) < 1.0 - rho_edge; }
+
 inline void ise2(double s2, double rho, double& gg, double& dd) {
 	const double l1 = 1.0 / std::sqrt(1.0 + rho), l2 = 1.0 / std::sqrt(1.0 - rho), sc = 1.0 / std::sqrt(s2);
 	gg = 0.5 * (l1 + l2) * sc;

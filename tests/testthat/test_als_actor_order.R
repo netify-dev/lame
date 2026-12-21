@@ -97,9 +97,9 @@ test_that("a refit or a bootstrap of a fit made from unsorted data is that of th
 		# the data the fit holds lead back to the fit
 		expect_equal(unlist(fitted(rf)), unlist(fitted(f)), tolerance = 1e-3, label = lab)
 	}
-	bf = suppressWarnings(ame_als_bootstrap(ao_fit(d, method = "als"), R = 10, seed = 1, verbose = FALSE))
-	bh = suppressWarnings(ame_als_bootstrap(ao_fit(h, method = "als"), R = 10, seed = 1, verbose = FALSE))
-	expect_identical(bf$n_valid, 10L)
+	bf = suppressWarnings(ame_als_bootstrap(ao_fit(d, method = "als"), R = 40, seed = 1, verbose = FALSE))
+	bh = suppressWarnings(ame_als_bootstrap(ao_fit(h, method = "als"), R = 40, seed = 1, verbose = FALSE))
+	expect_identical(bf$n_valid, 40L)
 	expect_identical(bf$coefs, bh$coefs)
 	expect_identical(bf$a_coefs, bh$a_coefs)
 })

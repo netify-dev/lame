@@ -247,7 +247,8 @@ test_that("the cavity weights of a pair are the information matrix of the pair d
 gls_reference = function(f, d, pair = FALSE) {
 	n = d$n; y = d$Y[, , 1]; ok = which(is.finite(y)); idx = arrayInd(ok, c(n, n))
 	i = idx[, 1]; j = idx[, 2]
-	X = cbind(1, d$X[, , 1, 1][ok], d$X[, , 2, 1][ok], d$Xrow[i, 1], d$Xcol[j, 1])
+	# the columns in the order the fit reports its coefficients (the sampler's: intercept, row, column, dyadic)
+	X = cbind(1, d$Xrow[i, 1], d$Xcol[j, 1], d$X[, , 1, 1][ok], d$X[, , 2, 1][ok])
 	N = length(ok)
 	Z = matrix(0, N, 2 * n); Z[cbind(seq_len(N), i)] = 1; Z[cbind(seq_len(N), n + j)] = 1
 	sab = f$eb$sab
@@ -339,7 +340,7 @@ test_that("every kind of network converges at ranks 0 to 2, with node covariates
 		expect_true(all(is.finite(f$coefficients)) && all(is.finite(f$eb$se)) && all(f$eb$se > 0), label = lab)
 		expect_true(f$VC[["ve"]] > 0, label = lab)
 		expect_equal(is.null(f$eb$pair), kind != "directed", label = lab)
-		if (R > 0L) expect_equal(ncol(f$U), R, label = lab) else expect_null(f$UVPM)
+		if (R > 0L) expect_equal(ncol(f$U), R, label = lab) else expect_true(all(f$UVPM == 0), label = lab)
 		expect_equal(length(f$EZ), nt, label = lab)
 	}
 })
@@ -352,13 +353,10 @@ test_that("the rank that the evidence picks is the generating one, and the produ
 	f = fit_norm(d, 2)
 	dc = function(P) P - rowMeans(P) - rep(colMeans(P), each = nrow(P)) + mean(P)
 	expect_gt(cor(as.vector(dc(f$UVPM)), as.vector(dc(d$truth$O))), 0.8)
-	# the over-ranked fit converges with a product of the same size; spread over more loadings its signal can fall below
-	# the threshold, and then the product is withheld and the evidence names the generating rank
+	# the over-ranked fit converges with a product of the same size
 	f3 = fit_norm(d, 3)
 	expect_true(f3$converged)
-	P3 = if (lame:::.ae_product_is_withheld(f3)) f3$eb$product_withheld$means$UVPM else f3$UVPM
-	expect_lt(abs(sqrt(sum(dc(P3)^2)) / sqrt(sum(dc(f$UVPM)^2)) - 1), 0.1)
-	if (lame:::.ae_product_is_withheld(f3)) expect_identical(f3$eb$product_withheld$rank_chosen, 2L)
+	expect_lt(abs(sqrt(sum(dc(f3$UVPM)^2)) / sqrt(sum(dc(f$UVPM)^2)) - 1), 0.1)
 })
 
 test_that("the dyadic correlation is estimated, shortens the interval of a covariate its cells do not share, and is absent where there are no pairs", {
@@ -367,8 +365,9 @@ test_that("the dyadic correlation is estimated, shortens the interval of a covar
 	f = fit_norm(d, 0); f0 = fit_norm(d, 0, dcor = FALSE)
 	expect_lt(abs(f$VC[["rho"]] - 0.6), 0.1)
 	expect_equal(f$rho_estimation$method, "bivariate normal pair likelihood")
-	# the independent-cell fit reports the post hoc correlation of its residuals
-	expect_lt(abs(f0$VC[["rho"]] - f$VC[["rho"]]), 0.06); expect_null(f0$eb$pair)
+	# the independent-cell fit has no dyadic correlation; the correlation of its residuals is kept in rho_working
+	expect_identical(f0$VC[["rho"]], 0); expect_null(f0$eb$pair)
+	expect_lt(abs(f0$rho_working - f$VC[["rho"]]), 0.06)
 	expect_lt(f$eb$se[["x1_dyad"]], f0$eb$se[["x1_dyad"]])
 	fb = fit_norm(
 		sim_norm_net(20, kind = "bipartite", seed = 32, m = 25),
@@ -447,10 +446,10 @@ test_that("an undirected product rescales with the response, in any units the es
 	}
 })
 
-test_that("a response without variation is refused with the remedy; one in units beyond the conditioning is rescaled", {
+test_that("a response without variation is refused; one in units beyond the conditioning is rescaled", {
 	n = 12
 	Y = matrix(2, n, n); diag(Y) = NA
-	expect_error(ame_als(Y, family = "normal", verbose = FALSE), class = "lame_als_data")
+	expect_error(ame_als(Y, family = "normal", verbose = FALSE), class = "lame_constant_network")
 	set.seed(5); Y2 = matrix(rnorm(n * n), n) * 1e-9; diag(Y2) = NA
 	f2 = ame_als(Y2, family = "normal", verbose = FALSE)
 	expect_equal(f2$meta$response_scale, sd(Y2, na.rm = TRUE))
@@ -463,30 +462,47 @@ test_that("a response without variation is refused with the remedy; one in units
 	expect_true(all(is.finite(coef(f))))
 })
 
-test_that("nearly collinear covariates get a huge standard error, also when the design is collinear to rounding", {
+test_that("nearly collinear covariates get a huge standard error, and a design collinear to five digits is refused by name", {
 	skip_on_cran()
 	set.seed(84); n = 30
 	Y = matrix(rnorm(n * n), n, n); diag(Y) = NA
 	x1 = matrix(rnorm(n * n), n, n)
-	x2 = x1 + matrix(rnorm(n * n, 0, 1e-3), n, n)
-	f = suppressWarnings(
-		ame_als(
-			Y,
-			Xdyad = array(c(x1, x2), c(n, n, 2), dimnames = list(NULL, NULL, c("a", "b"))),
-			R = 0,
-			family = "normal",
-			verbose = FALSE
-		)
-	)
+	z = matrix(rnorm(n * n), n, n)
+	two = function(sdv) array(c(x1, x1 + sdv * z), c(n, n, 2), dimnames = list(NULL, NULL, c("a", "b")))
+	f = ame_als(Y, Xdyad = two(1e-3), R = 0, family = "normal", verbose = FALSE)
 	expect_true(f$converged)
 	# the flat coefficient prior leaves the collinear direction to the data, so no pseudo-inverse picks a small coefficient
 	expect_gt(min(f$eb$se[c("a_dyad", "b_dyad")]), 10)
-	# collinear to rounding: the refinement's correlation steps cycle at the budget, the relaxed extension
-	# converges, and the standard errors carry the collinear direction
-	x3 = x1 + matrix(rnorm(n * n, 0, 1e-6), n, n)
-	f3 = suppressWarnings(ame_als(Y, Xdyad = array(c(x1, x3), c(n, n, 2)), R = 0, family = "normal", verbose = FALSE))
-	expect_true(f3$converged)
-	expect_gt(min(f3$eb$se[c("dyad1_dyad", "dyad2_dyad")]), 1e3)
+	# equal to five digits: fitted, in no more iterations than the design at 1e-3 (the step of the coefficients is
+	# measured by what it moves in the predictor, so the two coefficients that only their difference tells apart
+	# do not keep the iteration going), and the standard errors carry the collinear direction
+	f5 = ame_als(Y, Xdyad = two(1e-5), R = 0, family = "normal", verbose = FALSE)
+	expect_true(f5$converged)
+	expect_lte(sum(f5$eb$variational$iterations), sum(f$eb$variational$iterations) + 5)
+	expect_gt(min(f5$eb$se[c("a_dyad", "b_dyad")]), 1e3)
+	expect_equal(sum(coef(f5)[c("a_dyad", "b_dyad")]), sum(coef(f)[c("a_dyad", "b_dyad")]), tolerance = 1e-4)
+	expect_equal(fitted(f5), fitted(f), tolerance = 1e-3)
+	# equal to six digits: the cross products keep too few digits for the iteration to come to rest (every kind
+	# of fast fit stalled there, and a two-mode one stopped without its covariance), so the door refuses by name
+	e = tryCatch(ame_als(Y, Xdyad = two(1e-6), R = 0, family = "normal", verbose = FALSE), error = function(e) e)
+	expect_s3_class(e, "lame_design_rank")
+	expect_identical(e$aliased, "b_dyad")
+	expect_match(conditionMessage(e), "numerically rank-deficient")
+	expect_match(conditionMessage(e), "fewer than six digits")
+	Yc = matrix(rpois(n * 24, 2), n, 24)
+	for (fam in c("normal", "poisson", "binary")) {
+		yb = if (fam == "binary") 1 * (Yc > 1) else if (fam == "normal") Yc + 0.5 else Yc
+		X2 = function(sdv) array(c(x1[, 1:24], (x1 + sdv * z)[, 1:24]), c(n, 24, 2))
+		expect_s3_class(
+			tryCatch(ame_als(yb, Xdyad = X2(1e-6), R = 0, family = fam, mode = "bipartite", verbose = FALSE), error = function(e) e),
+			"lame_design_rank"
+		)
+		g = ame_als(yb, Xdyad = X2(1e-5), R = 0, family = fam, mode = "bipartite", verbose = FALSE)
+		expect_true(g$converged)
+		expect_true(all(is.finite(g$eb$se)))
+	}
+	# the samplers work through the same cross products without a fixed point to reach: their door stays at 1.5e-7
+	expect_error(lame:::.lame_check_design_rank(list(array(c(rep(1, n * n), two(1e-6)), c(n, n, 3))), Y), NA)
 })
 
 test_that("fitted values, predictions, residuals, simulation and the summary work on a normal empirical-Bayes fit", {
@@ -515,8 +531,8 @@ test_that("a refit on the same data returns the fit, and a refit and a bootstrap
 	expect_equal(rf$coefficients, f$coefficients, tolerance = 1e-4)
 	expect_equal(rf$VC[["ve"]], f$VC[["ve"]], tolerance = 1e-4)
 	expect_equal(rf$eb$log_marginal, f$eb$log_marginal, tolerance = 1e-3)
-	bt = suppressWarnings(ame_als_bootstrap(f, R = 12, seed = 4, verbose = FALSE))
-	expect_equal(bt$n_valid, 12L)
+	bt = suppressWarnings(ame_als_bootstrap(f, R = 40, seed = 4, verbose = FALSE))
+	expect_equal(bt$n_valid, 40L)
 	expect_true(all(is.finite(bt$se)))
 	ci = suppressWarnings(confint(bt)); expect_true(all(names(f$coefficients) %in% rownames(ci)))
 })

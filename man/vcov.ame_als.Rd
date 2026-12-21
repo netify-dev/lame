@@ -9,11 +9,14 @@
 \arguments{
 \item{object}{an \code{ame_als} fit.}
 
-\item{...}{ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 A covariance matrix with matching row/column names, covering every
-coefficient of \code{coef()}.
+coefficient of \code{coef()}. When \code{coef()} is a coefficient by period
+matrix (a fit whose intercept or coefficients move by period), it covers
+every coefficient in every period, named \code{name[period]}, periods
+outer and coefficients inner, as for a sampler fit.
 }
 \description{
 Returns the covariance matrix of every regression coefficient of an

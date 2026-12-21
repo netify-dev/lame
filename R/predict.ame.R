@@ -10,12 +10,28 @@
 #'   covariates the model was fit with (same order; do not include the
 #'   intercept or nodal-covariate slices). Nodal covariates cannot be
 #'   changed at prediction time -- their fitted contribution is reused.
-#'   Named rows and columns of actors the fit left out
-#'   (\code{fit$dropped_actors}) are removed first.
-#'   When omitted, the fitted design is used. Explicit ordinal response predictions
+#'   Rows and columns without names are read on the actors of the data as
+#'   given at fit time, in that order; named ones by name. Actors the fit left
+#'   out (\code{fit$dropped_actors}) are removed first.
+#'   A matrix (one covariate), a data frame, a \code{Matrix} matrix or a named list of
+#'   matrices is read as the fit reads \code{Xdyad}. Named actors the data did not hold are
+#'   dropped; an actor of the data they lack is refused (class \code{lame_covariate_actors}).
+#'   When omitted, the fitted design is used. On the response scale a binary
+#'   fit's probabilities are averaged over the stored joint draws, as its
+#'   \code{YPM} is (when the fit kept no draws of its effects and positions, the
+#'   fitted probability moved along the probit scale by the change of the
+#'   linear predictor, so the fit's own covariates return its \code{YPM}); a Poisson fit gives the mean count at the
+#'   posterior-mean predictor and variance, as its \code{YPM} does. Explicit ordinal response predictions
 #'   average numeric category expectations over matched predictor and cutpoint
-#'   draws. Newdata predictions require saved draws for enabled additive and
-#'   latent effects; disabled effects and zero latent rank require no such draws.
+#'   draws. Ordinal fits with data-induced cutpoints predict the response by
+#'   the rule of their \code{YPM}: at each stored draw, one network is
+#'   replicated at the new predictor and cut at the observed category shares,
+#'   and the categories are averaged over the draws; the replicates are simulated from the
+#'   stored draws with the fit's seed, so a call repeats its values and leaves the session's stream
+#'   unchanged; at the fit's own covariates they differ from the fitted values
+#'   by simulation error only. Ordinal newdata predictions require saved draws for enabled
+#'   additive and latent effects; disabled effects and zero latent rank require
+#'   no such draws.
 #' @param type Character; type of prediction:
 #'   - "response": predicted values on response scale (default)
 #'   - "link": predicted values on link scale
@@ -25,14 +41,16 @@
 #'   Requires aligned additive and latent draws saved through
 #'   \code{posterior_options(save_ab = TRUE, save_UV = TRUE)}. With FALSE,
 #'   only observation noise is simulated around the fitted mean predictor.
-#' @param ... Additional arguments (not used)
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #'
 #' @return Depending on type:
 #'   - "response"/"link": Matrix of predictions
 #'   - "distribution": Array of posterior predictive samples
 #'
 #' @details Without \code{newdata}, \code{type = "response"} returns the
-#'   stored \code{YPM} (see \code{\link{fitted.ame}}).
+#'   stored \code{YPM} (see \code{\link{fitted.ame}}). Response and link
+#'   predictions of a one-mode network hold \code{NA} on the diagonal, as
+#'   \code{fitted()} does.
 #'
 #'   For MCMC Poisson models the response is the mean count of a cell,
 #'   \eqn{\exp(\eta + \sigma^2 / 2)}, at the posterior mean \eqn{\eta} of its
@@ -69,10 +87,20 @@ predict.ame <- function(
 	include_uncertainty = TRUE,
 	...
 ) {
+	.lame_refuse_dots(list(...), "predict")
+	# newdata in the forms the fit takes, read by actor name where named (R/entry_data.R)
+	newdata <- .lame_newdata_one(newdata, object, 1L, "dyad", strict = TRUE)
+	# argument checks (R/check_args.R)
+	.chk_newdata(newdata)
+	type <- .chk_choice(type)
+	.chk_count(n_samples, min = 1)
+	.chk_flag(include_uncertainty)
 	.lame_require_draws(object, "predict")
 
-	type <- match.arg(type)
-	newdata <- .lame_newdata_kept(newdata, object$dropped_actors)
+	type <- .chk_choice(type)
+	# unnamed newdata is read on the data's actors as given, named newdata by name; the actors the
+	# fit left out are removed (decision R14)
+	newdata <- .lame_newdata_on_grid(newdata, object, 1L, "dyad")
 
 	# network dimensions
 	n <- ifelse(object$mode == "bipartite", object$nA, nrow(object$YPM))
@@ -81,23 +109,17 @@ predict.ame <- function(
 	# newdata must carry one slice per dyadic coefficient
 	if (!is.null(newdata)) {
 		if (!is.array(newdata) || length(dim(newdata)) != 3) {
-			cli::cli_abort("newdata must be a 3-dimensional array")
+			.lame_abort("newdata must be a 3-dimensional array", class = "lame_bad_argument")
 		}
 		if (dim(newdata)[1] != n || dim(newdata)[2] != m) {
-			cli::cli_abort("newdata dimensions don't match model ({.val {n}} x {.val {m}})")
+			.lame_abort(c(
+				"{.arg newdata} must cover the {n} x {m} actors of the fit; it has {dim(newdata)[1]} x {dim(newdata)[2]}.",
+				"i" = "Give a value for every fitted actor ({.code NA} where it is not known)."
+			), class = c("lame_covariate_actors", "lame_bad_argument"))
 		}
-		# expected number of dyadic covariate slices
+		# one slice per dyadic coefficient, by name or by position (R96, R107)
 		beta_names <- colnames(object$BETA)
-		has_intercept <- !is.null(beta_names) && beta_names[1] == "intercept"
-		# dyadic covariates are the beta columns ending in "_dyad" or ".dyad"
-		n_dyad_expected <- if (is.null(beta_names)) ncol(object$BETA) - has_intercept
-		else sum(grepl("_dyad$|\\.dyad$", beta_names))
-		if (n_dyad_expected > 0L && dim(newdata)[3] != n_dyad_expected) {
-			cli::cli_abort(c(
-				"newdata has {.val {dim(newdata)[3]}} covariate slice{?s} but the model expects {.val {n_dyad_expected}}.",
-				"i" = "Supply the same dyadic covariates the model was fit with."
-			))
-		}
+		if (!is.null(beta_names)) .lame_newdata_cov_index(dimnames(newdata)[[3L]], dim(newdata)[3L], grep("_dyad$|\\.dyad$", beta_names, value = TRUE))
 		# realign named newdata to the fit's sorted actor order, which APM, BPM and UVPM follow
 		actor_order <- .fit_actor_order(object)
 		X <- .reorder_newdata_actors(newdata, actor_order$rows, actor_order$cols)
@@ -143,14 +165,24 @@ predict.ame <- function(
 				rownames(EZ) <- row_nm
 			if (!is.null(col_nm) && length(col_nm) == ncol(EZ))
 				colnames(EZ) <- col_nm
-			# inverse link for type = "response", else EZ on the link scale
+			# no self-tie on a one-mode network, as in fitted()
+			one_mode <- !identical(object$mode, "bipartite") && n == m
+			if (one_mode) diag(EZ) <- NA_real_
+			# inverse link for type = "response", else EZ on the link scale; an ordinal
+			# response is the expected category by the rule of the fit's own YPM
 			if (type == "response") {
-				out <- if (identical(object$family, "ordinal") &&
-						identical(object$ordinal_cutpoints, "explicit")) {
+				out <- if (identical(object$family, "ordinal")) {
 					design <- .build_full_design(X, beta_names, object[["X"]], n, m)
-					.ordinal_joint_response_mean(object, design)
+					if (identical(object$ordinal_cutpoints, "explicit")) .ordinal_joint_response_mean(object, design)
+					else .ordinal_induced_response_mean(object, design)
+				} else if (identical(object$family, "binary")) {
+					# the probability averaged over the stored joint draws, as the fit's YPM is; without
+					# the draws, the fitted probability moved by the change of the predictor
+					.ame_newdata_binary_mean(object, X, beta_names, n, m) %||%
+						.binary_mean_from_fitted(EZ, object$YPM, reconstruct_EZ(object))
 				} else .fit_to_response(object, EZ)
 				dimnames(out) <- dimnames(EZ)
+				if (one_mode) diag(out) <- NA_real_
 				return(out)
 			}
 			return(EZ)
@@ -170,7 +202,7 @@ predict.ame <- function(
 #' @noRd
 predict_distribution <- function(object, X, n_samples, include_uncertainty) {
 	if (length(n_samples) != 1L || !is.finite(n_samples) || n_samples < 1L || n_samples != as.integer(n_samples))
-		cli::cli_abort("n_samples must be a positive integer.")
+		.lame_abort("n_samples must be a positive integer.")
 	if (include_uncertainty) {
 		state <- .joint_predictive_state(object)
 		design <- if (is.null(X)) NULL else .build_full_design(
@@ -191,6 +223,60 @@ predict_distribution <- function(object, X, n_samples, include_uncertainty) {
 	fixed$VC <- matrix(colMeans(object$VC), nrow = 1L, dimnames = list(NULL, colnames(object$VC)))
 	if (!is.null(object$ALPHA)) fixed$ALPHA <- matrix(colMeans(object$ALPHA), nrow = 1L)
 	simplify2array(lapply(seq_len(n_samples), function(i) .predictive_observation(eta, fixed, 1L)$Y))
+}
+
+# probabilities of a binary fit at a new design, averaged over the stored joint draws as the fit's
+# YPM is; NULL when the fit did not keep the draws of its effects and positions
+.ame_newdata_binary_mean <- function(object, X, beta_names, n, m) {
+	state <- tryCatch(.joint_predictive_state(object), error = .lame_halt_through(function(e) NULL))
+	if (is.null(state)) return(NULL)
+	design <- .build_full_design(X, beta_names, object[["X"]], n, m)
+	sym <- isTRUE(object$symmetric) && !identical(object$mode, "bipartite")
+	p <- 0
+	for (s in state$index) {
+		eta <- .joint_predictor(object, state, s, 1L, design)
+		if (sym) eta <- (eta + t(eta)) / 2
+		p <- p + stats::pnorm(eta)
+	}
+	p / length(state$index)
+}
+
+# probabilities of a binary fit at a new linear predictor `eta` when the fit kept no draws of its
+# effects and positions: the fitted probability `ypm` moved along the probit scale by the change of
+# the predictor from the fitted `ez`, scaled by the slope of qnorm(ypm) on ez over the fit's cells
+# (the attenuation that averaging over the draws gave the fitted probabilities). At the fitted
+# design it is the fitted probability; cells are matched by actor name where both are named
+.binary_mean_from_fitted <- function(eta, ypm, ez) {
+	q_all <- stats::qnorm(ypm)
+	ok <- is.finite(q_all) & is.finite(ez)
+	k <- sum(q_all[ok] * ez[ok]) / sum(ez[ok]^2)
+	k <- if (is.finite(k) && k > 0) min(k, 1) else 1
+	dn <- dimnames(eta)
+	if (!is.null(dn[[1L]]) && !is.null(dn[[2L]]) && all(dn[[1L]] %in% rownames(ypm)) && all(dn[[2L]] %in% colnames(ypm))) {
+		q_all <- q_all[dn[[1L]], dn[[2L]], drop = FALSE]
+		ez <- ez[dn[[1L]], dn[[2L]], drop = FALSE]
+	} else if (!identical(dim(eta), dim(ypm))) {
+		q_all <- ez <- matrix(NA_real_, nrow(eta), ncol(eta))
+	}
+	# a cell the fit holds no probability for is read at the attenuated predictor itself
+	anchored <- !is.na(q_all) & is.finite(ez)
+	p <- stats::pnorm(k * eta)
+	p[anchored] <- stats::pnorm(q_all[anchored] + k * (eta[anchored] - ez[anchored]))
+	matrix(p, nrow(eta), ncol(eta), dimnames = dn)
+}
+
+# expected category of a data-induced ordinal fit at a new design, by the rule of the fit's YPM:
+# at each stored draw, one replicated network cut at the observed category shares, averaged over
+# the draws. the replicates use a fixed stream so that a prediction repeats, and the caller's
+# stream is restored
+.ordinal_induced_response_mean <- function(fit, design) {
+	state <- .joint_predictive_state(fit)
+	.lame_with_fit_seed(fit)
+	eta <- .joint_predictor_draws(fit, state, state$index, 1L, design)
+	d <- attr(eta, "grid_dim")
+	out <- .predictive_mean_draws(eta, fit, state$index, 1L, d[1L], d[2L])
+	if (identical(dim(out), dim(fit$YPM))) dimnames(out) <- dimnames(fit$YPM)
+	out
 }
 
 #' Transform linear predictor to response scale
@@ -222,7 +308,7 @@ transform_to_response <- function(Z, family, s2 = 0, exposure = 1) {
 #' event probabilities come from \code{predict(type = "distribution")}.
 #'
 #' @param object Fitted AME model object (class "ame").
-#' @param ... Additional arguments (not used).
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #'
 #' @return An n x n matrix (unipartite) or nA x nB matrix (bipartite) of
 #'   fitted values on the response scale. Diagonal entries are \code{NA} for
@@ -235,6 +321,7 @@ transform_to_response <- function(Z, family, s2 = 0, exposure = 1) {
 #'
 #' @export
 fitted.ame <- function(object, ...) {
+	.lame_refuse_dots(list(...), "fitted")
 	.lame_require_draws(object, "fitted")
 	return(object$YPM)
 }
@@ -254,19 +341,20 @@ fitted.ame <- function(object, ...) {
 #'   poisson \tab \eqn{\mu + \mu^2 (e^{\sigma^2_e} - 1)}, the variance of a
 #'     count when \eqn{y \sim \mathrm{Poisson}(e^z)} and
 #'     \eqn{z \sim N(\eta, \sigma^2_e)} \cr
-#'   ordinal \tab the variance of the category distribution at the
-#'     posterior-mean linear predictor; with explicit cutpoints the
-#'     posterior-mean cutpoints, with data-induced cutpoints those that
-#'     reproduce the observed category shares (the rule the posterior
-#'     predictive draws use)
+#'   ordinal \tab the variance of the category distribution whose mean is
+#'     \eqn{\mu}; with explicit cutpoints the posterior-mean cutpoints, with
+#'     data-induced cutpoints those that reproduce the observed category
+#'     shares (the rule the posterior predictive draws use)
 #' }
-#' A cell whose variance is zero has no standardised residual and is
-#' \code{NA}.
+#' A fitted value on the edge of the response (a probability of exactly 0 or
+#' 1, a mean count of 0, the lowest or highest ordinal level) has variance
+#' zero: a cell observed at that value has residual 0, any other cell there
+#' has no standardised residual and is \code{NA}.
 #'
 #' @param object Fitted AME model object (class "ame").
 #' @param type Character; \code{"response"} (default) for raw residuals or
 #'   \code{"pearson"} for standardized residuals.
-#' @param ... Additional arguments (not used).
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #'
 #' @return An n x n matrix (unipartite) or nA x nB matrix (bipartite) of
 #'   residuals. Entries where the original data was \code{NA} remain \code{NA}.
@@ -277,13 +365,16 @@ fitted.ame <- function(object, ...) {
 #'
 #' @export
 residuals.ame <- function(object, type = c("response", "pearson"), ...) {
+	.lame_refuse_dots(list(...), "residuals")
+	# argument checks (R/check_args.R)
+	type <- .chk_choice(type)
 	.lame_require_draws(object, "residuals")
-	type <- match.arg(type)
+	type <- .chk_choice(type)
 
 	# exact lookup: `$Y` would partial-match `$YPM` on fits without Y (amen fits) and zero every residual
 	Y <- object[["Y", exact = TRUE]] %||% object[["Y_obs", exact = TRUE]]
 	if (is.null(Y)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"This fit does not store the observed {.var Y}, so residuals cannot be computed.",
 			"i" = "Refit with {.fn lame::ame}, which retains {.var Y} on the fit object."
 		))
@@ -311,10 +402,32 @@ residuals.ame <- function(object, type = c("response", "pearson"), ...) {
 #'   predictions. With \code{h > 0}, a list of \code{h} arrays for the future
 #'   periods; \code{NULL} reuses the last fitted period's covariates, which
 #'   scores the forecast against stale covariates whenever they vary over time.
-#'   Named rows and columns of actors the fit left out
-#'   (\code{fit$dropped_actors}) are removed first.
+#'   A list named with the fit's periods is placed by period name, an unnamed
+#'   one by position (other names are refused, class \code{lame_newdata_periods}).
+#'   One array (or matrix, or data frame) given instead of a list is used for
+#'   every period, as a covariate given once is at fit time. Rows and
+#'   columns without names are read on the actors of that period's data as given
+#'   at fit time; named ones by name, and actors the fit left out
+#'   (\code{fit$dropped_actors}) are removed first. The predictions at
+#'   \code{h = 0} are named by period, and a one-mode network has \code{NA} on
+#'   the diagonal, as without \code{newdata}. On the response scale a binary
+#'   fit's probabilities are averaged over the stored draws, as the fit's own
+#'   are, so the fit's own covariates return \code{predict(fit)}; a fit that
+#'   kept no draws of its effects and positions moves its fitted probability
+#'   along the probit scale by the change of the linear predictor, scaled by
+#'   the slope of the fitted probit on the fitted predictor, so the fit's own
+#'   covariates again return \code{predict(fit)}. A data-induced ordinal fit predicts the
+#'   category by the rule of its own fitted values: at each stored draw, one
+#'   network is replicated at the new predictor and cut at the observed
+#'   category shares, and the categories are averaged over the draws. These predictions are
+#'   simulated from the stored draws with the fit's seed, so a call repeats its
+#'   values and leaves the session's stream unchanged; at the fit's own
+#'   covariates they differ from \code{predict(fit)} by simulation error only.
+#'   A Poisson fit gives the mean count at the posterior-mean predictor and
+#'   variance, as its fitted values do (the mean count per draw has no finite
+#'   posterior mean).
 #' @param type Character; \code{"response"} (default) or \code{"link"}.
-#' @param ... Additional arguments (not used).
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #'
 #' @return With \code{interval = "none"} and \code{by_draw = FALSE}, a list of
 #'   prediction matrices (one per period, or per horizon when \code{h > 0}).
@@ -355,8 +468,12 @@ residuals.ame <- function(object, type = c("response", "pearson"), ...) {
 #' @param h Integer >= 0: forecast horizon. When \code{h = 0} (default),
 #'   returns in-sample predictions as before. When \code{h > 0}, propagates
 #'   the AR(1) (or RW1) state-space model forward by \code{h} periods and
-#'   returns a list of \code{h} matrices (one per future period). Requires
-#'   at least one dynamic component on the fit. Warns when posterior
+#'   returns a list of \code{h} matrices (one per future period). For a fit
+#'   with no dynamic component the forecast repeats the fitted values of the
+#'   last period. On the response scale a data-induced ordinal forecast is the
+#'   expected category, its outcomes replicated with the category shares of the
+#'   last period, as \code{YPM} in sample. Warns
+#'   when posterior
 #'   \eqn{\rho_\beta} is near 1.
 #'   Coefficient innovations retain the fitted design-based scale. An AR(1)
 #'   coefficient reverts to its long-run mean and an RW1 coefficient keeps its
@@ -378,6 +495,11 @@ residuals.ame <- function(object, type = c("response", "pearson"), ...) {
 #'   future times; positions of kinds ar1, t and snap and the deviations of
 #'   \code{dynamic_ab} likewise, a snap position resetting over gap \eqn{d}
 #'   with probability \eqn{1 - (1 - \pi)^d}, \eqn{\pi} = \code{pi_snap}.
+#'   In a model with an intercept the innovations of the \code{dynamic_ab}
+#'   deviations are centred over the actors in each future period, as in the
+#'   sampler: they sum to zero over the \eqn{n} actors (rows for the sender
+#'   effects, columns for the receiver effects), and one actor's innovation
+#'   has variance \eqn{(1 - 1/n)} times the one above.
 #' @param by_draw When \code{TRUE} and \code{h > 0}, returns an
 #'   \code{n x n x h x n_draws} array of per-draw forecasts instead of
 #'   per-period means.
@@ -432,90 +554,37 @@ predict.lame <- function(
 	seed = NULL,
 	...
 ) {
+	.lame_refuse_dots(list(...), "predict")
+	# a covariate given once is used for every period, as at fit time (R/entry_data.R)
+	fc <- is.numeric(h) && length(h) == 1L && is.finite(h) && h > 0
+	newdata <- .lame_newdata_panel(newdata, object, if (fc) h else length(object$YPM %||% object$EZ), "dyad", forecast = fc, strict = !fc)
+	# argument checks (R/check_args.R)
+	.chk_newdata(newdata)
+	type <- .chk_choice(type)
+	.chk_count(h)
+	.chk_flag(by_draw)
+	interval <- .chk_choice(interval)
+	.chk_numbers(probs, lower = 0, upper = 1, len = 2L)
+	.chk_numbers(newexposure, lower = 0, null_ok = TRUE)
+	.chk_count(n_draws, min = 1, null_ok = TRUE)
+	.chk_seed(seed, null_ok = TRUE)
 	.lame_require_draws(object, "predict")
-	type <- match.arg(type)
-	interval <- match.arg(interval)
+	type <- .chk_choice(type)
+	interval <- .chk_choice(interval)
 	family <- object$family %||% "normal"
-	newdata <- .lame_newdata_kept(newdata, object$dropped_actors)
+	# a forecast's newdata (future periods) loses the actors the fit left out, by name; in-sample
+	# newdata is placed below, by period and on each period's actors (decision R14)
+	if (!is.null(h) && length(h) == 1L && is.finite(h) && h > 0L) newdata <- .lame_newdata_kept(newdata, object$dropped_actors)
 
 	# h > 0 forecasts the AR(1)/rw1 state forward through .forecast_lame(); negative h is refused
 	if (!is.null(h) && length(h) == 1L && is.finite(h) && h < 0L) {
-		cli::cli_abort("{.arg h} must be at least 0; got {.val {h}}.")
+		.lame_abort("{.arg h} must be at least 0; got {.val {h}}.")
 	}
 	explicit_ordinal <- identical(family, "ordinal") && identical(object$ordinal_cutpoints, "explicit")
 	want_interval <- interval %in% c("credible", "prediction")
 	if (!is.null(h) && h > 0L) {
-		# "credible" is the interval of the conditional mean; "prediction" draws the outcome,
-		# which only families with response-scale noise need
-		predictive <- identical(interval, "prediction")
-		if (predictive && !family %in% c("normal", "nrm", "poisson") && !explicit_ordinal) {
-			cli::cli_inform(c(
-				"i" = "{.code interval = \"prediction\"} on family {.val {family}} reports the interval on the tie probability.",
-				"i" = "A draw of the outcome itself is 0 or 1 (or a rank), so its own prediction interval carries no information; this is the {.code interval = \"credible\"} interval of the probability."
-			))
-			predictive <- FALSE
-		}
-		if (predictive && identical(type, "link") &&
-				!family %in% c("normal", "nrm")) {
-			cli::cli_abort(c(
-				"{.code interval = \"prediction\"} needs {.code type = \"response\"} on family {.val {family}}.",
-				"i" = "The outcome noise is on the response scale; the link scale has no outcome to draw."
-			))
-		}
-		# draws are kept (by_draw) so the interval quantiles can be taken
-		raw <- .forecast_lame(
-			object,
-			h = as.integer(h),
-			newdata = newdata,
-			newexposure = newexposure,
-			type = if (type == "response") "response" else "link",
-			by_draw = isTRUE(by_draw) || want_interval,
-			predictive = predictive,
-			n_draws = n_draws,
-			seed = seed
-		)
-		if (!want_interval) return(raw)
-		# raw is [n_a, n_b, h, n_draws]; summarise lower/median/upper per step
-		if (length(dim(raw)) != 4L) {
-			cli::cli_abort("Internal: expected a 4-D forecast array for interval summarisation.")
-		}
-		if (length(probs) != 2L || any(!is.finite(probs)) ||
-				any(probs <= 0) || any(probs >= 1) || probs[1L] >= probs[2L]) {
-			cli::cli_abort("{.arg probs} must be a strictly-ordered length-2 vector in (0, 1).")
-		}
-		h_int <- as.integer(h)
-		return(lapply(seq_len(h_int), function(k) {
-			slab <- raw[, , k, , drop = FALSE]
-			# drop the singleton third dim, keeping the actor dimnames as in the point path
-			slab <- array(
-				slab,
-				c(dim(slab)[1L], dim(slab)[2L], dim(slab)[4L]),
-				dimnames = list(dimnames(raw)[[1L]], dimnames(raw)[[2L]], NULL)
-			)
-			list(
-				lower = apply(
-					slab,
-					c(1L, 2L),
-					stats::quantile,
-					probs = probs[1L],
-					na.rm = TRUE
-				),
-				median = apply(
-					slab,
-					c(1L, 2L),
-					stats::quantile,
-					probs = 0.5,
-					na.rm = TRUE
-				),
-				upper = apply(
-					slab,
-					c(1L, 2L),
-					stats::quantile,
-					probs = probs[2L],
-					na.rm = TRUE
-				)
-			)
-		}))
+		return(.predict_lame_forecast(object, newdata, type, h, by_draw, interval, probs, newexposure, n_draws, seed,
+			family, explicit_ordinal, want_interval))
 	} else if (want_interval) {
 		cli::cli_warn(c(
 			"{.code interval = \"{interval}\"} only has an effect for {.code h > 0} forecasts.",
@@ -544,33 +613,139 @@ predict.lame <- function(
 	actor_slopes <- !is.null(object$dynamic_beta_per_actor)
 	if (actor_slopes && (!identical(object$per_actor_model_version, 2L) ||
 			!is.matrix(object$theta_actor_mean) || is.null(object$per_actor_design_idx))) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"Counterfactual predictions require corrected actor-specific coefficient summaries.",
 			"i" = "Refit with the current package and {.code keep_per_actor = \"summary\"} or {.code \"draws\"}."
 		))
 	}
-	# rebuild EZ per period from the new dyadic covariates, other terms held fixed
-	if (!is.list(newdata)) {
-		cli::cli_abort("{.arg newdata} must be a list of dyadic covariate arrays, one per time slice.")
+	# the new design of each period, other terms held fixed
+	nd <- .lame_newdata_designs(object, newdata)
+	n_t <- length(nd$designs)
+	ez_new <- .predict_lame_newdata_link(object, nd, type, explicit_ordinal, actor_slopes)
+	actor_order <- nd$actor_order
+	new_designs <- nd$designs
+	# periods named as the fit's, and no self-ties in a one-mode network
+	one_mode <- !identical(object$mode, "bipartite")
+	finish <- function(out) {
+		out <- lapply(out, function(x) {
+			if (one_mode && nrow(x) == ncol(x)) diag(x) <- NA_real_
+			x
+		})
+		names(out) <- names(object$EZ)
+		out
 	}
-	n_t <- length(object$EZ)
-	if (length(newdata) != n_t) {
-		cli::cli_abort(c(
-			"{.arg newdata} has {length(newdata)} slice{?s} but the fit has {.val {n_t}}.",
-			"i" = "Supply one dyadic covariate array per time period."
+	if (type == "link" || explicit_ordinal) return(finish(ez_new))
+	# the response-scale mean by the rule of the fit's own fitted values: a binary probability
+	# averaged over the stored joint draws, a data-induced ordinal category averaged over replicates
+	# drawn at each stored draw (with the fit's seed); without the draws, a binary probability is the
+	# fitted one moved by the change of the predictor and an ordinal category is drawn at the posterior means
+	if (family %in% c("binary", "ordinal")) {
+		avg <- .lame_newdata_response_mean(object, new_designs, actor_order, ez_new)
+		return(finish(lapply(seq_len(n_t), function(t) {
+			p <- avg[[t]]
+			dimnames(p) <- dimnames(ez_new[[t]])
+			p
+		})))
+	}
+	finish(lapply(seq_along(ez_new), function(t) .fit_to_response(object, ez_new[[t]], t)))
+}
+
+# the forecast of predict.lame() for h > 0 periods: the draw mean of each period, or with an interval
+# its lower, median and upper quantiles (probs) per cell; "prediction" draws the outcome of the families
+# with response-scale noise
+.predict_lame_forecast <- function(object, newdata, type, h, by_draw, interval, probs, newexposure, n_draws, seed,
+		family, explicit_ordinal, want_interval) {
+	# "credible" is the interval of the conditional mean; "prediction" draws the outcome,
+	# which only families with response-scale noise need
+	predictive <- identical(interval, "prediction")
+	if (predictive && !family %in% c("normal", "nrm", "poisson") && !explicit_ordinal) {
+		cli::cli_inform(if (identical(family, "ordinal")) c(
+			"i" = "{.code interval = \"prediction\"} on a data-induced ordinal fit reports the interval of the expected category.",
+			"i" = "A draw of the outcome itself is one category, so its own prediction interval carries little information; this is the {.code interval = \"credible\"} interval of the expected category."
+		) else c(
+			"i" = "{.code interval = \"prediction\"} on family {.val {family}} reports the interval on the tie probability.",
+			"i" = "A draw of the outcome itself is 0 or 1, so its own prediction interval carries no information; this is the {.code interval = \"credible\"} interval of the probability."
+		))
+		predictive <- FALSE
+	}
+	if (predictive && identical(type, "link") &&
+			!family %in% c("normal", "nrm")) {
+		.lame_abort(c(
+			"{.code interval = \"prediction\"} needs {.code type = \"response\"} on family {.val {family}}.",
+			"i" = "The outcome noise is on the response scale; the link scale has no outcome to draw."
 		))
 	}
+	# draws are kept (by_draw) so the interval quantiles can be taken
+	raw <- .forecast_lame(
+		object,
+		h = as.integer(h),
+		newdata = newdata,
+		newexposure = newexposure,
+		type = if (type == "response") "response" else "link",
+		by_draw = isTRUE(by_draw) || want_interval,
+		predictive = predictive,
+		n_draws = n_draws,
+		seed = seed
+	)
+	if (!want_interval) return(raw)
+	# raw is [n_a, n_b, h, n_draws]; summarise lower/median/upper per step
+	if (length(dim(raw)) != 4L) {
+		.lame_abort("Internal: expected a 4-D forecast array for interval summarisation.")
+	}
+	if (length(probs) != 2L || any(!is.finite(probs)) ||
+			any(probs <= 0) || any(probs >= 1) || probs[1L] >= probs[2L]) {
+		.lame_abort("{.arg probs} must be a strictly-ordered length-2 vector in (0, 1).")
+	}
+	h_int <- as.integer(h)
+	return(lapply(seq_len(h_int), function(k) {
+		slab <- raw[, , k, , drop = FALSE]
+		# drop the singleton third dim, keeping the actor dimnames as in the point path
+		slab <- array(
+			slab,
+			c(dim(slab)[1L], dim(slab)[2L], dim(slab)[4L]),
+			dimnames = list(dimnames(raw)[[1L]], dimnames(raw)[[2L]], NULL)
+		)
+		list(
+			lower = apply(
+				slab,
+				c(1L, 2L),
+				stats::quantile,
+				probs = probs[1L],
+				na.rm = TRUE
+			),
+			median = apply(
+				slab,
+				c(1L, 2L),
+				stats::quantile,
+				probs = 0.5,
+				na.rm = TRUE
+			),
+			upper = apply(
+				slab,
+				c(1L, 2L),
+				stats::quantile,
+				probs = probs[2L],
+				na.rm = TRUE
+			)
+		)
+	}))
+}
+
+# the posterior-mean linear predictor of each period of in-sample newdata (nd, from
+# .lame_newdata_designs()): the coefficients on the new design, the actor-specific slopes, the additive
+# effects and the stored multiplicative term, symmetrised for a symmetric fit and labelled by the
+# prediction's actors; an explicit-cutpoint ordinal fit gives its response mean directly
+.predict_lame_newdata_link <- function(object, nd, type, explicit_ordinal, actor_slopes) {
+	n_t <- length(nd$designs)
 	# posterior-mean coefficients per period: p x T for dynamic_beta, the static mean repeated otherwise
 	if (length(dim(object$BETA)) == 3L) {
 		beta_per_t <- apply(object$BETA, c(2, 3), mean)
-		beta_names <- dimnames(object$BETA)[[2]]
 	} else {
 		beta_per_t <- matrix(
 			colMeans(object$BETA),
 			ncol(object$BETA),
 			length(object$EZ %||% list(1))
 		)
-		beta_names <- colnames(object$BETA)
 	}
 	# per-period multiplicative term from the stored posterior-mean product, the identified
 	# quantity that fit$EZ, fitted() and the forecaster use
@@ -582,28 +757,14 @@ predict.lame <- function(
 	} else {
 		rep(list(uv_pm), n_t)
 	}
-	# fitted per-period design (intercept, nodal and dyad slices); NULL for a dyad-only fit,
-	# where .build_full_design() adds the intercept slice
-	fitted_design_list <- object[["Xlist", exact = TRUE]] %||% object[["X", exact = TRUE]]
-	# realign each newdata slice by name to the fit's sorted actor order
-	actor_order <- .fit_actor_order(object)
+	actor_order <- nd$actor_order
 	ez_new <- vector("list", n_t)
+	# per period, the new design and the positions of its actors, for the draw average below
+	new_designs <- nd$designs
 	for (t in seq_len(n_t)) {
-		Xn <- newdata[[t]]
-		if (length(dim(Xn)) == 2L) Xn <- array(Xn, c(dim(Xn), 1L))
-		Xn <- .reorder_newdata_actors(Xn, actor_order$rows, actor_order$cols)
-		Xn <- .lame_tempered_prediction_design(object, Xn)
-		n_row <- dim(Xn)[1L]; n_col <- dim(Xn)[2L]
-		fd_t <- if (is.list(fitted_design_list)) fitted_design_list[[t]] else fitted_design_list
-		# a slice may cover a subset of the actors (changing composition): effects, product and
-		# nodal design are selected by name; an unnamed slice of another size cannot be placed
-		sel <- .newdata_actor_select(Xn, actor_order, n_row, n_col, t)
-		if (!is.null(fd_t) && length(dim(fd_t)) == 3L &&
-				(dim(fd_t)[1L] != n_row || dim(fd_t)[2L] != n_col)) {
-			fd_t <- fd_t[sel$rows, sel$cols, , drop = FALSE]
-		}
-		# full design: dyad slices from newdata, intercept and nodal slices at their fitted values
-		Xfull_t <- .build_full_design(Xn, beta_names, fd_t, n_row, n_col)
+		sel <- new_designs[[t]]
+		Xfull_t <- sel$X
+		n_row <- length(sel$rows); n_col <- length(sel$cols)
 		if (explicit_ordinal && type == "response") {
 			xb <- .ordinal_joint_response_mean(object, Xfull_t, t, sel$rows, sel$cols)
 			dimnames(xb) <- list(
@@ -622,10 +783,9 @@ predict.lame <- function(
 			xb <- xb + sweep(x_actor, margin, object$theta_actor_mean[actors, t], "*")
 		}
 		# additive effects, per period when dynamic_ab
-		a_t <- if (!is.null(object$a_dynamic)) object$a_dynamic[, t] else object$APM
-		b_t <- if (!is.null(object$b_dynamic)) object$b_dynamic[, t] else object$BPM
-		# symmetric fits store no BPM: the receiver margin is the sender margin
-		if (is.null(b_t) && isTRUE(object$symmetric)) b_t <- a_t
+		ab_t <- .lame_ab_period(object, t)
+		a_t <- ab_t$a
+		b_t <- ab_t$b
 		if (!is.null(a_t) && length(a_t) != n_row) a_t <- a_t[sel$rows]
 		if (!is.null(b_t) && length(b_t) != n_col) b_t <- b_t[sel$cols]
 		if (!is.null(a_t)) for (i in seq_along(a_t)) xb[i, ] <- xb[i, ] + a_t[i]
@@ -648,8 +808,101 @@ predict.lame <- function(
 		if (!is.null(sel$col_names)) colnames(xb) <- sel$col_names
 		ez_new[[t]] <- xb
 	}
-	if (type == "link" || explicit_ordinal) return(ez_new)
-	lapply(seq_along(ez_new), function(t) .fit_to_response(object, ez_new[[t]], t))
+	ez_new
+}
+
+# in-sample newdata of a panel fit, as .lame_newdata_panel() reads it, turned into the full design of
+# each period: placed by period, on the data's actor grid, in the fit's actor order (a named subset of
+# actors by name, changing composition), with the intercept and nodal slices at their fitted values.
+# predict() reads it; each period gives the design `X` and the
+# positions (`rows`, `cols`) and names of its actors in the fit's order
+.lame_newdata_designs <- function(object, newdata) {
+	if (!is.list(newdata)) {
+		.lame_abort(
+			c(
+				"{.arg newdata} must be a list of dyadic covariate arrays, one per period.",
+				"i" = "Give {.code newdata = list(<period> = <actor x actor x covariate array>, ...)}, named with the fit's periods or in their order."
+			),
+			class = "lame_newdata_form"
+		)
+	}
+	n_t <- length(object$EZ)
+	newdata <- .lame_newdata_period_list(newdata, object, n_t)
+	newdata <- lapply(seq_len(n_t), function(t) .lame_newdata_on_grid(newdata[[t]], object, t, "dyad"))
+	beta_names <- if (length(dim(object$BETA)) == 3L) dimnames(object$BETA)[[2L]] else colnames(object$BETA)
+	# fitted per-period design (intercept, nodal and dyad slices); NULL for a dyad-only fit,
+	# where .build_full_design() adds the intercept slice
+	fitted_design_list <- object[["Xlist", exact = TRUE]] %||% object[["X", exact = TRUE]]
+	actor_order <- .fit_actor_order(object)
+	designs <- lapply(seq_len(n_t), function(t) {
+		Xn <- newdata[[t]]
+		if (length(dim(Xn)) == 2L) Xn <- array(Xn, c(dim(Xn), 1L), dimnames = c(dimnames(Xn) %||% list(NULL, NULL), list(NULL)))
+		# realign the slice by name to the fit's sorted actor order
+		Xn <- .reorder_newdata_actors(Xn, actor_order$rows, actor_order$cols)
+		Xn <- .lame_tempered_prediction_design(object, Xn)
+		n_row <- dim(Xn)[1L]; n_col <- dim(Xn)[2L]
+		fd_t <- if (is.list(fitted_design_list)) fitted_design_list[[t]] else fitted_design_list
+		# a slice may cover a subset of the actors (changing composition): effects, product and
+		# nodal design are selected by name; an unnamed slice of another size cannot be placed
+		sel <- .newdata_actor_select(Xn, actor_order, n_row, n_col, t)
+		if (!is.null(sel$row_perm) || !is.null(sel$col_perm))
+			Xn <- Xn[sel$row_perm %||% seq_len(n_row), sel$col_perm %||% seq_len(n_col), , drop = FALSE]
+		if (!is.null(fd_t) && length(dim(fd_t)) == 3L &&
+				(dim(fd_t)[1L] != n_row || dim(fd_t)[2L] != n_col)) {
+			fd_t <- fd_t[sel$rows, sel$cols, , drop = FALSE]
+		}
+		# full design: dyad slices from newdata, intercept and nodal slices at their fitted values
+		c(list(X = .build_full_design(Xn, beta_names, fd_t, n_row, n_col)), sel)
+	})
+	list(designs = designs, actor_order = actor_order)
+}
+
+# response-scale mean of a binary or data-induced ordinal panel fit at new designs: per stored
+# joint draw, the tie probability or the category of one replicate, averaged over the draws as the
+# fit's own YPM is. a fit without the draws of its effects and positions: a binary probability by
+# .binary_mean_from_fitted(), an ordinal category at the posterior-mean predictor `ez_new` with the
+# posterior-mean variances (.predictive_replicates * 10 replicates)
+.lame_newdata_response_mean <- function(object, new_designs, actor_order, ez_new) {
+	ordinal <- identical(object$family, "ordinal")
+	state <- tryCatch(.joint_predictive_state(object), error = .lame_halt_through(function(e) NULL))
+	fitted_design <- object[["Xlist", exact = TRUE]]
+	if (!is.list(fitted_design)) state <- NULL
+	if (ordinal) .lame_with_fit_seed(object)
+	if (is.null(state) && !ordinal) {
+		link <- .lame_stored_link(object)
+		return(lapply(seq_along(ez_new), function(t) .binary_mean_from_fitted(ez_new[[t]], object$YPM[[t]], link[[t]])))
+	}
+	if (is.null(state)) {
+		fixed <- object
+		fixed$VC <- matrix(colMeans(object$VC), nrow = 1L, dimnames = list(NULL, colnames(object$VC)))
+		if (is.matrix(object$RHO)) fixed$RHO <- matrix(colMeans(object$RHO, na.rm = TRUE), nrow = 1L)
+		if (is.matrix(object$VE)) fixed$VE <- matrix(colMeans(object$VE, na.rm = TRUE), nrow = 1L)
+		fixed$BETA <- if (length(dim(object$BETA)) == 3L) object$BETA[1L, , , drop = FALSE] else object$BETA[1L, , drop = FALSE]
+		n_rep <- if (ordinal) .predictive_replicates * 10L else 1L
+		return(lapply(seq_along(ez_new), function(t) {
+			d <- dim(ez_new[[t]])
+			.predictive_mean_draws(matrix(as.vector(ez_new[[t]]), prod(d), n_rep), fixed, rep(1L, n_rep), t, d[1L], d[2L])
+		}))
+	}
+	beta_names <- dimnames(object$BETA)[[2L]]
+	rows <- actor_order$rows; cols <- actor_order$cols
+	n <- length(rows); m <- length(cols)
+	lapply(seq_along(new_designs), function(t) {
+		nd <- new_designs[[t]]
+		# the new slice placed on the fit's actor grid, other actors at their fitted design
+		X <- .lame_forecast_design(fitted_design[[t]], beta_names, rows, cols, n, m)
+		X[nd$rows, nd$cols, ] <- nd$X
+		eta <- .joint_predictor_draws(object, state, state$index, t, X)
+		# the cells of the slice's actors
+		if (length(nd$rows) != n || length(nd$cols) != m) eta <- eta[as.vector(outer(nd$rows, (nd$cols - 1L) * n, `+`)), , drop = FALSE]
+		.predictive_mean_draws(eta, object, state$index, t, length(nd$rows), length(nd$cols))
+	})
+}
+
+# replicates from the fit's own stream, so that a prediction repeats; the caller's stream is
+# restored when the calling function exits
+.lame_with_fit_seed <- function(fit, envir = parent.frame()) {
+	.local_seed(if (is.numeric(fit$seed) && length(fit$seed) == 1L && is.finite(fit$seed)) fit$seed else 6886L, envir)
 }
 
 # positions of a slice's actors in the fit's actor order: all of them, a named subset
@@ -660,15 +913,19 @@ predict.lame <- function(
 	cn <- if (length(dn) >= 2L) dn[[2L]] else NULL
 	pick <- function(nm, order, n, what) {
 		if (is.null(order) || length(order) == n) return(list(idx = seq_len(n), names = NULL))
-		if (!is.null(nm) && all(nm %in% order)) return(list(idx = match(nm, order), names = nm))
-		cli::cli_abort(c(
+		# a named subset is placed in the fit's actor order, as predict() without newdata reports it
+		if (!is.null(nm) && all(nm %in% order)) {
+			i <- match(nm, order); o <- order(i)
+			return(list(idx = i[o], names = nm[o], perm = o))
+		}
+		.lame_abort(c(
 			"{.arg newdata} period {t} has {n} {what} actor{?s} but the fit has {length(order)}.",
 			"i" = "Name the {what}s of every {.arg newdata} slice with the fitted actor names so a subset of actors can be placed."
 		))
 	}
 	r <- pick(rn, actor_order$rows, n_row, "row")
 	c <- pick(cn, actor_order$cols, n_col, "column")
-	list(rows = r$idx, cols = c$idx, row_names = r$names, col_names = c$names)
+	list(rows = r$idx, cols = c$idx, row_names = r$names, col_names = c$names, row_perm = r$perm, col_perm = c$perm)
 }
 
 #' Extract fitted values from LAME model
@@ -690,6 +947,7 @@ predict.lame <- function(
 #' @method fitted lame
 #' @export
 fitted.lame <- function(object, ...) {
+	.lame_refuse_dots(list(...), "fitted")
 	.lame_require_draws(object, "fitted")
 	.lame_stored_fitted(object)
 }
@@ -702,25 +960,30 @@ fitted.lame <- function(object, ...) {
 #' residual variance for the normal family, \eqn{\mu (1 - \mu)} for binary,
 #' \eqn{\mu + \mu^2 (e^{\sigma^2_e} - 1)} for Poisson (the fitted mean
 #' \eqn{\mu} carries the exposure of the period), and the variance of the
-#' category distribution at the posterior-mean linear predictor for ordinal
-#' fits. A cell whose variance is zero is \code{NA}.
+#' category distribution whose mean is \eqn{\mu} for ordinal fits. Where the
+#' variance is zero a cell observed at its fitted value has residual 0 and
+#' any other cell is \code{NA}.
 #'
 #' @param object Fitted LAME model
 #' @param type Type of residuals ("response" or "pearson")
 #' @param ... Additional arguments
 #'
-#' @return List of residual matrices (one per time point)
+#' @return List of residual matrices, one per time period, named by period as
+#'   \code{fitted()} is
 #'
 #' @method residuals lame
 #' @export
 residuals.lame <- function(object, type = c("response", "pearson"), ...) {
+	.lame_refuse_dots(list(...), "residuals")
+	# argument checks (R/check_args.R)
+	type <- .chk_choice(type)
 	.lame_require_draws(object, "residuals")
-	type <- match.arg(type)
+	type <- .chk_choice(type)
 
 	# exact lookup: `$Y` would partial-match `$YPM` on fits without Y
 	Y <- object[["Y", exact = TRUE]]
 	if (is.null(Y)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"This fit does not store the observed {.var Y}, so residuals cannot be computed.",
 			"i" = "Refit with {.fn lame::lame}, which retains {.var Y} on the fit object."
 		))
@@ -739,23 +1002,18 @@ residuals.lame <- function(object, type = c("response", "pearson"), ...) {
 	ypm <- .lame_stored_fitted(object)
 	if (is.null(eta)) eta <- vector("list", length(ypm))
 
-	# lame stores Y and YPM as lists
-	mapply(function(y, ypm, eta_t) {
+	# lame stores Y and YPM as lists; the residuals carry the period names of the fit
+	out <- mapply(function(y, ypm, eta_t) {
 		# under changing composition Y covers every actor and YPM only the period's own:
-		# take Y's cells for those actors
-		if (!identical(dim(y), dim(ypm)) && !is.null(rownames(y)) &&
-				!is.null(rownames(ypm)) && !is.null(colnames(ypm)) &&
-				all(rownames(ypm) %in% rownames(y)) && all(colnames(ypm) %in% colnames(y))) {
-			y <- y[rownames(ypm), colnames(ypm), drop = FALSE]
-		}
+		# take Y's cells for those actors (.lame_match_cells)
+		y <- .lame_match_cells(y, ypm)
 		if (type == "response") {
 			y - ypm
 		} else {
-			if (!is.null(eta_t) && !identical(dim(eta_t), dim(ypm)) && !is.null(rownames(eta_t)) &&
-					!is.null(rownames(ypm)) && !is.null(colnames(eta_t)) && !is.null(colnames(ypm))) {
-				eta_t <- eta_t[rownames(ypm), colnames(ypm), drop = FALSE]
-			}
+			eta_t <- .lame_match_cells(eta_t, ypm)
 			.pearson_residual(object, y, ypm, eta_t)
 		}
-	}, Y, ypm, eta, SIMPLIFY = FALSE)
+	}, Y, ypm, eta, SIMPLIFY = FALSE, USE.NAMES = FALSE)
+	names(out) <- names(ypm)
+	out
 }

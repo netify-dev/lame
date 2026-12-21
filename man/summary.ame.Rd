@@ -4,13 +4,15 @@
 \alias{summary.ame}
 \title{Summary of an AME object}
 \usage{
-\method{summary}{ame}(object, ...)
+\method{summary}{ame}(object, digits = NULL, ...)
 }
 \arguments{
 \item{object}{an object of class "ame", typically the result of fitting an
 AME model using the \code{ame} function}
 
-\item{...}{additional parameters (currently not used)}
+\item{digits}{digits of the printed summary, kept in the summary for its print method (whose own \code{digits} overrides it).}
+
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 A list of class "summary.ame" containing:
@@ -24,6 +26,9 @@ for a single network, where no rule withholds it}
 \item{prior_supplied}{\code{TRUE} when the fit's \code{prior} carried
 \code{Sab0}, \code{eta0} or \code{etaab}; the print method names the
 prior}
+\item{cutpoints}{for an ordinal fit with explicit cutpoints, their posterior
+means, standard deviations and 95\\% intervals, one row per pair of
+neighbouring categories (the first fixed at 0); \code{NULL} otherwise}
 }
 \description{
 Summarizes a fitted AME (Additive and Multiplicative Effects) model,
@@ -53,7 +58,9 @@ a row the model does not have: \code{ve} of a binary or ordinal model
 (fixed at 1), \code{rho} of a fit with \code{dcor = FALSE}, \code{cab}
 and \code{rho} of a bipartite model.}
 \item{Rhat, Threshold and ESS}{A fit of two or more chains adds the
-columns \code{Rhat}, \code{Threshold} and \code{ESS} to both tables.
+columns \code{Rhat}, \code{Threshold} and \code{ESS} to both tables
+(\code{Threshold} when the chains were compared: 60 stored draws a chain
+or more).
 \code{Rhat} is the split rank-normalised R-hat of Vehtari et al. (2021)
 on the draws the fit holds (the last block of every chain); for a
 monitored quantity it is the value in \code{fit$rhat}, and for a

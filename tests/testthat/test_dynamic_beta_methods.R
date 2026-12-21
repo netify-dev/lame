@@ -1,5 +1,5 @@
 # dynamic_beta methods: summary()'s rho_beta stationarity table, detect_change_point(), prior summaries, freeze_call / update(),
-# compact printing, pooling, gof_temporal(), rhat_dynamic_beta(), time_index / period_exposure, tidy, checkpointing, lfo(), forecasting, link inversion, autoplot and log-lik storage
+# compact printing, pooling, gof_temporal(), time_index / period_exposure, tidy, checkpointing, lfo(), forecasting, link inversion, autoplot and log-lik storage
 skip_on_cran()
 # diagnostics, prior summaries, freeze_call / update, compact printing
 test_that("stationarity warning fires when rho_beta posterior is forced near 1", {
@@ -326,28 +326,6 @@ test_that("gof_temporal errors on T < 3", {
 		"at least 3"
 	)
 })
-test_that("rhat_dynamic_beta requires at least two fits", {
-	fit = .fit_dynamic_beta_tidy()
-	expect_error(rhat_dynamic_beta(list(fit)), "at least two")
-})
-test_that("rhat_dynamic_beta requires dynamic_beta", {
-	data(YX_bin_list, envir = environment())
-	fit_s = suppressWarnings(lame(
-		YX_bin_list$Y,
-		YX_bin_list$X,
-		family = "binary",
-		R = 0,
-		nscan = 100,
-		burn = 25,
-		odens = 5,
-		verbose = FALSE,
-		plot = FALSE
-	))
-	expect_error(
-		rhat_dynamic_beta(list(fit_s, fit_s)),
-		"3-D"
-	)
-})
 # mixed frequency
 test_that("time_index strictly-increasing validation", {
 	data(YX_bin_list, envir = environment())
@@ -394,7 +372,7 @@ test_that("time_index equal-gap is byte-identical to no time_index", {
 	)))
 	expect_true(identical(fit_eq$BETA, fit_no$BETA))
 })
-# tidy.lame and prediction_draws_long
+# tidy.lame
 test_that("tidy.lame returns data frame with expected columns for dynamic fit", {
 	fit = .fit_dynamic_beta_tidy()
 	td = tidy(fit)
@@ -428,18 +406,6 @@ test_that("tidy.lame conf.int = FALSE drops CI columns", {
 	td = tidy(fit, conf.int = FALSE)
 	expect_false("conf.low" %in% names(td))
 	expect_false("conf.high" %in% names(td))
-})
-test_that("prediction_draws_long returns the right shape", {
-	fit = .fit_dynamic_beta_tidy()
-	pd = prediction_draws_long(fit, n_draws = 3L, type = "link", seed = 42)
-	expect_s3_class(pd, "data.frame")
-	# columns follow the tidybayes / marginaleffects convention (.draw / .iteration / .value) plus actor names from the dimnames of fit$Y
-	expect_true(all(c(
-		".chain", ".iteration", ".draw", "period",
-		"period_label", "i", "j", "actor_i", "actor_j", ".value"
-	)
-		%in% names(pd)))
-	expect_equal(nrow(pd), 3L * dim(fit$BETA)[3L] * 50L * 50L)
 })
 test_that("lame_resume continues from a checkpoint", {
 	data(YX_bin_list, envir = environment())
@@ -480,10 +446,10 @@ test_that("lame_resume continues from a checkpoint", {
 	))
 	expect_s3_class(fit2, "lame")
 	expect_true(nrow(fit2$BETA) >= 1L)
-	# the continuation ran from the saved state, without burn-in and with a
-	# seed advanced by the completed iterations
-	expect_identical(fit2$call$start_vals, as.name(".lame_resume_state"))
-	expect_identical(fit2$call$burn, as.integer(ck_obj$burn_remaining))
+	# the continuation ran from the saved state; the call it keeps is the
+	# user's, so update() and a later resume start from the data again
+	expect_null(fit2$call$start_vals)
+	expect_identical(fit2$call$burn, 50L)
 	expect_identical(fit2$call$seed, as.integer(6886 + ck_obj$iter))
 })
 test_that("lame_resume errors on missing checkpoint", {
@@ -571,30 +537,33 @@ test_that("forecast errors when h < 0", {
 	expect_error(predict(fit, h = -1L), "at least 0")
 })
 # family link inversion
-test_that("binary type='response' with newdata equals pnorm(type='link')", {
+test_that("binary type='response' with newdata averages pnorm over the draws", {
 	fit = .fit_dynamic_beta_prediction(nscan = 100, burn = 25, family = "binary")
 	data(YX_bin_list, envir = environment())
 	rsp = predict(fit, newdata = YX_bin_list$X, type = "response")
 	lnk = predict(fit, newdata = YX_bin_list$X, type = "link")
+	# the fitted covariates as newdata give the fitted probabilities
+	ypm = predict(fit, type = "response")
 	for (t in seq_along(rsp)) {
-		expect_lt(max(abs(rsp[[t]] - pnorm(lnk[[t]])), na.rm = TRUE), 1e-12)
+		expect_lt(max(abs(rsp[[t]] - ypm[[t]]), na.rm = TRUE), 1e-10)
+		expect_true(all(is.na(diag(rsp[[t]]))))
+		expect_true(all(abs(rsp[[t]] - pnorm(lnk[[t]])) < 0.2, na.rm = TRUE))
 	}
 })
 test_that("forecast type='response' matches family inverse-link per draw", {
 	fit = .fit_dynamic_beta_prediction(nscan = 100, burn = 25, family = "binary")
 	# by_draw = TRUE exposes per-draw eta and response, where response = pnorm(link) exactly; averaging over draws
 	# opens a Jensen gap, so the per-draw identity is tested
-	# the short chain leaves rho_beta near one, which the first forecast of the fit reports
+	# a short chain may leave rho_beta near one, which the first forecast of the fit then reports
 	set.seed(42)
-	expect_warning(
-		{
-			rsp = predict(fit, h = 2L, type = "response", by_draw = TRUE)
-		},
-		"Posterior 95% interval for"
-	)
-	set.seed(42); lnk = predict(fit, h = 2L, type = "link", by_draw = TRUE)
+	rsp = suppressWarnings(predict(fit, h = 2L, type = "response", by_draw = TRUE))
+	set.seed(42); lnk = suppressWarnings(predict(fit, h = 2L, type = "link", by_draw = TRUE))
 	expect_equal(dim(rsp), dim(lnk))
 	expect_lt(max(abs(rsp - pnorm(lnk)), na.rm = TRUE), 1e-12)
+	# draws of rho_beta at the unit root are reported by the first forecast of the fit
+	near = fit
+	near$RHO_BETA[] = 0.995
+	expect_warning(predict(near, h = 1L, type = "link"), "Posterior 95% interval for")
 })
 # autoplot.lame
 test_that("autoplot.lame returns a ggplot for dynamic_beta fit", {

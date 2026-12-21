@@ -297,8 +297,8 @@ test_that("a dynamic normal fit is an empirical-Bayes fit of the Gaussian model 
 	expect_identical(f$rho_estimation$n_pairs, f$eb$pair$n_pairs)
 	f0 = nrm_fit(d, dcor = FALSE)
 	expect_null(f0$eb$pair)
-	# a bootstrap count below the minimum is an error
-	expect_error(nrm_fit(d, bootstrap = 5L), class = "lame_als_bootstrap_replicates")
+	# the dynamic fast route runs no bootstrap: asking for one is refused before fitting
+	expect_error(nrm_fit(d, bootstrap = 5L), class = "lame_dynamic_eb_unsupported")
 	# the penalised fit keeps its fixed persistence and moment estimates
 	p = nrm_fit(d, bias_correct = "none")
 	expect_identical(p$bias_correct$method, "none")
@@ -494,9 +494,10 @@ test_that("moving effects report persistence and scale as estimates when the dat
 	expect_identical(sm$role, lame:::.lde_dynamics_role(TRUE))
 	expect_lt(abs(sm$persistence - 0.95), 0.15)
 	expect_lt(abs(sm$innovation_sd / 0.3 - 1), 0.25)
-	expect_false(any(c("ab_smoother", "uv_smoother", "sigma_ab") %in% c(names(f), names(f$eb))))
-	# an estimated persistence is also carried under the sampler's name, at the top level only
+	expect_false(any(c("ab_smoother", "uv_smoother", "sigma_ab") %in% names(f$eb)))
+	# the persistence and scale are also carried under the sampler's names, at the top level only
 	expect_identical(f$rho_ab, sm$persistence)
+	expect_equal(f$sigma_ab, sm$innovation_sd)
 	expect_false("rho_ab" %in% names(f$eb))
 	txt = paste(capture.output(print(f)), collapse = " ")
 	expect_match(txt, "are estimates under the lame\\(\\) hyperprior", fixed = FALSE)

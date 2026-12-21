@@ -58,7 +58,7 @@
 	for (nm in given) {
 		v <- prior[[nm]]
 		if (!is.numeric(v) || length(v) != 1L || !is.finite(v) || (identical(nm, "beta0_var") && v <= 0)) {
-			cli::cli_abort(
+			.lame_abort(
 				if (identical(nm, "beta0_var")) "{.code prior$beta0_var} must be a positive number." else
 					"{.code prior$beta0_mean} must be a finite number.",
 				class = "lame_prior_invalid"
@@ -70,12 +70,12 @@
 		"the model has no moving coefficient"
 	} else {
 		paste0(
-			"the moving coefficients are of kind ", paste(sort(unique(unname(kinds))), collapse = " and "),
+			"the moving coefficients are of kind ", paste(.lame_sort_names(unique(unname(kinds))), collapse = " and "),
 			", with no rw1 path (an ar1 path starts from its stationary law about its long-run mean, and the level of an",
 			" rw2 or matern32 path has the prior of a static coefficient)"
 		)
 	}
-	cli::cli_abort(
+	.lame_abort(
 		c(
 			"{.field {given}} of {.arg prior} {?does/do} not apply: {why}.",
 			"i" = "They set the prior of the first period of an rw1 path: a coefficient with {.code dynamic_beta_kind = \"rw1\"}, or the intercept path that {.arg dynamic_ab} adds when {.arg dynamic_beta_kind} is {.val ar1} or {.val rw1}.",

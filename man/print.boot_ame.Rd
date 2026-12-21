@@ -11,7 +11,7 @@
 
 \item{digits}{number of digits to display.}
 
-\item{...}{ignored.}
+\item{...}{must be empty: an extra argument is refused.}
 }
 \value{
 \code{x}, invisibly.

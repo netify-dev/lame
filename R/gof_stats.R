@@ -9,16 +9,18 @@
 #'   matrix where Y\\[i,j\\] represents the relationship from node i to node j.
 #'   For bipartite networks, an nA x nB matrix where Y\\[i,j\\]
 #'   represents the relationship from node i in set A to node j in set B.
-#'   Missing values (NA) are allowed and will be handled appropriately.
+#'   Missing values (NA) are allowed: a statistic is computed from the observed
+#'   cells, and a network without an observed cell returns \code{NA} for every statistic.
 #' @param mode character string specifying the network type: "unipartite" or "bipartite".
 #'   If NULL (default), attempts to infer from matrix dimensions (rectangular = bipartite,
 #'   square = unipartite). Note: square bipartite networks must specify mode="bipartite".
 #' @param family optional outcome family, passed to bipartite diagnostics.
 #'   Gaussian outcomes use \code{four.cycle.dep}, the mean standardized
-#'   product around fully observed rectangles; see \code{\link{gof_stats_bipartite}}.
+#'   product around fully observed rectangles; see Details.
 #' @param custom_gof optional function or list of functions to compute custom GOF statistics.
 #'   Each function should take Y as input and return a named numeric value or vector.
-#'   Custom statistics will be added to the standard statistics.
+#'   Custom statistics will be added to the standard statistics. Anything else
+#'   (a number, a name) is refused, as in the fits.
 #' @return A named numeric vector containing goodness-of-fit statistics.
 #'   For unipartite networks:
 #'   \describe{
@@ -34,7 +36,14 @@
 #'   \describe{
 #'     \item{sd.rowmean}{Standard deviation of row means (sender heterogeneity).}
 #'     \item{sd.colmean}{Standard deviation of column means (receiver heterogeneity).}
-#'     \item{four.cycles}{Count of four-cycles in the bipartite network.}
+#'     \item{four.cycles}{Count of four-cycles in the bipartite network of ties
+#'       (nonzero cells; for an ordinal response, cells above the lowest category
+#'       observed in that network (period)): two row nodes that both connect to the
+#'       same two column nodes. The count does not depend on how ordinal
+#'       categories are coded.}
+#'     \item{four.cycle.dep}{For Gaussian outcomes (\code{family = "normal"}),
+#'       weighted dependence over complete observed rectangles, as defined in
+#'       Details. Replaces the count.}
 #'   }
 #'
 #'   If custom_gof is provided, additional statistics will be included with their
@@ -65,6 +74,15 @@
 #' For bipartite networks with square dimensions (nA = nB), you must explicitly
 #' specify mode="bipartite" to ensure correct statistics are calculated.
 #'
+#' For Gaussian outcomes, \code{four.cycle.dep} is the mean product of
+#' four globally centered, sample-standardized values around each fully
+#' observed rectangle. It measures dependence among edge magnitudes.
+#' It returns \code{NA} when no complete rectangle is observed or the
+#' observed values have zero variance. Missing cells are not zeros.
+#' A nonzero-edge count is unsuitable for Gaussian predictive checks:
+#' continuous draws are nonzero almost surely, so fixing the observation
+#' mask fixes their four-cycle count regardless of model fit.
+#'
 #' Missing values in Y are handled by pairwise deletion for correlations and
 #' are excluded from matrix products in triadic calculations.
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
@@ -86,6 +104,11 @@
 #'
 #' @export gof_stats
 gof_stats <- function(Y, mode = NULL, custom_gof = NULL, family = NULL) {
+	if (is.character(family)) family <- unname(family)
+	# the check of the fits: a function or a list of functions, each returning numbers on Y
+	Y <- .chk_one_network(Y)
+	.chk_fit_specs$custom_gof(custom_gof, "custom_gof", environment())
+	.chk_custom_gof_obs(custom_gof, Y)
 
 	if (is.null(mode)) {
 		if (nrow(Y) != ncol(Y)) {
@@ -101,42 +124,30 @@ gof_stats <- function(Y, mode = NULL, custom_gof = NULL, family = NULL) {
 			}
 		}
 	} else {
-		mode <- match.arg(mode, c("unipartite", "bipartite"))
+		mode <- .chk_choice(mode, c("unipartite", "bipartite"))
 	}
 
 	if (mode == "bipartite") {
 		standard_gof <- gof_stats_bipartite(Y, warn_square = FALSE, family = family)
 	} else {
+		# rows that name the columns' actors in another order are read by name
+		Y <- .lame_rows_as_cols(Y)
 		standard_gof <- gof_stats_unipartite(Y)
 	}
 
-	if (!is.null(custom_gof)) {
-		custom_stats <- NULL
-
-		if (is.function(custom_gof)) {
-			custom_stats <- custom_gof(Y)
-		} else if (is.list(custom_gof)) {
-			custom_stats <- numeric()
-			for (i in seq_along(custom_gof)) {
-				if (is.function(custom_gof[[i]])) {
-					stat_result <- custom_gof[[i]](Y)
-					stat_name <- names(custom_gof)[i]
-					if (is.null(stat_name) || stat_name == "") {
-						stat_name <- paste0("custom", i)
-					}
-					names(stat_result) <- stat_name
-					custom_stats <- c(custom_stats, stat_result)
-				}
+	gof_result <- standard_gof
+	if (is.function(custom_gof)) {
+		gof_result <- c(standard_gof, .custom_gof_value(custom_gof, Y))
+	} else if (is.list(custom_gof)) {
+		for (i in seq_along(custom_gof)) {
+			stat_result <- .custom_gof_value(custom_gof[[i]], Y, 1L)
+			stat_name <- names(custom_gof)[i]
+			if (is.null(stat_name) || stat_name == "") {
+				stat_name <- paste0("custom", i)
 			}
+			names(stat_result) <- stat_name
+			gof_result <- c(gof_result, stat_result)
 		}
-
-		if (!is.null(custom_stats)) {
-			gof_result <- c(standard_gof, custom_stats)
-		} else {
-			gof_result <- standard_gof
-		}
-	} else {
-		gof_result <- standard_gof
 	}
 
 	return(gof_result)

@@ -42,6 +42,18 @@ inline int resolve_threads(int threads) {
 #endif
 }
 
+// body(i) for i = 0, ..., n - 1, split in static blocks over the threads of resolve_threads(threads) when there is
+// more than one; the body writes only the output elements of its own i, so the result does not depend on the threads
+template <class F>
+inline void for_cells(std::ptrdiff_t n, int threads, const F& body) {
+	const int nt = resolve_threads(threads);
+	(void) nt;
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
+#endif
+	for (std::ptrdiff_t i = 0; i < n; ++i) body(i);
+}
+
 static const double kLogSqrt2Pi = 0.918938533204672741780329736406;
 static const double kInvSqrt2 = 0.707106781186547524400844362105;
 static const double kTwoPi = 6.283185307179586476925286766559;
@@ -73,6 +85,18 @@ inline double log_plogis(double x) {
 	else if (t > 33.3) l = t;
 	else l = t + std::exp(-t);
 	return -l;
+}
+
+// --- the working response of a cell -------------------------------------------------------
+
+// the increment es / ew of the working response of a cell, capped at 30 in magnitude (the weight ew then |es| / 30)
+inline double capped_increment(double es, double& ew) {
+	double delta = es / std::max(ew, 1e-12);
+	if (std::fabs(delta) > 30.0) {
+		delta = delta > 0.0 ? 30.0 : -30.0;
+		ew = std::fabs(es) / 30.0;
+	}
+	return delta;
 }
 
 // --- Gauss Legendre rules ---------------------------------------------------------------
@@ -368,15 +392,19 @@ struct PlanCache {
 };
 
 // log Phi2(a, b; r): the series where the probability is at least 1e-6, the log-domain integral
-// where it is smaller or not finite; `pa_ref` is phid_ref(a) when the plan is of kind 0 (the caller
-// shares it among the nodes with a common a)
-inline double log_phi2_pre(double a, double b, const PairPlan& pp, double pa_ref) {
-	const double pb_ref = pp.bv.kind == 0 ? phid_ref(b) : 0.0;
+// where it is smaller or not finite; `pa_ref` and `pb_ref` are phid_ref(a) and phid_ref(b) when the plan is of
+// kind 0 (the caller shares them among the nodes with a common a or b)
+inline double log_phi2_refs(double a, double b, const PairPlan& pp, double pa_ref, double pb_ref) {
 	const double p = bvu_plan(-a, -b, pp.bv, pa_ref, pb_ref);
 	// (the integral is over the smaller of the two limits: Phi2 is symmetric in them, and the mass of the integrand
 	// sits below the smaller one, so a window under the larger limit can miss it altogether)
 	if (!std::isfinite(p) || p < 1e-6) return a <= b ? log_phi2_tail(a, b, pp.r, pp.kap) : log_phi2_tail(b, a, pp.r, pp.kap);
 	return std::log(std::max(p, 1e-300));
+}
+
+// the same with `pb_ref` formed here
+inline double log_phi2_pre(double a, double b, const PairPlan& pp, double pa_ref) {
+	return log_phi2_refs(a, b, pp, pa_ref, pp.bv.kind == 0 ? phid_ref(b) : 0.0);
 }
 
 inline double log_phi2_plan(double a, double b, const PairPlan& pp) {

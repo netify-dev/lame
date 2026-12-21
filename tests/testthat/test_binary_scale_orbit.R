@@ -215,7 +215,7 @@ test_that('with moving effects on a short panel of strong covariates the move gi
 			plot = FALSE,
 			prior = prior
 		)))$fit
-		fit$BETA[, 'X3_dyad', 1]
+		fit$BETA[, 'Xdyad3_dyad', 1]
 	}
 	on = run('on'); off = run('off')
 	expect_gt(coda::effectiveSize(on), 4 * coda::effectiveSize(off))

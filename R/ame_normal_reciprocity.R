@@ -2,7 +2,7 @@
 .ame_check_normal_g <- function(g, family, p) {
 	if (!identical(family, "normal") || p == 0L) return(invisible(NULL))
 	if (!is.numeric(g) || length(g) != 1L || !is.finite(g) || g <= 0) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"{.arg g} must be a finite positive numeric scalar for normal AME with regression coefficients.",
 				"i" = "The data-derived default can be zero for constant normal responses; supply an explicit positive {.arg g}."
@@ -38,33 +38,12 @@
 		any(x[pairs] != t(x)[pairs])
 	}, logical(1L)))
 	rank_bound <- actor_bound + asymmetric_columns
-	improper_from <- .lame_rho_improper_dyads()
-	if (R > 0) {
-		# shrinking all factor coordinates gives a conservative n*R volume power
-		factor_bound <- n * R
-		if (all_equal && m - (rank_bound + factor_bound) >= improper_from) {
-			cli::cli_abort(
-				c(
-					"This directed normal model has an improper posterior under the reciprocity prior.",
-					"i" = "All {m} observed reciprocal pairs are exactly equal; the actor/regression rank bound is {rank_bound}, and the factor bound is {factor_bound}. The posterior is improper once the pairs exceed the combined bound by {improper_from}.",
-					"i" = "Use {.code symmetric = TRUE} for an undirected network, or {.code dcor = FALSE} for fixed zero reciprocity."
-				),
-				class = "lame_improper_normal_reciprocity"
-			)
-		}
-		# a sufficient check only: it neither certifies propriety nor initializes factors
-		return(invisible(NULL))
+	# every pair equal: the one bound and refusal of every route (.lame_reciprocity_refuse)
+	if (all_equal) {
+		.lame_reciprocity_refuse(.lame_panel_reciprocity_bound(array(Y, c(dim(Y), 1L)), list(X), rvar, cvar, R))
 	}
-	if (all_equal && m - rank_bound >= improper_from) {
-		cli::cli_abort(
-			c(
-				"This directed normal model has an improper posterior under the reciprocity prior.",
-				"i" = "All {m} observed reciprocal pairs are exactly equal, but their antisymmetric mean design has rank at most {rank_bound}; the posterior is improper once the pairs exceed that rank by {improper_from}.",
-				"i" = "Use {.code symmetric = TRUE} for an undirected network, or {.code dcor = FALSE} for fixed zero reciprocity."
-			),
-			class = "lame_improper_normal_reciprocity"
-		)
-	}
+	# with factors the check is a sufficient one only: it neither certifies propriety nor initializes them
+	if (R > 0) return(invisible(NULL))
 	invisible(list(
 		reciprocal_pairs = m,
 		actor_rank_bound = actor_bound,
@@ -106,14 +85,14 @@
 	skew_variance <- drop(t(direction) %*% active %*% direction)
 	if (!is.finite(skew_variance) || skew_variance <= 0) {
 		if (!forest) return(NULL)
-		cli::cli_abort(
+		.lame_abort(
 			"The initial reciprocity refresh requires a finite positive actor contrast prior variance.",
 			class = "lame_normal_reciprocity_initialization"
 		)
 	}
 	if (dim(X)[3L] > 0L && (!is.numeric(g) || length(g) != 1L || !is.finite(g) || g <= 0)) {
 		if (!forest) return(NULL)
-		cli::cli_abort(
+		.lame_abort(
 			"The initial reciprocity refresh requires a finite positive {.arg g}; supply {.arg g} explicitly for constant normal responses.",
 			class = "lame_normal_reciprocity_initialization"
 		)
@@ -140,11 +119,33 @@
 	comps
 }
 
+# the refusal of a directed normal model whose reciprocal pairs are all exactly equal, on every route
+# (ame(), lame() and their fast routes): `bound` from .lame_panel_reciprocity_bound(); the posterior is
+# improper once the pairs exceed the rank the mean absorbs by .lame_rho_improper_dyads(power), `power`
+# that of the route's prior of rho (R/rho_prior.R). `class` adds to its class
+.lame_reciprocity_refuse <- function(bound, power = .lame_rho_prior_power(), class = NULL, call = parent.frame()) {
+	excess <- .lame_rho_improper_dyads(power)
+	if (bound$pairs - bound$rank < excess) return(invisible(NULL))
+	prior <- if (power == 0) "flat prior of rho" else paste0("prior of rho proportional to (1 - rho^2)^", power)
+	e <- new.env(parent = baseenv())
+	e$b <- bound; e$excess <- excess; e$prior <- prior
+	.lame_abort(
+		c(
+			"This directed normal model has an improper posterior under its reciprocity prior.",
+			"i" = "The two cells of each dyad are equal: all {b$pairs} reciprocal pairs are exactly equal, and the mean parameters absorb at most {b$rank} of their contrasts ({b$actor} for the actor effects, {b$coef} for the coefficients, {b$factor} for the latent factors). Under the {prior} the posterior is improper once the pairs exceed that bound by {excess}.",
+			"i" = "Use {.code symmetric = TRUE} for an undirected network, or {.code dcor = FALSE} for fixed zero reciprocity."
+		),
+		class = c(class, "lame_improper_normal_reciprocity"),
+		call = call,
+		.envir = e
+	)
+}
+
 # propriety bound of a directed normal panel whose reciprocal pairs are all
 # exactly equal: near one the density of rho behaves as (1 - rho)^(-(M - r) / 2),
 # M the pairs of the panel and r the rank of the pair contrasts over all mean
 # parameters at once (a shared parameter counts once), so the posterior is
-# improper from M - r = .lame_rho_improper_dyads(). r is an upper bound, so a
+# improper from M - r = .lame_rho_improper_dyads() (.lame_reciprocity_refuse). r is an upper bound, so a
 # proper panel is never refused; a pooled panel can be improper even when each
 # period alone is proper
 .lame_panel_reciprocity_bound <- function(
@@ -179,7 +180,6 @@
 		actor = actor,
 		coef = as.integer(coef),
 		factor = as.integer(factor),
-		rank = actor + as.integer(coef) + as.integer(factor),
-		improper = M - (actor + coef + factor) >= .lame_rho_improper_dyads()
+		rank = actor + as.integer(coef) + as.integer(factor)
 	)
 }

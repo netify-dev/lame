@@ -2,8 +2,92 @@
 .lame_tempered_integer <- function(x, name, lower = 1L) {
 	if (!is.numeric(x) || is.complex(x) || length(x) != 1L || !is.finite(x) ||
 			x < lower || x != floor(x) || x > .Machine$integer.max)
-		cli::cli_abort("{.arg {name}} must be an integer at least {lower}.")
+		.lame_abort("{.arg {name}} must be an integer at least {lower}.")
 	as.integer(x)
+}
+
+# a panel as a list of at least two square matrices on one actor set, with its dyadic covariate arrays
+# (one per period) and rank, checked and put in the actor order of the first period and the period
+# order of Y
+.lame_validated_panel <- function(Y, Xdyad, R) {
+	if (!is.list(Y) || length(Y) < 2L || !all(vapply(Y, is.matrix, logical(1))))
+		.lame_abort("Y must be a list of at least two square numeric matrices.", call = NULL)
+	n <- nrow(Y[[1L]])
+	if (n < 2L || !all(vapply(
+		Y,
+		function(y) is.numeric(y) && !is.complex(y) &&
+			identical(dim(y), c(n, n)) && !any(is.infinite(y)),
+		logical(1)
+	)))
+		.lame_abort("Y matrices must be numeric, square, equally sized, and free of infinite values.", call = NULL)
+	if (length(R) != 1L || !is.numeric(R) || is.complex(R) || !is.finite(R) || R != floor(R) || R < 0L || R >= n)
+		.lame_abort("R must be an integer between zero and the number of actors minus one.", call = NULL)
+	actors <- rownames(Y[[1L]])
+	if (is.null(actors)) actors <- colnames(Y[[1L]])
+	if (is.null(actors)) actors <- as.character(seq_len(n))
+	if (anyNA(actors) || any(!nzchar(actors)) || anyDuplicated(actors))
+		.lame_abort("Actor names must be nonmissing and unique.", call = NULL)
+	align <- function(y) {
+		for (margin in 1:2) {
+			nm <- dimnames(y)[[margin]]
+			if (!is.null(nm) && (anyDuplicated(nm) || !setequal(nm, actors)))
+				.lame_abort("Every matrix must contain the same actors on both margins.", call = NULL)
+		}
+		ri <- if (is.null(rownames(y))) seq_len(n) else match(actors, rownames(y))
+		ci <- if (is.null(colnames(y))) seq_len(n) else match(actors, colnames(y))
+		y <- y[ri, ci, drop = FALSE]
+		dimnames(y) <- list(actors, actors)
+		diag(y) <- NA_real_
+		y
+	}
+	Y <- lapply(Y, align)
+	if (!any(vapply(Y, function(y) any(is.finite(y)), logical(1))))
+		.lame_abort("Y must contain at least one observed off-diagonal value.", call = NULL)
+	years <- names(Y)
+	if (is.null(years)) years <- as.character(seq_along(Y))
+	if (anyNA(years) || any(!nzchar(years)) || anyDuplicated(years))
+		.lame_abort("Period names must be nonmissing and unique.", call = NULL)
+	names(Y) <- years
+	if (!is.null(Xdyad)) {
+		if (!is.list(Xdyad) || length(Xdyad) != length(Y))
+			.lame_abort("Xdyad must be NULL or a list with one array per period.", call = NULL)
+		if (!is.null(names(Xdyad))) {
+			if (anyDuplicated(names(Xdyad)) || !setequal(names(Xdyad), years))
+				.lame_abort("Xdyad period names must match Y.", call = NULL)
+			Xdyad <- Xdyad[years]
+		}
+		p <- if (is.matrix(Xdyad[[1L]])) 1L else dim(Xdyad[[1L]])[3L]
+		if (length(p) != 1L || is.na(p) || p < 1L)
+			.lame_abort("Each Xdyad element must have dimensions actor by actor by covariate.", call = NULL)
+		cn <- if (length(dim(Xdyad[[1L]])) == 3L) dimnames(Xdyad[[1L]])[[3L]] else NULL
+		if (is.null(cn)) cn <- .lame_default_cov_names(p, "dyad")
+		if (anyNA(cn) || any(!nzchar(cn)) || anyDuplicated(cn))
+			.lame_abort("Covariate names must be nonmissing and unique.", call = NULL)
+		Xdyad <- lapply(Xdyad, function(x) {
+			if (is.matrix(x)) x <- array(x, c(dim(x), 1L), dimnames = c(dimnames(x), list(NULL)))
+			if (!is.numeric(x) || is.complex(x) || !identical(dim(x), c(n, n, p)))
+				.lame_abort("All Xdyad arrays must have the same actor and covariate dimensions.", call = NULL)
+			dn <- dimnames(x)
+			if (is.null(dn)) dn <- vector("list", 3L)
+			wanted <- list(actors, actors, cn)
+			index <- lapply(1:3, function(k) {
+				if (is.null(dn[[k]])) return(seq_along(wanted[[k]]))
+				if (anyDuplicated(dn[[k]]) || !setequal(dn[[k]], wanted[[k]]))
+					.lame_abort("Xdyad actor and covariate names must match across periods.", call = NULL)
+				match(wanted[[k]], dn[[k]])
+			})
+			x <- x[index[[1L]], index[[2L]], index[[3L]], drop = FALSE]
+			for (k in seq_len(p)) {
+				if (any(!is.finite(x[, , k][row(x[, , k]) != col(x[, , k])])))
+					.lame_abort("Xdyad must be finite off the diagonal, including at missing outcomes.", call = NULL)
+				diag(x[, , k]) <- 0
+			}
+			dimnames(x) <- wanted
+			x
+		})
+		names(Xdyad) <- years
+	}
+	list(Y = Y, Xdyad = Xdyad, R = as.integer(R))
 }
 
 .lame_tempered_input <- function(Y, Xdyad, R) {
@@ -12,27 +96,18 @@
 		Y <- lapply(seq_len(dim(y)[3L]), function(t) y[, , t])
 		names(Y) <- dimnames(y)[[3L]]
 	}
-	if (is.array(Xdyad) && length(dim(Xdyad)) == 4L) {
-		x <- Xdyad
-		Xdyad <- lapply(seq_len(dim(x)[4L]), function(t) {
-			y <- x[, , , t, drop = FALSE]
-			dim(y) <- dim(x)[1:3]
-			dimnames(y) <- dimnames(x)[1:3]
-			y
-		})
-		names(Xdyad) <- dimnames(x)[[4L]]
-	}
-	input <- .lame_robust_input(Y, Xdyad, R)
+	Xdyad <- .lame_array_periods(Xdyad)
+	input <- .lame_validated_panel(Y, Xdyad, R)
 	if (nrow(input$Y[[1L]]) < 4L || input$R < 1L)
-		cli::cli_abort("The tempered sampler requires at least four actors and positive rank.")
+		.lame_abort("The tempered sampler requires at least four actors and positive rank.")
 	for (y in input$Y) {
 		if (!isTRUE(all.equal(y, t(y), check.attributes = FALSE)) ||
 				any(!y[is.finite(y)] %in% c(0, 1)))
-			cli::cli_abort("Tempered binary outcomes must be symmetric, including missingness, and contain only zero or one.")
+			.lame_abort("Tempered binary outcomes must be symmetric, including missingness, and contain only zero or one.")
 	}
 	for (x in input$Xdyad) for (j in seq_len(dim(x)[3L])) {
 		if (!isTRUE(all.equal(x[, , j], t(x[, , j]), check.attributes = FALSE)))
-			cli::cli_abort("The tempered sampler requires symmetric dyadic covariates.")
+			.lame_abort("The tempered sampler requires symmetric dyadic covariates.")
 	}
 	input
 }
@@ -50,8 +125,24 @@
 				isTRUE(all.equal(x, t(x), check.attributes = FALSE))
 		}
 	}
-	if (!ok) cli::cli_abort("Tempered predictions require symmetric finite dyadic covariates on the same row and column actors.")
+	if (!ok) .lame_abort("Tempered predictions require symmetric finite dyadic covariates on the same row and column actors.")
 	X
+}
+
+# a settings list that is not a named list of distinct `allowed` entries (with `no_null`, none NULL)
+.lame_tempered_bad_list <- function(x, allowed, no_null = FALSE) {
+	!is.list(x) || (length(x) && (is.null(names(x)) ||
+		anyNA(names(x)) || anyDuplicated(names(x)) ||
+		any(!names(x) %in% allowed) || (no_null && any(vapply(x, is.null, logical(1))))))
+}
+
+# each named prior entry, a finite positive number
+.lame_tempered_positive <- function(prior, nms) {
+	for (nm in nms) {
+		x <- prior[[nm]]
+		if (!is.numeric(x) || is.complex(x) || length(x) != 1L || !is.finite(x) || x <= 0)
+			.lame_abort("{.code prior${nm}} must be a finite positive number.")
+	}
 }
 
 .lame_tempered_prior <- function(prior, Y) {
@@ -60,15 +151,13 @@
 		"sigma_ab_shape", "sigma_ab_scale", "ab_min_observed", "ab_var_cap",
 		"sigma_beta_shape", "sigma_beta_scale", "matern32_length_scale", "chain_extensions"
 	)
-	if (!is.list(prior) || (length(prior) && (is.null(names(prior)) ||
-			anyNA(names(prior)) || anyDuplicated(names(prior)) ||
-			any(!names(prior) %in% allowed) || any(vapply(prior, is.null, logical(1))))))
-		cli::cli_abort("For the tempered sampler, {.arg prior} must be a named list of documented tempered prior settings.")
+	if (.lame_tempered_bad_list(prior, allowed, no_null = TRUE))
+		.lame_abort("For the tempered sampler, {.arg prior} must be a named list of documented tempered prior settings.")
 	.lame_chain_check_prior(prior)
 	prior$uv_prior <- prior$uv_prior %||% "hierarchical"
 	if (!is.character(prior$uv_prior) || length(prior$uv_prior) != 1L ||
 			is.na(prior$uv_prior) || !prior$uv_prior %in% c("unit", "hierarchical"))
-		cli::cli_abort("{.code prior$uv_prior} must be {.val unit} or {.val hierarchical}.")
+		.lame_abort("{.code prior$uv_prior} must be {.val unit} or {.val hierarchical}.")
 	# same first-period empirical prior as the other binary path
 	y <- Y[[1L]]
 	ydist <- table(y)
@@ -76,7 +165,7 @@
 	yb <- 1 * (y != ymode)
 	ybar <- mean(yb, na.rm = TRUE)
 	vscale <- 1
-	eta <- round(4 + 3 * nrow(y) / 100)
+	eta <- .lame_ab_prior_df(nrow(y), ncol(y))
 	if (is.finite(ybar) && ybar > 0 && ybar < 1) {
 		e <- (yb - ybar) / dnorm(qnorm(ybar))
 		diag(e) <- 0
@@ -93,26 +182,20 @@
 			!identical(dim(sab), c(2L, 2L)) || any(!is.finite(sab)) ||
 			any(diag(sab) <= 0) || any(sab[row(sab) != col(sab)] != 0) ||
 			sab[1L, 1L] != sab[2L, 2L])
-		cli::cli_abort("For shared symmetric actors, {.code prior$Sab0} must be a positive multiple of the two by two identity matrix.")
+		.lame_abort("For shared symmetric actors, {.code prior$Sab0} must be a positive multiple of the two by two identity matrix.")
 	prior$eta0 <- prior$eta0 %||% eta
 	prior$etaab <- prior$etaab %||% prior$eta0
 	prior$rho_ab_mean <- prior$rho_ab_mean %||% 0.8
 	prior$rho_ab_sd <- prior$rho_ab_sd %||% 0.15
 	prior$sigma_ab_shape <- prior$sigma_ab_shape %||% 2
-	for (nm in c("eta0", "etaab", "rho_ab_sd", "sigma_ab_shape")) {
-		x <- prior[[nm]]
-		if (!is.numeric(x) || is.complex(x) || length(x) != 1L || !is.finite(x) || x <= 0)
-			cli::cli_abort("{.code prior${nm}} must be a finite positive number.")
-	}
+	.lame_tempered_positive(prior, c("eta0", "etaab", "rho_ab_sd", "sigma_ab_shape"))
 	rho <- prior$rho_ab_mean
 	if (!is.numeric(rho) || is.complex(rho) || length(rho) != 1L ||
 			!is.finite(rho) || abs(rho) >= 0.99)
-		cli::cli_abort("{.code prior$rho_ab_mean} must lie strictly between -0.99 and 0.99.")
+		.lame_abort("{.code prior$rho_ab_mean} must lie strictly between -0.99 and 0.99.")
 	prior$sigma_ab_scale <- prior$sigma_ab_scale %||%
 		.lame_sigma_ab_prior_scale(prior$Sab0, prior$etaab, rho, TRUE, TRUE)
-	x <- prior$sigma_ab_scale
-	if (!is.numeric(x) || is.complex(x) || length(x) != 1L || !is.finite(x) || x <= 0)
-		cli::cli_abort("{.code prior$sigma_ab_scale} must be a finite positive number.")
+	.lame_tempered_positive(prior, "sigma_ab_scale")
 	prior$ab_min_observed <- .lame_tempered_integer(
 		prior$ab_min_observed %||% max(10L, length(Y)),
 		"prior$ab_min_observed",
@@ -122,18 +205,14 @@
 	prior$sigma_beta_shape <- prior$sigma_beta_shape %||% 2
 	prior$sigma_beta_scale <- prior$sigma_beta_scale %||%
 		.lame_sigma_beta_prior_scale(Y, "binary", prior$sigma_beta_shape)
-	for (nm in c("sigma_beta_shape", "sigma_beta_scale")) {
-		x <- prior[[nm]]
-		if (!is.numeric(x) || is.complex(x) || length(x) != 1L || !is.finite(x) || x <= 0)
-			cli::cli_abort("{.code prior${nm}} must be a finite positive number.")
-	}
+	.lame_tempered_positive(prior, c("sigma_beta_shape", "sigma_beta_scale"))
 	length_scale <- prior$matern32_length_scale
 	if (!is.null(length_scale) && (!is.numeric(length_scale) || is.complex(length_scale) ||
 			length(length_scale) != 1L || !is.finite(length_scale) || length_scale <= 0))
-		cli::cli_abort("{.code prior$matern32_length_scale} must be a finite positive number.")
+		.lame_abort("{.code prior$matern32_length_scale} must be a finite positive number.")
 	prior$ab_var_cap <- prior$ab_var_cap %||% Inf
 	if (!identical(as.double(prior$ab_var_cap), Inf))
-		cli::cli_abort("The tempered sampler currently requires {.code prior$ab_var_cap = Inf}.")
+		.lame_abort("The tempered sampler currently requires {.code prior$ab_var_cap = Inf}.")
 	prior
 }
 
@@ -151,12 +230,12 @@
 	if (identical(g, NA)) g <- NA_real_
 	if (!is.numeric(g) || is.complex(g) || length(g) != 1L ||
 			(!is.na(g) && (!is.finite(g) || g <= 0)))
-		cli::cli_abort("For the tempered sampler, {.arg g} must be NA or a finite positive scalar.")
+		.lame_abort("For the tempered sampler, {.arg g} must be NA or a finite positive scalar.")
 	if (is.na(g)) g <- n^2
 	# the panel prior of lame() on every coefficient, the intercept's first-period level among them
-	Q <- .lame_replicated_prior(NULL, design$xxLong, g, dim(design$xxLong)[1L], nt)
-	if (any(!is.finite(Q)) || inherits(try(chol(Q), silent = TRUE), "try-error"))
-		cli::cli_abort("The tempered sampler requires a full-rank coefficient design for its proper Gaussian prior.")
+	Q <- .lame_replicated_prior(design$xxLong, g, dim(design$xxLong)[1L], nt, empty = .lame_rho_empty_periods(y))
+	if (any(!is.finite(Q)) || inherits(tryCatch(chol(Q), error = .lame_halt_through(function(e) e)), "error"))
+		.lame_abort("The tempered sampler requires a full-rank coefficient design for its proper Gaussian prior.")
 	list(Y = y, Xlist = design$Xlist, Q = Q, g = g)
 }
 
@@ -271,12 +350,11 @@
 .lame_tempered_storage <- function(options) {
 	if (is.null(options)) options <- list()
 	allowed <- c("save_UV", "save_UV_draws", "save_ab", "thin_UV", "thin_ab")
-	if (!is.list(options) || (length(options) && (is.null(names(options)) ||
-			anyNA(names(options)) || anyDuplicated(names(options)) || any(!names(options) %in% allowed))))
-		cli::cli_abort("{.arg posterior_opts} must be a named list of documented storage options.")
+	if (.lame_tempered_bad_list(options, allowed))
+		.lame_abort("{.arg posterior_opts} must be a named list of documented storage options.")
 	for (nm in intersect(names(options), c("save_UV", "save_UV_draws", "save_ab"))) {
 		if (!is.logical(options[[nm]]) || length(options[[nm]]) != 1L || is.na(options[[nm]]))
-			cli::cli_abort("{.code posterior_opts${nm}} must be TRUE or FALSE.")
+			.lame_abort("{.code posterior_opts${nm}} must be TRUE or FALSE.")
 	}
 	for (nm in c("thin_UV", "thin_ab"))
 		options[[nm]] <- .lame_tempered_integer(options[[nm]] %||% 1L, paste0("posterior_opts$", nm))
@@ -480,7 +558,7 @@
 	f$log_lik_method <- "observed_exact"
 	f$coefficient_prior <- list(
 		kind = "panel_design",
-		description = "Regression coefficients, the intercept in the first period, have zero-mean Gaussian prior precision sum_t(X_t'X_t) / (T * g), independent of residual variance; the intercept then moves as a random walk with innovation sd sigma_beta (inverse-gamma prior on sigma_beta^2)."
+		description = "Regression coefficients, the intercept in the first period, have zero-mean Gaussian prior precision sum_t(X_t'X_t) / (T * g) over the T periods that hold an observed cell, independent of residual variance; the intercept then moves as a random walk with innovation sd sigma_beta (inverse-gamma prior on sigma_beta^2)."
 	)
 	f$static_uv_prior <- list(
 		distribution = a$prior$uv_prior,
@@ -506,6 +584,7 @@
 	if (!is.null(pooled$ULUPM)) pooled <- .lame_tempered_factors(pooled, pooled$R)
 	pooled$tempering <- lapply(fits, `[[`, "tempering")
 	pooled$tempered_checkpoint <- NULL
+	pooled$refusal_share <- fits[[1L]]$refusal_share
 	pooled
 }
 
@@ -540,7 +619,7 @@
 	if (had) old <- get(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
 	kind <- RNGkind()
 	if (kind[2L] == "Box-Muller" || any(kind == "user-supplied"))
-		cli::cli_abort("Exact tempered checkpoints require a fully serializable RNG; use a built-in generator with the Inversion normal method.")
+		.lame_abort("Exact tempered checkpoints require a fully serializable RNG; use a built-in generator with the Inversion normal method.")
 	on.exit({
 		do.call(RNGkind, as.list(kind))
 		if (had) assign(".Random.seed", old, envir = .GlobalEnv)
@@ -549,28 +628,6 @@
 	}, add = TRUE)
 	set.seed(seed)
 	fun()
-}
-
-.lame_tempered_checkpoint_write <- function(checkpoint, path) {
-	if (is.null(path)) return(invisible(NULL))
-	tmp <- tempfile(pattern = ".lame-checkpoint-", tmpdir = dirname(path))
-	on.exit(unlink(tmp), add = TRUE)
-	saveRDS(checkpoint, tmp)
-	# renaming over a file is atomic on unix; on windows keep the last valid
-	# checkpoint in a sibling backup while replacing it
-	if (.Platform$OS.type != "windows" || !file.exists(path)) {
-		if (!file.rename(tmp, path)) cli::cli_abort("Could not save checkpoint {.file {path}}.")
-	} else {
-		backup <- paste0(path, ".previous")
-		if (file.exists(backup)) unlink(backup)
-		if (!file.rename(path, backup)) cli::cli_abort("Could not preserve checkpoint {.file {path}}.")
-		if (!file.rename(tmp, path)) {
-			file.rename(backup, path)
-			cli::cli_abort("Could not replace checkpoint {.file {path}}; its previous version was retained.")
-		}
-		unlink(backup)
-	}
-	invisible(path)
 }
 
 .lame_tempered_validate_rng <- function(seed, kind) {
@@ -597,11 +654,11 @@
 			!is.na(seed[1L]) && seed[1L] == codes[g] + 100L * normal_codes[n] +
 			10000L * (s - 1L) + 100000L * b
 	}
-	if (!ok) cli::cli_abort("The tempered checkpoint must contain a complete compatible RNG state and generator description.")
+	if (!ok) .lame_abort("The tempered checkpoint must contain a complete compatible RNG state and generator description.")
 	invisible(TRUE)
 }
 
-.lame_tempered_run <- function(args, design, cx, call, requested_prior, resume = NULL) {
+.lame_tempered_run <- function(args, design, cx, call, requested_prior, resume = NULL, started = .lame_monotonic_seconds()) {
 	kernel <- "tempered_binary_143_v3"
 	# transitions per sweep of the replica at power one
 	cold_steps <- 4L
@@ -654,7 +711,7 @@
 		if (!identical(resume$kernel, kernel) || !identical(resume$context, cx) ||
 				!identical(resume$Q, design$Q) || !identical(resume$temperatures, temperatures) ||
 				!identical(resume$resolved_prior, args$prior))
-			cli::cli_abort("The tempered checkpoint does not match this model, prior, or kernel.")
+			.lame_abort("The tempered checkpoint does not match this model, prior, or kernel.")
 		state <- resume$state
 		.lame_tempered_validate_rng(state$rng, state$rng_kind)
 		do.call(RNGkind, as.list(state$rng_kind))
@@ -664,7 +721,7 @@
 			!identical(dim(state$q), c(base + 4L, K)) || any(!is.finite(state$q)) ||
 			!is.numeric(state$stepsizes) || length(state$stepsizes) != K ||
 			any(!is.finite(state$stepsizes) | state$stepsizes <= 0))
-		cli::cli_abort("Invalid tempered replica state or step sizes.")
+		.lame_abort("Invalid tempered replica state or step sizes.")
 	if (isTRUE(cx$collapsed)) .lame_tempered_validate_rng(
 		state$scale_rng,
 		c("L'Ecuyer-CMRG", "Inversion", state$rng_kind[-c(1L, 2L)])
@@ -673,7 +730,7 @@
 	state$burn <- .lame_tempered_integer(state$burn, "checkpoint burn", 0L)
 	start_iteration <- state$iteration
 	end <- max(state$iteration, state$burn) + as.double(args$nscan)
-	if (end > .Machine$integer.max) cli::cli_abort("The continued sampling schedule exceeds the integer limit.")
+	if (end > .Machine$integer.max) .lame_abort("The continued sampling schedule exceeds the integer limit.")
 	end <- as.integer(end)
 	checkpoint <- function() {
 		parameters <- args
@@ -696,12 +753,17 @@
 	}
 	# state$rng belongs to the last complete block, so an interrupt inside C++
 	# rolls back that block
-	on.exit(.lame_tempered_checkpoint_write(checkpoint(), args$checkpoint_path), add = TRUE)
+	ck_warned <- FALSE
+	checkpoint_write <- function() {
+		if (!is.null(args$checkpoint_path))
+			ck_warned <<- .lame_write_checkpoint(checkpoint(), args$checkpoint_path, ck_warned)
+	}
+	on.exit(checkpoint_write(), add = TRUE)
 	draws <- modes <- scales <- list()
 	index <- 0L
-	started <- proc.time()[["elapsed"]]
+	# max_seconds counts the elapsed time of the whole call on the monotonic clock, as in the Gibbs sampler
 	while (state$iteration < end) {
-		if (proc.time()[["elapsed"]] - started >= args$max_seconds) break
+		if (.lame_monotonic_seconds() - started >= args$max_seconds) break
 		start <- state$iteration
 		count <- min(100L, end - start, args$checkpoint_every - start %% args$checkpoint_every)
 		if (start < state$burn) count <- min(count, state$burn - start)
@@ -737,7 +799,7 @@
 			modes[[index]] <- z$mode_trace
 		}
 		if (state$iteration %% args$checkpoint_every == 0L)
-			.lame_tempered_checkpoint_write(checkpoint(), args$checkpoint_path)
+			checkpoint_write()
 		if (isTRUE(args$verbose) && (state$iteration %% 5000L == 0L || state$iteration == end))
 			cli::cli_inform("Tempered sampling: {state$iteration}/{end} sweeps.")
 	}
@@ -769,7 +831,7 @@
 			!icpt_dynamic || !isFALSE(e$dynamic_rho) || !isFALSE(e$dcor) ||
 			!isTRUE(e$intercept) || !isTRUE(e$rvar) || !isTRUE(e$cvar) ||
 			!identical(e$method, "mcmc"))
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"The tempered sampler requires binary symmetric unipartite networks, static factors and covariate coefficients, shared dynamic additive effects, and an intercept, which moves as a random walk.",
 			"i" = "Use {.code family = \"binary\", symmetric = TRUE, dynamic_ab = TRUE, dynamic_uv = FALSE, R > 0}, with {.arg dynamic_beta} unset."
 		))
@@ -778,22 +840,26 @@
 		"time_index", "period_exposure", "log_lik_path", "out_file"
 	)) {
 		if (!is.null(get(nm, envir = e, inherits = FALSE)))
-			cli::cli_abort("{.arg {nm}} is not supported by the tempered sampler.")
+			.lame_abort("{.arg {nm}} is not supported by the tempered sampler.")
 	}
 	if (isTRUE(e$periodic_save))
-		cli::cli_abort("Use {.arg checkpoint_path} to save tempered sampler checkpoints.")
+		.lame_abort("Use {.arg checkpoint_path} to save tempered sampler checkpoints.")
 	if (!isTRUE(e$bootstrap == 0L))
-		cli::cli_abort("Bootstrap settings do not apply to the tempered MCMC sampler.")
+		.lame_abort("Bootstrap settings do not apply to the tempered MCMC sampler.")
 	if (!identical(e$log_lik_method[1L], "observed_exact"))
-		cli::cli_abort("The tempered sampler uses {.code log_lik_method = \"observed_exact\"}.")
+		.lame_abort("The tempered sampler uses {.code log_lik_method = \"observed_exact\"}.")
 	if (!identical(e$keep_snap_draws[1L], "none") || !identical(e$dynamic_beta_pool[1L], "none"))
-		cli::cli_abort("Dynamic factor and coefficient storage/pooling settings do not apply to the tempered sampler.")
+		.lame_abort("Dynamic factor and coefficient storage/pooling settings do not apply to the tempered sampler.")
 }
 
 .lame_tempered_fit <- function(e) {
 	.lame_tempered_scope(e)
 	input <- .lame_tempered_input(e$Y, e$Xdyad, e$R)
 	requested_prior <- e$.lame_input_prior
+	# an entry this sampler does not read is refused, as on the other sampler (.core_prior_unused);
+	# ab_min_observed stays in the resolved prior only so that checkpoints of earlier releases match
+	if (!isTRUE(e$.lame_prior_carried) && is.list(requested_prior)) .core_prior_unused(requested_prior, list(
+		sparse_start = FALSE, matern_coef = identical(e$dynamic_beta_kind, "matern32")))
 	prior <- .lame_tempered_prior(e$prior, input$Y)
 	design <- .lame_tempered_design(input, e$g)
 	cx <- .lame_tempered_context(design$Y, design$Xlist, input$R, design$Q, prior, e$dynamic_beta_kind)
@@ -810,40 +876,33 @@
 	for (nm in c("nscan", "burn", "odens", "checkpoint_every"))
 		args[[nm]] <- .lame_tempered_integer(args[[nm]], nm, if (nm == "burn") 0L else 1L)
 	if (args$nscan %% args$odens != 0L)
-		cli::cli_abort("For the tempered sampler, {.arg nscan} must be a multiple of {.arg odens}.")
+		.lame_abort("For the tempered sampler, {.arg nscan} must be a multiple of {.arg odens}.")
 	if (as.double(args$nscan) + args$burn > .Machine$integer.max)
-		cli::cli_abort("{.arg burn} plus {.arg nscan} exceeds the integer sampling limit.")
+		.lame_abort("{.arg burn} plus {.arg nscan} exceeds the integer sampling limit.")
 	for (nm in c("verbose", "plot", "gof", "save_log_lik", "freeze_call")) {
 		if (!is.logical(args[[nm]]) || length(args[[nm]]) != 1L || is.na(args[[nm]]))
-			cli::cli_abort("For the tempered sampler, {.arg {nm}} must be TRUE or FALSE.")
+			.lame_abort("For the tempered sampler, {.arg {nm}} must be TRUE or FALSE.")
 	}
 	if (!is.numeric(args$max_seconds) || is.complex(args$max_seconds) ||
 			length(args$max_seconds) != 1L || is.na(args$max_seconds) || args$max_seconds <= 0)
-		cli::cli_abort("{.arg max_seconds} must be a positive number or Inf.")
-	if (!is.null(args$checkpoint_path)) {
-		p <- args$checkpoint_path
-		if (!is.character(p) || length(p) != 1L || is.na(p) || !nzchar(p) || dir.exists(p))
-			cli::cli_abort("{.arg checkpoint_path} must name one file.")
-		if (!dir.exists(dirname(p)) && !dir.create(dirname(p), recursive = TRUE))
-			cli::cli_abort("Could not create checkpoint directory {.file {dirname(p)}}.")
-	}
+		.lame_abort("{.arg max_seconds} must be a positive number or Inf.")
 	resume <- NULL
 	if (!is.null(args$start_vals)) {
 		st <- args$start_vals
 		if (!is.list(st) || length(st) != 1L || is.null(names(st)) ||
 				!names(st) %in% c("tempered", "tempered_checkpoint"))
-			cli::cli_abort("Tempered starting values must contain only {.code tempered}, a full replica-state matrix; use {.fn lame_resume} for exact continuation.")
+			.lame_abort("Tempered starting values must contain only {.code tempered}, a full replica-state matrix; use {.fn lame_resume} for exact continuation.")
 		if (identical(names(st), "tempered_checkpoint")) {
 			resume <- st$tempered_checkpoint
 			if (!is.list(resume) || !identical(resume$type, "lame_tempered") ||
 					!identical(resume$version, 1L))
-				cli::cli_abort("Invalid tempered checkpoint.")
+				.lame_abort("Invalid tempered checkpoint.")
 		}
 	}
 	args$prior <- prior
 	args$Y <- input$Y; args$Xdyad <- input$Xdyad; args$R <- input$R; args$g <- design$g
 	fit <- .lame_tempered_rng(args$seed, function() {
-		a <- .lame_tempered_run(args, design, cx, e$mc, requested_prior, resume)
+		a <- .lame_tempered_run(args, design, cx, e$mc, requested_prior, resume, started = e$.lame_start_time)
 		n_summary <- if (isTRUE(e$.chain_ctx$record)) args$nscan %/% args$odens else 0L
 		f <- .lame_tempered_output(a, input, design, options, args$save_log_lik, args$gof, n_summary)
 		f$terminated_early <- a$terminated_early
@@ -852,6 +911,8 @@
 		f
 	})
 	fit$call <- e$mc
+	fit$data_print <- e$.lame_input_print
+	fit$call_values <- e$.lame_call_values
 	fit$model.name <- e$model.name
 	if (!identical(e$dynamic_beta_kind_requested, "rw1")) {
 		fit$dynamic_beta_kind_requested <- e$dynamic_beta_kind_requested
@@ -865,7 +926,7 @@
 	fit$refit_options$sampler <- "tempered"
 	fit$refit_options$prior <- requested_prior
 	fit$refit_data <- e$.lame_refit_data
-	if (!is.null(e$dropped_actors)) fit$dropped_actors <- e$dropped_actors
+	fit <- .lame_with_dropped(fit, e$dropped_actors, e$constant_covariates)
 	fit$seed <- args$seed
 	fit$checkpoint_path <- args$checkpoint_path
 	fit$burn <- args$burn; fit$nscan <- args$nscan; fit$odens <- args$odens
@@ -873,6 +934,13 @@
 		fit$freeze_call <- TRUE
 		fit$data_snapshot <- e$.lame_freeze_snapshot
 	}
+	# the record of the fit (R/fit_record.R): the model as resolved, the data, the chain and the files
+	fit <- .lame_record_write(
+		fit, "lame", "mcmc",
+		extra = list(nvar = e$nvar, R_row = e$R_row, R_col = e$R_col, sampler = "tempered"),
+		run = list(seed = args$seed, burn = args$burn, nscan = args$nscan, odens = args$odens),
+		files = list(log_lik_path = e$log_lik_path, checkpoint_path = args$checkpoint_path, out_file = e$out_file)
+	)
 	.lame_report_sampler_health(fit$sampler_health, fit$sampler_health_iterations)
 	if (isTRUE(fit$no_draws_stored)) {
 		cli::cli_warn("No posterior draw was retained before the time limit. Resume the checkpoint or increase {.arg max_seconds}.")
@@ -881,7 +949,7 @@
 		.lame_separation_check(fit)
 		if (isTRUE(args$plot)) plot(fit)
 	}
-	fit
+	.lame_record_refresh(fit)
 }
 
 .lame_tempered_resume <- function(checkpoint, nscan_more, overrides, block = NULL) {
@@ -892,10 +960,10 @@
 	)
 	if (length(overrides) && (is.null(names(overrides)) || anyNA(names(overrides)) || anyDuplicated(names(overrides)) ||
 			any(!names(overrides) %in% allowed)))
-		cli::cli_abort("Exact tempered continuation permits only sampling length, output, checkpoint, and time-limit overrides. Start a new fit to change data, priors, seed, or model.")
+		.lame_abort("Exact tempered continuation permits only sampling length, output, checkpoint, and time-limit overrides. Start a new fit to change data, priors, seed, or model.")
 	args <- checkpoint$parameters
 	if (!is.list(args) || is.null(checkpoint$state) || is.null(checkpoint$resolved_prior))
-		cli::cli_abort("The tempered checkpoint is incomplete.")
+		.lame_abort("The tempered checkpoint is incomplete.")
 	args$checkpoint_path <- NULL
 	args$max_seconds <- Inf
 	args$start_vals <- list(tempered_checkpoint = checkpoint)
@@ -933,6 +1001,6 @@
 		numeric(1)
 	)
 	if (any(!is.finite(values) | values <= 0))
-		cli::cli_abort("Nonfinite conditional factor scale in the tempered sampler.")
+		.lame_abort("Nonfinite conditional factor scale in the tempered sampler.")
 	list(values = values, rng = get(".Random.seed", envir = .GlobalEnv))
 }

@@ -12,12 +12,12 @@
 \arguments{
 \item{x}{A fitted \code{ame} / \code{lame} object.}
 
-\item{...}{Ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 A one-row data frame with columns:
 \itemize{
-\item \code{nobs} -- number of observed dyads (NA cells excluded).
+\item \code{nobs} -- number of observed dyads, as \code{nobs()} counts them.
 \item \code{n_actors} -- number of distinct actors; for bipartite
 fits this is the row-actor count (a 12 x 9 fit reports 12).
 \item \code{n_row_actors}, \code{n_col_actors} -- row and column
@@ -36,6 +36,10 @@ density. Populated only when a \code{loo} object has been cached
 on the fit: fit with \code{save_log_lik = TRUE}, then attach it
 via \code{fit$loo <- loo(fit)}. NA otherwise (calling
 \code{loo(fit)} alone does not modify the fit object).
+\code{loo(fit)} needs scores that factor over cells: a symmetric
+or two-mode fit, or a directed fit with \code{dcor = FALSE}; it
+refuses a directed fit with dyadic correlation (the default), class
+\code{lame_loo_factorization_unsupported} (see \code{\link{loo.ame}}).
 }
 }
 \description{

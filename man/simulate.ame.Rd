@@ -31,7 +31,13 @@ caller's current RNG stream advances normally.}
 \item{Xrow}{row/sender covariates (n x p matrix or nA x p for bipartite)}
 \item{Xcol}{column/receiver covariates (n x p matrix or nB x p for bipartite)}
 }
-If NULL, uses covariates from original model fit}
+If NULL, uses covariates from original model fit. Named entries are
+matched to the fit's actors by name (unnamed ones are read on the actors
+of the data as given at fit time); actors the fit dropped are removed,
+actors it never held are refused (class \code{lame_newdata_actors}) and so are covariates that
+lack a fitted actor (class \code{lame_covariate_actors}), as in \code{\link{predict.ame}}. A kind of
+covariate not given keeps the fitted design. A cell where a covariate given in
+\code{newdata} is missing has no replicate (\code{NA}).}
 
 \item{burn_in}{number of initial MCMC samples to discard (default: 0, assumes
 burn-in already removed)}
@@ -44,12 +50,16 @@ burn-in already removed)}
 network from aligned saved posterior draws; \code{"approximate"} is the
 conditional approximation. See Details.}
 
-\item{...}{additional arguments (not currently used)}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 A list with components:
 \describe{
-\item{Y}{list of nsim simulated networks in the same format as the original data}
+\item{Y}{list of nsim simulated networks with the dimensions and actor
+names of the data. Replicates are complete networks: cells missing in
+the data are simulated as well (the diagonal of a one-mode network
+stays \code{NA}; with \code{newdata}, so does a cell whose given
+covariate is missing).}
 \item{method}{joint posterior or conditional approximation}
 \item{draw_index}{sampled coefficient-row indices for joint replication}
 \item{Z}{if return_latent=TRUE, list of nsim latent Z matrices}

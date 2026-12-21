@@ -12,12 +12,14 @@
 \arguments{
 \item{x}{A fitted \code{ame_als} / \code{lame_als} object.}
 
-\item{...}{Ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 One-row data frame with columns \code{nobs},
-\code{n_actors}, \code{n_periods}, \code{family}, \code{mode},
-\code{R}, \code{converged}, \code{iterations}, \code{se_source}.
+\code{n_actors}, \code{n_row_actors} and \code{n_col_actors} (the two
+actor sets of a two-mode network, \code{NA} otherwise), \code{n_periods},
+\code{family}, \code{mode}, \code{R}, \code{non_normal_method},
+\code{converged}, \code{iterations}, \code{se_source}.
 }
 \description{
 One-row data frame summarising an ALS fit, compatible with
@@ -28,7 +30,9 @@ iteration count.
 \examples{
 \donttest{
 data(YX_nrm)
-fit <- ame_als(Y = YX_nrm$Y, Xdyad = YX_nrm$X[, , 2:3],
+# the first 40 actors keep the example short
+keep <- 1:40
+fit <- ame_als(Y = YX_nrm$Y[keep, keep], Xdyad = YX_nrm$X[keep, keep, 2:3],
                family = "normal", R = 1, verbose = FALSE)
 glance(fit)
 }

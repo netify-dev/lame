@@ -65,6 +65,8 @@ if (getRversion() >= "2.15.1") {
 #'     Count of 4-cycles (rectangular paths A1-B1-A2-B2-A1). High values indicate
 #'     that pairs of Type A nodes tend to connect to the same Type B nodes.
 #'     Used for families with structural zeros, including binary outcomes.
+#'     A tie is a nonzero cell; for an ordinal response, a cell above the
+#'     lowest category observed in that network (period).
 #'   }
 #'   \item{\code{four.cycle.dep} (Weighted bipartite dependence)}{
 #'     For Gaussian outcomes, averages products of centered, standardized cell
@@ -134,9 +136,15 @@ if (getRversion() >= "2.15.1") {
 #' - Custom statistics (if provided) also show adequate fit
 #' - For longitudinal models, observed trajectories track within credible bands
 #'
-#' @param fit An object of class "ame" or "lame" containing GOF statistics
+#' @param fit An object of class "ame" or "lame" containing GOF statistics.
+#'   A fit made with \code{gof = FALSE} holds no replicated statistics; the
+#'   call stops and points to \code{gof(fit)}.
 #' @param type Character string: "auto" (default), "static", or "longitudinal".
-#'        If "auto", determined by model class.
+#'        If "auto", determined by model class. "longitudinal" needs
+#'        goodness-of-fit draws indexed by period (a \code{lame()} fit) and is
+#'        refused for draws without periods, such as those of an \code{ame()} fit
+#'        (class \code{lame_gof_plot_type}). Its x axis is labelled by the
+#'        fit's period names when the periods have them.
 #' @param statistics Character vector of statistics to plot, or \code{NULL}
 #'        (default) for the standard panels plus any custom GOF columns.
 #'        Unipartite names: "sd.row", "sd.col", "dyad.dep", "triad.dep",
@@ -144,21 +152,26 @@ if (getRversion() >= "2.15.1") {
 #'        "four.cycle.dep" for Gaussian outcomes or "four.cycles" otherwise.
 #'        The internal GOF column names reported by \code{names(fit$GOF)}
 #'        ("sd.rowmean", "sd.colmean", "cycle.dep") are accepted as
-#'        equivalents; custom GOF columns may also be named. Unknown names
-#'        are dropped with a warning.
+#'        equivalents; custom GOF columns may also be named. An unknown name,
+#'        or a statistic the fit does not hold, stops with a message that
+#'        lists the statistics the fit has. A fast-route fit
+#'        (\code{ame_als}) takes the same names.
 #' @param credible.level Numeric between 0 and 1; credible interval level for
 #'        longitudinal plots (default 0.95)
 #' @param ncol Number of columns for faceted plot layout (default 2)
 #' @param point.size Size of points in longitudinal plots (default 2)
 #' @param line.size Width of lines in plots (default 1)
 #' @param title Optional title for the plot
-#' @param ... Additional arguments forwarded to the ALS-specific
-#'   \code{\link{gof_plot.ame_als}} when \code{fit} inherits from
-#'   \code{ame_als} (\code{nsim}, \code{seed}). Its replicates draw the
+#' @param ... A sampler fit takes no further argument (an extra one is
+#'   refused). For a fast fit (class \code{ame_als}): \code{nsim}, the number of
+#'   replicated networks (default 100), and \code{seed}, an optional RNG seed;
+#'   \code{statistics} selects its panels as for the other fits. Its replicates draw the
 #'   estimates from the fit's approximate posterior and then the noise (see
 #'   \code{\link{simulate.ame_als}}); a fit with moving terms is simulated at
 #'   its estimates.
-#' @return A ggplot2 object that can be further customized
+#' @return A ggplot2 object that can be further customized. A fit made with
+#'   \code{gof = FALSE} holds no replicated statistics and is refused (class
+#'   \code{lame_gof_plot_no_draws}), pointing to \code{gof(fit)}.
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
 #' @examples
 #' \donttest{
@@ -186,24 +199,42 @@ gof_plot <- function(
 	title = NULL,
 	...
 ) {
+	# argument checks (R/check_args.R)
+	type <- .chk_choice(type)
+	.chk_strings(statistics, null_ok = TRUE)
+	.chk_prob(credible.level, lower_open = TRUE, upper_open = TRUE)
+	.chk_count(ncol, min = 1, null_ok = TRUE)
+	.chk_number(point.size, lower = 0)
+	.chk_number(line.size, lower = 0)
 	.lame_require_draws(fit, "gof_plot")
 
-	# ALS fits have no posterior-predictive GOF chain: gof_plot.ame_als simulates one from the
+	# ALS fits have no posterior-predictive GOF chain: .ae_gof_plot simulates one from the
 	# approximate posterior, passing extra arguments (nsim, seed) through the dots
 	if (inherits(fit, "ame_als")) {
 		dots <- list(...)
-		return(do.call(gof_plot.ame_als, c(list(fit = fit), dots)))
+		return(do.call(.ae_gof_plot, c(list(fit = fit, statistics = statistics), dots)))
 	}
+	.lame_refuse_dots(list(...), "gof_plot", class = "lame_plot_argument")
 
 	if (!inherits(fit, c("ame", "lame"))) {
-		cli::cli_abort("fit must be an object of class 'ame', 'lame', or 'ame_als'")
+		.lame_abort("fit must be an object of class 'ame', 'lame', or 'ame_als'")
 	}
 
 	if (is.null(fit$GOF)) {
-		cli::cli_abort("No GOF statistics found. Re-run model with gof = TRUE")
+		.lame_abort(c(
+			"This fit holds no goodness-of-fit statistics to plot.",
+			"i" = "Call {.code gof(fit)} for the statistics of networks replicated from the fit, or refit with {.code gof = TRUE}."
+		), class = "lame_gof_plot_no_draws", call = NULL)
+	}
+	# a fit made with gof = FALSE holds the observed statistics and no replicate
+	if (.gof_observed_only(fit$GOF)) {
+		.lame_abort(c(
+			"This fit holds no replicated statistics to plot: it was fitted with {.code gof = FALSE}.",
+			"i" = "Call {.code gof(fit)} for the statistics of networks replicated from the fit, or refit with {.code gof = TRUE}."
+		), class = "lame_gof_plot_no_draws", call = NULL)
 	}
 
-	type <- match.arg(type)
+	type <- .chk_choice(type)
 	if (type == "auto") {
 		type <- ifelse(inherits(fit, "lame"), "longitudinal", "static")
 		# a single-period fit has no trajectory to draw
@@ -212,80 +243,23 @@ gof_plot <- function(
 	}
 
 	is_bipartite <- .gof_is_bipartite(fit)
-
-	# `statistics = NULL` means the standard panels plus any custom GOF columns;
-	# unknown names in a user-supplied vector are dropped with a warning
-	user_stats <- statistics
-	if (is_bipartite) {
-		stat.names <- c(
-			"sd.row" = "sd.rowmean",
-			"sd.col" = "sd.colmean",
-			"four.cycles" = "four.cycles",
-			"four.cycle.dep" = "four.cycle.dep"
+	G <- fit$GOF
+	held <- if (is.list(G) && !is.data.frame(G)) names(G) else if (length(dim(G)) == 3L) dimnames(G)[[1]] else colnames(G)
+	if (is_bipartite && identical(fit$family, "normal")) {
+		if ("four.cycles" %in% statistics) .lame_abort(
+			c(
+				"A nonzero four-cycle count cannot assess Gaussian predictive fit.",
+				"i" = "Use {.val four.cycle.dep}; recompute older stored checks with {.fn gof}."
+			),
+			class = "lame_gof_uninformative"
 		)
-		default_stats <- c(
-			"sd.row",
-			"sd.col",
-			if (identical(fit$family, "normal"))
-				"four.cycle.dep" else "four.cycles"
-		)
-		if (identical(fit$family, "normal")) {
-			if ("four.cycles" %in% user_stats) cli::cli_abort(
-				c(
-					"A nonzero four-cycle count cannot assess Gaussian predictive fit.",
-					"i" = "Use {.val four.cycle.dep}; recompute older stored checks with {.fn gof}."
-				),
-				class = "lame_gof_uninformative"
-			)
-			stat.names <- stat.names[names(stat.names) != "four.cycles"]
-			stored_names <- if (is.list(fit$GOF)) names(fit$GOF) else colnames(fit$GOF)
-			if ("four.cycles" %in% stored_names) cli::cli_inform(c(
-				"Stored nonzero four-cycle counts cannot check Gaussian predictive fit.",
-				"i" = "Use {.fn gof} to recompute weighted four-cycle dependence."
-			))
-		}
-	} else {
-		stat.names <- c(
-			"sd.row" = "sd.rowmean",
-			"sd.col" = "sd.colmean",
-			"dyad.dep" = "dyad.dep",
-			"triad.dep" = "cycle.dep",
-			"trans.dep" = "trans.dep"
-		)
-		default_stats <- c("sd.row", "sd.col", "dyad.dep", "triad.dep", "trans.dep")
+		if ("four.cycles" %in% held) cli::cli_inform(c(
+			"Stored nonzero four-cycle counts cannot check Gaussian predictive fit.",
+			"i" = "Use {.fn gof} to recompute weighted four-cycle dependence."
+		))
 	}
-	# custom GOF columns (e.g. from a custom_gof function) become plottable
-	custom_cols <- character(0)
-	if (!is.null(colnames(fit$GOF))) {
-		custom_cols <- setdiff(colnames(fit$GOF), unname(stat.names))
-		if (is_bipartite && identical(fit$family, "normal"))
-			custom_cols <- setdiff(custom_cols, "four.cycles")
-		for (col in custom_cols) stat.names[col] <- col
-	}
-	if (is.null(user_stats)) {
-		statistics <- c(default_stats, custom_cols)
-	} else {
-		# a statistic may be named by its alias ("sd.row") or by its internal GOF
-		# column ("sd.rowmean"); map both onto the alias so each panel appears once
-		canonical <- names(stat.names)
-		names(canonical) <- unname(stat.names)
-		resolved <- ifelse(
-			user_stats %in% names(canonical),
-			canonical[user_stats],
-			user_stats
-		)
-		known <- resolved %in% names(stat.names)
-		bad <- unique(user_stats[!known])
-		if (length(bad) > 0) {
-			avail <- unique(c(names(stat.names), unname(stat.names)))
-			cli::cli_warn(c(
-				"Unknown gof statistic{?s} dropped: {.val {bad}}.",
-				"i" = "Available statistics: {.val {avail}}."
-			))
-		}
-		statistics <- unique(resolved[known])
-		if (length(statistics) == 0) statistics <- default_stats
-	}
+	stat.names <- .gof_stat_table(is_bipartite, fit$family, held)
+	statistics <- .gof_select_statistics(statistics, stat.names, held)
 
 	if (type == "static") {
 		p <- gof_plot_static(fit, statistics, stat.names, ncol, line.size, title)
@@ -305,6 +279,47 @@ gof_plot <- function(
 	return(p)
 }
 
+
+# the statistics a goodness-of-fit plot can draw, by alias, with the column of the stored or computed
+# statistics each reads (`held` = those columns); a column that is no standard statistic is a custom one
+.gof_stat_table <- function(bipartite, family, held) {
+	stat.names <- if (bipartite) {
+		c("sd.row" = "sd.rowmean", "sd.col" = "sd.colmean", "four.cycles" = "four.cycles", "four.cycle.dep" = "four.cycle.dep")
+	} else {
+		c("sd.row" = "sd.rowmean", "sd.col" = "sd.colmean", "dyad.dep" = "dyad.dep", "triad.dep" = "cycle.dep", "trans.dep" = "trans.dep")
+	}
+	# a nonzero four-cycle count cannot check a Gaussian fit
+	if (bipartite && identical(family, "normal")) stat.names <- stat.names[names(stat.names) != "four.cycles"]
+	custom <- setdiff(held, c(unname(stat.names), "four.cycles", "n_observed"))
+	for (col in custom) stat.names[col] <- col
+	stat.names
+}
+
+# the statistics to draw: NULL gives every statistic of the table the fit holds; a requested name (alias
+# or column) is drawn when the fit holds it, an unknown one or one this fit does not hold is refused by name
+.gof_select_statistics <- function(statistics, stat.names, held) {
+	has <- names(stat.names)[stat.names %in% held]
+	if (is.null(statistics)) return(has)
+	canonical <- names(stat.names)
+	names(canonical) <- unname(stat.names)
+	resolved <- ifelse(statistics %in% names(canonical), canonical[statistics], statistics)
+	known <- resolved %in% names(stat.names)
+	bad <- unique(statistics[!known])
+	if (length(bad) > 0) {
+		.lame_abort(c(
+			"Unknown gof statistic{?s} in {.arg statistics}: {.val {bad}}.",
+			"i" = "Statistics this fit has: {.val {has}}."
+		), class = "lame_bad_argument")
+	}
+	missing <- unique(statistics[!resolved %in% has])
+	if (length(missing) > 0) {
+		.lame_abort(c(
+			"This fit holds no {.val {missing}} statistic{?s}.",
+			"i" = "Statistics this fit has: {.val {has}}."
+		), class = "lame_bad_argument")
+	}
+	unique(resolved)
+}
 
 # display labels for GOF statistics
 gof_stat_labels <- c(
@@ -340,7 +355,7 @@ gof_label <- function(x, bipartite = FALSE) {
 	}
 }
 
-# standard theme for GOF plots
+# standard theme for GOF plots, and for the panels of plot.lame
 gof_theme <- function() {
 	ggplot2::theme_bw() +
 		ggplot2::theme(
@@ -352,6 +367,39 @@ gof_theme <- function() {
 			strip.text = ggplot2::element_text(color = "white", hjust = 0, size = 9),
 			panel.spacing = ggplot2::unit(0.5, "lines")
 		)
+}
+
+# legend scales of a GOF plot: the replicates filled grey under `fill_label`; the observed values in
+# black, dashed when they are the only line, solid against the dashed median line `median_label`;
+# `lines = FALSE` for a plot that draws no line (every statistic held in a single period)
+.gof_legend_scales <- function(fill_label, median_label = NULL, lines = TRUE) {
+	if (!isTRUE(lines)) {
+		return(list(
+			ggplot2::scale_fill_manual(NULL, values = stats::setNames("grey60", fill_label)),
+			ggplot2::scale_colour_manual(NULL, values = c("Observed" = "black"))
+		))
+	}
+	if (is.null(median_label)) {
+		colours <- c("Observed" = "black")
+		lines <- c("Observed" = "dashed")
+	} else {
+		colours <- stats::setNames(c("black", "grey25"), c("Observed", median_label))
+		lines <- stats::setNames(c("solid", "dashed"), c("Observed", median_label))
+	}
+	list(
+		ggplot2::scale_fill_manual(NULL, values = stats::setNames("grey60", fill_label)),
+		ggplot2::scale_colour_manual(NULL, values = colours),
+		ggplot2::scale_linetype_manual(NULL, values = lines)
+	)
+}
+
+# legend order of a GOF plot: the replicates first, then the lines
+.gof_legend_order <- function() {
+	ggplot2::guides(
+		fill = ggplot2::guide_legend(order = 1),
+		colour = ggplot2::guide_legend(order = 2),
+		linetype = ggplot2::guide_legend(order = 2)
+	)
 }
 
 # static GOF plots
@@ -367,17 +415,10 @@ gof_plot_static <- function(fit, statistics, stat.names, ncol, line.size, title)
 
 		for (i in seq_along(stat_names_full)) {
 			if (stat_names_full[i] %in% names(gof_data)) {
-				if (ncol(gof_data[[stat_names_full[i]]]) > 1) {
-					gof_matrix[, i] <- colMeans(gof_data[[stat_names_full[i]]], na.rm = TRUE)
-				} else {
-					gof_matrix[, i] <- colMeans(gof_data[[stat_names_full[i]]], na.rm = TRUE)
-				}
+				gof_matrix[, i] <- colMeans(gof_data[[stat_names_full[i]]], na.rm = TRUE)
 			}
 		}
 		gof_data <- gof_matrix
-	} else if (length(dim(gof_data)) == 3) {
-		gof_data_avg <- apply(gof_data, c(1, 3), mean, na.rm = TRUE)
-		gof_data <- t(gof_data_avg)
 	}
 
 
@@ -391,10 +432,6 @@ gof_plot_static <- function(fit, statistics, stat.names, ncol, line.size, title)
 			stat_col <- stat.names[stat]
 		} else {
 			stat_col <- stat
-		}
-
-		if (!stat_col %in% colnames(gof_data)) {
-			next
 		}
 
 		if (nrow(pred_vals) == 0) {
@@ -426,9 +463,7 @@ gof_plot_static <- function(fit, statistics, stat.names, ncol, line.size, title)
 				ggplot2::aes(xintercept = value, colour = lab, linetype = lab),
 				linewidth = line.size
 			) +
-			ggplot2::scale_fill_manual(NULL, values = c("Posterior predictive" = "grey60")) +
-			ggplot2::scale_colour_manual(NULL, values = c("Observed" = "black")) +
-			ggplot2::scale_linetype_manual(NULL, values = c("Observed" = "dashed")) +
+			.gof_legend_scales("Posterior predictive") +
 			ggplot2::labs(
 				x = "Statistic value",
 				y = "Density",
@@ -439,48 +474,47 @@ gof_plot_static <- function(fit, statistics, stat.names, ncol, line.size, title)
 				plot.title = ggplot2::element_text(size = 10, hjust = 0),
 				legend.title = ggplot2::element_blank()
 			) +
-			ggplot2::guides(
-				fill = ggplot2::guide_legend(order = 1),
-				colour = ggplot2::guide_legend(order = 2),
-				linetype = ggplot2::guide_legend(order = 2)
-			)
+			.gof_legend_order()
 
 		plot_list[[stat]] <- p_stat
 	}
 
 
 	if (length(plot_list) == 0L) {
-		cli::cli_abort("No finite GOF values are available to plot.")
+		.lame_abort("No finite GOF values are available to plot.")
 	} else if (length(plot_list) == 1) {
 		p <- plot_list[[1]]
 	} else {
-		if (requireNamespace("patchwork", quietly = TRUE)) {
-			p <- patchwork::wrap_plots(plot_list, ncol = ncol)
-		} else if (requireNamespace("gridExtra", quietly = TRUE)) {
-			p <- gridExtra::grid.arrange(grobs = plot_list, ncol = ncol)
-		} else {
-			cli::cli_warn("Install 'patchwork' or 'gridExtra' for better plot layout")
-			p <- plot_list[[1]]
-		}
+		p <- patchwork::wrap_plots(plot_list, ncol = ncol)
 	}
 
-	if (!is.null(title)) {
-		if (requireNamespace("patchwork", quietly = TRUE)) {
-			p <- p + patchwork::plot_annotation(title = title)
-		}
-	} else {
-		if (requireNamespace("patchwork", quietly = TRUE)) {
-			p <- p + patchwork::plot_annotation(
-				title = "Goodness of fit: observed vs posterior predictive"
-			)
-		}
-	}
+	p <- p + patchwork::plot_annotation(title = title %||% "Goodness of fit: observed vs posterior predictive")
 
 	return(p)
 }
 
 
+# TRUE when a stored GOF table holds the observed statistics only: one row of a static table, one
+# column of each period-by-draw matrix of a panel, one draw of a statistic x period x draw cube, or
+# replicate rows, columns or draws that are all missing (a fit made with gof = FALSE)
+.gof_observed_only <- function(G) {
+	empty <- function(x) !length(x) || all(is.na(x))
+	if (is.matrix(G) || is.data.frame(G)) return(nrow(G) <= 1L || empty(as.matrix(G)[-1L, ]))
+	if (length(dim(G)) == 3L) return(dim(G)[3L] <= 1L || empty(G[, , -1L]))
+	if (is.list(G) && length(G) && all(vapply(G, is.matrix, logical(1))))
+		return(all(vapply(G, function(g) ncol(g) <= 1L || empty(g[, -1L]), logical(1))))
+	FALSE
+}
+
 # longitudinal GOF plots
+# GOF draws with no period index (an ame() fit, one network) have no longitudinal view
+.gof_plot_refuse_longitudinal <- function() {
+	.lame_abort(c(
+		"The goodness-of-fit draws of this fit are not indexed by period, so they have no longitudinal view.",
+		"i" = "Draw them with {.code gof_plot(fit, type = \"static\")}."
+	), class = "lame_gof_plot_type", call = NULL)
+}
+
 gof_plot_longitudinal <- function(
 	fit,
 	statistics,
@@ -492,9 +526,7 @@ gof_plot_longitudinal <- function(
 	title
 ) {
 
-	if (!is.null(fit$GOF_T)) {
-		gof_data <- fit$GOF_T
-	} else if (!is.null(fit$GOF) && is.list(fit$GOF) && !is.data.frame(fit$GOF)) {
+	if (!is.null(fit$GOF) && is.list(fit$GOF) && !is.data.frame(fit$GOF)) {
 		# take the statistics from the GOF list itself so bipartite and custom
 		# columns are included
 		stat_names_full <- names(fit$GOF)
@@ -518,21 +550,10 @@ gof_plot_longitudinal <- function(
 				gof_data[[t]] <- gof_t
 			}
 		} else {
-			cli::cli_warn("No time-indexed GOF found, using static GOF")
-			return(gof_plot_static(fit, statistics, stat.names, ncol, line.size, title))
-		}
-	} else if (!is.null(fit$GOF) && length(dim(fit$GOF)) == 3) {
-		gof_data <- list()
-		n_time <- dim(fit$GOF)[2]
-		stat_names <- dimnames(fit$GOF)[[1]]
-		for (t in 1:n_time) {
-			gof_t <- t(fit$GOF[, t, ])
-			colnames(gof_t) <- stat_names
-			gof_data[[t]] <- gof_t
+			.gof_plot_refuse_longitudinal()
 		}
 	} else {
-		cli::cli_warn("No time-indexed GOF found, using static GOF")
-		return(gof_plot_static(fit, statistics, stat.names, ncol, line.size, title))
+		.gof_plot_refuse_longitudinal()
 	}
 
 
@@ -551,9 +572,6 @@ gof_plot_longitudinal <- function(
 			} else {
 				stat_col <- stat
 			}
-			if (!stat_col %in% colnames(gof_t)) {
-				next
-			}
 
 			pred_stat <- as.numeric(pred_t[, stat_col])
 			pred_stat <- pred_stat[is.finite(pred_stat)]
@@ -567,7 +585,7 @@ gof_plot_longitudinal <- function(
 				data.frame(
 					time = t,
 					statistic = stat,
-					observed = obs_val,
+					observed = unname(obs_val),
 					median = median(pred_stat),
 					lower = quantile(pred_stat, alpha, names = FALSE),
 					upper = quantile(pred_stat, 1 - alpha, names = FALSE),
@@ -579,10 +597,11 @@ gof_plot_longitudinal <- function(
 
 
 	if (nrow(plot_data) == 0L) {
-		cli::cli_abort("No finite GOF values are available to plot.")
+		.lame_abort("No finite GOF values are available to plot.")
 	}
 
 	plot_data$statistic <- gof_label(plot_data$statistic, .gof_is_bipartite(fit))
+	series <- .gof_series_rows(plot_data)
 
 	# observed series as a solid line with points, predictive median dashed grey,
 	# interval as a grey band
@@ -596,41 +615,31 @@ gof_plot_longitudinal <- function(
 			),
 			alpha = 0.3
 		) +
-		ggplot2::geom_line(
+		(if (nrow(series) > 0L) ggplot2::geom_line(
 			ggplot2::aes(
 				y = median,
 				colour = "Predictive median",
 				linetype = "Predictive median"
 			),
+			data = series,
 			linewidth = line.size
-		) +
-		ggplot2::geom_line(
+		)) +
+		(if (nrow(series) > 0L) ggplot2::geom_line(
 			ggplot2::aes(
 				y = observed,
 				colour = "Observed",
 				linetype = "Observed"
 			),
+			data = series,
 			linewidth = line.size
-		) +
+		)) +
+		.gof_single_period_layers(plot_data) +
+		.lame_period_axis(plot_data$time, rownames(fit$GOF[[1]])) +
 		ggplot2::geom_point(
 			ggplot2::aes(y = observed, colour = "Observed"),
 			size = point.size
 		) +
-		ggplot2::scale_fill_manual(NULL, values = stats::setNames("grey60", band_label)) +
-		ggplot2::scale_colour_manual(
-			NULL,
-			values = c(
-				"Observed" = "black",
-				"Predictive median" = "grey25"
-			)
-		) +
-		ggplot2::scale_linetype_manual(
-			NULL,
-			values = c(
-				"Observed" = "solid",
-				"Predictive median" = "dashed"
-			)
-		) +
+		.gof_legend_scales(band_label, "Predictive median", lines = nrow(series) > 0L) +
 		ggplot2::facet_wrap(~statistic, scales = "free_y", ncol = ncol) +
 		ggplot2::labs(
 			x = "Period",
@@ -640,11 +649,7 @@ gof_plot_longitudinal <- function(
 		ggplot2::theme(
 			panel.spacing = ggplot2::unit(1, "lines")
 		) +
-		ggplot2::guides(
-			fill = ggplot2::guide_legend(order = 1),
-			colour = ggplot2::guide_legend(order = 2),
-			linetype = ggplot2::guide_legend(order = 2)
-		)
+		.gof_legend_order()
 
 	if (!is.null(title)) {
 		p <- p + ggplot2::ggtitle(title)
@@ -656,4 +661,44 @@ gof_plot_longitudinal <- function(
 	}
 
 	return(p)
+}
+
+# a statistic held in a single period has no line over time: the lines keep the statistics of two
+# or more periods, and the single period shows its interval as a bar and its median as an open point
+.gof_series_rows <- function(plot_data) {
+	plot_data[stats::ave(plot_data$time, plot_data$statistic, FUN = length) > 1, , drop = FALSE]
+}
+.gof_single_period_layers <- function(plot_data) {
+	alone <- plot_data[stats::ave(plot_data$time, plot_data$statistic, FUN = length) == 1, , drop = FALSE]
+	if (nrow(alone) == 0L) return(NULL)
+	list(
+		ggplot2::geom_linerange(
+			ggplot2::aes(x = .data$time, ymin = .data$lower, ymax = .data$upper),
+			data = alone,
+			colour = "grey70",
+			linewidth = 3,
+			alpha = 0.6,
+			inherit.aes = FALSE
+		),
+		ggplot2::geom_point(
+			ggplot2::aes(x = .data$time, y = .data$median),
+			data = alone,
+			colour = "grey40",
+			shape = 1,
+			size = 2.5,
+			inherit.aes = FALSE
+		)
+	)
+}
+
+# x axis of a figure over periods: with period names, a mark at each period drawn labelled by its
+# name (labels that would overlap are skipped); without, the default marks, or the one period drawn
+.lame_period_axis <- function(times, labels = NULL) {
+	times <- sort(unique(times))
+	if (!is.null(labels) && length(labels) >= max(times)) {
+		return(ggplot2::scale_x_continuous(
+			breaks = times, labels = labels[times], guide = ggplot2::guide_axis(check.overlap = TRUE)
+		))
+	}
+	if (length(times) == 1L) ggplot2::scale_x_continuous(breaks = times)
 }

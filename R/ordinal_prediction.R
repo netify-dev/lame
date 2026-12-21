@@ -4,7 +4,7 @@
 			any(diff(levels) <= 0) || !is.numeric(alpha) ||
 			length(alpha) != length(levels) - 1L || any(!is.finite(alpha)) ||
 			alpha[1L] != 0 || any(diff(alpha) <= 0))
-		cli::cli_abort("Explicit ordinal prediction requires ordered category levels and matching finite cutpoints anchored at zero.")
+		.lame_abort("Explicit ordinal prediction requires ordered category levels and matching finite cutpoints anchored at zero.")
 	invisible(NULL)
 }
 
@@ -12,12 +12,12 @@
 	levels <- fit$ordinal_levels
 	if (length(s) != 1L || !is.finite(s) || s != floor(s) || s < 1L ||
 			s > dim(fit$BETA)[1L])
-		cli::cli_abort("Ordinal prediction requires a valid matched posterior draw index.")
+		.lame_abort("Ordinal prediction requires a valid matched posterior draw index.")
 	alpha <- 0
 	if (length(levels) > 2L) {
 		if (!is.matrix(fit$ALPHA) || nrow(fit$ALPHA) != dim(fit$BETA)[1L] ||
 				ncol(fit$ALPHA) != length(levels) - 2L)
-			cli::cli_abort("Explicit ordinal prediction requires aligned saved ALPHA cutpoint draws.")
+			.lame_abort("Explicit ordinal prediction requires aligned saved ALPHA cutpoint draws.")
 		alpha <- c(0, fit$ALPHA[s, ])
 	}
 	.ordinal_validate_cutpoints(alpha, levels)
@@ -27,7 +27,7 @@
 .ordinal_categories <- function(Z, alpha, levels) {
 	.ordinal_validate_cutpoints(alpha, levels)
 	if (any(!is.finite(Z) & !is.na(Z)))
-		cli::cli_abort("Ordinal prediction requires finite latent draws or missing cells.")
+		.lame_abort("Ordinal prediction requires finite latent draws or missing cells.")
 	out <- Z
 	keep <- !is.na(Z)
 	out[keep] <- levels[findInterval(Z[keep], alpha, left.open = TRUE) + 1L]
@@ -37,7 +37,7 @@
 .ordinal_response_mean <- function(eta, alpha, levels) {
 	.ordinal_validate_cutpoints(alpha, levels)
 	if (any(!is.finite(eta) & !is.na(eta)))
-		cli::cli_abort("Ordinal prediction requires finite predictors or missing cells.")
+		.lame_abort("Ordinal prediction requires finite predictors or missing cells.")
 	out <- eta * 0 + levels[1L]
 	for (k in seq_along(alpha))
 		out <- out + (levels[k + 1L] - levels[k]) * stats::pnorm(eta - alpha[k])
@@ -48,7 +48,7 @@
 	.ordinal_validate_cutpoints(alpha, levels)
 	if (!is.matrix(EZ) || nrow(EZ) != ncol(EZ) || any(!is.finite(EZ) & !is.na(EZ)) ||
 			length(rho) != 1L || !is.finite(rho) || abs(rho) > 1)
-		cli::cli_abort("Explicit ordinal simulation requires a square predictor with finite or missing cells and valid reciprocity.")
+		.lame_abort("Explicit ordinal simulation requires a square predictor with finite or missing cells and valid reciprocity.")
 	if (isTRUE(symmetric)) EZ <- EZ / 2 + t(EZ) / 2
 	Z <- simZ(EZ, if (isTRUE(symmetric)) 0 else rho)
 	diag(Z) <- NA_real_

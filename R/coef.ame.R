@@ -1,3 +1,23 @@
+# coefficient and period names of a 3-d BETA [iter x p x t]: its dimnames, each missing one
+# replaced on its own by p_prefix1, p_prefix2, ... or t1, t2, ...
+.lame_beta_dim_names <- function(B, p_prefix = "v") {
+	dn <- dimnames(B)
+	list(
+		p = dn[[2L]] %||% paste0(p_prefix, seq_len(dim(B)[2])),
+		t = dn[[3L]] %||% paste0("t", seq_len(dim(B)[3]))
+	)
+}
+
+# names of the flattened coefficient paths, period-outer and coefficient-inner: "p[t]"
+.lame_beta_wide_names <- function(nms_p, nms_t) {
+	as.vector(outer(nms_p, nms_t, function(p, t) paste0(p, "[", t, "]")))
+}
+
+# a 3-d BETA [iter x p x t] flattened to an iter x (p*t) matrix, columns period-outer
+.lame_beta_wide <- function(B, dimnames = NULL) {
+	matrix(B, nrow = dim(B)[1], ncol = dim(B)[2] * dim(B)[3], dimnames = dimnames)
+}
+
 #' Extract model coefficients from AME model
 #'
 #' Returns posterior means of regression coefficients from a fitted AME or
@@ -31,10 +51,13 @@
 #' \code{\link{ab_plot}}.
 #'
 #' @param object Fitted AME model (class \code{"ame"} or \code{"lame"}).
-#' @param ... Additional arguments (ignored).
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #'
 #' @return Named numeric vector (static fit) or \code{p x T} matrix
-#'   (\code{dynamic_beta} fit) of posterior mean coefficients.
+#'   (\code{dynamic_beta} fit) of posterior mean coefficients. A coefficient
+#'   the fit withholds (the intercept of a sparse binary panel, see
+#'   \code{\link{summary.lame}}) is \code{NA} here as in \code{summary()},
+#'   \code{confint()} and \code{tidy()}; its draws stay in \code{fit$BETA}.
 #'
 #' @seealso \code{\link{vcov.ame}} for the posterior covariance matrix,
 #'   \code{\link{confint.ame}} for credible intervals,
@@ -43,6 +66,7 @@
 #' @method coef ame
 #' @export
 coef.ame <- function(object, ...) {
+	.lame_refuse_dots(list(...), "coef")
 	.lame_require_draws(object, "coef")
 	if (is.null(object$BETA)) {
 		return(numeric(0))
@@ -56,12 +80,16 @@ coef.ame <- function(object, ...) {
 			rownames(out) <- dn[[2]]
 			colnames(out) <- dn[[3]]
 		}
+		# a coefficient the fit withholds is NA, as in summary() and confint()
+		out[rownames(out) %in% .lame_coef_withheld(object, rownames(out)), ] <- NA_real_
 		return(out)
 	}
 	if (nrow(object$BETA) == 0L) return(numeric(0))
 	out <- colMeans(object$BETA)
 	nms <- colnames(object$BETA)
 	if (!is.null(nms)) names(out) <- nms
+	# a coefficient the fit withholds is NA, as in summary() and confint() (its draws stay in fit$BETA)
+	out[names(out) %in% .lame_coef_withheld(object, names(out))] <- NA_real_
 	out
 }
 
@@ -78,13 +106,17 @@ coef.lame <- function(object, ...) {
 #' Returns the posterior covariance matrix of regression coefficients.
 #'
 #' @param object fitted AME model (class "ame")
-#' @param ... additional arguments (ignored)
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #'
-#' @return p x p covariance matrix of posterior BETA draws
+#' @return p x p covariance matrix of posterior BETA draws; the row and
+#'   column of a coefficient that \code{summary()} withholds are \code{NA}
+#'   (its draws stay in \code{object$BETA}). A fit with one stored draw
+#'   gives a matrix of \code{NA} with the same names.
 #'
 #' @method vcov ame
 #' @export
 vcov.ame <- function(object, ...) {
+	.lame_refuse_dots(list(...), "vcov")
 	.lame_require_draws(object, "vcov")
 	if (is.null(object$BETA)) {
 		return(matrix(NA, 0, 0))
@@ -92,27 +124,30 @@ vcov.ame <- function(object, ...) {
 	# flatten dynamic_beta draws to [iter x (p*t)] for a (p*t) x (p*t) covariance
 	if (length(dim(object$BETA)) == 3L) {
 		B <- object$BETA
-		if (dim(B)[1] < 2L) {
-			pT <- dim(B)[2] * dim(B)[3]
-			return(matrix(NA, pT, pT))
-		}
-		dn <- dimnames(B)
-		nms_p <- if (!is.null(dn)) dn[[2]] else paste0("v", seq_len(dim(B)[2]))
-		nms_t <- if (!is.null(dn)) dn[[3]] else paste0("t", seq_len(dim(B)[3]))
-		wide_names <- as.vector(outer(nms_p, nms_t, function(p, t) paste0(p, "[", t, "]")))
-		wide <- matrix(B, nrow = dim(B)[1], ncol = dim(B)[2] * dim(B)[3])
-		out <- cov(wide)
+		nms <- .lame_beta_dim_names(B)
+		nms_p <- nms$p
+		nms_t <- nms$t
+		wide_names <- .lame_beta_wide_names(nms_p, nms_t)
+		wide <- .lame_beta_wide(B)
+		# one stored draw has no covariance: NA, with the same names as with more draws
+		out <- if (nrow(wide) < 2L) matrix(NA_real_, ncol(wide), ncol(wide)) else cov(wide)
 		dimnames(out) <- list(wide_names, wide_names)
+		# a coefficient the fit withholds is NA in every period, row and column
+		hide <- rep(nms_p %in% .lame_coef_withheld(object, nms_p), times = length(nms_t))
+		out[hide, ] <- NA_real_
+		out[, hide] <- NA_real_
 		return(out)
 	}
-	if (nrow(object$BETA) < 2L) {
-		p <- ncol(object$BETA)
-		return(matrix(NA, p, p))
-	}
-	out <- cov(object$BETA)
+	p <- ncol(object$BETA)
+	# one stored draw has no covariance: NA, with the same names as with more draws
+	out <- if (nrow(object$BETA) < 2L) matrix(NA_real_, p, p) else cov(object$BETA)
 	nms <- colnames(object$BETA)
 	if (!is.null(nms)) {
 		rownames(out) <- colnames(out) <- nms
+		# a coefficient the fit withholds is NA, row and column, as in summary() (its draws stay in fit$BETA)
+		hide <- nms %in% .lame_coef_withheld(object, nms)
+		out[hide, ] <- NA_real_
+		out[, hide] <- NA_real_
 	}
 	out
 }
@@ -134,7 +169,9 @@ vcov.lame <- function(object, ...) {
 #' frequentist confidence intervals.
 #'
 #' @param object fitted AME / LAME model.
-#' @param parm character vector of parameter names, or numeric indices. When
+#' @param parm character vector of parameter names, or numeric indices
+#'   (positions among the regression coefficients; a position the fit does not
+#'   have is refused, class \code{lame_confint_parm}). When
 #'   \code{parm} is character, both BETA names (e.g. \code{"intercept"},
 #'   \code{"x1_dyad"}; on a fit with coefficient paths a name selects that
 #'   coefficient in every period, \code{"x1_dyad[t2]"} one period) and
@@ -153,7 +190,7 @@ vcov.lame <- function(object, ...) {
 #'   such path and \code{"mu_beta[x1_dyad]"} that of one coefficient.
 #'   Numeric indices select coefficient rows.
 #' @param level credible level (default 0.95).
-#' @param ... additional arguments (ignored).
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #'
 #' @return Matrix with one row per parameter and two columns
 #'   (e.g. \code{"2.5\%"}, \code{"97.5\%"}).
@@ -166,28 +203,27 @@ vcov.lame <- function(object, ...) {
 #' @method confint ame
 #' @export
 confint.ame <- function(object, parm = NULL, level = 0.95, ...) {
+	.lame_refuse_dots(list(...), "confint")
+	# argument checks (R/check_args.R)
+	.chk_select(parm)
+	.chk_prob(level, lower_open = TRUE, upper_open = TRUE)
 	.lame_require_draws(object, "confint")
 	if (length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
-		cli::cli_abort("{.arg level} must be a single number in (0, 1).")
+		.lame_abort("{.arg level} must be a single number in (0, 1).")
 	}
-	if (is.null(object$BETA) || (length(dim(object$BETA)) >= 2L && any(dim(object$BETA)[1:2] == 0L))) {
-		return(matrix(
-			nrow = 0,
-			ncol = 2,
-			dimnames = list(NULL, c("lower", "upper"))
-		))
-	}
-
 	alpha <- (1 - level) / 2
 	probs <- c(alpha, 1 - alpha)
 	pct <- paste0(round(probs * 100, 1), "%")
 
-	# rows run time-outer, coef-inner, matching vcov.ame() and as_draws.ame()
-	if (length(dim(object$BETA)) == 3L) {
+	# rows run time-outer, coef-inner, matching vcov.ame() and as_draws.ame(); a fit with no
+	# coefficient has no coefficient row, and its variance components are still read from parm
+	if (is.null(object$BETA) || (length(dim(object$BETA)) >= 2L && any(dim(object$BETA)[1:2] == 0L))) {
+		beta_ci <- matrix(numeric(0), 0L, 2L, dimnames = list(NULL, pct))
+	} else if (length(dim(object$BETA)) == 3L) {
 		B <- object$BETA
-		dn <- dimnames(B)
-		nms_p <- if (!is.null(dn)) dn[[2]] else paste0("v", seq_len(dim(B)[2]))
-		nms_t <- if (!is.null(dn)) dn[[3]] else paste0("t", seq_len(dim(B)[3]))
+		nms <- .lame_beta_dim_names(B)
+		nms_p <- nms$p
+		nms_t <- nms$t
 		ci_list <- list()
 		for (t_ in seq_len(dim(B)[3])) {
 			for (k in seq_len(dim(B)[2])) {
@@ -203,10 +239,7 @@ confint.ame <- function(object, parm = NULL, level = 0.95, ...) {
 	}
 	# a sparse panel leaves the intercept unfixed: no interval for it
 	coef_base <- sub("\\[.*$", "", rownames(beta_ci))
-	coef_hide <- .lame_ab_coef_hidden_rows(
-		.lame_ab_coef_reason(object),
-		unique(coef_base)
-	)
+	coef_hide <- .lame_coef_withheld(object, unique(coef_base))
 	if (length(coef_hide)) beta_ci[coef_base %in% coef_hide, ] <- NA_real_
 
 	if (!is.null(parm)) {
@@ -242,14 +275,21 @@ confint.ame <- function(object, parm = NULL, level = 0.95, ...) {
 			}
 			bad <- setdiff(parm, rownames(all_ci))
 			if (length(bad) > 0L) {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"Unknown parameter name{?s} in {.arg parm}: {.val {bad}}.",
 					"i" = "Available: {.val {rownames(all_ci)}}."
-				))
+				), class = "lame_bad_argument")
 			}
 			return(all_ci[parm, , drop = FALSE])
 		} else if (is.numeric(parm)) {
 			# positional indexing applies to beta rows only
+			bad <- parm[is.na(parm) | parm < 1 | parm > nrow(beta_ci) | parm != round(parm)]
+			if (length(bad) > 0L) {
+				.lame_abort(c(
+					"{.arg parm} = {.val {bad}} is not the position of a coefficient: this fit has {nrow(beta_ci)} coefficient{?s}.",
+					"i" = if (nrow(beta_ci) > 0L) "Use positions 1 to {nrow(beta_ci)}, or names: {.val {rownames(all_ci)}}." else "Ask for the variance components by name: {.val {rownames(all_ci)}}."
+				), class = "lame_confint_parm", call = NULL)
+			}
 			return(beta_ci[parm, , drop = FALSE])
 		}
 	}
@@ -261,6 +301,9 @@ confint.ame <- function(object, parm = NULL, level = 0.95, ...) {
 #' @method confint lame
 #' @export
 confint.lame <- function(object, parm = NULL, level = 0.95, ...) {
+	# argument checks (R/check_args.R)
+	.chk_select(parm)
+	.chk_prob(level, lower_open = TRUE, upper_open = TRUE)
 	.lame_require_draws(object, "confint")
 	confint.ame(object, parm = parm, level = level, ...)
 }

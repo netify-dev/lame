@@ -53,7 +53,7 @@
 	eligible <- is.finite(values) & converged
 	pool <- which(if (any(eligible)) eligible else is.finite(values))
 	if (!length(pool)) {
-		cli::cli_abort(
+		.lame_abort(
 			"No ALS start returned a finite selection criterion.",
 			class = "lame_als_numerical"
 		)
@@ -68,10 +68,10 @@
 	if (is.finite(obj)) {
 		obj <- obj + tryCatch(
 			.ae_eb_hyper(ir$fit$sab, ab_prior),
-			error = function(e) {
+			error = .lame_halt_through(function(e) {
 				.ae_note_fallback("multistart_hyper")
 				NA_real_
-			}
+			})
 		)
 	}
 	obj
@@ -213,10 +213,10 @@
 # that cannot be assembled gets a row of NA
 .ae_multistart_summary <- function(assemble, n_starts, best) {
 	grab <- function(j) {
-		a <- tryCatch(suppressWarnings(assemble(j)), error = function(e) {
+		a <- tryCatch(suppressWarnings(assemble(j)), error = .lame_halt_through(function(e) {
 			.ae_note_failure(paste0("multistart_start_", j), paste0("the summary of start ", j, " in fit$multistart_coefficients"), e)
 			NULL
-		})
+		}))
 		if (is.null(a)) NULL else list(coefficients = a$coefficients, product = a$UVPM)
 	}
 	ref <- grab(best)

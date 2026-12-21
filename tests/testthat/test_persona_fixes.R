@@ -132,7 +132,7 @@ test_that("exactly symmetric directed normal data reject a proved improper model
 	diag(Ys) = NA
 	dimnames(Ys) = list(paste0("a", seq_len(n)), paste0("a", seq_len(n)))
 	before = .Random.seed
-	expect_message(
+	expect_no_message(
 		expect_error(
 			ame(
 				Ys,
@@ -145,8 +145,7 @@ test_that("exactly symmetric directed normal data reject a proved improper model
 				plot = FALSE
 			),
 			class = "lame_improper_normal_reciprocity"
-		),
-		"exactly symmetric"
+		)
 	)
 	expect_identical(.Random.seed, before)
 	fit_sym = ame(
@@ -304,9 +303,10 @@ test_that("compute_mcmc_diagnostics flags identical chains", {
 		gof = FALSE,
 		plot = FALSE
 	)
+	# one chain each: all identical; two chains each: chains 3 and 4 are the copies
 	expect_warning(
 		compute_mcmc_diagnostics(list(fit1, fit2)),
-		"identical"
+		class = "lame_chains_copies"
 	)
 })
 
@@ -749,8 +749,8 @@ test_that("#9/#13 summary(lame)$coefficients aliases $beta", {
 	sl = summary(lf)
 	expect_false(is.null(sl$coefficients))
 	expect_identical(sl$coefficients, sl$beta)
-	# `$coef` resolves by partial matching (no exact `coef` element)
-	expect_identical(sl$coef, sl$beta)
+	# `$` matches names exactly: the summary has no `coef` element
+	expect_null(sl$coef)
 })
 
 test_that("#5 dynamic_beta drift percentage does not explode on a zero-crossing", {
@@ -884,7 +884,8 @@ test_that("#12 identical chains suppress the green 'converged' success tick", {
 		odens = 2,
 		verbose = FALSE,
 		gof = FALSE,
-		plot = FALSE
+		plot = FALSE,
+		chains = 1
 	)
 	c1 = mk(); c2 = mk()
 	msgs = character(0)
@@ -896,7 +897,8 @@ test_that("#12 identical chains suppress the green 'converged' success tick", {
 	)
 	allmsg = paste(c(msgs, out), collapse = "\n")
 	expect_true(grepl("identical", allmsg, ignore.case = TRUE))
-	expect_false(grepl("All parameters converged", allmsg))
+	expect_false(grepl("Every parameter passes", allmsg))
+	expect_true(grepl("Skipping the R-hat convergence verdict", allmsg))
 })
 
 # adversarial inputs
@@ -1188,13 +1190,29 @@ test_that("bipartite R_row/R_col fills UVPM like R does", {
 	expect_gt(max(abs(unlist(f1$UVPM))), 0)
 	expect_equal(f1$UVPM, f2$UVPM)
 	expect_identical(f1$R, f2$R)
-	# a one-sided rank drops the bilinear term and says so
-	expect_warning(
-		lame(
+	# a rank given for one mode only is taken for both modes
+	f3 = lame(
+		Y = Yl,
+		family = "binary",
+		mode = "bipartite",
+		R_row = 2,
+		nscan = 60,
+		burn = 20,
+		odens = 5,
+		seed = 11,
+		verbose = FALSE,
+		plot = FALSE,
+		gof = FALSE
+	)
+	expect_equal(f3$UVPM, f1$UVPM)
+	# an explicit pair with one rank zero fits without the bilinear term and says so
+	expect_message(
+		f4 <- lame(
 			Y = Yl,
 			family = "binary",
 			mode = "bipartite",
 			R_row = 2,
+			R_col = 0,
 			nscan = 20,
 			burn = 5,
 			odens = 5,
@@ -1202,8 +1220,9 @@ test_that("bipartite R_row/R_col fills UVPM like R does", {
 			plot = FALSE,
 			gof = FALSE
 		),
-		"both[[:space:]]+ranks"
+		class = "lame_rank_pair_dropped"
 	)
+	expect_true(is.null(f4$UVPM) || all(unlist(f4$UVPM) == 0))
 })
 
 test_that("bipartite unequal-rank fits survive the full post-processing surface", {

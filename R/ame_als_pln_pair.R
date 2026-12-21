@@ -38,59 +38,19 @@
 	V3 <- array(ev$V, dim(cx$y))
 	m1 <- ev$eta[pc$one]; m2 <- ev$eta[pc$two]
 	v1 <- V3[pc$one]; v2 <- V3[pc$two]
-	Kp <- .ae_pln2_kin(ve)
-	ll <- function(rho) sum(.ae_pln2_node(pc$y1, pc$y2, m1, m2, ve, ve, rho * ve, Kp)$L)
-	# coarse grid in theta = asin(rho), where the fast route's prior has density cos(theta) (1 - rho^2)^power
-	th <- seq(-1.4, 1.4, length.out = 13L)
-	lg <- vapply(sin(th), ll, 0)
-	rho_c <- sin(th[which.max(lg)])
-	bound <- 0.99
-	window <- function(r) max(min(0.05, bound - abs(r)), 0.005)
-	for (it in seq_len(5L)) {
-		h <- window(rho_c)
-		l0 <- ll(rho_c); lp <- ll(rho_c + h); lm <- ll(rho_c - h)
-		g <- (lp - lm) / (2 * h)
-		curv <- (lp - 2 * l0 + lm) / h^2
-		step <- if (is.finite(curv) && curv < 0) -g / curv else sign(g) * 0.1
-		step <- max(min(step, 0.2), -0.2)
-		rho_new <- max(min(rho_c + step, bound), -bound)
-		if (abs(rho_new - rho_c) < 1e-4) break
-		rho_c <- rho_new
-	}
-	h <- window(rho_c)
-	interior <- bound - abs(rho_c) >= 0.02
-	prec <- NA_real_
-	if (interior) {
-		l0 <- ll(rho_c); lp <- ll(rho_c + h); lm <- ll(rho_c - h)
-		prec <- -(lp - 2 * l0 + lm) / h^2
-	}
-	post <- if (interior && is.finite(prec) && prec > 0 && 1 / sqrt(prec) < 0.3) {
-		# interior peak: a Gaussian about it, under the prior
-		.ae_pair_rho_post(rho_c, prec)
-	} else {
-		# flat profile or edge peak: the posterior on a fine grid, the profile interpolated in the angle
-		fine <- seq(-1.4, 1.4, length.out = 2801L)
-		lpf <- stats::splinefun(th, lg, method = "fmm")(fine)
-		rf <- sin(fine)
-		lw <- lpf + .lame_rho_prior_log(rf, .ae_rho_prior_power()) + log(cos(fine))
-		wt <- exp(lw - max(lw)); mu <- sum(wt * rf) / sum(wt)
-		list(mean = mu, sd = sqrt(sum(wt * (rf - mu)^2) / sum(wt)))
-	}
-	rho <- max(min(post$mean, 0.98), -0.98)
-	Kw <- .ae_pln2_kin(max(v1, v2) + ve)
-	nd <- .ae_pln2_node(pc$y1, pc$y2, m1, m2, v1 + ve, v2 + ve, cvv + rho * ve, Kw)
-	w <- cw <- array(0, dim(cx$y))
-	w[pc$one] <- pmax(nd$w11, 0); w[pc$two] <- pmax(nd$w22, 0)
-	cw[pc$one] <- nd$w12; cw[pc$two] <- nd$w12
+	# the dyadic correlation from the plug-in pair likelihood (R/lame_dynamic_als_eb_plnpair.R)
+	post <- .lde_pln_pair_rho(pc$y1, pc$y2, m1, m2, ve)
+	rho <- post$rho
+	pw <- .fast_pln_pair_w(pc$y1, pc$y2, m1, m2, v1, v2, cvv, ve, rho, pc$one, pc$two, array(0, dim(cx$y)), array(0, dim(cx$y)))
 	list(
 		rho = rho,
 		sd = post$sd,
-		peak = rho_c,
-		prec = prec,
+		peak = post$peak,
+		prec = post$prec,
 		n_pairs = pc$n_pairs,
-		quad = Kw,
-		w = w,
-		cw = cw,
+		quad = pw$quad,
+		w = pw$w,
+		cw = pw$cw,
 		one = pc$one,
 		two = pc$two
 	)

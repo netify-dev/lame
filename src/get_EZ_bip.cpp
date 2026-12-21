@@ -18,7 +18,7 @@ using namespace Rcpp;
 // V: nB x RB x T (column latent factors)
 // G: RA x RB (interaction matrix, possibly rectangular)
 //
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 arma::cube get_EZ_bip_cpp(const arma::cube& base,
                           const arma::mat& a,
                           const arma::mat& b,

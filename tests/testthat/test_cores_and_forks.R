@@ -104,3 +104,60 @@ test_that("a condition relayed from a forked chain carries its whole text in its
 	expect_match(unclass(w)$message, "A warning.\n.*Its body.")
 	expect_identical(conditionMessage(w), unclass(w)$message)
 })
+
+test_that("forked chains stop within seconds once the R process that started them is killed", {
+	skip_on_cran()
+	skip_on_os("windows")
+	skip_if_not(file.exists("/proc/self/stat"), "needs /proc to see the chains")
+	# a child R process runs a long two-chain fit on two cores; it is killed (kill -9) while the chains sample
+	lib = dirname(find.package("lame"))
+	pid_file = tempfile()
+	script = tempfile(fileext = ".R")
+	writeLines(c(
+		"suppressMessages(library(lame))",
+		sprintf("writeLines(as.character(Sys.getpid()), %s)", deparse(pid_file)),
+		"set.seed(1); ids = paste0('a', 1:30)",
+		"Y = lapply(1:4, function(t) { y = 1 * (matrix(rnorm(900), 30) > 0); diag(y) = NA; dimnames(y) = list(ids, ids); y })",
+		"fit = lame(Y, family = 'binary', R = 2, nscan = 1e8, burn = 10, odens = 100, chains = 2, cores = 2, gof = FALSE)"
+	), script)
+	env = c(
+		R_PROFILE_USER = "/dev/null",
+		R_LIBS = paste(c(lib, .libPaths()), collapse = .Platform$path.sep),
+		OMP_NUM_THREADS = "1"
+	)
+	system2(file.path(R.home("bin"), "Rscript"), script, env = paste0(names(env), "=", env), wait = FALSE, stdout = FALSE, stderr = FALSE)
+	for (i in 1:300) {
+		Sys.sleep(.1)
+		if (file.exists(pid_file) && length(readLines(pid_file, warn = FALSE)) == 1L) break
+	}
+	pid = as.integer(readLines(pid_file, warn = FALSE))
+	# the chain processes, read from /proc by their parent's pid
+	children = function() {
+		stats = list.files("/proc", pattern = "^[0-9]+$")
+		ppid = vapply(stats, function(p) {
+			s = tryCatch(suppressWarnings(readLines(file.path("/proc", p, "stat"), warn = FALSE)), error = function(e) "")
+			as.integer(strsplit(sub(".*\\) ", "", s), " ")[[1L]][2L])
+		}, integer(1))
+		as.integer(stats[!is.na(ppid) & ppid == pid])
+	}
+	running = function(k) vapply(k, function(p) {
+		s = tryCatch(suppressWarnings(readLines(file.path("/proc", p, "stat"), warn = FALSE)), error = function(e) "")
+		nzchar(s) && !startsWith(sub(".*\\) ", "", s), "Z")
+	}, logical(1))
+	chains = integer(0)
+	for (i in 1:600) {
+		Sys.sleep(.1)
+		chains = children()
+		if (length(chains) >= 2L) break
+	}
+	expect_length(chains, 2L)
+	Sys.sleep(2)
+	expect_true(all(running(chains)))
+	tools::pskill(pid, tools::SIGKILL)
+	t0 = steady_seconds()
+	while (any(running(chains)) && steady_seconds() - t0 < 30) Sys.sleep(.1)
+	left = chains[running(chains)]
+	if (length(left)) tools::pskill(left, tools::SIGKILL)
+	expect_length(left, 0L)
+	expect_lt(steady_seconds() - t0, 5)
+})

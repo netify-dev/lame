@@ -68,14 +68,14 @@
 # Cholesky with a growing ridge on failure; the blocks are positive definite,
 # so a failure is rounding in a near-degenerate block
 .lde_chol <- function(S, unit = 1) {
-	ch <- tryCatch(chol(S), error = function(e) NULL)
+	ch <- tryCatch(chol(S), error = .lame_halt_through(function(e) NULL))
 	if (!is.null(ch)) return(ch)
 	S <- (S + t(S)) / 2
 	# ridge relative to the largest diagonal entry, floored at the unit cell information
 	base <- max(abs(diag(S)), unit)
 	ridge <- 1e-10 * base
 	for (k in 1:12) {
-		ch <- tryCatch(chol(S + diag(ridge, nrow(S))), error = function(e) NULL)
+		ch <- tryCatch(chol(S + diag(ridge, nrow(S))), error = .lame_halt_through(function(e) NULL))
 		if (!is.null(ch)) {
 			# a ridge above rounding level changes the system the standard errors and evidence come from
 			if (ridge > 1e-8 * base) {
@@ -89,7 +89,7 @@
 		}
 		ridge <- ridge * 100
 	}
-	cli::cli_abort(
+	.lame_abort(
 		"A dynamic empirical-Bayes information block is not positive definite.",
 		class = "lame_als_numerical"
 	)
@@ -422,20 +422,10 @@
 		hpp <- p * qq * ((qq - p)^2 - 2 * p * qq)
 		dev <- 2 * (log1p(exp(-abs(ee))) + pmax(-(2 * yy - 1) * ee, 0))
 	}
-	delta <- score / w
-	big <- abs(delta) > delta_cap
-	if (any(big)) {
-		delta[big] <- sign(delta[big]) * delta_cap
-		w[big] <- abs(score[big]) / delta_cap
-	}
-	z <- ee + delta
-	z[!obs] <- 0
-	w[!obs] <- 0
-	score[!obs] <- 0
-	hprime[!obs | !is.finite(hprime)] <- 0
-	hpp[!obs | !is.finite(hpp)] <- 0
+	# the capped working shift, as for counts (.fast_pln_work_cells; the floor is taken already)
+	wk <- .fast_pln_work_cells(obs, ee, score, w, hprime, hpp, NULL, delta_cap, wfloor)
 	dev[!obs] <- 0
-	list(z = z, w = w, score = score, hprime = hprime, hpp = hpp, dev = sum(dev))
+	list(z = wk$z, w = wk$w, score = wk$score, hprime = wk$hprime, hpp = wk$hpp, dev = sum(dev))
 }
 
 # the problem
@@ -631,7 +621,7 @@
 	dcor = FALSE,
 	beta_kind_by_block = NULL
 ) {
-	coef_prior <- match.arg(coef_prior)
+	coef_prior <- .chk_choice(coef_prior)
 	bip <- isTRUE(prep$bip)
 	# count panels use the Poisson-lognormal cell and normal panels the Gaussian
 	# cell, each with the noise variance as a hyperparameter
@@ -675,7 +665,7 @@
 	des <- .lde_design(prep, sym, ia, ib)
 	pall <- dim(des$X)[3L]
 	if (identical(beta_kind, "rw2") && !is.null(beta_mask) && any(beta_mask) && Tt < 3L) {
-		cli::cli_abort("{.arg dynamic_beta_kind = \"rw2\"} requires at least 3 time periods.")
+		.lame_abort("{.arg dynamic_beta_kind = \"rw2\"} requires at least 3 time periods.")
 	}
 	lay <- .lde_beta_layout(des$names, des$block, beta_mask, beta_kind, Tt, beta_kind_by_block)
 	# pooled moving-coefficient hyperparameters, as dynamic_beta_pool in the
@@ -694,77 +684,19 @@
 	pair_stage <- pln && isTRUE(dcor) && identical(kind, "directed")
 	dcor <- isTRUE(dcor) && identical(kind, "directed") && (identical(link, "probit") || nrm)
 	lgy <- if (pln) { g <- yred; g[!obsr] <- 0; lgamma(g + 1) }
-	# cells-by-covariates matrix of every period (NA design entries are zero)
-	Xc <- lapply(seq_len(Tt), function(t) matrix(des$X[, , , t], na * nb, pall))
-	centre_v <- numeric(pall)
-	# no centring with moving coefficients, whose prior refers to the raw column
-	if (pall > 1L && !lay$any) {
-		cells <- do.call(rbind, lapply(seq_len(Tt), function(t) Xc[[t]][as.vector(obsr[, , t]), , drop = FALSE]))
-		centre_v[-1L] <- colMeans(cells)[-1L]
-		Xc <- lapply(Xc, function(M) sweep(M, 2L, centre_v, "-"))
-	}
-	# the Zellner g-prior of lame(): precision sum_t X_t' X_t / (T g) on the
-	# observed cells, g = n^2 (times var(y) for a normal response)
-	XtX <- matrix(0, pall, pall)
-	ms <- numeric(pall); nobs <- 0
-	for (t in seq_len(Tt)) {
-		o <- as.vector(obsr[, , t])
-		XtX <- XtX + crossprod(Xc[[t]][o, , drop = FALSE])
-		nobs <- nobs + sum(o)
-	}
-	ms <- diag(XtX) / max(nobs, 1)
-	unit_var <- if (nrm) .lame_unit_var(prep$Yarr, "normal") else 1
-	# a binary panel takes the sampler's prior times .ae_eb_coef_weight, the weight of the static binary fit
-	gscale <- if (nrm || pln) unit_var else unit_var / .ae_eb_coef_weight
-	Lth <- if (identical(coef_prior, "mcmc")) XtX / (Tt * prep$nr^2 * gscale) else matrix(0, pall, pall)
-	Lstat <- matrix(0, lay$mth, lay$mth)
-	# static coefficients next to paths take the sampler's prior: the marginal of the panel prior on their
-	# block (unipartite) or n^2 over the mean square of each column in the unit of the response (bipartite);
-	# without paths every coefficient is static and the panel prior is the prior of the block
-	Lstat[seq_len(lay$ps), seq_len(lay$ps)] <- if (!lay$any || !identical(coef_prior, "mcmc") || !lay$ps) {
-		Lth[lay$static_idx, lay$static_idx, drop = FALSE]
-	} else if (bip) {
-		ms_s <- ifelse(ms[lay$static_idx] > 0, ms[lay$static_idx], 1)
-		diag(1 / (prep$nr^2 * gscale * ifelse(lay$static_idx == 1L, 1, 1 / ms_s)), lay$ps)
-	} else .lame_static_panel_precision(Lth, lay$static_idx)
-	if (lay$any) {
-		# initial-state variance per unit of the covariate: the response variance
-		# over the mean square of the column, unless prior$beta0_var is given
-		v0 <- if (is.null(prior$beta0_var)) .lame_beta0_var_default(
-			prep$Yarr,
-			if (nrm) "normal" else "binary"
-		) else prior$beta0_var
-		lay$v0 <- if (is.null(prior$beta0_var)) v0 / ifelse(
-			ms[lay$dyn_idx] > 0,
-			ms[lay$dyn_idx],
-			1
-		) else rep(v0, length(lay$dyn_idx))
-		# innovation multiplier: one over the mean square of the column
-		lay$lam <- 1 / ifelse(ms[lay$dyn_idx] > 0, ms[lay$dyn_idx], 1)
-		# prior variance of the long-run mean of an ar1 path (the level of an rw2 path), the sampler's static
-		# coefficient prior: unipartite, the marginal of the panel prior Lth on its column; bipartite, n^2
-		# over the mean square of the column (n^2 for the intercept), in the unit of the response
-		lay$vmu <- if (!identical(coef_prior, "mcmc")) rep(Inf, length(lay$dyn_idx))
-		else if (bip) prep$nr^2 * gscale * ifelse(lay$dyn_idx == 1L, 1, lay$lam)
-		else .lame_static_panel_var(Lth, lay$dyn_idx)
-	}
-	shape_b <- if (is.null(prior$sigma_beta_shape)) 2 else prior$sigma_beta_shape
-	# the sampler's default innovation scale (.lame_sigma_beta_prior_scale())
-	scale_b <- if (!is.null(prior$sigma_beta_scale)) prior$sigma_beta_scale else if (pln) {
-		.lame_sigma_beta_prior_scale(prep$Yarr, "poisson", shape_b)
-	} else if (nrm) {
-		.lame_sigma_beta_prior_scale(prep$Yarr, "normal", shape_b)
-	} else max((shape_b - 1) * 0.04, 1e-8)
-	bp <- list(
-		rho_mean = if (is.null(prior$rho_beta_mean)) 0.8 else prior$rho_beta_mean,
-		rho_sd = if (is.null(prior$rho_beta_sd)) 0.15 else prior$rho_beta_sd,
-		shape = shape_b,
-		scale = scale_b,
-		rho_lo = if (is.null(prior$rho_beta_lower)) 0 else prior$rho_beta_lower,
-		rho_hi = if (is.null(prior$rho_beta_upper)) 0.999 else prior$rho_beta_upper,
-		init_s2 = (if (is.null(prior$sigma_beta_init)) 0.25 * sqrt(unit_var) else prior$sigma_beta_init)^2,
-		vunit = .lde_vunit(prep, nrm)
+	cd <- .lde_coef_design(des, obsr, Tt, na, nb, pall, lay)
+	Xc <- cd$Xc
+	centre_v <- cd$centre
+	# the panel prior counts the periods that hold an observed cell: one without adds nothing to the fit
+	cp <- .lde_coef_precision(
+		prep, lay, cd$XtX, cd$ms, max(sum(apply(obsr, 3L, any)), 1L), pall, coef_prior, bip, nrm, pln, prior,
+		level_free = .lame_level_free(if (nrm) "normal" else if (pln) "poisson" else "binary", identical(des$names[1L], "intercept"))
 	)
+	lay <- cp$lay
+	unit_var <- cp$unit_var
+	Lth <- cp$Lth
+	Lstat <- cp$Lstat
+	bp <- .lde_beta_hyper(prep, prior, unit_var, pln, nrm)
 	list(
 		kind = kind,
 		sym = sym,
@@ -784,6 +716,9 @@
 		obs = obsr,
 		Xc = Xc,
 		centre = centre_v,
+		scale = cd$scale,
+		moved = any(centre_v != 0) || any(cd$scale != 1),
+		far_zero = cd$far_zero,
 		pall = pall,
 		mth = lay$mth,
 		beta = lay,
@@ -842,6 +777,125 @@
 		row_names = prep$row_names,
 		col_names = prep$col_names,
 		time_names = prep$time_names
+	)
+}
+
+
+# the covariate matrices of the observed cells, those with a constant coefficient measured from their
+# mean in units of their standard deviation, with their cross-product and the mean square of each column
+.lde_coef_design <- function(des, obsr, Tt, na, nb, pall, lay) {
+	# cells-by-covariates matrix of every period (NA design entries are zero)
+	Xc <- lapply(seq_len(Tt), function(t) matrix(des$X[, , , t], na * nb, pall))
+	centre_v <- numeric(pall)
+	scale_v <- rep(1, pall)
+	far_zero <- NULL
+	# a covariate with a constant coefficient is measured from its mean over the observed cells in units of
+	# its standard deviation there, whether or not another coefficient moves (R/design_centre.R); one with a
+	# moving coefficient is left as given, since its prior refers to the raw column
+	if (pall > 1L) {
+		cells <- do.call(rbind, lapply(seq_len(Tt), function(t) Xc[[t]][as.vector(obsr[, , t]), , drop = FALSE]))
+		cols <- setdiff(lay$static_idx, 1L)
+		if (length(cols) && nrow(cells)) {
+			centre_v[cols] <- colMeans(cells)[cols]
+			if (nrow(cells) > 1L) {
+				sd_v <- apply(cells[, cols, drop = FALSE], 2L, stats::sd)
+				scale_v[cols] <- ifelse(is.finite(sd_v) & sd_v > 0, sd_v, 1)
+			}
+			Xc <- lapply(Xc, function(M) sweep(sweep(M, 2L, centre_v, "-"), 2L, scale_v, "/"))
+		}
+		if (length(lay$dyn_idx) && nrow(cells) > 1L) {
+			far_zero <- list(
+				mom = cbind(mean = colMeans(cells), sd = apply(cells, 2L, stats::sd)),
+				moving = seq_len(pall) %in% setdiff(lay$dyn_idx, 1L)
+			)
+			rownames(far_zero$mom) <- des$names
+		}
+	}
+	# the Zellner g-prior of lame(): precision sum_t X_t' X_t / (T g) on the
+	# observed cells, g = n^2 (times var(y) for a normal response)
+	XtX <- matrix(0, pall, pall)
+	ms <- numeric(pall); nobs <- 0
+	for (t in seq_len(Tt)) {
+		o <- as.vector(obsr[, , t])
+		XtX <- XtX + crossprod(Xc[[t]][o, , drop = FALSE])
+		nobs <- nobs + sum(o)
+	}
+	ms <- diag(XtX) / max(nobs, 1)
+	list(Xc = Xc, centre = centre_v, scale = scale_v, XtX = XtX, ms = ms, far_zero = far_zero)
+}
+
+# the coefficient prior precisions and the prior scales of the moving coefficients, `Tt` the number of periods
+# that hold an observed cell
+# (level_free: the intercept of a normal or count fit, the first column, has a flat prior, static or
+# moving; see .lame_level_free)
+.lde_coef_precision <- function(prep, lay, XtX, ms, Tt, pall, coef_prior, bip, nrm, pln, prior, level_free = FALSE) {
+	unit_var <- if (nrm) .lame_unit_var(prep$Yarr, "normal") else 1
+	# a binary panel takes the sampler's prior times .ae_eb_coef_weight, the weight of the static binary fit
+	gscale <- if (nrm || pln) unit_var else unit_var / .ae_eb_coef_weight
+	Lth <- if (identical(coef_prior, "mcmc")) XtX / (Tt * prep$nr^2 * gscale) else matrix(0, pall, pall)
+	Lstat <- matrix(0, lay$mth, lay$mth)
+	# static coefficients next to paths take the sampler's prior: the marginal of the panel prior on their
+	# block (unipartite) or n^2 over the mean square of each column in the unit of the response (bipartite);
+	# without paths every coefficient is static and the panel prior is the prior of the block
+	Lstat[seq_len(lay$ps), seq_len(lay$ps)] <- if (!lay$any || !identical(coef_prior, "mcmc") || !lay$ps) {
+		Lth[lay$static_idx, lay$static_idx, drop = FALSE]
+	} else if (bip) {
+		ms_s <- ifelse(ms[lay$static_idx] > 0, ms[lay$static_idx], 1)
+		diag(1 / (prep$nr^2 * gscale * ifelse(lay$static_idx == 1L, 1, 1 / ms_s)), lay$ps)
+	} else .lame_static_panel_precision(Lth, lay$static_idx)
+	# a static intercept is flat and the static coefficients beside it keep their marginal prior
+	if (level_free && lay$ps && lay$static_idx[1L] == 1L) {
+		Lstat[seq_len(lay$ps), seq_len(lay$ps)] <- .lame_prior_flat_first(Lstat[seq_len(lay$ps), seq_len(lay$ps), drop = FALSE])
+	}
+	if (lay$any) {
+		# initial-state variance per unit of the covariate: the response variance
+		# over the mean square of the column, unless prior$beta0_var is given
+		v0 <- if (is.null(prior$beta0_var)) .lame_beta0_var_default(
+			prep$Yarr,
+			if (nrm) "normal" else "binary"
+		) else prior$beta0_var
+		lay$v0 <- if (is.null(prior$beta0_var)) v0 / ifelse(
+			ms[lay$dyn_idx] > 0,
+			ms[lay$dyn_idx],
+			1
+		) else rep(v0, length(lay$dyn_idx))
+		# innovation multiplier: one over the mean square of the column
+		lay$lam <- 1 / ifelse(ms[lay$dyn_idx] > 0, ms[lay$dyn_idx], 1)
+		# prior variance of the long-run mean of an ar1 path (the level of an rw2 path), the sampler's static
+		# coefficient prior: unipartite, the marginal of the panel prior Lth on its column; bipartite, n^2
+		# over the mean square of the column (n^2 for the intercept), in the unit of the response
+		lay$vmu <- if (!identical(coef_prior, "mcmc")) rep(Inf, length(lay$dyn_idx))
+		else if (bip) prep$nr^2 * gscale * ifelse(lay$dyn_idx == 1L, 1, lay$lam)
+		else .lame_static_panel_var(Lth, lay$dyn_idx)
+		# a moving intercept: its first state and its long-run mean (ar1) or level (rw2) are flat
+		if (level_free && 1L %in% lay$dyn_idx) {
+			i0 <- match(1L, lay$dyn_idx)
+			lay$v0[i0] <- Inf
+			lay$vmu[i0] <- Inf
+		}
+	}
+	if (level_free) Lth <- .lame_prior_flat_first(Lth)
+	list(lay = lay, unit_var = unit_var, Lth = Lth, Lstat = Lstat)
+}
+
+# hyperparameters of the moving-coefficient innovations and persistences
+.lde_beta_hyper <- function(prep, prior, unit_var, pln, nrm) {
+	shape_b <- if (is.null(prior$sigma_beta_shape)) 2 else prior$sigma_beta_shape
+	# the sampler's default innovation scale (.lame_sigma_beta_prior_scale())
+	scale_b <- if (!is.null(prior$sigma_beta_scale)) prior$sigma_beta_scale else if (pln) {
+		.lame_sigma_beta_prior_scale(prep$Yarr, "poisson", shape_b)
+	} else if (nrm) {
+		.lame_sigma_beta_prior_scale(prep$Yarr, "normal", shape_b)
+	} else max((shape_b - 1) * 0.04, 1e-8)
+	list(
+		rho_mean = if (is.null(prior$rho_beta_mean)) 0.8 else prior$rho_beta_mean,
+		rho_sd = if (is.null(prior$rho_beta_sd)) 0.15 else prior$rho_beta_sd,
+		shape = shape_b,
+		scale = scale_b,
+		rho_lo = if (is.null(prior$rho_beta_lower)) 0 else prior$rho_beta_lower,
+		rho_hi = if (is.null(prior$rho_beta_upper)) 0.999 else prior$rho_beta_upper,
+		init_s2 = (if (is.null(prior$sigma_beta_init)) 0.25 * sqrt(unit_var) else prior$sigma_beta_init)^2,
+		vunit = .lde_vunit(prep, nrm)
 	)
 }
 
@@ -1094,6 +1148,26 @@
 	)
 }
 
+# h' v of the cells of period t, with v the variances of their predictors: a pair's
+# information is a 2 x 2 matrix, so h' v becomes
+#   T_m = I11,m v1 + I22,m v2 + 2 I12,m cv,   m = 1, 2 (the cell and its partner),
+# with cv the covariance of the two predictors (`cv`, one per pair of wk$pair;
+# lame_dynamic_als_eb_pair.R); a Gaussian pair has constant information and needs none
+.lde_cell_hv <- function(wk, t, v, cv) {
+	Th <- wk$hprime[, , t] * v
+	pr <- wk$pair
+	if (is.null(pr) || is.null(pr$I11a)) return(Th)
+	ip <- which(pr$t == t)
+	if (!length(ip)) return(Th)
+	i <- pr$i[ip]; j <- pr$j[ip]
+	v1 <- v[cbind(i, j)]
+	v2 <- v[cbind(j, i)]
+	cv <- cv[ip]
+	Th[cbind(i, j)] <- pr$I11a[ip] * v1 + pr$I22a[ip] * v2 + 2 * pr$I12a[ip] * cv
+	Th[cbind(j, i)] <- pr$I11b[ip] * v1 + pr$I22b[ip] * v2 + 2 * pr$I12b[ip] * cv
+	Th
+}
+
 # Laplace-marginal correction of the coefficient equations: the derivative of
 # 0.5 log|K + Lam| through the cell predictor and the mode of the paths. per cell
 #     kappa = 0.5 (h' v - h (u_i + u_j)),
@@ -1106,9 +1180,7 @@
 	vq <- vector("list", Tt)
 	vcell <- array(0, dim = c(na, nb, Tt))
 	vdiag <- vector("list", Tt)
-	# dyadic correlation: a pair's information is a 2 x 2 matrix, so h' v becomes
-	#   T_m = I11,m v1 + I22,m v2 + 2 I12,m cv,   m = 1, 2 (the cell and its partner),
-	# with cv the covariance of the two predictors (lame_dynamic_als_eb_pair.R)
+	# dyadic correlation: the covariance of the predictors of a pair's two cells (.lde_cell_hv())
 	pr <- wk$pair
 	Tcell <- array(0, dim = c(na, nb, Tt))
 	cvpair <- if (!is.null(pr)) numeric(length(pr$one))
@@ -1123,22 +1195,14 @@
 			v <- outer(dg[ia], dg[ib], "+") + 2 * C[ia, ib, drop = FALSE]
 		}
 		vcell[, , t] <- v
-		Th <- wk$hprime[, , t] * v
 		if (!is.null(pr) && (!is.null(pr$I11a) || isTRUE(ctx$nrm))) {
 			ip <- which(pr$t == t)
 			if (length(ip)) {
 				i <- pr$i[ip]; j <- pr$j[ip]
-				cv <- C[cbind(i, j)] + C[cbind(i, na + i)] + C[cbind(na + j, j)] + C[cbind(na + j, na + i)]
-				cvpair[ip] <- cv
-				# a Gaussian pair has constant information and needs no correction
-				if (!is.null(pr$I11a)) {
-					v1 <- v[cbind(i, j)]
-					v2 <- v[cbind(j, i)]
-					Th[cbind(i, j)] <- pr$I11a[ip] * v1 + pr$I22a[ip] * v2 + 2 * pr$I12a[ip] * cv
-					Th[cbind(j, i)] <- pr$I11b[ip] * v1 + pr$I22b[ip] * v2 + 2 * pr$I12b[ip] * cv
-				}
+				cvpair[ip] <- C[cbind(i, j)] + C[cbind(i, na + i)] + C[cbind(na + j, j)] + C[cbind(na + j, na + i)]
 			}
 		}
+		Th <- .lde_cell_hv(wk, t, v, cvpair)
 		Tcell[, , t] <- Th
 		vq[[t]] <- .lde_stack_sums(Th, ctx)
 	}
@@ -1229,12 +1293,15 @@
 	list(d = d[free, , drop = FALSE], V = Vd[free, , drop = FALSE], C = Cd[free, , drop = FALSE])
 }
 
-# EM update of (sigma^2, rho): rho maximises the profiled expected log-posterior,
-# then sigma^2 is the inverse-gamma posterior mean
+# EM update of (sigma^2, rho): the pair that maximises the expected objective of the route (.lde_objective,
+# whose penalty on sigma^2 is (shape - 1) log sigma^2 + scale / sigma^2). sigma^2 at a persistence is
+# (A(rho) / 2 + scale) / (cnt / 2 + shape - 1), and rho maximises the objective profiled over it. (the profile
+# was weighted with cnt / 2 + shape + 1, which is not the weight of that sigma^2: the persistence then moved
+# with every state the data do not inform, such as a period without observed cells)
 .lde_update_ar <- function(S, pr) {
 	cnt <- S$nser * S$Tt
 	A <- function(rho) (1 - rho^2) * S$S1 + S$Sn - 2 * rho * S$Sc + rho^2 * S$Sl
-	nstar <- cnt / 2 + pr$shape + 1
+	nstar <- cnt / 2 + pr$shape - 1
 	prof <- function(rho) {
 		a <- A(rho)
 		if (!is.finite(a) || a < 0) return(-Inf)
@@ -1279,13 +1346,7 @@
 		2L,
 		2L
 	)
-	new <- (pr$eta0 * pr$Sab0 + S2) / (na + pr$eta0 + pr$shift)
-	new <- (new + t(new)) / 2
-	d <- sqrt(pmax(diag(new), 1e-8 * pr$vunit))
-	r <- max(min(new[1L, 2L] / (d[1L] * d[2L]), 0.99), -0.99)
-	new[1L, 2L] <- new[2L, 1L] <- r * d[1L] * d[2L]
-	diag(new) <- d^2
-	.lde_freeze_sab(ctx, new)
+	.lde_freeze_sab(ctx, .fast_sab_image(S2, na, pr$eta0, pr$Sab0, pr$shift, 1e-8 * pr$vunit))
 }
 
 # EM image of all hyperparameters of state `st` under posterior moments `post`
@@ -1354,7 +1415,8 @@
 		if (lay$kind_g[g] %in% c("rw1", "rw2")) {
 			r_new <- 1
 		} else {
-			nstar <- cnt / 2 + bp$shape + 1
+			# the weight of the scale this update reports (.lde_update_ar)
+			nstar <- cnt / 2 + bp$shape - 1
 			prof <- function(r) {
 				a <- A(r)
 				if (!is.finite(a) || a < 0) return(-Inf)
@@ -1374,10 +1436,9 @@
 		Ag[g] <- A(r_new); cg[g] <- cnt
 	}
 	out <- list(rho = rho, s2 = s2)
-	# mean-field update of the shared scale
+	# the shared scale that maximises the objective at the scales of this update (.lde_objective)
 	if (pool_s) {
-		out$share <- (bp$shape + lay$ng * bp$shape) /
-			(bp$scale + sum((bp$shape + cg / 2) / (share + Ag / 2)))
+		out$share <- (bp$shape + lay$ng * bp$shape) / (bp$scale + sum(1 / s2))
 	}
 	if (pool_r) {
 		# pool the persistences of the ar1 groups
@@ -1429,13 +1490,15 @@
 		bp <- ctx$betaprior; lay <- ctx$beta; hb <- hyp$beta
 		for (i in seq_len(lay$pd)) {
 			g <- lay$grp[i]
-			v0_term <- if (identical(lay$kind, "rw2")) 0 else log(lay$v0[i])
+			# a flat prior (an infinite variance) adds no term
+			log_fin <- function(v) if (is.finite(v)) log(v) else 0
+			v0_term <- if (identical(lay$kind, "rw2")) 0 else log_fin(lay$v0[i])
 			pen_th <- pen_th + if (identical(lay$kind, "rw2")) {
 				# the change since the first period and the level prior
-				(Tt - 1) * log(hb$s2[g] * lay$lam[i]) + log(lay$vmu[i])
+				(Tt - 1) * log(hb$s2[g] * lay$lam[i]) + log_fin(lay$vmu[i])
 			} else if (isTRUE(lay$ar1[i])) {
 				# stationary first state and the prior of the long-run mean
-				(Tt + 1) * log(hb$s2[g] * lay$lam[i]) - log(1 - hb$rho[g]^2) + log(lay$vmu[i])
+				(Tt + 1) * log(hb$s2[g] * lay$lam[i]) - log(1 - hb$rho[g]^2) + log_fin(lay$vmu[i])
 			} else Tt * log(hb$s2[g] * lay$lam[i]) + v0_term
 		}
 		share <- if (ctx$pool$sigma) hb$share else bp$scale
@@ -1593,6 +1656,17 @@
 	fac
 }
 
+# the factorised system of an evaluation (q level rows)
+.lde_factor_sys <- function(ctx, sysm, q) {
+	.lde_factor(sysm$A, sysm$b, sysm$C, sysm$Hzz, q, q, sysm$cdiag, unit = .lde_cunit(ctx))
+}
+
+# a candidate state of a count or normal panel carries the predictor variances it was formed at
+.lde_cand_noise <- function(ctx, cst, lap, dshift) {
+	if (isTRUE(ctx$vehyp)) { cst$vcell <- lap$vcell; cst$cvpair <- lap$cvpair; cst$dshift <- dshift }
+	cst
+}
+
 # evaluate a state: working problem, factorised system, Laplace correction,
 # certificate and the next state of the iteration
 .lde_eval <- function(ctx, st, tol = 5e-5, candidate = TRUE, move_ve = TRUE) {
@@ -1609,7 +1683,7 @@
 	}
 	wk <- .lde_work_plain(ctx, eta, st$hyp)
 	sysm <- .lde_system(ctx, st, wk)
-	fac <- .lde_factor(sysm$A, sysm$b, sysm$C, sysm$Hzz, q, q, sysm$cdiag, unit = .lde_cunit(ctx))
+	fac <- .lde_factor_sys(ctx, sysm, q)
 	post <- .lde_posterior(fac, cond = TRUE)
 	lap <- .lde_laplace(ctx, fac, post$cond, wk)
 	em_self <- .lde_em(ctx, st, post)
@@ -1648,7 +1722,7 @@
 		cst <- .lde_candidate(ctx, st, sol, NULL)
 		cst$hyp <- .lde_em(ctx, cst, post)
 		if (!is.null(rho_new)) cst$hyp$rho_d <- rho_new
-		if (isTRUE(ctx$vehyp)) { cst$vcell <- lap$vcell; cst$cvpair <- lap$cvpair; cst$dshift <- dshift }
+		cst <- .lde_cand_noise(ctx, cst, lap, dshift)
 		ev$cand <- cst
 	}
 	ev
@@ -1764,35 +1838,103 @@
 	v
 }
 
+# one row of a reweighting loop's trace; `jump` adds the column that marks an extrapolated pass
+.lde_trace_row <- function(it, ev, step, jump = NULL) {
+	cols <- list(
+		iter = it,
+		merit = ev$cert$merit,
+		score = ev$cert$max_score,
+		gap = ev$cert$scale_change,
+		objective = ev$objective,
+		step = step
+	)
+	if (!is.null(jump)) cols$jump <- jump
+	do.call(data.frame, cols)
+}
+
+# an evaluation that fails returns NULL, one that diverges returns its condition
+.lde_try_eval <- function(expr) {
+	tryCatch(expr, error = .lame_halt_through(function(e) if (inherits(e, "lame_lde_diverged")) e else NULL))
+}
+
+# why a reweighting loop stops at an evaluation tried by .lde_try_eval(), NULL when it goes on
+.lde_eval_stop <- function(evc) {
+	if (inherits(evc, "lame_lde_diverged")) return("diverged predictor")
+	if (is.null(evc) || !is.finite(evc$cert$merit) || !is.finite(evc$objective)) return("no improving step")
+	NULL
+}
+
+# a count fit is also certified by the distance of its noise variance to the limit of its
+# iteration (.lde_tail()): the EM residual times r / (1 - r), r the tail rate (NULL: none known)
+.lde_ve_certified <- function(rate, ve_gap, thr) {
+	r0 <- if (isTRUE(is.finite(rate))) min(rate, 0.9999) else NA_real_
+	isTRUE(is.finite(r0)) && isTRUE(ve_gap * r0 / (1 - r0) <= thr / 2)
+}
+
+# the extrapolation gate of a reweighting loop: failures in a row, the plain passes an
+# extrapolation waits for, the factor by which its merit may exceed the plain iterate's, and the
+# merit the pending extrapolation must beat (NA: none pending)
+.lde_gate_init <- function(gate, kappa) {
+	list(n_fail = 0L, gate_eff = gate, kappa_eff = kappa, jump_ref = NA_real_)
+}
+
+# the last extrapolation must have lowered the merit `gate_eff` plain passes later; else later
+# ones are rarer and must improve the merit outright, and three failures in a row stop them
+.lde_gate_review <- function(jg, since_jump, merit, gate, kappa) {
+	if (!is.na(jg$jump_ref) && since_jump >= jg$gate_eff) {
+		gt <- .fast_jump_verdict(merit < jg$jump_ref, jg$n_fail, jg$gate_eff, gate, kappa)
+		jg <- list(n_fail = gt$n_fail, gate_eff = gt$gate_eff, kappa_eff = gt$kappa_eff, jump_ref = NA_real_)
+	}
+	jg
+}
+
+# the record of failed extrapolations lapses (the pending reference stays)
+.lde_gate_lapse <- function(jg, gate, kappa) {
+	if (jg$n_fail > 0L || jg$kappa_eff < kappa) {
+		jg$n_fail <- 0L
+		jg$gate_eff <- gate
+		jg$kappa_eff <- kappa
+	}
+	jg
+}
+
+# the state with the smallest certificate merit seen, with the record it is formed again from
+.lde_keep_best <- function(best, st, ev, rec) {
+	if (is.null(best) || ev$cert$merit < best$merit) best <- list(st = st, merit = ev$cert$merit, rec = rec)
+	best
+}
+
+# the end of a reweighting loop: an evaluation thinned in the loop is formed again in full, a count
+# fit carries its tail rate, and a loop that was not certified returns the state with the smallest
+# merit seen
+.lde_loop_close <- function(st, ev, rec, best, converged, pln, ve_rate) {
+	# a loop left after its evaluation was thinned returns that evaluation in full
+	if (isTRUE(ev$slim)) ev <- .lde_reeval(rec)
+	if (pln) {
+		st$ve_rate <- ve_rate
+		ev$st$ve_rate <- ve_rate
+	}
+	if (!converged && !is.null(best) && best$merit < ev$cert$merit) { st <- best$st; ev <- .lde_reeval(best$rec) }
+	list(st = st, ev = ev)
+}
+
 # the reweighting loop: each iteration evaluates the state and moves a fraction
 # omega towards the next state of the fixed-point map. a step that raises the
 # penalised deviance grossly is damped at once. omega is halved while successive
 # moves reverse (cosine below -0.5) and grown by 1.5 while they agree (cosine
 # above 0.5), with a floor of 1/64
-.lde_fit_core <- function(ctx, st0, max_iter = 200L, tol = 5e-5, verbose = FALSE, settle = TRUE, gate = 5L, kappa = 100, lapse = 50L) {
+.lde_fit_core <- function(ctx, st0, max_iter = 200L, tol = 5e-5, settle = TRUE, gate = 5L, kappa = 100, lapse = 50L) {
 	st <- st0
 	.lde_run_inner()
 	# the record each kept evaluation is formed again from (.lde_reeval())
 	rec <- .lde_ev_record(.lde_eval, list(ctx, st, tol, move_ve = !isTRUE(st$seeded)))
 	ev <- .lde_eval(ctx, st, tol, move_ve = !isTRUE(st$seeded))
 	st <- ev$st
-	trace <- data.frame(
-		iter = 0L,
-		merit = ev$cert$merit,
-		score = ev$cert$max_score,
-		gap = ev$cert$scale_change,
-		objective = ev$objective,
-		step = NA_real_
-	)
+	trace <- .lde_trace_row(0L, ev, NA_real_)
 	converged <- isTRUE(ev$cert$pass)
 	pln <- isTRUE(ctx$vehyp)
 	thr <- sqrt(tol)
-	if (pln) {
-		# a count fit is also certified by the distance of its noise variance to
-		# the limit of its iteration (.lde_tail())
-		r0 <- if (isTRUE(st$seeded) && isTRUE(is.finite(st$ve_rate))) min(st$ve_rate, 0.9999) else NA_real_
-		converged <- converged && isTRUE(is.finite(r0)) && isTRUE(ev$ve_gap * r0 / (1 - r0) <= thr / 2)
-	}
+	if (pln) converged <- converged && .lde_ve_certified(if (isTRUE(st$seeded)) st$ve_rate, ev$ve_gap, thr)
 	termination <- if (converged) "converged" else "iteration limit"
 	it <- 0L
 	pdev_cur <- .lde_pdev(ctx, st)
@@ -1817,10 +1959,11 @@
 	# extrapolation and closing after three in a row
 	th_hist <- list(st$theta)
 	since_jump <- 0L
-	gate_eff <- gate
-	n_fail <- 0L
-	kappa_eff <- kappa
-	jump_ref <- NA_real_
+	jg <- .lde_gate_init(gate, kappa)
+	# the scalar hyperparameters at the accepted iterates since the last extrapolation: the fit also waits for
+	# their tails to reach their limits (.lde_tail_ok)
+	hs <- matrix(.lde_hyper_scalars(ctx, st), nrow = 1L)
+	thr_tail <- .lde_tail_share * thr
 	coef_se <- function(ev) sqrt(pmax(diag(ev$fac$Szi)[ctx$q + seq_len(ctx$mth)], .Machine$double.eps))
 	# a fresh start waits for the coefficient rule; a restart from a returned fit is settled already
 	if (settle && converged && !isTRUE(st$seeded) && !isTRUE(st$restart)) converged <- FALSE
@@ -1846,13 +1989,10 @@
 		st_prev <- st
 		ev <- .lde_ev_slim(ev)
 		rec_c <- .lde_ev_record(.lde_eval, list(ctx, cand, tol))
-		evc <- tryCatch(.lde_eval(ctx, cand, tol), error = function(e) if (inherits(e, "lame_lde_diverged")) e else NULL)
-		if (inherits(evc, "lame_lde_diverged")) {
-			termination <- "diverged predictor"
-			break
-		}
-		if (is.null(evc) || !is.finite(evc$cert$merit) || !is.finite(evc$objective)) {
-			termination <- "no improving step"
+		evc <- .lde_try_eval(.lde_eval(ctx, cand, tol))
+		stop_why <- .lde_eval_stop(evc)
+		if (!is.null(stop_why)) {
+			termination <- stop_why
 			break
 		}
 		st <- evc$st
@@ -1864,34 +2004,21 @@
 		# the deviance of a count panel's state is the evaluation's own
 		pdev_cur <- .lde_pdev(ctx, st, dev = if (isTRUE(ctx$vehyp)) ev$wk$dev)
 		jumped <- FALSE
-		# the last extrapolation must have lowered the merit `gate_eff` plain passes later; else later
-		# ones are rarer and must improve the merit outright, and three failures in a row stop them
-		if (!is.na(jump_ref) && since_jump >= gate_eff) {
-			if (ev$cert$merit < jump_ref) {
-				n_fail <- 0L
-				gate_eff <- gate
-				kappa_eff <- kappa
-			} else {
-				n_fail <- n_fail + 1L
-				gate_eff <- if (n_fail >= 3L) Inf else min(2 * gate_eff, 64L)
-				kappa_eff <- 1
-			}
-			jump_ref <- NA_real_
-		}
+		jg <- .lde_gate_review(jg, since_jump, ev$cert$merit, gate, kappa)
 		# once the certificate passes, an extrapolation waits for the window of plain passes that the
 		# coefficient rule reads
-		gate_now <- if (isTRUE(ev$cert$pass)) max(gate_eff, .lde_coef_window + 1L) else gate_eff
+		gate_now <- if (isTRUE(ev$cert$pass)) max(jg$gate_eff, .lde_coef_window + 1L) else jg$gate_eff
 		if (settle && step == 1 && since_jump >= gate_now && ev$cert$merit > 0.5 * merit_prev && !isTRUE(ctx$nrm)) {
 			# x0 the state the pass started from, x1 = F(x0) the state it evaluated, x2 = F(x1)
 			xs <- .lde_squarem(.lde_add_vec(st_prev), .lde_add_vec(cand), .lde_add_vec(ev$cand))
 			cx <- if (is.null(xs) || any(!is.finite(xs))) NULL else .lde_add_put(ctx, cand, xs)
 			if (!is.null(cx) && gross(cx, pdev_cur)) {
 				rec_x <- .lde_ev_record(.lde_eval, list(ctx, cx, tol))
-				ex <- tryCatch(.lde_eval(ctx, cx, tol), error = function(e) NULL, warning = function(w) NULL)
+				ex <- tryCatch(.lde_eval(ctx, cx, tol), error = .lame_halt_through(function(e) NULL), warning = function(w) NULL)
 				room <- 10 + diff(range(trace$objective))
-				if (!is.null(ex) && is.finite(ex$cert$merit) && is.finite(ex$objective) && ex$cert$merit < kappa_eff * ev$cert$merit &&
+				if (!is.null(ex) && is.finite(ex$cert$merit) && is.finite(ex$objective) && ex$cert$merit < jg$kappa_eff * ev$cert$merit &&
 						abs(ex$objective - ev$objective) <= room) {
-					jump_ref <- ev$cert$merit
+					jg$jump_ref <- ev$cert$merit
 					st <- ex$st
 					ev <- ex
 					rec <- rec_x
@@ -1906,59 +2033,27 @@
 		}
 		ex <- NULL
 		# the record of failed extrapolations lapses after `lapse` plain passes
-		if (!jumped && since_jump + 1L >= lapse && (n_fail > 0L || kappa_eff < kappa)) {
-			n_fail <- 0L
-			gate_eff <- gate
-			kappa_eff <- kappa
-		}
+		if (!jumped && since_jump + 1L >= lapse) jg <- .lde_gate_lapse(jg, gate, kappa)
 		since_jump <- if (jumped) 0L else since_jump + 1L
 		if (!jumped) th_hist <- c(utils::tail(th_hist, .lde_coef_window), list(st$theta))
 		settled <- !settle || .lde_coef_settled(th_hist, coef_se(ev))
-		if (is.null(best) || ev$cert$merit < best$merit) best <- list(st = st, merit = ev$cert$merit, rec = rec)
+		best <- .lde_keep_best(best, st, ev, rec)
 		# relaxation: compare this move with the previous one
 		v_new <- .lde_hvec(ctx, st)
 		move <- v_new - v_old
 		v_old <- v_new
-		if (!jumped && !is.null(move_old)) {
-			nn <- sqrt(sum(move^2)) * sqrt(sum(move_old^2))
-			if (is.finite(nn) && nn > 0) {
-				cs <- sum(move * move_old) / nn
-				if (cs < -0.5) omega <- max(omega / 2, 1 / 64)
-				else if (cs > 0.5) omega <- min(1, omega * 1.5)
-			}
-		}
+		if (!jumped && !is.null(move_old)) omega <- .fast_relax_omega(omega, move, move_old)
 		move_old <- move
-		trace <- rbind(
-			trace,
-			data.frame(
-				iter = it,
-				merit = ev$cert$merit,
-				score = ev$cert$max_score,
-				gap = ev$cert$scale_change,
-				objective = ev$objective,
-				step = step
-			)
-		)
-		if (verbose) {
-			iter_line <- sprintf(
-				"iter %3d  merit %.3e  score %.3e  gap %.3e  obj %.4f  pdev %.3f  step %.3g",
-				it,
-				ev$cert$merit,
-				ev$cert$max_score,
-				ev$cert$scale_change,
-				ev$objective,
-				pdev_cur,
-				step
-			)
-			cli::cli_verbatim(iter_line)
-		}
+		trace <- rbind(trace, .lde_trace_row(it, ev, step))
+		hs <- if (jumped) matrix(.lde_hyper_scalars(ctx, st), nrow = 1L) else rbind(hs, .lde_hyper_scalars(ctx, st))
+		at_limit <- !settle || .lde_tail_ok(hs, thr_tail)
 		if (!pln) {
-			if (isTRUE(ev$cert$pass) && settled) { converged <- TRUE; termination <- "converged" }
+			if (isTRUE(ev$cert$pass) && settled && at_limit) { converged <- TRUE; termination <- "converged" }
 		} else {
 			ve_hist <- c(ve_hist, log(st$hyp$ve))
 			tl <- .lde_tail(ve_hist)
 			ve_rate <- tl$rate
-			if (isTRUE(ev$cert$pass) && .lde_tail_done(tl, thr) && settled) {
+			if (isTRUE(ev$cert$pass) && .lde_tail_done(tl, thr) && settled && at_limit) {
 				converged <- TRUE
 				termination <- "converged"
 			} else if (!jumped && it >= jump_from && !isTRUE(ctx$nrm) && tl$mono && isTRUE(tl$rate > 0.9) && tl$dist > thr / 4) {
@@ -1971,7 +2066,7 @@
 					stj <- st
 					stj$hyp$ve <- st$hyp$ve * exp(frac * jump)
 					rec_j <- .lde_ev_record(.lde_eval, list(ctx, stj, tol))
-					evj <- tryCatch(.lde_eval(ctx, stj, tol), error = function(e) NULL)
+					evj <- tryCatch(.lde_eval(ctx, stj, tol), error = .lame_halt_through(function(e) NULL))
 					if (!is.null(evj) && is.finite(evj$cert$merit) && is.finite(evj$objective) && isTRUE(evj$ve_gap < abs(tl$move))) {
 						st <- evj$st
 						ev <- evj
@@ -1982,6 +2077,7 @@
 						move_old <- NULL
 						ve_hist <- log(st$hyp$ve)
 						th_hist <- list(st$theta)
+						hs <- matrix(.lde_hyper_scalars(ctx, st), nrow = 1L)
 						took <- TRUE
 						break
 					}
@@ -1991,14 +2087,9 @@
 		}
 	}
 	if (!converged && termination == "iteration limit" && it < max_iter) termination <- "pass budget"
-	# a loop left after its evaluation was thinned returns that evaluation in full
-	if (isTRUE(ev$slim)) ev <- .lde_reeval(rec)
-	if (pln) {
-		st$ve_rate <- ve_rate
-		ev$st$ve_rate <- ve_rate
-	}
-	# not certified: return the state with the smallest residual seen
-	if (!converged && !is.null(best) && best$merit < ev$cert$merit) { st <- best$st; ev <- .lde_reeval(best$rec) }
+	cl <- .lde_loop_close(st, ev, rec, best, converged, pln, ve_rate)
+	st <- cl$st
+	ev <- cl$ev
 	list(
 		st = st,
 		ev = ev,
@@ -2009,43 +2100,65 @@
 	)
 }
 
+# the start of a fit with moving positions (fmode "dynamic") or static factors ("fac"): without a
+# state for them, the fit without them and the spectral start of the latent part; an undirected
+# network's signs follow the state
+.lde_latent_start <- function(ctx, st0, max_iter, tol, jitter, progress) {
+	dyn <- identical(ctx$fmode, "dynamic")
+	if (is.null(st0$pos)) {
+		# the start ignores the dyadic correlation, which starts at zero afterwards
+		fit0 <- if (dyn) {
+			.fast_lde_plain_start(ctx, st0, max_iter, tol, "start fit without positions", if (progress) "Start: the fit without the positions.")
+		} else {
+			.fast_lde_plain_start(ctx, st0, max_iter, tol, "start fit without factors", if (progress) "Start: the fit without the factors.")
+		}
+		sp <- if (dyn) .lde_pos_start(ctx, fit0, jitter = jitter) else .lde_fac_start(ctx, fit0, jitter = jitter)
+		if (ctx$sym) ctx$sgn <- sp$sgn
+		st0 <- fit0$st
+		st0$pos <- sp$pos
+		if (dyn) {
+			st0$hyp$uv <- sp$hp
+			st0$O <- .lde_pos_product(sp$pos, ctx$Tt)
+			st0$Vpos <- .lde_pos_prodvar(sp$pos, ctx$R, ctx$Tt)
+		} else {
+			st0$hyp$fac <- sp$prior
+			st0$O <- sp$O
+			st0$Vpos <- sp$Vpos
+		}
+	}
+	if (ctx$sym && !is.null(st0$sgn)) ctx$sgn <- st0$sgn
+	list(ctx = ctx, st0 = st0)
+}
+
+# a restart that is stationary where it stands, returned as it is; NULL otherwise
+.lde_seeded_fit <- function(ctx, st0, tol) {
+	if (!isTRUE(st0$seeded)) return(NULL)
+	chk <- .lde_fit_core_dyn(ctx, st0, max_iter = 0L, tol = tol, settle = FALSE)
+	if (!chk$converged) return(NULL)
+	chk$ctx <- ctx
+	chk
+}
+
 .lde_fit <- function(
 	ctx,
 	st0 = .lde_init(ctx),
 	max_iter = 200L,
 	tol = 5e-5,
-	verbose = FALSE,
 	jitter = 0,
 	progress = FALSE
 ) {
 	if (identical(ctx$fmode, "dynamic")) {
 		# moving positions: fit without them, start the mean-field iteration from the
 		# spectral start and search the position scale by profile (lame_dynamic_als_eb_pos.R)
-		if (is.null(st0$pos)) {
-			ctx0 <- ctx
-			ctx0$R <- 0L; ctx0$fmode <- "none"
-			# the start ignores the dyadic correlation, which starts at zero afterwards
-			ctx0$dcor <- FALSE; ctx0$pc <- NULL
-			.lde_run_stage("start fit without positions", if (progress) "Start: the fit without the positions.")
-			fit0 <- .lde_fit_core(ctx0, st0, max_iter = max_iter, tol = max(tol, 1e-3), settle = FALSE)
-			sp <- .lde_pos_start(ctx, fit0, jitter = jitter)
-			if (ctx$sym) ctx$sgn <- sp$sgn
-			st0 <- fit0$st
-			st0$pos <- sp$pos
-			st0$hyp$uv <- sp$hp
-			st0$O <- .lde_pos_product(sp$pos, ctx$Tt)
-			st0$Vpos <- .lde_pos_prodvar(sp$pos, ctx$R, ctx$Tt)
-		}
-		if (ctx$sym && !is.null(st0$sgn)) ctx$sgn <- st0$sgn
-		if (isTRUE(st0$seeded)) {
-			# a restart that is stationary at its fitted scale is returned as it is;
-			# any other restart searches the scale afresh
-			chk <- .lde_fit_core_dyn(ctx, st0, max_iter = 0L, tol = tol, settle = FALSE)
-			if (chk$converged) {
-				chk$ctx <- ctx
-				if (is.data.frame(st0$search)) chk$profile <- list(grid = st0$search)
-				return(chk)
-			}
+		ls <- .lde_latent_start(ctx, st0, max_iter, tol, jitter, progress)
+		ctx <- ls$ctx
+		st0 <- ls$st0
+		# a restart that is stationary at its fitted scale is returned as it is;
+		# any other restart searches the scale afresh
+		chk <- .lde_seeded_fit(ctx, st0, tol)
+		if (!is.null(chk)) {
+			if (is.data.frame(st0$search)) chk$profile <- list(grid = st0$search)
+			return(chk)
 		}
 		pr <- if (isTRUE(ctx$dcor) && !isTRUE(getOption("lame.dcor_full_search", FALSE))) {
 			.lde_pos_profile_pair(ctx, st0, tol = tol, max_iter = max_iter, verbose = progress)
@@ -2063,28 +2176,11 @@
 		# static factors: fit without them, then the variational iteration from the
 		# spectral start (lame_dynamic_als_eb_fac.R), with prior scales set by the
 		# static estimator's rule
-		if (is.null(st0$pos)) {
-			ctx0 <- ctx
-			ctx0$R <- 0L; ctx0$fmode <- "none"
-			ctx0$dcor <- FALSE; ctx0$pc <- NULL
-			.lde_run_stage("start fit without factors", if (progress) "Start: the fit without the factors.")
-			fit0 <- .lde_fit_core(ctx0, st0, max_iter = max_iter, tol = max(tol, 1e-3), settle = FALSE)
-			sp <- .lde_fac_start(ctx, fit0, jitter = jitter)
-			if (ctx$sym) ctx$sgn <- sp$sgn
-			st0 <- fit0$st
-			st0$pos <- sp$pos
-			st0$hyp$fac <- sp$prior
-			st0$O <- sp$O
-			st0$Vpos <- sp$Vpos
-		}
-		if (ctx$sym && !is.null(st0$sgn)) ctx$sgn <- st0$sgn
-		if (isTRUE(st0$seeded)) {
-			chk <- .lde_fit_core_dyn(ctx, st0, max_iter = 0L, tol = tol, settle = FALSE)
-			if (chk$converged) {
-				chk$ctx <- ctx
-				return(chk)
-			}
-		}
+		ls <- .lde_latent_start(ctx, st0, max_iter, tol, jitter, progress)
+		ctx <- ls$ctx
+		st0 <- ls$st0
+		chk <- .lde_seeded_fit(ctx, st0, tol)
+		if (!is.null(chk)) return(chk)
 		.lde_run_stage("static factors", if (progress) "Fitting the static factors.")
 		out <- .lde_fit_core_dyn(ctx, st0, max_iter = max_iter, tol = tol)
 		out <- .lde_fac_tail_retry(ctx, out, max_iter = max_iter, tol = tol)
@@ -2092,7 +2188,7 @@
 		return(out)
 	}
 	.lde_run_stage("reweighting", if (progress) "Fitting the additive effects and coefficients.")
-	out <- .lde_fit_core(ctx, st0, max_iter = max_iter, tol = tol, verbose = verbose)
+	out <- .lde_fit_core(ctx, st0, max_iter = max_iter, tol = tol)
 	out$ctx <- ctx
 	out
 }
@@ -2101,7 +2197,7 @@
 
 # refuse a specification the estimator does not cover
 .lde_refuse <- function(what, why, call = parent.frame(), .envir = parent.frame()) {
-	cli::cli_abort(
+	.lame_abort(
 		c(
 			paste0("The empirical-Bayes estimator of a dynamic ALS fit is not available for ", what, "."),
 			"x" = why,
@@ -2150,15 +2246,47 @@
 
 # the fitted object
 
-# coefficient path of every period (p x Tt); the intercept refers to the
-# uncentred covariates
+# coefficient path of every period (p x Tt), written for the covariates as given
 .lde_coef_path <- function(ctx, theta) {
 	p <- ctx$pall; Tt <- ctx$Tt
 	cp <- vapply(seq_len(Tt), function(t) theta[ctx$thidx[[t]]], numeric(p))
 	cp <- matrix(cp, p, Tt)
-	if (any(ctx$centre != 0)) cp[1L, ] <- cp[1L, ] - sum(ctx$centre * cp[, 1L])
+	if (isTRUE(ctx$moved)) {
+		cp <- cp / ctx$scale
+		cp[1L, ] <- cp[1L, ] - colSums(ctx$centre * cp)
+	}
 	dimnames(cp) <- list(ctx$names, ctx$time_names)
 	cp
+}
+
+# the map that writes the coefficient unknowns for the covariates as given: every slope over the unit of
+# its covariate, and the intercept (the static one, or every state and the long-run mean of a moving one)
+# minus the centre of each centred covariate times that slope, as .lde_coef_path() reports it; the
+# identity when the design is the one given. The covariance of the reported paths is J V J'
+.lde_given_map <- function(ctx) {
+	m <- ctx$mth
+	J <- diag(m)
+	ce <- ctx$centre
+	if (!isTRUE(ctx$moved)) return(J)
+	for (t in seq_len(ctx$Tt)) {
+		idx <- ctx$thidx[[t]]
+		J[idx[1L], ] <- 0
+		J[idx[1L], idx[1L]] <- 1
+		J[idx[1L], idx] <- J[idx[1L], idx] - ce
+	}
+	lay <- ctx$beta
+	if (isTRUE(lay$any) && !(1L %in% lay$static_idx)) {
+		# the state before the first period and the long-run mean of a moving intercept move with its path
+		i <- match(1L, lay$dyn_idx)
+		seen <- vapply(ctx$thidx, function(idx) idx[1L], 1L)
+		rest <- c(setdiff(lay$pos_all(i), seen), if (lay$mupos[i] > 0L) lay$mupos[i])
+		idx <- ctx$thidx[[1L]]
+		for (r in rest) J[r, idx[-1L]] <- J[r, idx[-1L]] - ce[-1L]
+	}
+	# the unit of each unknown: that of its covariate
+	unit_th <- rep(1, m)
+	for (t in seq_len(ctx$Tt)) unit_th[ctx$thidx[[t]]] <- ctx$scale
+	sweep(J, 2L, unit_th, "/")
 }
 
 # map from the coefficient unknowns to the reported time-averaged coefficients
@@ -2169,8 +2297,9 @@
 		idx <- ctx$thidx[[t]]
 		A[cbind(seq_len(p), idx)] <- A[cbind(seq_len(p), idx)] + 1 / Tt
 	}
-	if (any(ctx$centre != 0)) {
-		# intercept of the uncentred covariates (static centring only)
+	if (isTRUE(ctx$moved)) {
+		# for the covariates as given: slopes over the unit of their covariate, the intercept less their centres
+		A <- A / ctx$scale
 		A[1L, ] <- A[1L, ] - colSums(ctx$centre[-1L] * A[-1L, , drop = FALSE])
 	}
 	A
@@ -2226,171 +2355,45 @@
 	# a binary or count panel records the combinations of its coefficients its data do not bound
 	# (.ae_coef_separation; the centring of the design does not change them): a moving coefficient takes one
 	# column per period, and a symmetric panel counts a dyad once
-	coef_sep <- if (!nrm) {
-		keep <- if (isTRUE(ctx$sym)) upper.tri(matrix(0, ctx$na, ctx$nb)) else TRUE
-		cells <- lapply(seq_len(ctx$Tt), function(t) which(ctx$obs[, , t] & keep))
-		dyn <- if (isTRUE(lay$any)) lay$dyn_idx else integer(0)
-		stat <- setdiff(seq_len(ctx$pall), dyn)
-		sep_d <- do.call(rbind, lapply(seq_len(ctx$Tt), function(t) {
-			x <- ctx$Xc[[t]][cells[[t]], , drop = FALSE]
-			mv <- matrix(0, nrow(x), length(dyn) * ctx$Tt)
-			if (length(dyn)) mv[, (seq_along(dyn) - 1L) * ctx$Tt + t] <- x[, dyn]
-			cbind(x[, stat, drop = FALSE], mv)
-		}))
-		colnames(sep_d) <- c(ctx$names[stat], rep(ctx$names[dyn], each = ctx$Tt))
-		.ae_coef_separation(sep_d, unlist(lapply(seq_len(ctx$Tt), function(t) ctx$y[, , t][cells[[t]]])),
-			if (pln) "poisson" else "binary")
-	}
-	fac_scale <- NULL
-	fac_joint <- NULL
-	# directed count panel: the dyadic correlation enters the coefficient
-	# covariance only (lame_dynamic_als_eb_plnpair.R)
+	coef_sep <- if (!nrm) .lde_coef_separation(ctx, lay, pln)
 	pair <- fit$pair
-	ctx_p <- ctx
-	if (!is.null(pair)) ctx_p$pair_info <- list(rho = pair$rho, cvv = pair$cvv)
-	if (!is.null(pair) && !identical(ctx$fmode, "fac")) {
-		Vc <- .lde_pln_pair_vcov(ctx, st, ev, pair)
-		vc <- .lde_report_vcov(ctx, Vc)
-	}
-	if (identical(ctx$fmode, "fac")) {
-		# static factors: coefficient covariance marginal over the factors, with the
-		# conditional one beside it
-		fv <- .lde_fac_vcov(ctx, st, ev, ctx_p)
-		Vc <- fv$vcov
-		vc <- .lde_report_vcov(ctx, Vc)
-		fac_scale <- fv$scale
-		fac_joint <- fv$joint
-	}
-	embed_paths <- function(x) {
-		a <- matrix(0, nr, Tt, dimnames = list(prep$row_names, prep$time_names))
-		b <- matrix(0, nc, Tt, dimnames = list(prep$col_names, prep$time_names))
-		a[ctx$ia, ] <- x[seq_len(na), , drop = FALSE]
-		b[ctx$ib, ] <- if (sym) x[seq_len(na), , drop = FALSE] else x[na + seq_len(nb), , drop = FALSE]
-		list(a = a, b = b)
-	}
-	embed_levels <- function(l) {
-		a <- structure(numeric(nr), names = prep$row_names)
-		b <- structure(numeric(nc), names = prep$col_names)
-		a[ctx$ia] <- l[seq_len(na)]
-		b[ctx$ib] <- if (sym) l[seq_len(na)] else l[na + seq_len(nb)]
-		list(a = a, b = b)
-	}
-	# count panels report paths and levels at the first-order Laplace posterior
-	# mean, mode - u / 2 (lame_dynamic_als_eb_pln.R); the state stays the mode
-	x_rep <- st$x
-	lev_rep <- st$lev
-	if (pln && !is.null(ev$lap$Tcell)) {
-		ms <- .lde_pln_mean_shift(ctx, ev)
-		x_rep <- st$x - 0.5 * ms$x
-		lev_rep <- st$lev - 0.5 * ms$lev
-		if (any(ctx$fz)) { x_rep[ctx$fz, ] <- 0; lev_rep[ctx$fz] <- 0 }
-	}
-	ab <- embed_paths(x_rep)
-	lv <- embed_levels(lev_rep)
-	# effects reported at mean zero over the actors, with the matching intercept
-	cen <- .lde_centre_report(ctx, ev, ab, lv, th, cpath, vc, vcc, st = st)
-	# the folded grand mean of a directed or undirected static product adds its variance
-	# to the intercept's (bipartite fits keep the covariance they had)
-	fold <- if (!is.null(fac_joint) && !isTRUE(ctx$bip) && isTRUE(cen$o_shift != 0)) .lde_fold_var(ctx, fac_joint)
-	if (!is.null(fold)) cen$vc <- .lde_fold_vcov(cen$vc, fold, cond = isTRUE(cen$icpt_cond), Vc = cen$vcc)
-	ab <- cen$ab; lv <- cen$lv; th <- cen$th; cpath <- cen$cpath; vc <- cen$vc; vcc <- cen$vcc
-	# a count panel's coefficients carry the uncertainty of ve (delta method, .lde_ve_sens())
-	ve_sens <- tryCatch(.lde_ve_sens(ctx, st, ev, moving_icpt = !is.null(cen$d_var_path)), error = function(e) NULL)
-	v_ve <- if (is.null(ve_sens)) NA_real_ else tryCatch(.lde_ve_vc(ctx, st, ev, ve_sens), error = function(e) NA_real_)
-	if (isTRUE(is.finite(v_ve) && v_ve > 0)) {
-		vc <- vc + v_ve * tcrossprod(ve_sens$g)
-		vcc <- vcc + v_ve * tcrossprod(ve_sens$g)
-	} else ve_sens <- NULL
+	rc <- .lde_report_cov(ctx, st, ev, pair, Vc, vc)
+	Vc <- rc$Vc
+	vc <- rc$vc
+	fac_scale <- rc$fac_scale
+	fac_joint <- rc$fac_joint
+	rm(rc)
+	re <- .lde_report_effects(ctx, prep, st, ev, fac_joint, th, cpath, vc, vcc)
+	ab <- re$ab; lv <- re$lv; th <- re$th; cpath <- re$cpath; vc <- re$vc; vcc <- re$vcc
+	ve_sens <- re$ve_sens
+	v_ve <- re$v_ve
+	cen <- re$cen
+	fold <- re$fold
+	rm(re)
 	eb_centre <- cen$centre
 	a_mat <- ab$a; b_mat <- ab$b
-	# the multiplicative term on the full actor set
-	Oarr <- array(0, dim = c(nr, nc, Tt), dimnames = list(prep$row_names, prep$col_names, prep$time_names))
-	if (!is.null(st$O)) Oarr[ctx$ia, ctx$ib, ] <- st$O
-	# remove the constant moved into the intercept; the predictor is unchanged
-	Oarr <- Oarr - cen$o_shift
-	# bipartite ranks may differ: U G V' has rank min(R_row, R_col), the larger
-	# factor carries zero columns and G is the rectangular identity
-	Rr <- if (prep$bip && !is.null(R_row)) R_row else R
-	Rc <- if (prep$bip && !is.null(R_col)) R_col else R
-	rn_dim <- if (Rr > 0L) paste0(if (prep$bip) "row_dim" else "dim", seq_len(Rr)) else character(0)
-	cn_dim <- if (Rc > 0L) paste0(if (prep$bip) "col_dim" else "dim", seq_len(Rc)) else character(0)
-	Uout <- Vout <- Lout <- U_sd <- V_sd <- lam_u <- lam_v <- NULL
-	if (ctx$fmode == "fac" && sym) {
-		# undirected networks report the eigendecomposition of F S F'
-		eg <- eigen((st$O[, , 1L] + t(st$O[, , 1L])) / 2, symmetric = TRUE)
-		idx <- order(abs(eg$values), decreasing = TRUE)[seq_len(R)]
-		Uout <- matrix(0, nr, R, dimnames = list(prep$row_names, rn_dim))
-		Uout[ctx$ia, ] <- eg$vectors[, idx, drop = FALSE]
-		Vout <- Uout
-		Lout <- eg$values[idx]
-	} else if (ctx$fmode == "fac") {
-		# static factors: variational means in the principal-axis gauge of the product
-		rp <- .lde_fac_report(ctx, st$pos)
-		Uout <- matrix(0, nr, Rr, dimnames = list(prep$row_names, rn_dim))
-		Vout <- matrix(0, nc, Rc, dimnames = list(prep$col_names, cn_dim))
-		Uout[ctx$ia, seq_len(R)] <- rp$U; Vout[ctx$ib, seq_len(R)] <- rp$V
-	} else if (ctx$fmode == "dynamic") {
-		# moving positions: means in the gauge of the time-averaged product, with sds
-		rp <- .lde_pos_report(ctx, st$pos)
-		Uout <- array(0, dim = c(nr, Rr, Tt), dimnames = list(prep$row_names, rn_dim, prep$time_names))
-		Vout <- array(0, dim = c(nc, Rc, Tt), dimnames = list(prep$col_names, cn_dim, prep$time_names))
-		# unobserved actors keep the prior sd sqrt(S); bipartite padding columns are zero
-		U_sd <- array(0, dim = dim(Uout), dimnames = dimnames(Uout))
-		V_sd <- array(0, dim = dim(Vout), dimnames = dimnames(Vout))
-		U_sd[, seq_len(R), ] <- sqrt(st$hyp$uv$S); V_sd[, seq_len(R), ] <- sqrt(st$hyp$uv$S)
-		Uout[ctx$ia, seq_len(R), ] <- rp$U; Vout[ctx$ib, seq_len(R), ] <- rp$V
-		U_sd[ctx$ia, seq_len(R), ] <- rp$U_sd; V_sd[ctx$ib, seq_len(R), ] <- rp$V_sd
-		if (sym) Lout <- stats::setNames(ctx$sgn, rn_dim)
-		if (identical(ctx$uv_kind, "t")) {
-			lam_u <- matrix(1, nr, Tt, dimnames = list(prep$row_names, prep$time_names))
-			lam_v <- matrix(1, nc, Tt, dimnames = list(prep$col_names, prep$time_names))
-			lam_u[ctx$ia, ] <- st$pos$qu$lam
-			lam_v[ctx$ib, ] <- st$pos$qv$lam
-		}
-	}
-	Omat <- if (ctx$fmode == "none") matrix(
-		0,
-		nr,
-		nc,
-		dimnames = list(prep$row_names, prep$col_names)
-	) else apply(Oarr, c(1, 2), mean)
-	# linear predictor on the full actor set; unobserved actors keep the prior mean zero
-	des <- .lde_design(prep, sym, seq_len(nr), seq_len(nc))
-	EZ <- vector("list", Tt)
-	fitted_list <- vector("list", Tt)
-	resid_list <- vector("list", Tt)
-	W <- array(0, dim = c(nr, nc, Tt))
-	for (t in seq_len(Tt)) {
-		xt <- matrix(des$X[, , , t], nr * nc, p) %*% cpath[, t]
-		ez <- matrix(xt, nr, nc) + outer(a_mat[, t], b_mat[, t], "+") + Oarr[, , t]
-		W[ctx$ia, ctx$ib, t] <- ev$wk$w[, , t]
-		# a normal fit's residual is read from the data, not the working response
-		zz <- if (nrm) ctx$y[, , t] else ev$wk$z[, , t]; zz[!ctx$obs[, , t]] <- NA_real_
-		zt <- matrix(NA_real_, nr, nc)
-		zt[ctx$ia, ctx$ib] <- zz
-		fit_t <- if (nrm) ez else if (pln) exp(ez + ve_hat / 2) else if (identical(link, "probit")) stats::pnorm(ez) else stats::plogis(ez)
-		if (!prep$bip && nr == nc) {
-			diag(ez) <- NA_real_
-			diag(fit_t) <- NA_real_
-		}
-		dimnames(ez) <- list(prep$row_names, prep$col_names)
-		dimnames(fit_t) <- list(prep$row_names, prep$col_names)
-		EZ[[t]] <- ez
-		fitted_list[[t]] <- fit_t
-		# a count fit's working residual is taken at the mode, where it was formed
-		if (pln) {
-			et <- matrix(NA_real_, nr, nc)
-			et[ctx$ia, ctx$ib] <- ev$eta[, , t]
-			r <- zt - et
-		} else r <- zt - ez
-		dimnames(r) <- list(prep$row_names, prep$col_names)
-		resid_list[[t]] <- r
-	}
-	names(EZ) <- names(fitted_list) <- names(resid_list) <- prep$time_names
-	dimnames(W) <- list(prep$row_names, prep$col_names, prep$time_names)
-	a_bar <- .lda_presence_row_means(a_mat, prep$row_presence)
-	b_bar <- .lda_presence_row_means(b_mat, prep$col_presence)
-	names(a_bar) <- prep$row_names; names(b_bar) <- prep$col_names
+	rf <- .lde_report_factors(ctx, prep, st, cen, R_row, R_col)
+	Oarr <- rf$Oarr
+	Rr <- rf$Rr
+	Rc <- rf$Rc
+	Uout <- rf$Uout
+	Vout <- rf$Vout
+	Lout <- rf$Lout
+	U_sd <- rf$U_sd
+	V_sd <- rf$V_sd
+	lam_u <- rf$lam_u
+	lam_v <- rf$lam_v
+	Omat <- rf$Omat
+	rm(rf)
+	rcl <- .lde_report_cells(ctx, prep, ev, cpath, a_mat, b_mat, Oarr, ve_hat, link)
+	EZ <- rcl$EZ
+	fitted_list <- rcl$fitted_list
+	resid_list <- rcl$resid_list
+	W <- rcl$W
+	rm(rcl)
+	lev <- .lda_actor_levels(a_mat, b_mat, prep)
+	a_bar <- lev$a
+	b_bar <- lev$b
 	hyp <- st$hyp
 	sab <- hyp$sab
 	for (k in which(ctx$fzm)) { sab[k, ] <- 0; sab[, k] <- 0 }
@@ -2402,42 +2405,31 @@
 	vb <- if (sym) NA_real_ else sab[2L, 2L]
 	cab <- if (sym || prep$bip) NA_real_ else sab[1L, 2L]
 	# weighted dispersion of the working response (about 1 under a correct
-	# specification), a diagnostic beside ve = 1
-	obs_w <- ctx$obs & is.finite(ev$wk$z)
-	ve_working <- sum((ev$wk$w * (ev$wk$z - ev$eta)^2)[obs_w]) / sum(ev$wk$w[obs_w])
+	# specification), a diagnostic beside ve = 1 (R/fast_assemble.R)
+	r_work <- ev$wk$z - ev$eta
+	r_work[!ctx$obs] <- NA_real_
+	ve_working <- .fast_ve_working(r_work, ev$wk$w, if (nrm) "normal" else if (pln) "poisson" else "binary")
 	# descriptive dyadic correlation of the working residuals, pooled and by period
-	rho <- 0
-	rho_path <- NULL
-	if (!prep$bip && !sym) {
-		rho_path <- stats::setNames(rep(NA_real_, Tt), prep$time_names)
-		e_ij <- e_ji <- numeric(0)
-		for (t in seq_len(Tt)) {
-			rt <- resid_list[[t]]
-			ut <- upper.tri(rt)
-			e_t <- rt[ut]; et_t <- t(rt)[ut]
-			ok_t <- is.finite(e_t) & is.finite(et_t)
-			if (sum(ok_t) > 2L) {
-				rho_path[t] <- suppressWarnings(stats::cor(e_t[ok_t], et_t[ok_t]))
-				if (!is.finite(rho_path[t])) rho_path[t] <- NA_real_
-			}
-			e_ij <- c(e_ij, e_t); e_ji <- c(e_ji, et_t)
-		}
-		ok <- is.finite(e_ij) & is.finite(e_ji)
-		if (sum(ok) > 2L) {
-			rho <- suppressWarnings(stats::cor(e_ij[ok], e_ji[ok]))
-			if (!is.finite(rho)) rho <- 0
-		}
-	}
+	rr <- .lda_resid_rho(resid_list, prep, sym)
+	rho <- rr$rho
+	rho_path <- rr$rho_path
 	# a normal fit with dcor reports the estimated pair correlation instead
 	if (nrm && isTRUE(ctx$dcor)) rho <- unname(hyp$rho_d)
 	VC <- c(va = va, cab = cab, vb = vb, rho = rho, ve = ve_hat)
 	# effective degrees of freedom of the mean model, read by the Pearson
 	# overdispersion test
-	df_mean <- if ((pln || nrm) && !is.null(ev$lap$vcell)) sum((ev$wk$w * ev$lap$vcell)[ctx$obs]) + p else NA_real_
-	# empirical variances of the level estimates, descriptive only
+	# (a count fit without the cell variances counts the static mean model, .ae_df_mean)
+	df_mean <- if ((pln || nrm) && !is.null(ev$lap$vcell)) {
+		sum((ev$wk$w * ev$lap$vcell)[ctx$obs]) + p
+	} else if (pln) {
+		(if (sym) 2L else 1L) * .ae_df_mean(p - 1L, length(ctx$ia), length(ctx$ib), R, sym)
+	} else NA_real_
+	# empirical variances of the level estimates over the actors with an observed cell, descriptive only
+	# (R/fast_assemble.R)
 	act_a <- seq_len(nr) %in% ctx$ia; act_b <- seq_len(nc) %in% ctx$ib
-	va_raw <- if (sum(act_a) > 1L) stats::var(a_bar[act_a]) else NA_real_
-	vb_raw <- if (sym) NA_real_ else if (sum(act_b) > 1L) stats::var(b_bar[act_b]) else NA_real_
+	mom <- .fast_vc_moments(a_bar, b_bar, as.numeric(act_a), as.numeric(act_b), sym, prep$bip)
+	va_raw <- mom$va_raw
+	vb_raw <- mom$vb_raw
 	coef_names <- ctx$names
 	coef_path <- cpath
 	dimnames(coef_path) <- list(coef_names, prep$time_names)
@@ -2451,8 +2443,11 @@
 	if (lay$any) beta_groups[lay$dyn_idx] <- lay$groups[lay$grp]
 	hb <- st$hyp$beta
 	se_path <- NULL
+	# the coefficient unknowns and their covariance for the covariates as given (.lde_given_map)
+	Jg <- .lde_given_map(ctx)
+	Vg <- if (isTRUE(ctx$moved)) Jg %*% Vc %*% t(Jg) else Vc
 	if (lay$any) {
-		dv <- sqrt(pmax(diag(Vc), 0))
+		dv <- sqrt(pmax(diag(Vg), 0))
 		# keep a matrix for a single coefficient (the intercept alone)
 		se_path <- matrix(vapply(seq_len(Tt), function(t) dv[ctx$thidx[[t]]], numeric(p)), p, Tt)
 		dimnames(se_path) <- list(coef_names, prep$time_names)
@@ -2468,8 +2463,8 @@
 	mu_beta_se <- NULL
 	if (lay$any && any(lay$ar1)) {
 		mp <- lay$mupos[lay$ar1]
-		mu_beta <- stats::setNames(st$theta[mp], coef_names[lay$dyn_idx[lay$ar1]])
-		mu_beta_se <- stats::setNames(sqrt(pmax(diag(Vc)[mp], 0)), names(mu_beta))
+		mu_beta <- stats::setNames(as.vector(Jg %*% st$theta)[mp], coef_names[lay$dyn_idx[lay$ar1]])
+		mu_beta_se <- stats::setNames(sqrt(pmax(diag(Vg)[mp], 0)), names(mu_beta))
 		if ("intercept" %in% names(mu_beta)) mu_beta[["intercept"]] <- mu_beta[["intercept"]] + sum(eb_centre)
 	}
 	trace <- fit$trace
@@ -2482,41 +2477,20 @@
 	else ev$wk$dev
 	dyn_uv <- identical(ctx$fmode, "dynamic")
 	uvh <- if (dyn_uv) st$hyp$uv
-	out <- list(
-		call = call,
-		family = if (nrm) "normal" else if (pln) "poisson" else "binary",
-		mode = mode,
-		symmetric = symmetric,
-		R = if (prep$bip) max(Rr, Rc) else R,
-		R_row = if (prep$bip) Rr else NULL,
-		R_col = if (prep$bip) Rc else NULL,
-		longitudinal = TRUE,
-		mu = th["intercept"],
-		beta = th[-1L],
-		coef_path = coef_path,
-		beta_dynamic_per_t = coef_path,
-		beta_dynamic_mask = beta_mask,
-		beta_dynamic_groups = beta_groups,
-		BETA = BETA,
-		a = a_bar,
-		b = b_bar,
-		a_dynamic = a_mat,
-		b_dynamic = b_mat,
+	out <- c(
+	# model, effects, multiplicative term, fitted values and residuals under the samplers' names (R/fast_assemble.R)
+	.fast_fit_shared_fields(call, if (nrm) "normal" else if (pln) "poisson" else "binary", mode, symmetric,
+		if (prep$bip) max(Rr, Rc) else R, Rr, Rc, TRUE, prep, a_bar, b_bar, if (dyn_uv) Oarr else Omat,
+		fitted_list, resid_list),
+		.lda_path_fields(th, coef_path, beta_mask, beta_groups, BETA, a_bar, b_bar, a_mat, b_mat), list(
 		a_level = lv$a,
 		b_level = lv$b,
-		APM = a_bar,
-		BPM = b_bar,
 		U = Uout,
 		V = Vout,
 		L = Lout,
-		G = if (prep$bip && R > 0L) {
-			g <- .lda_rect_identity(Rr, Rc)
-			dimnames(g) <- list(rn_dim, cn_dim)
-			g
-		} else NULL,
+		G = if (prep$bip && R > 0L) .lda_rect_identity(Rr, Rc) else NULL,
 		Omat = Omat,
 		Oarr = Oarr,
-		UVPM = if (dyn_uv) Oarr else Omat,
 		coefficients = th,
 		VC = VC,
 		s2 = ve_hat,
@@ -2527,9 +2501,6 @@
 		df_mean = df_mean,
 		pois_latent_var = if (pln) ve_hat,
 		EZ = EZ,
-		fitted = fitted_list,
-		YPM = fitted_list,
-		residuals = resid_list,
 		iterations = fit$iterations,
 		converged = fit$converged,
 		deviance = dev_final,
@@ -2539,21 +2510,10 @@
 		objective_history = obj_hist,
 		penalized_deviance = obj_hist,
 		n_time = Tt,
-		dims = list(n_row = nr, n_col = nc, p = p),
-		row_names = prep$row_names,
-		col_names = prep$col_names,
-		x_names = coef_names[-1L],
-		time_names = prep$time_names,
-		Y = prep$Yarr,
-		X = prep$X,
-		W_row = prep$W_row,
-		W_col = prep$W_col,
-		W_row_arr = prep$W_row_arr,
-		W_col_arr = prep$W_col_arr,
-		changing_composition = isTRUE(prep$changing_composition),
-		row_presence = prep$row_presence,
-		col_presence = prep$col_presence,
-		actor_presence = prep$actor_presence,
+		dims = list(n_row = nr, n_col = nc, p = p)
+	),
+	# the data fields of every fast fit (R/fast_assemble.R)
+	.fast_fit_data_fields(prep, coef_names[-1L]), list(
 		dynamic_uv = dyn_uv,
 		dynamic_uv_kind = if (dyn_uv) ctx$uv_kind else NULL,
 		dynamic_ab = !no_ab,
@@ -2573,7 +2533,8 @@
 		mu_beta = mu_beta,
 		lowrank_method = if (dyn_uv) "empirical-Bayes mean-field Gaussian positions" else if (R > 0L) "empirical-Bayes joint Gauss-Newton" else NULL,
 		non_normal_method = if (nrm) "none" else "irls",
-		link = if (nrm) NULL else link,
+		# the link of the response model ("identity" for a normal fit)
+		link = if (nrm) "identity" else link,
 		obs_weights = W,
 		irls_trace = obj_hist,
 		stability = NULL,
@@ -2586,7 +2547,8 @@
 			beta_kind = if (lay$any) lay$kind else NULL,
 			beta_kind_by_block = if (lay$any) stats::setNames(lay$kind_g, lay$groups) else NULL,
 			snap_model_estimated = FALSE,
-			t_model_estimated = FALSE,
+			# the Student-t transitions are fitted (their mixing weights are lambda_u, lambda_v)
+			t_model_estimated = dyn_uv && identical(ctx$uv_kind, "t"),
 			mode = mode
 		),
 		diagnostics = list(
@@ -2659,7 +2621,7 @@
 			vcov_cond = vcc,
 			centre = eb_centre,
 			centre_path = cen$centre_path,
-			predictive = if (!pln && !nrm) .lde_predictive_record(
+			predictive = if (!nrm) .lde_predictive_record(
 				ctx,
 				st,
 				ev,
@@ -2674,7 +2636,10 @@
 			),
 			se = sqrt(diag(vc)),
 			se_path = se_path,
-			vcov_path = if (!lay$any) NULL else if (is.null(ve_sens)) Vc else Vc + v_ve * tcrossprod(ve_sens$z),
+			vcov_path = if (!lay$any) NULL else if (is.null(ve_sens)) Vg else Vg + v_ve * tcrossprod(as.vector(Jg %*% ve_sens$z)),
+			# the position in vcov_path of each coefficient (rows) in each period (columns), from which
+			# vcov() of a fit with coefficient paths reads the covariance of its coefficient x period cells
+			path_index = if (lay$any) matrix(unlist(ctx$thidx), p, Tt, dimnames = list(coef_names, prep$time_names)),
 			beta_rho = if (lay$any) stats::setNames(hb$rho, lay$groups) else NULL,
 			beta_sigma = if (lay$any) stats::setNames(sqrt(hb$s2), lay$groups) else NULL,
 			mu_beta_se = mu_beta_se,
@@ -2704,9 +2669,13 @@
 				"and Laplace-marginal coefficients. Posterior draws come from lame() with method = \"mcmc\"."
 			)
 		)
-	)
+	))
 	# the noise variance of a count or normal fit and its prior
 	if (pln || nrm) out$eb[c("ve", "ve_prior")] <- list(ve_hat, ctx$prior$ve_prior)
+	# persistence and innovation sd of the moving effects and positions, estimated or held, only where the model
+	# has them (the signal of each against its prior is in fit$eb$ab_dynamics, fit$eb$uv_dynamics)
+	if (!no_ab) out[c("rho_ab", "sigma_ab")] <- list(rho_ab, sigma_ab)
+	if (dyn_uv) out[c("rho_uv", "sigma_uv")] <- list(uvh$rho, sqrt(uvh$s2))
 	# dyadic correlation of a directed probit fit (lame_dynamic_als_eb_pair.R), with
 	# its score, curvature and sd; .ae_update_response_rho() reads it into VC["rho"]
 	if (isTRUE(ctx$dcor)) {
@@ -2736,6 +2705,7 @@
 		)
 	}
 	class(out) <- c("lame_dynamic_als", "lame_als", "ame_als")
+	out$intercept_level <- "observed"
 	out <- .ae_update_response_rho(out, link)
 	# a normal fit's dyadic correlation comes from the exact bivariate-normal pair likelihood
 	if (nrm && isTRUE(ctx$dcor) && ctx$pc$n_pairs > 0L) {
@@ -2758,17 +2728,237 @@
 	out <- .lde_uv_dynamics_signal(out)
 	# a weak static product keeps the variational spread of its rows (lame_dynamic_als_eb_se.R)
 	out <- .lde_widen_weak_positions(out, .lde_gauge_weights(ctx))
-	# the persistence of moving effects and moving positions under the sampler's names, where it is an
-	# estimate; a working value of the search stays in its own record only
-	if (isTRUE(out$eb$ab_dynamics$estimated)) out$rho_ab <- out$eb$ab_dynamics$persistence
-	if (isTRUE(out$eb$uv_dynamics$estimated)) out$rho_uv <- out$eb$uv_dynamics$persistence
 	out
 }
 
-# withhold the latent product of a dynamic fit whose signal per loading (the
-# weighted squared double-centred product over the noise variance and the
-# loadings, as in .ae_gauss_information) is below its threshold, as the static
-# estimator does (.ae_product_empty, fit$eb$product_withheld)
+# the combinations of the coefficients of a binary or count panel its data do not bound
+# (.ae_coef_separation; the centring of the design does not change them): a moving coefficient
+# takes one column per period, and a symmetric panel counts a dyad once
+.lde_coef_separation <- function(ctx, lay, pln) {
+	keep <- if (isTRUE(ctx$sym)) upper.tri(matrix(0, ctx$na, ctx$nb)) else TRUE
+	cells <- lapply(seq_len(ctx$Tt), function(t) which(ctx$obs[, , t] & keep))
+	dyn <- if (isTRUE(lay$any)) lay$dyn_idx else integer(0)
+	stat <- setdiff(seq_len(ctx$pall), dyn)
+	sep_d <- do.call(rbind, lapply(seq_len(ctx$Tt), function(t) {
+		x <- ctx$Xc[[t]][cells[[t]], , drop = FALSE]
+		mv <- matrix(0, nrow(x), length(dyn) * ctx$Tt)
+		if (length(dyn)) mv[, (seq_along(dyn) - 1L) * ctx$Tt + t] <- x[, dyn]
+		cbind(x[, stat, drop = FALSE], mv)
+	}))
+	colnames(sep_d) <- c(ctx$names[stat], rep(ctx$names[dyn], each = ctx$Tt))
+	.ae_coef_separation(sep_d, unlist(lapply(seq_len(ctx$Tt), function(t) ctx$y[, , t][cells[[t]]])),
+		if (pln) "poisson" else "binary")
+}
+
+# the coefficient covariance an EB fit reports, from the factorised system's (Vc, reported as vc):
+# a directed count panel's dyadic correlation enters it (lame_dynamic_als_eb_plnpair.R), and
+# static factors make it marginal over the factors (fac_scale and fac_joint record them)
+.lde_report_cov <- function(ctx, st, ev, pair, Vc, vc) {
+	fac_scale <- NULL
+	fac_joint <- NULL
+	# directed count panel: the dyadic correlation enters the coefficient
+	# covariance only (lame_dynamic_als_eb_plnpair.R)
+	ctx_p <- ctx
+	if (!is.null(pair)) ctx_p$pair_info <- list(rho = pair$rho, cvv = pair$cvv)
+	if (!is.null(pair) && !identical(ctx$fmode, "fac")) {
+		Vc <- .lde_pln_pair_vcov(ctx, st, ev, pair)
+		vc <- .lde_report_vcov(ctx, Vc)
+	}
+	if (identical(ctx$fmode, "fac")) {
+		# static factors: coefficient covariance marginal over the factors, with the
+		# conditional one beside it
+		fv <- .lde_fac_vcov(ctx, st, ev, ctx_p)
+		Vc <- fv$vcov
+		vc <- .lde_report_vcov(ctx, Vc)
+		fac_scale <- fv$scale
+		fac_joint <- fv$joint
+	}
+	list(Vc = Vc, vc = vc, fac_scale = fac_scale, fac_joint = fac_joint)
+}
+
+# the additive effects an EB fit reports, on the full actor set: count and binary panels at the
+# first-order Laplace posterior mean, centred to mean zero over the actors with the matching
+# intercept (.lde_centre_report()), and the coefficient covariances widened by the uncertainty of
+# a count panel's ve; cen is the centring's record and fold the variance a folded static product
+# adds to the intercept
+.lde_report_effects <- function(ctx, prep, st, ev, fac_joint, th, cpath, vc, vcc) {
+	nr <- prep$nr; nc <- prep$nc; Tt <- prep$Tt
+	na <- ctx$na; nb <- ctx$nb
+	sym <- ctx$sym
+	pln <- isTRUE(ctx$pln)
+	nrm <- isTRUE(ctx$nrm)
+	embed_paths <- function(x) {
+		a <- matrix(0, nr, Tt, dimnames = list(prep$row_names, prep$time_names))
+		b <- matrix(0, nc, Tt, dimnames = list(prep$col_names, prep$time_names))
+		a[ctx$ia, ] <- x[seq_len(na), , drop = FALSE]
+		b[ctx$ib, ] <- if (sym) x[seq_len(na), , drop = FALSE] else x[na + seq_len(nb), , drop = FALSE]
+		list(a = a, b = b)
+	}
+	embed_levels <- function(l) {
+		a <- structure(numeric(nr), names = prep$row_names)
+		b <- structure(numeric(nc), names = prep$col_names)
+		a[ctx$ia] <- l[seq_len(na)]
+		b[ctx$ib] <- if (sym) l[seq_len(na)] else l[na + seq_len(nb)]
+		list(a = a, b = b)
+	}
+	# count and binary panels report paths and levels at the first-order Laplace
+	# posterior mean, mode - u / 2 (lame_dynamic_als_eb_pln.R), as the samplers report
+	# posterior means; the state stays the mode
+	x_rep <- st$x
+	lev_rep <- st$lev
+	if (!nrm && !is.null(ev$lap$Tcell)) {
+		# a binary cell's predictor also carries the posterior variance of the factor product
+		ms <- .lde_pln_mean_shift(ctx, ev, if (!pln) .lde_prod_cell_var(ctx, st, fac_joint))
+		x_rep <- st$x - 0.5 * ms$x
+		lev_rep <- st$lev - 0.5 * ms$lev
+		if (any(ctx$fz)) { x_rep[ctx$fz, ] <- 0; lev_rep[ctx$fz] <- 0 }
+	}
+	ab <- embed_paths(x_rep)
+	lv <- embed_levels(lev_rep)
+	# effects reported at mean zero over the actors, with the matching intercept
+	cen <- .lde_centre_report(ctx, ev, ab, lv, th, cpath, vc, vcc, st = st)
+	# the folded grand mean of a directed or undirected static product adds its variance
+	# to the intercept's (bipartite fits keep the covariance they had)
+	fold <- if (!is.null(fac_joint) && !isTRUE(ctx$bip) && isTRUE(cen$o_shift != 0)) .lde_fold_var(ctx, fac_joint)
+	if (!is.null(fold)) cen$vc <- .lde_fold_vcov(cen$vc, fold, cond = isTRUE(cen$icpt_cond), Vc = cen$vcc)
+	ab <- cen$ab; lv <- cen$lv; th <- cen$th; cpath <- cen$cpath; vc <- cen$vc; vcc <- cen$vcc
+	# a count panel's coefficients carry the uncertainty of ve (delta method, .lde_ve_sens())
+	ve_sens <- tryCatch(.lde_ve_sens(ctx, st, ev, moving_icpt = !is.null(cen$d_var_path)), error = .lame_halt_through(function(e) NULL))
+	v_ve <- if (is.null(ve_sens)) NA_real_ else tryCatch(.lde_ve_vc(ctx, st, ev, ve_sens), error = .lame_halt_through(function(e) NA_real_))
+	if (isTRUE(is.finite(v_ve) && v_ve > 0)) {
+		vc <- vc + v_ve * tcrossprod(ve_sens$g)
+		vcc <- vcc + v_ve * tcrossprod(ve_sens$g)
+	} else ve_sens <- NULL
+	list(ab = ab, lv = lv, th = th, cpath = cpath, vc = vc, vcc = vcc, ve_sens = ve_sens, v_ve = v_ve, cen = cen, fold = fold)
+}
+
+# the multiplicative term an EB fit reports on the full actor set (less the constant moved into the
+# intercept), its factors and their sds under the samplers' names, the time-mean product Omat and
+# the reported ranks (a bipartite pair is equal: the entry fits min(R_row, R_col))
+.lde_report_factors <- function(ctx, prep, st, cen, R_row, R_col) {
+	nr <- prep$nr; nc <- prep$nc; Tt <- prep$Tt
+	R <- ctx$R
+	sym <- ctx$sym
+	# the multiplicative term on the full actor set
+	Oarr <- array(0, dim = c(nr, nc, Tt), dimnames = list(prep$row_names, prep$col_names, prep$time_names))
+	if (!is.null(st$O)) Oarr[ctx$ia, ctx$ib, ] <- st$O
+	# remove the constant moved into the intercept; the predictor is unchanged
+	Oarr <- Oarr - cen$o_shift
+	rp <- if (prep$bip) .lame_rank_pair(R, R_row, R_col) else c(R, R)
+	Rr <- rp[1L]
+	Rc <- rp[2L]
+	rn_dim <- if (Rr > 0L) paste0(if (prep$bip) "row_dim" else "dim", seq_len(Rr)) else character(0)
+	cn_dim <- if (Rc > 0L) paste0(if (prep$bip) "col_dim" else "dim", seq_len(Rc)) else character(0)
+	Uout <- Vout <- Lout <- U_sd <- V_sd <- lam_u <- lam_v <- NULL
+	if (ctx$fmode == "fac" && sym) {
+		# undirected networks report the eigendecomposition of F S F'
+		eg <- eigen((st$O[, , 1L] + t(st$O[, , 1L])) / 2, symmetric = TRUE)
+		idx <- order(abs(eg$values), decreasing = TRUE)[seq_len(R)]
+		Uout <- matrix(0, nr, R, dimnames = list(prep$row_names, rn_dim))
+		Uout[ctx$ia, ] <- eg$vectors[, idx, drop = FALSE]
+		Vout <- Uout
+		Lout <- eg$values[idx]
+	} else if (ctx$fmode == "fac") {
+		# static factors: variational means in the principal-axis gauge of the product
+		rp <- .lde_fac_report(ctx, st$pos)
+		Uout <- matrix(0, nr, Rr, dimnames = list(prep$row_names, rn_dim))
+		Vout <- matrix(0, nc, Rc, dimnames = list(prep$col_names, cn_dim))
+		Uout[ctx$ia, seq_len(R)] <- rp$U; Vout[ctx$ib, seq_len(R)] <- rp$V
+	} else if (ctx$fmode == "dynamic") {
+		# moving positions: means in the gauge of the time-averaged product, with sds
+		rp <- .lde_pos_report(ctx, st$pos)
+		Uout <- array(0, dim = c(nr, Rr, Tt), dimnames = list(prep$row_names, rn_dim, prep$time_names))
+		Vout <- array(0, dim = c(nc, Rc, Tt), dimnames = list(prep$col_names, cn_dim, prep$time_names))
+		# unobserved actors keep the prior sd sqrt(S); bipartite padding columns are zero
+		U_sd <- array(0, dim = dim(Uout), dimnames = dimnames(Uout))
+		V_sd <- array(0, dim = dim(Vout), dimnames = dimnames(Vout))
+		U_sd[, seq_len(R), ] <- sqrt(st$hyp$uv$S); V_sd[, seq_len(R), ] <- sqrt(st$hyp$uv$S)
+		Uout[ctx$ia, seq_len(R), ] <- rp$U; Vout[ctx$ib, seq_len(R), ] <- rp$V
+		U_sd[ctx$ia, seq_len(R), ] <- rp$U_sd; V_sd[ctx$ib, seq_len(R), ] <- rp$V_sd
+		if (sym) Lout <- unname(ctx$sgn)
+		if (identical(ctx$uv_kind, "t")) {
+			lam_u <- matrix(1, nr, Tt, dimnames = list(prep$row_names, prep$time_names))
+			lam_v <- matrix(1, nc, Tt, dimnames = list(prep$col_names, prep$time_names))
+			lam_u[ctx$ia, ] <- st$pos$qu$lam
+			lam_v[ctx$ib, ] <- st$pos$qv$lam
+		}
+	}
+	# the factors with the samplers' names (R/fast_assemble.R)
+	Uout <- .lda_uv_named(Uout, prep$row_names, prep)
+	Vout <- .lda_uv_named(Vout, prep$col_names, prep)
+	U_sd <- .lda_uv_named(U_sd, prep$row_names, prep)
+	V_sd <- .lda_uv_named(V_sd, prep$col_names, prep)
+	Omat <- if (ctx$fmode == "none") matrix(
+		0,
+		nr,
+		nc,
+		dimnames = list(prep$row_names, prep$col_names)
+	) else apply(Oarr, c(1, 2), mean)
+	list(
+		Oarr = Oarr,
+		Rr = Rr,
+		Rc = Rc,
+		Uout = Uout,
+		Vout = Vout,
+		Lout = Lout,
+		U_sd = U_sd,
+		V_sd = V_sd,
+		lam_u = lam_u,
+		lam_v = lam_v,
+		Omat = Omat
+	)
+}
+
+# the linear predictor, fitted values and residuals of each period on the full actor set
+# (unobserved actors keep the prior mean zero; a count or binary fit's working residual is taken at
+# the mode), and the working weights W
+.lde_report_cells <- function(ctx, prep, ev, cpath, a_mat, b_mat, Oarr, ve_hat, link) {
+	nr <- prep$nr; nc <- prep$nc; Tt <- prep$Tt
+	sym <- ctx$sym
+	pln <- isTRUE(ctx$pln)
+	nrm <- isTRUE(ctx$nrm)
+	p <- ctx$pall
+	# linear predictor on the full actor set; unobserved actors keep the prior mean zero
+	des <- .lde_design(prep, sym, seq_len(nr), seq_len(nc))
+	EZ <- vector("list", Tt)
+	fitted_list <- vector("list", Tt)
+	resid_list <- vector("list", Tt)
+	W <- array(0, dim = c(nr, nc, Tt))
+	for (t in seq_len(Tt)) {
+		xt <- matrix(des$X[, , , t], nr * nc, p) %*% cpath[, t]
+		ez <- matrix(xt, nr, nc) + outer(a_mat[, t], b_mat[, t], "+") + Oarr[, , t]
+		W[ctx$ia, ctx$ib, t] <- ev$wk$w[, , t]
+		# a normal fit's residual is read from the data, not the working response
+		zz <- if (nrm) ctx$y[, , t] else ev$wk$z[, , t]; zz[!ctx$obs[, , t]] <- NA_real_
+		zt <- matrix(NA_real_, nr, nc)
+		zt[ctx$ia, ctx$ib] <- zz
+		fit_t <- if (nrm) ez else if (pln) exp(ez + ve_hat / 2) else if (identical(link, "probit")) stats::pnorm(ez) else stats::plogis(ez)
+		if (!prep$bip && nr == nc) {
+			diag(ez) <- NA_real_
+			diag(fit_t) <- NA_real_
+		}
+		dimnames(ez) <- list(prep$row_names, prep$col_names)
+		dimnames(fit_t) <- list(prep$row_names, prep$col_names)
+		EZ[[t]] <- ez
+		fitted_list[[t]] <- fit_t
+		# a count or binary fit's working residual is taken at the mode, where it was formed
+		if (!nrm) {
+			et <- matrix(NA_real_, nr, nc)
+			et[ctx$ia, ctx$ib] <- ev$eta[, , t]
+			r <- zt - et
+		} else r <- zt - ez
+		dimnames(r) <- list(prep$row_names, prep$col_names)
+		resid_list[[t]] <- r
+	}
+	names(EZ) <- names(fitted_list) <- names(resid_list) <- prep$time_names
+	dimnames(W) <- list(prep$row_names, prep$col_names, prep$time_names)
+	list(EZ = EZ, fitted_list = fitted_list, resid_list = resid_list, W = W)
+}
+
+# the signal per loading of the latent product of a dynamic fit (the weighted
+# squared double-centred product over the noise variance and the loadings, as in
+# .ae_gauss_information) in fit$eb$information; a product below its threshold is
+# reported with its cell errors and noted in fit$eb$product_weak
 .lde_withhold_product <- function(out) {
 	R <- out$R
 	P <- out$UVPM
@@ -2776,20 +2966,36 @@
 	ve <- if (nrm) out$VC[["ve"]] else 1
 	if (is.null(R) || R < 1L || is.null(P) || !is.finite(ve) || ve <= 0) return(out)
 	Pa <- if (length(dim(P)) == 3L) P else array(P, c(dim(P), out$n_time))
+	# the observed cells of each period (a residual is formed where the response is observed), and the cells that
+	# count for the signal: those, and on a one-mode network the diagonal of an actor with an observed cell in
+	# the period, as in a static fit (.ae_signal_periods)
+	one_mode <- !identical(out$mode, "bipartite")
+	rl <- out$residuals
+	seen <- lapply(seq_len(dim(Pa)[3L]), function(t) {
+		r <- if (is.list(rl) && length(rl) >= t) rl[[t]] else if (length(dim(rl)) == 3L && dim(rl)[3L] >= t) rl[, , t]
+		if (is.null(r) || !identical(dim(r), dim(Pa)[1:2])) matrix(TRUE, dim(Pa)[1L], dim(Pa)[2L]) else is.finite(r)
+	})
 	# cell information: 1 / ve for a normal response, the working Fisher weight otherwise
 	Wa <- if (nrm) NULL else out$obs_weights
 	signal <- sum(vapply(seq_len(dim(Pa)[3L]), function(t) {
 		x <- Pa[, , t]
 		x <- x - rowMeans(x) - rep(colMeans(x), each = nrow(x)) + mean(x)
-		if (is.null(Wa)) sum(x^2) else sum(Wa[, , t] * x^2, na.rm = TRUE)
+		if (is.null(Wa)) sum(.ae_signal_periods(seen[[t]], one_mode) * x^2) else sum(Wa[, , t] * x^2, na.rm = TRUE)
 	}, 0))
 	moving <- isTRUE(out$dynamic_uv)
-	rows <- if (isTRUE(out$symmetric)) nrow(Pa) else nrow(Pa) + ncol(Pa)
+	# the loadings the data reach: moving positions have one set for every period an actor has an observed cell
+	# in (a period without data, or an actor away for a period, was counted before and lowered the signal per
+	# loading of the others), static factors one set
+	per_side <- function(m) vapply(seen, function(o) sum(apply(o, m, any)), 0)
+	n_sets <- if (!moving) {
+		if (isTRUE(out$symmetric)) nrow(Pa) else nrow(Pa) + ncol(Pa)
+	} else if (isTRUE(out$symmetric)) {
+		sum(vapply(seen, function(o) sum(apply(o, 1L, any) | apply(o, 2L, any)), 0))
+	} else sum(per_side(1L)) + sum(per_side(2L))
 	loadings <- (if (identical(out$mode, "bipartite")) max(
 		.ae_default(out$R_row, R),
 		.ae_default(out$R_col, R)
-	) else R) * rows *
-		(if (moving) dim(Pa)[3L] else 1L)
+	) else R) * max(n_sets, 1)
 	thr <- if (!nrm) .lde_glm_product_threshold else if (moving) .lde_moving_product_threshold else .ae_product_threshold
 	info <- c(signal = signal, loadings = loadings, per_loading = signal / (ve * loadings), threshold = thr)
 	if (!nrm) info <- c(info, signal_per_loading = signal / loadings)
@@ -2900,8 +3106,9 @@
 	if (!ctx$beta$any && is.numeric(cf) && !is.null(names(cf)) && all(ctx$names %in% names(cf)) &&
 			all(is.finite(cf[ctx$names]))) {
 		th <- unname(cf[ctx$names])
+		# written for the covariates as given: carried to the design the fit works on
 		th[1L] <- th[1L] + sum(ctx$centre[-1L] * th[-1L])
-		st$theta <- th
+		st$theta <- th * ctx$scale
 	}
 	# undo the reporting centring to return to the iteration's parametrisation
 	ce <- start$eb$centre
@@ -2968,7 +3175,9 @@
 		static_ab = isTRUE(ctx$static_ab),
 		fz = ctx$fz,
 		ia = ctx$ia,
-		ib = ctx$ib
+		ib = ctx$ib,
+		# the unit the constant coefficients are in (.lde_coef_design)
+		unit = if (isTRUE(ctx$moved)) list(ctx$centre, ctx$scale)
 	)
 }
 
@@ -2982,6 +3191,9 @@
 		rec[c("x", "lev", "vcell", "cvpair", "dshift")] <- list(st$x, st$lev, st$vcell, st$cvpair, st$dshift)
 		# and the tail rate of the noise variance iteration (.lde_tail())
 		rec["ve_rate"] <- list(st$ve_rate)
+	} else {
+		# binary fits report the paths' posterior means: the record keeps the mode
+		rec[c("x", "lev")] <- list(st$x, st$lev)
 	}
 	if (ctx$fmode %in% c("dynamic", "fac")) {
 		slim <- function(qs) list(mean = qs$mean, sig = qs$sig, cl = qs$cl, lam = qs$lam)
@@ -3006,15 +3218,17 @@
 	if (is.list(hy) && is.matrix(hy$sab) && all(dim(hy$sab) == 2L) && fin(hy$sab) && fin(hy$s2) && fin(hy$rho) &&
 			(!isTRUE(ctx$vehyp) || (fin(hy$ve) && hy$ve > 0))) {
 		st$hyp <- hy
-		if (isTRUE(ctx$vehyp) && fin(rs$x) && identical(dim(rs$x), dim(st$x)) && fin(rs$lev) && length(rs$lev) == length(st$lev)) {
+		if (fin(rs$x) && identical(dim(rs$x), dim(st$x)) && fin(rs$lev) && length(rs$lev) == length(st$lev)) {
 			st$x <- rs$x
 			st$lev <- rs$lev
-			if (fin(rs$vcell) && identical(dim(rs$vcell), dim(ctx$y))) st$vcell <- rs$vcell
-			if (fin(rs$cvpair)) st$cvpair <- rs$cvpair
-			if (fin(rs$dshift) && identical(dim(rs$dshift), dim(ctx$y))) st$dshift <- rs$dshift
-			if (fin(rs$ve_rate) && length(rs$ve_rate) == 1L) st$ve_rate <- rs$ve_rate
-			# only a converged record counts as stationary
-			if (!ctx$fmode %in% c("dynamic", "fac")) st$seeded <- isTRUE(rs$converged)
+			if (isTRUE(ctx$vehyp)) {
+				if (fin(rs$vcell) && identical(dim(rs$vcell), dim(ctx$y))) st$vcell <- rs$vcell
+				if (fin(rs$cvpair)) st$cvpair <- rs$cvpair
+				if (fin(rs$dshift) && identical(dim(rs$dshift), dim(ctx$y))) st$dshift <- rs$dshift
+				if (fin(rs$ve_rate) && length(rs$ve_rate) == 1L) st$ve_rate <- rs$ve_rate
+				# only a converged record counts as stationary
+				if (!ctx$fmode %in% c("dynamic", "fac")) st$seeded <- isTRUE(rs$converged)
+			}
 		}
 	}
 	if (ctx$fmode %in% c("dynamic", "fac") && is.list(rs$pos) && is.list(
@@ -3030,13 +3244,8 @@
 				st$hyp$fac <- rs$hyp$fac
 				if (ctx$sym) st$sgn <- rs$sgn
 				if (ctx$sym) ctx$sgn <- rs$sgn
-				pp <- .lde_fac_product(ctx, .lde_fac_state(ctx, st$pos, st$hyp$fac))
-				st$O <- pp$O
-				st$Vpos <- pp$Vpos
-			} else {
-				st$O <- .lde_pos_product(st$pos, ctx$Tt)
-				st$Vpos <- .lde_pos_prodvar(st$pos, ctx$R, ctx$Tt)
 			}
+			st <- .lde_pos_put_product(ctx, st)
 			# only a converged record counts as stationary
 			st$seeded <- isTRUE(rs$converged)
 			st$search <- rs$search
@@ -3046,6 +3255,108 @@
 	st
 }
 
+
+# the opening lines of a verbose dynamic fit
+.lde_report_open <- function(prep, ctx) {
+	cli::cli_h3("Dynamic empirical-Bayes ALS fit")
+	shown <- .ae_orient_dims(prep$nr, prep$nc)
+	cli::cli_text("Network: {shown[1]} x {shown[2]}, {prep$Tt} time slices; {ctx$q} actor effects with AR(1) deviation paths")
+	if (isTRUE(ctx$dcor)) cli::cli_text("Dyadic correlation: the {ctx$pc$n_pairs} dyad-periods observed in both directions are bivariate {if (isTRUE(ctx$nrm)) 'normal' else 'probit'} pairs")
+}
+
+# the closing line of a verbose dynamic fit
+.lde_report_close <- function(run, fit, finished) {
+	run_text <- paste0(run$passes, " pass", if (run$passes == 1L) "" else "es", " over ", run$inner_fits, " inner fit", if (run$inner_fits == 1L) "" else "s")
+	if (finished) {
+		cli::cli_alert_success("Dynamic empirical-Bayes ALS converged: {run_text} (the last stage took {fit$iterations} iteration{?s}).")
+	} else {
+		cli::cli_alert_danger("Dynamic empirical-Bayes ALS stopped ({if (isTRUE(run$exhausted)) 'pass budget' else fit$termination}) without reaching its convergence criterion: {run_text}.")
+	}
+}
+
+# the dyadic correlation of a directed count panel at the fitted state, or NULL
+.lde_pair_stage_safe <- function(ctx, fit) {
+	tryCatch(.lde_pln_pair_stage(ctx, fit), error = .lame_halt_through(function(e) {
+		cli::cli_warn(
+			c(
+				"The dyadic correlation of the counts could not be computed; the cells of a dyad are treated as independent.",
+				"x" = conditionMessage(e)
+			),
+			class = "lame_als_pair"
+		)
+		NULL
+	}))
+}
+
+# the record of a fit certified when its passes ran out
+.lde_limit_record <- function(out, fit, run) {
+	tr <- out$diagnostics$convergence_trace
+	nt <- if (is.data.frame(tr)) nrow(tr) else 0L
+	list(
+		iterations = run$passes,
+		budget = run$budget,
+		max_score = out$diagnostics$stationarity$max_score,
+		threshold = out$diagnostics$stationarity$threshold,
+		merit_fall_10 = if (nt > 10L) tr$merit[nt - 10L] / tr$merit[nt] else NA_real_,
+		tail_retries = .ae_default(fit$tail_retries, 0L)
+	)
+}
+
+# the record of a fit whose position-scale minimiser is at the upper edge
+.lde_edge_record <- function(out, ctx, fit, run, max_iter, rg, family, link) {
+	list(
+		rank = ctx$R,
+		stage = "position-scale search",
+		termination = "scale edge",
+		iterations = fit$iterations,
+		passes = run$passes,
+		inner_fits = run$inner_fits,
+		budget = run$budget,
+		max_iter = max_iter,
+		range = rg,
+		separated = if (identical(family, "binary")) .ae_separated_cells(out, link) else NA_integer_,
+		dcor_reached = TRUE
+	)
+}
+
+
+# a side's rank one step down: one less, never above the rank R1 of the interaction (a side at zero takes
+# the interaction with it)
+.lde_rank_down <- function(Rs, R1) {
+	if (is.null(Rs)) return(NULL)
+	min(max(as.integer(Rs) - 1L, 0L), as.integer(R1))
+}
+
+# factor columns of a dynamic fast fit that carry no product: in every period every cell of the column's part
+# of the product below .ae_zero_product times `unit` (the sd of a normal response, 1 where the link fixes the
+# scale), the static rule (.ae_zero_columns). Positions that move are n x R x T; a symmetric fit's L scales its
+# columns; a two-mode fit's product is U G V', and a column of either side whose part is empty counts, among the
+# min(R_row, R_col) pairs G joins
+.lde_zero_columns <- function(out, unit) {
+	U <- out$U; V <- out[["V"]]
+	if (is.null(U) || is.null(V)) return(logical(0))
+	cube <- function(M) if (length(dim(M)) == 3L) M else array(M, c(dim(as.matrix(M)), 1L))
+	U <- cube(U); V <- cube(V)
+	G <- out$G
+	Tt <- dim(U)[3L]
+	big <- function(x) max(abs(x), 0, na.rm = TRUE)
+	if (is.null(G)) {
+		mag <- vapply(seq_len(dim(U)[2L]), function(k) max(vapply(seq_len(Tt), function(t) big(U[, k, t]) * big(V[, k, t]), 0)), 0)
+		if (!is.null(out$L) && length(out$L) == length(mag)) mag <- mag * abs(as.numeric(out$L))
+	} else {
+		G <- as.matrix(G)
+		at <- function(M, t) matrix(M[, , min(t, dim(M)[3L])], dim(M)[1L])
+		mag_u <- vapply(seq_len(dim(U)[2L]), function(k) max(vapply(seq_len(Tt), function(t) big(U[, k, t]) * big(at(V, t) %*% G[k, ]), 0)), 0)
+		mag_v <- vapply(seq_len(dim(V)[2L]), function(k) max(vapply(seq_len(Tt), function(t) big(V[, k, t]) * big(at(U, t) %*% G[, k]), 0)), 0)
+		# G pairs column k of one side with column k of the other; a side with more columns than the other
+		# has columns G leaves at zero by construction, which are not judged
+		m <- min(length(mag_u), length(mag_v))
+		zu <- is.finite(mag_u[seq_len(m)]) & mag_u[seq_len(m)] < .ae_zero_product * unit
+		zv <- is.finite(mag_v[seq_len(m)]) & mag_v[seq_len(m)] < .ae_zero_product * unit
+		return(zu | zv)
+	}
+	is.finite(mag) & mag < .ae_zero_product * unit
+}
 
 # the dynamic empirical-Bayes fit of lame_dynamic_als(): context, reweighting
 # loop and fitted object
@@ -3079,7 +3390,8 @@
 	dynamic_uv_kind = "ar1",
 	dcor = FALSE,
 	beta_kind_by_block = NULL,
-	retire_inform = TRUE
+	retire_inform = TRUE,
+	fac_start = NULL
 ) {
 	# the pair quadrature cache belongs to one fit
 	.lde_pair_reset()
@@ -3102,11 +3414,10 @@
 		dcor = dcor,
 		beta_kind_by_block = beta_kind_by_block
 	)
-	if (verbose) {
-		cli::cli_h3("Dynamic empirical-Bayes ALS fit")
-		cli::cli_text("Network: {prep$nr} x {prep$nc}, {prep$Tt} time slices; {ctx$q} actor effects with AR(1) deviation paths")
-		if (isTRUE(ctx$dcor)) cli::cli_text("Dyadic correlation: the {ctx$pc$n_pairs} dyad-periods observed in both directions are bivariate {if (isTRUE(ctx$nrm)) 'normal' else 'probit'} pairs")
-	}
+	if (!is.null(fac_start)) ctx$fac_start <- fac_start
+	if (verbose) .lde_report_open(prep, ctx)
+	# a moving coefficient whose covariate lies far from zero (R/design_centre.R), said once per fit
+	if (isTRUE(retire_inform) && is.null(fac_start) && !is.null(ctx$far_zero)) .lame_inform_far_zero(ctx$far_zero$mom, ctx$far_zero$moving)
 	st0 <- .lde_start_state(ctx, start)
 	if (start_jitter > 0) {
 		set.seed(seed)
@@ -3122,7 +3433,6 @@
 			st0,
 			max_iter = max_iter,
 			tol = tol,
-			verbose = FALSE,
 			jitter = start_jitter,
 			progress = verbose
 		),
@@ -3137,26 +3447,10 @@
 	edge <- isTRUE(fit$profile$at_edge) && !isTRUE(run$exhausted)
 	unsettled <- isTRUE(fit$profile$unsettled) || isTRUE(run$exhausted)
 	finished <- isTRUE(fit$converged) && !edge && !unsettled
-	if (verbose) {
-		run_text <- paste0(run$passes, " pass", if (run$passes == 1L) "" else "es", " over ", run$inner_fits, " inner fit", if (run$inner_fits == 1L) "" else "s")
-		if (finished) {
-			cli::cli_alert_success("Dynamic empirical-Bayes ALS converged: {run_text} (the last stage took {fit$iterations} iteration{?s}).")
-		} else {
-			cli::cli_alert_danger("Dynamic empirical-Bayes ALS stopped ({if (isTRUE(run$exhausted)) 'pass budget' else fit$termination}) without reaching its convergence criterion: {run_text}.")
-		}
-	}
+	if (verbose) .lde_report_close(run, fit, finished)
 	# directed count panel: the dyadic correlation at the fitted state
 	if (!edge && isTRUE(ctx$pair_stage)) {
-		fit$pair <- tryCatch(.lde_pln_pair_stage(ctx, fit), error = function(e) {
-			cli::cli_warn(
-				c(
-					"The dyadic correlation of the counts could not be computed; the cells of a dyad are treated as independent.",
-					"x" = conditionMessage(e)
-				),
-				class = "lame_als_pair"
-			)
-			NULL
-		})
+		fit$pair <- .lde_pair_stage_safe(ctx, fit)
 	}
 	out <- .lde_as_fit(
 		prep,
@@ -3179,15 +3473,7 @@
 	# returned: only the tail of a scalar hyperparameter was still moving
 	certified <- isTRUE(out$diagnostics$stationarity$pass)
 	if (!finished && !edge && !unsettled && certified) {
-		tr <- out$diagnostics$convergence_trace
-		nt <- if (is.data.frame(tr)) nrow(tr) else 0L
-		out$eb$iteration_limit <- list(
-			iterations = fit$iterations,
-			max_score = out$diagnostics$stationarity$max_score,
-			threshold = out$diagnostics$stationarity$threshold,
-			merit_fall_10 = if (nt > 10L) tr$merit[nt - 10L] / tr$merit[nt] else NA_real_,
-			tail_retries = .ae_default(fit$tail_retries, 0L)
-		)
+		out$eb$iteration_limit <- .lde_limit_record(out, fit, run)
 		finished <- TRUE
 	}
 	out$eb$passes <- run[c("passes", "inner_fits", "budget")]
@@ -3208,7 +3494,7 @@
 				start = NULL, start_jitter = start_jitter,
 				stability = stability, coef_prior = coef_prior, R = R1, beta_mask = beta_mask, beta_kind = beta_kind,
 				dynamic_ab = dynamic_ab, rvar = rvar, cvar = cvar,
-				R_row = if (!is.null(R_row)) max(as.integer(R_row) - 1L, 0L), R_col = if (!is.null(R_col)) max(as.integer(R_col) - 1L, 0L),
+				R_row = .lde_rank_down(R_row, R1), R_col = .lde_rank_down(R_col, R1),
 				beta_pool = beta_pool, dynamic_uv = isTRUE(dynamic_uv) && R1 > 0L, dynamic_uv_kind = dynamic_uv_kind,
 				dcor = dcor, beta_kind_by_block = beta_kind_by_block, retire_inform = FALSE
 			)
@@ -3223,19 +3509,57 @@
 			if (isTRUE(retire_inform)) .ae_inform_retirement(refit$eb$retirement, family)
 			return(refit)
 		}
-		out$eb$unsettled <- list(
-			rank = ctx$R,
-			stage = "position-scale search",
-			termination = "scale edge",
-			iterations = fit$iterations,
-			passes = run$passes,
-			inner_fits = run$inner_fits,
-			budget = run$budget,
-			max_iter = max_iter,
-			range = rg,
-			separated = if (identical(family, "binary")) .ae_separated_cells(out, link) else NA_integer_,
-			dcor_reached = TRUE
+	}
+	# factor columns that carry no product (.lde_zero_columns): the fit is not the fit of its rank, as on the
+	# static route (.ae_retire_columns). The empty columns keep a share of the factor variance and shrink the
+	# columns left (a binary panel of true rank 1: the product's sd 0.55 at rank 1, 0.35 at rank 2, 0.10 at
+	# rank 5), so the next rank down is fitted, one rank at a time, and a fit that keeps k columns is the
+	# direct fit of rank k
+	zero <- if (as.integer(R) > 0L) .lde_zero_columns(out, if (identical(family, "normal")) max(stats::sd(c(prep$Yarr), na.rm = TRUE), .Machine$double.eps) else 1)
+	# static factors started at the shrunk start can fall into the null fixed point of the product on a panel
+	# whose product the sampler and the static route find (a binary panel of 12 actors: product sd 0.26 by
+	# both, 0 from the shrunk start, 0.25 from the unshrunk one), so such a fit is run once more from the
+	# unshrunk start before a column is retired (moving positions start from their scale search instead)
+	if (any(zero) && is.null(fac_start) && is.null(start) && !isTRUE(dynamic_uv)) {
+		return(.lde_dynamic_fit(
+			prep, family, mode, symmetric, link, prior, max_iter, tol, verbose, seed, call, call_args,
+			start = NULL, start_jitter = start_jitter,
+			stability = stability, coef_prior = coef_prior, R = R, beta_mask = beta_mask, beta_kind = beta_kind,
+			dynamic_ab = dynamic_ab, rvar = rvar, cvar = cvar, R_row = R_row, R_col = R_col,
+			beta_pool = beta_pool, dynamic_uv = dynamic_uv, dynamic_uv_kind = dynamic_uv_kind,
+			dcor = dcor, beta_kind_by_block = beta_kind_by_block, retire_inform = retire_inform,
+			fac_start = 2 * .lde_fac_start_scale
+		))
+	}
+	if (any(zero)) {
+		R1 <- as.integer(R) - 1L
+		refit <- .lde_dynamic_fit(
+			prep, family, mode, symmetric, link, prior, max_iter, tol, verbose, seed, call, call_args,
+			start = NULL, start_jitter = start_jitter,
+			stability = stability, coef_prior = coef_prior, R = R1, beta_mask = beta_mask, beta_kind = beta_kind,
+			dynamic_ab = dynamic_ab, rvar = rvar, cvar = cvar,
+			R_row = .lde_rank_down(R_row, R1), R_col = .lde_rank_down(R_col, R1),
+			beta_pool = beta_pool, dynamic_uv = isTRUE(dynamic_uv) && R1 > 0L, dynamic_uv_kind = dynamic_uv_kind,
+			dcor = dcor, beta_kind_by_block = beta_kind_by_block, retire_inform = FALSE
 		)
+		prev <- refit$eb$retirement
+		step <- list(
+			rank = as.integer(R), column = which(zero), share = 0, stage = "variational refinement",
+			termination = if (isTRUE(fit$converged)) "converged" else "iteration limit", iterations = fit$iterations,
+			to = R1, reason = "no product"
+		)
+		refit$eb$retirement <- list(
+			requested_rank = as.integer(R),
+			effective_rank = as.integer(.ae_default(prev$effective_rank, R1)),
+			steps = c(list(step), prev$steps)
+		)
+		refit$R_requested <- as.integer(R)
+		if (isTRUE(retire_inform)) .ae_inform_retirement(refit$eb$retirement, family)
+		return(refit)
+	}
+	if (!finished && edge) {
+		rg <- fit$profile$range
+		out$eb$unsettled <- .lde_edge_record(out, ctx, fit, run, max_iter, rg, family, link)
 		.lde_warn_unsettled(out$eb$unsettled)
 		finished <- TRUE
 	}
@@ -3263,9 +3587,9 @@
 				stability = "none", coef_prior = coef_prior, R = R, beta_mask = mask1, beta_kind = beta_kind,
 				dynamic_ab = dynamic_ab, rvar = rvar, cvar = cvar, R_row = R_row, R_col = R_col,
 				beta_pool = beta_pool, dynamic_uv = dynamic_uv, dynamic_uv_kind = dynamic_uv_kind,
-				dcor = dcor, beta_kind_by_block = kind1
+				dcor = dcor, beta_kind_by_block = kind1, fac_start = fac_start
 			),
-			error = function(e) NULL
+			error = .lame_halt_through(function(e) NULL)
 		)
 		if (!is.null(refit) && is.null(refit$eb$intercept_withheld) && all(is.finite(refit$eb$se))) {
 			refit$eb$intercept_path <- list(
@@ -3311,11 +3635,10 @@
 }
 
 .lde_print_eb <- function(x, digits = 4, se_block = TRUE) {
-	if (!is.null(x$eb$product_withheld)) cli::cli_text(.ae_product_withheld_text(x$eb$product_withheld))
 	if (!is.null(x$eb$intercept_withheld)) cli::cli_text(.lde_intercept_withheld_text(x$eb$intercept_withheld))
 	if (!is.null(x$eb$iteration_limit)) {
 		il <- x$eb$iteration_limit
-		cli::cli_text("The passes ran out ({il$iterations}) with the empirical-Bayes equations certified (largest scaled residual {signif(il$max_score, 2)} against {signif(il$threshold, 2)}); the fit is returned ({.code fit$eb$iteration_limit}).")
+		cli::cli_text("The passes ran out ({il$iterations} of at most {il$budget}) with the empirical-Bayes equations certified (largest scaled residual {signif(il$max_score, 2)} against {signif(il$threshold, 2)}); the fit is returned ({.code fit$eb$iteration_limit}).")
 	}
 	if (!is.null(x$eb$product_weak)) {
 		pw <- x$eb$product_weak
@@ -3335,7 +3658,8 @@
 	} else {
 		cli::cli_text("Additive effects: static levels (EM estimate of their covariance under the {.fn lame} hyperprior in {.code fit$eb$sab}).")
 	}
-	if (!is.null(eb$pair)) {
+	# a reciprocity the fit does not report (.ae_rho_not_estimated_text) is not printed here either
+	if (!is.null(eb$pair) && is.null(x[["rho_note", exact = TRUE]]) && is.null(.ae_rho_not_estimated_text(x))) {
 		pr <- eb$pair
 		if (identical(x$family, "normal")) {
 			cli::cli_text("Dyadic correlation: rho = {round(pr$rho, digits)}{if (is.finite(pr$sd)) paste0(' (posterior sd ', round(pr$sd, digits), ')') else ''}, one for all periods: the residuals of the two cells of each of the {pr$n_pairs} dyad-periods observed in both directions are one bivariate normal observation, under the {.fn lame} prior of the correlation.")

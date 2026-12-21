@@ -7,7 +7,10 @@
 #' dimnames.
 #'
 #' Plain matrices and data.frames are accepted too; data.frames are coerced
-#' to a numeric matrix and only the diagonal is rewritten to \code{NA}.
+#' to a numeric matrix and only the diagonal is rewritten to \code{NA}. A
+#' square matrix whose rows name the actors of its columns in another order
+#' (as a file can give it) has its rows put in the order of its columns first,
+#' so the diagonal holds each actor's tie to itself.
 #'
 #' @param x an \code{igraph}, \code{network}, \code{matrix}, or
 #'   \code{data.frame} representing an adjacency / sociomatrix.
@@ -29,10 +32,10 @@
 #' }
 #' @export
 as_lame_y <- function(x, na_diag = TRUE) {
+	# argument checks (R/check_args.R)
+	.chk_flag(na_diag)
 	if (inherits(x, "igraph")) {
-		if (!requireNamespace("igraph", quietly = TRUE)) {
-			cli::cli_abort("Package {.pkg igraph} is required to convert an {.cls igraph} object.")
-		}
+		.lame_need_pkg("igraph", "to convert an igraph object")
 		has_weight <- "weight" %in% igraph::edge_attr_names(x)
 		if (igraph::is_bipartite(x)) {
 			# a bipartite graph returns its nA x nB incidence matrix, not the square block adjacency
@@ -59,9 +62,7 @@ as_lame_y <- function(x, na_diag = TRUE) {
 			}
 		}
 	} else if (inherits(x, "network")) {
-		if (!requireNamespace("network", quietly = TRUE)) {
-			cli::cli_abort("Package {.pkg network} is required to convert a {.cls network} object.")
-		}
+		.lame_need_pkg("network", "to convert a network object")
 		m <- as.matrix(x)
 		edge_attrs <- setdiff(network::list.edge.attributes(x), "na")
 		if (length(edge_attrs) > 0L) {
@@ -72,7 +73,7 @@ as_lame_y <- function(x, na_diag = TRUE) {
 		}
 	} else if (is.data.frame(x)) {
 		if (any(!vapply(x, is.numeric, logical(1)))) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg x} has non-numeric columns; this looks like an edgelist, not an adjacency matrix.",
 				"i" = "Build the network from an edgelist with {.fn netify::netify} and pass that object to {.fn ame}/{.fn lame} directly."
 			))
@@ -81,20 +82,31 @@ as_lame_y <- function(x, na_diag = TRUE) {
 	} else if (is.matrix(x)) {
 		m <- x
 		if (!is.numeric(m)) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg x} is a non-numeric matrix; this looks like an edgelist, not an adjacency matrix.",
 				"i" = "Build the network from an edgelist with {.fn netify::netify} instead."
 			))
 		}
 	} else {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.arg x} must be an {.cls igraph}, {.cls network}, {.cls matrix}, or {.cls data.frame}.",
 			"i" = "Got {.cls {class(x)[1]}}."
 		))
 	}
 	storage.mode(m) <- "double"
+	m <- .lame_rows_as_cols(m)
 	if (na_diag && nrow(m) == ncol(m)) diag(m) <- NA_real_
 	m
+}
+
+# a square network whose rows name the actors of its columns in another order, with its rows put in the
+# order of its columns: a cell is read by the names of its actors, as the fits read it, so the diagonal
+# holds each actor's tie to itself. Unchanged without names on both sides, or when they name other actors
+.lame_rows_as_cols <- function(m) {
+	rn <- rownames(m); cn <- colnames(m)
+	if (is.null(rn) || is.null(cn) || nrow(m) != ncol(m) || identical(rn, cn)) return(m)
+	if (anyDuplicated(rn) || anyDuplicated(cn) || !setequal(rn, cn)) return(m)
+	m[cn, , drop = FALSE]
 }
 
 #' ERGM-style covariate helpers for ame() / lame()
@@ -118,7 +130,9 @@ as_lame_y <- function(x, na_diag = TRUE) {
 #' @param na_diag logical: set the diagonal to \code{NA}? Defaults to
 #'   \code{TRUE}.
 #' @return An \code{n x n} numeric matrix (or, for a factor \code{x} passed
-#'   to \code{nodefactor}, a named list of such matrices).
+#'   to \code{nodefactor}, a named list of such matrices). The names of a
+#'   named \code{x} are the row and column names, so the fit matches the
+#'   covariate to its actors by name.
 #' @examples
 #' \donttest{
 #' n <- 12
@@ -134,7 +148,10 @@ as_lame_y <- function(x, na_diag = TRUE) {
 #' }
 #' @export
 nodematch <- function(x, na_diag = TRUE) {
-	if (length(x) < 2L) cli::cli_abort("{.arg x} must have length >= 2.")
+	# argument checks (R/check_args.R)
+	.chk_flag(na_diag)
+	if (!(is.atomic(x) && is.null(dim(x)))) .chk_fail("x", "a numeric, factor or character vector", x, environment())
+	if (length(x) < 2L) .lame_abort("{.arg x} must have length >= 2.")
 	m <- outer(x, x, FUN = function(a, b) as.integer(a == b))
 	storage.mode(m) <- "double"
 	if (na_diag) diag(m) <- NA_real_
@@ -144,7 +161,10 @@ nodematch <- function(x, na_diag = TRUE) {
 #' @rdname nodematch
 #' @export
 absdiff <- function(x, na_diag = TRUE) {
-	if (!is.numeric(x)) cli::cli_abort("{.arg x} must be numeric for {.fn absdiff}.")
+	# argument checks (R/check_args.R)
+	.chk_flag(na_diag)
+	.chk_actor_vector(x)
+	if (!is.numeric(x)) .lame_abort("{.arg x} must be numeric for {.fn absdiff}.")
 	m <- abs(outer(x, x, "-"))
 	if (na_diag) diag(m) <- NA_real_
 	m
@@ -153,15 +173,18 @@ absdiff <- function(x, na_diag = TRUE) {
 #' @rdname nodematch
 #' @export
 nodefactor <- function(x, na_diag = TRUE) {
+	# argument checks (R/check_args.R)
+	.chk_flag(na_diag)
+	.chk_actor_vector(x, what = "a numeric, factor or character vector with one value per actor")
 	if (is.numeric(x)) {
 		m <- outer(x, x, "+")
 		if (na_diag) diag(m) <- NA_real_
 		return(m)
 	}
 	if (is.factor(x) || is.character(x)) {
-		levels_x <- if (is.factor(x)) levels(x) else sort(unique(x))
+		levels_x <- if (is.factor(x)) levels(x) else .lame_sort_names(unique(x))
 		out <- lapply(levels_x, function(lv) {
-			ind <- as.integer(x == lv)
+			ind <- stats::setNames(as.integer(x == lv), names(x))
 			m <- outer(ind, ind, "+")
 			storage.mode(m) <- "double"
 			if (na_diag) diag(m) <- NA_real_
@@ -170,5 +193,5 @@ nodefactor <- function(x, na_diag = TRUE) {
 		names(out) <- levels_x
 		return(out)
 	}
-	cli::cli_abort("{.arg x} must be numeric, factor, or character for {.fn nodefactor}.")
+	.lame_abort("{.arg x} must be numeric, factor, or character for {.fn nodefactor}.")
 }

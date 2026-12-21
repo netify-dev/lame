@@ -16,7 +16,7 @@
 		reason = reason
 	)
 	if (!is.finite(variance) || variance < 0) return(none("latent count variance not finite"))
-	if (n_pairs == 0L) return(none("no reciprocal pairs"))
+	if (n_pairs == 0L) return(none(.ae_rho_no_pairs))
 	if (variance > log(.Machine$double.xmax)) return(none("count covariance beyond the numeric range"))
 	one <- context$one[keep]
 	two <- context$two[keep]
@@ -129,32 +129,18 @@
 		pr <- object$eb$pair
 		if (!is.null(pr) && over) {
 			object$rho_estimation <- c(
-				list(
-					rho = pr$rho,
-					identified = pr$n_pairs > 0L,
-					n_pairs = pr$n_pairs,
-					boundary = abs(pr$rho) >= 0.98,
-					sd = pr$sd,
-					method = pr$method
-				),
+				.ae_pair_rho_record(pr, pr$method),
 				object$rho_estimation[c("moment", "covariance")]
 			)
-			object$VC["rho"] <- pr$rho
+			object$VC["rho"] <- object$rho_estimation$rho
 		}
 	} else if (object$family == "normal" && identical(link, "identity")) {
 		# a normal EB fit with a pair stage reports the posterior mean of rho from its pair model
 		pr <- object$eb$pair
 		if (!is.null(pr)) {
 			object$rho_working <- unname(object$VC["rho"])
-			object$VC["rho"] <- pr$rho
-			object$rho_estimation <- list(
-				rho = pr$rho,
-				identified = pr$n_pairs > 0L,
-				n_pairs = pr$n_pairs,
-				boundary = abs(pr$rho) >= 0.98,
-				sd = pr$sd,
-				method = "bivariate normal pair likelihood"
-			)
+			object$rho_estimation <- .ae_pair_rho_record(pr, "bivariate normal pair likelihood")
+			object$VC["rho"] <- object$rho_estimation$rho
 		}
 		return(object)
 	} else return(object)
@@ -176,16 +162,43 @@
 	object
 }
 
+# the reason recorded for a dyadic correlation with no data: no dyad has both of its cells observed
+.ae_rho_no_pairs <- "no dyad is observed in both directions"
+
+# the sentence print() and summary() show for such a correlation, on every route (R98, R111)
+.lame_rho_no_pairs_text <- paste0("rho is not reported: ", .ae_rho_no_pairs, "; simulations draw the two cells of a dyad independently.")
+
 # whether simulation needs a reciprocity the fit did not identify; a Poisson
-# fit with no detectable latent variance simulates independent errors instead
+# fit with no detectable latent variance simulates independent errors instead, and so does a fit of
+# any family with no dyad observed in both directions (decision R98: the correlation has no cell
+# pair to act on, in the data or in the fit)
 .ae_rho_required <- function(object) {
 	object$family %in% c("binary", "poisson") &&
 		!is.null(object$rho_estimation) && !isTRUE(object$rho_estimation$identified) &&
+		!identical(object$rho_estimation$reason, .ae_rho_no_pairs) &&
 		!(object$family == "poisson" && (isTRUE(object$VC["ve"] == 0) ||
 				identical(
 					object$rho_estimation$reason,
 					"latent variance not distinguishable from zero"
 				)))
+}
+
+# the dyadic correlation a pair stage `pr` reports, as stored in fit$rho_estimation. With no dyad
+# observed in both directions there is nothing to estimate it from: it is not reported (NA, with the
+# reason), where the pair stage's starting value 0 would read as an estimate
+.ae_pair_rho_record <- function(pr, method) {
+	seen <- pr$n_pairs > 0L
+	c(
+		list(
+			rho = if (seen) pr$rho else NA_real_,
+			identified = seen,
+			n_pairs = pr$n_pairs,
+			boundary = seen && abs(pr$rho) >= 0.98,
+			sd = if (seen) pr$sd else NA_real_,
+			method = method
+		),
+		if (!seen) list(reason = .ae_rho_no_pairs)
+	)
 }
 
 # text shown by print and summary for a reciprocity that is not reported
@@ -200,5 +213,23 @@
 			od$p_value
 		))
 	}
+	if (identical(est$reason, .ae_rho_no_pairs)) {
+		return(.lame_rho_no_pairs_text)
+	}
 	sprintf("rho is not reported: %s.", est$reason %||% "the reciprocal pairs do not identify it")
+}
+
+# an explicit dcor = FALSE means on the fast routes what it means on the samplers (decision R110b): the
+# model has no dyadic correlation, so rho is 0 in fit$VC (simulate() and gof() draw the two cells of a
+# dyad independently) with no estimate, standard error or interval to report (fit$dcor = FALSE), and the
+# residual correlation of the pairs is kept in fit$rho_working. `off`: the call gave dcor = FALSE
+.ae_dcor_off <- function(fit, off) {
+	if (!isTRUE(off) || isTRUE(fit$symmetric) || identical(fit$mode, "bipartite") || !"rho" %in% names(fit$VC)) return(fit)
+	fit$rho_working <- fit[["rho_working"]] %||% unname(fit$VC[["rho"]])
+	fit$VC[["rho"]] <- 0
+	if ("rho" %in% names(fit[["VC_se"]])) fit$VC_se[["rho"]] <- NA_real_
+	if (is.matrix(fit[["VC_ci"]]) && "rho" %in% rownames(fit$VC_ci)) fit$VC_ci["rho", ] <- NA_real_
+	fit["rho_estimation"] <- list(NULL)
+	fit$dcor <- FALSE
+	fit
 }

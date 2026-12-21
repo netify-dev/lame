@@ -16,7 +16,7 @@
 //   d_k = D_k + z_k' P_k z_k,  P_{k+1} = P_k - (P_k z_k)(P_k z_k)' / d_k.
 // the recurrence stops at the first pivot that is not positive (where a Cholesky factorisation fails);
 // the later entries are NA
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 Rcpp::NumericVector ae_dlr_pivots_cpp(const arma::vec& D, const arma::mat& Zt, arma::mat P) {
 	const arma::uword n = D.n_elem;
 	Rcpp::NumericVector d(n, NA_REAL);

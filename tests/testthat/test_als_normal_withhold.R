@@ -41,7 +41,6 @@ wh_threshold_check = function(kind) {
 	info = weak$eb$variational$information
 	expect_equal(info[["threshold"]], 2.1, label = kind)
 	expect_lt(info[["per_loading"]], 2.1, label = kind)
-	expect_false(lame:::.ae_product_is_withheld(weak), label = kind)
 	expect_true(all(is.finite(weak$U)) && all(is.finite(weak$UVPM)), label = kind)
 	if (kind != "symmetric") expect_true(
 		all(is.finite(weak[["V"]])) && all(weak$V_sd > 0),
@@ -54,7 +53,6 @@ wh_threshold_check = function(kind) {
 	expect_false(grepl("not identified", wh_print(weak), fixed = TRUE))
 	strong = wh_fit(wh_net(kind = kind, suv = 0.8, seed = 4))
 	expect_gte(strong$eb$variational$information[["per_loading"]], 2.1)
-	expect_false(lame:::.ae_product_is_withheld(strong), label = kind)
 	expect_true(all(is.finite(strong$U)), label = kind)
 	expect_false(grepl("barely determine", wh_print(strong), fixed = TRUE))
 }
@@ -86,7 +84,6 @@ test_that("the positions of a weak normal product carry sds, are plotted, and a 
 	expect_true(all(is.finite(lp$value)) && all(lp$posterior_sd > 0))
 	expect_s3_class(suppressMessages(uv_plot(f)), "ggplot")
 	r = ame_als_refit(f, verbose = FALSE)
-	expect_false(lame:::.ae_product_is_withheld(r))
 	expect_true(r$converged)
 	sv = als_start_vals(f)
 	expect_true(all(is.finite(sv$U)))
@@ -95,6 +92,6 @@ test_that("the positions of a weak normal product carry sds, are plotted, and a 
 test_that("the bootstrap of a weak normal product gives finite coefficient intervals", {
 	skip_on_cran()
 	f = wh_fit(wh_net(suv = 0.05, seed = 3))
-	b = ame_als_bootstrap(f, R = 30, seed = 2, verbose = FALSE)
+	b = ame_als_bootstrap(f, R = 40, seed = 2, verbose = FALSE)
 	expect_true(all(is.finite(b$ci_lo)) && all(is.finite(b$ci_hi)))
 })

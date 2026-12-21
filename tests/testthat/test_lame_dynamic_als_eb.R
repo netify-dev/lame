@@ -15,7 +15,8 @@ eb_sim = function(
 	vb = 0.5,
 	rho = 0.7,
 	sigma = 0.3,
-	dcor = 0
+	dcor = 0,
+	uv = 0
 ) {
 	set.seed(seed)
 	sym = identical(mode, "symmetric")
@@ -33,6 +34,8 @@ eb_sim = function(
 	e = if (sym) d else ar1(nb)
 	rn = paste0("a", sprintf("%02d", seq_len(n)))
 	cn = if (bip) paste0("b", sprintf("%02d", seq_len(nb))) else rn
+	# a rank-one product of static positions of size uv (drawn only when asked, so other panels are unchanged)
+	if (uv > 0) { pu = rnorm(n); pv = if (sym) pu else rnorm(nb) }
 	Y = X = vector("list", Tt)
 	for (t in seq_len(Tt)) {
 		xt = array(
@@ -47,6 +50,7 @@ eb_sim = function(
 		}
 		eta = mu + outer(alpha + d[, t], gam + e[, t], "+")
 		for (k in seq_along(beta)) eta = eta + beta[k] * xt[, , k]
+		if (uv > 0) eta = eta + uv * outer(pu, pv)
 		err = matrix(rnorm(n * nb), n, nb)
 		# the two errors of a dyad are correlated (directed network; the draws exist only when dcor is set)
 		if (dcor != 0 && !sym && !bip) {
@@ -304,15 +308,20 @@ test_that("a dynamic binary ALS fit is an empirical-Bayes fit by default", {
 	expect_gt(sm$persistence, -1)
 	expect_lt(sm$persistence, 1)
 	expect_gt(sm$innovation_sd, 0)
-	expect_false(any(c("rho_ab", "sigma_ab") %in% c(names(fit), names(fit$eb))))
+	expect_false(any(c("rho_ab", "sigma_ab") %in% names(fit$eb)))
+	expect_identical(fit$rho_ab, sm$persistence)
+	expect_equal(fit$sigma_ab, sm$innovation_sd)
 	expect_true(all(eigen(fit$eb$sab, only.values = TRUE)$values > 0))
 	expect_equal(unname(fit$VC["va"]), fit$eb$sab[1, 1])
 	expect_equal(dim(fit$a_dynamic), c(14L, 4L))
-	# the covariance of the coefficients is what vcov() and confint() report
-	expect_equal(vcov(fit), fit$eb$vcov)
-	expect_equal(unname(sqrt(diag(vcov(fit)))), unname(fit$eb$se))
+	# coef() is a coefficient x period matrix, and vcov() and confint() report the same cells, named
+	# name[period], periods outer, with the standard errors of the path table
+	cf = coef(fit)
+	V = vcov(fit)
+	expect_identical(rownames(V), paste0(rownames(cf), "[", rep(colnames(cf), each = nrow(cf)), "]"))
+	expect_equal(unname(sqrt(diag(V))), unname(c(fit$eb$se_path[rownames(cf), , drop = FALSE])))
 	ci = confint(fit)
-	expect_true(all(ci[, 1] < fit$coefficients & fit$coefficients < ci[, 2]))
+	expect_true(all(ci[, 1] < c(cf) & c(cf) < ci[, 2]))
 	out = capture.output(print(fit))
 	expect_true(any(grepl("empirical", out)))
 	out = capture.output(print(summary(fit)))
@@ -374,7 +383,8 @@ test_that("undirected, bipartite, factor and moving-coefficient fits are empiric
 		expect_null(fit$bias_correct, info = nm)
 		expect_true(all(is.finite(fit$eb$se)), info = nm)
 		expect_true(all(is.finite(fit$a_dynamic)), info = nm)
-		expect_equal(unname(sqrt(diag(vcov(fit)))), unname(fit$eb$se), info = nm)
+		se = if (is.matrix(coef(fit))) c(fit$eb$se_path[rownames(coef(fit)), , drop = FALSE]) else fit$eb$se
+		expect_equal(unname(sqrt(diag(vcov(fit)))), unname(se), info = nm)
 	}
 	# a moving coefficient reports a path and its standard errors per period
 	expect_equal(dim(fit$coef_path), c(3L, 3L))
@@ -451,6 +461,9 @@ test_that("switches a route cannot honour are named, never dropped", {
 		val = withCallingHandlers(expr, warning = function(w) {
 			msgs <<- c(msgs, conditionMessage(w))
 			invokeRestart("muffleWarning")
+		}, lame_als_ignored_args = function(m) {
+			msgs <<- c(msgs, conditionMessage(m))
+			invokeRestart("muffleMessage")
 		})
 		list(val = val, msgs = msgs)
 	}
@@ -477,21 +490,26 @@ test_that("switches a route cannot honour are named, never dropped", {
 	))
 	expect_false(any(grepl("ignored MCMC-only", r$msgs)))
 	expect_false(is.null(r$val$eb$pair))
-	# the penalised route (package code only) honours none of them
+	# the penalised route (package code only) refuses an effect switched off and a pooling of moving
+	# coefficients (models it does not fit), names a dcor = TRUE it does not fit, and is silent on a
+	# pooling with no moving coefficient
+	expect_error(lame:::lame_dynamic_als(d$Y, d$X, family = "binary", dynamic_ab = TRUE, bias_correct = "none",
+		rvar = FALSE, verbose = FALSE), class = "lame_als_model_argument")
+	expect_error(lame:::lame_dynamic_als(d$Y, d$X, family = "binary", dynamic_beta = "intercept", bias_correct = "none",
+		dynamic_beta_pool = "both", verbose = FALSE), class = "lame_als_model_argument")
 	r = catch(lame:::lame_dynamic_als(
 		d$Y,
 		d$X,
 		family = "binary",
 		dynamic_ab = TRUE,
 		bias_correct = "none",
-		rvar = FALSE,
+		rvar = TRUE,
 		dcor = TRUE,
 		dynamic_beta_pool = "both",
 		verbose = FALSE
 	))
-	expect_true(any(grepl("ignored MCMC-only arguments.*rvar", r$msgs)))
 	expect_true(any(grepl("ignored MCMC-only arguments.*dcor", r$msgs)))
-	expect_true(any(grepl("dynamic_beta_pool", r$msgs)))
+	expect_false(any(grepl("rvar|dynamic_beta_pool", r$msgs)))
 	# honoured switches are silent
 	r = catch(lame:::lame_dynamic_als(
 		d$Y,
@@ -518,29 +536,42 @@ test_that("switches a route cannot honour are named, never dropped", {
 	)
 })
 
-test_that("unequal row and column ranks of a bipartite network fit the interaction of rank min(R_row, R_col)", {
+test_that("unequal row and column ranks of a bipartite network fit and report the interaction of rank min(R_row, R_col)", {
 	# a small panel's product is withheld below its information threshold, so the rule is off here
 	withr::local_options(list(lame.eb_withhold_product = FALSE))
 	skip_on_cran()
-	d = eb_sim(n = 12, nb = 8, Tt = 3, mode = "bipartite", seed = 16)
+	d = eb_sim(n = 12, nb = 8, Tt = 3, mode = "bipartite", seed = 16, uv = 1)
 	args = list(d$Y, d$X, family = "binary", mode = "bipartite", dynamic_ab = TRUE, verbose = FALSE)
 	f1 = suppressWarnings(do.call(lame:::lame_dynamic_als, c(args, list(R = 1))))
-	f21 = suppressWarnings(do.call(lame:::lame_dynamic_als, c(args, list(R_row = 2, R_col = 1))))
-	f12 = suppressWarnings(do.call(lame:::lame_dynamic_als, c(args, list(R_row = 1, R_col = 2))))
-	# the interaction is the one of rank 1: the same fit, factors padded with zeros
-	expect_equal(f21$coefficients, f1$coefficients)
-	expect_equal(f12$coefficients, f1$coefficients)
-	expect_equal(dim(f21$U), c(12L, 2L)); expect_equal(dim(f21$V), c(8L, 1L))
-	expect_equal(dim(f12$U), c(12L, 1L)); expect_equal(dim(f12$V), c(8L, 2L))
-	expect_true(all(f21$U[, 2] == 0))
-	expect_equal(unname(f21$G), matrix(c(1, 0), 2, 1))
-	expect_equal(c(f21$R_row, f21$R_col), c(2L, 1L))
-	expect_equal(f21$UVPM, f1$UVPM)
-	# as in the sampler, one rank cannot be positive and the other zero
-	expect_error(
-		suppressWarnings(do.call(lame:::lame_dynamic_als, c(args, list(R_row = 1, R_col = 0)))),
-		"Only one of"
+	# as on the static route: the rank of U G V' is fitted and reported, with a message
+	expect_message(
+		f21 <- suppressWarnings(do.call(lame:::lame_dynamic_als, c(args, list(R_row = 2, R_col = 1)))),
+		class = "lame_als_rank_pair"
 	)
+	f12 = suppressMessages(suppressWarnings(do.call(lame:::lame_dynamic_als, c(args, list(R_row = 1, R_col = 2)))))
+	for (f in list(f21, f12)) {
+		expect_equal(c(f$R, f$R_row, f$R_col), c(1L, 1L, 1L))
+		expect_equal(f$coefficients, f1$coefficients)
+		expect_equal(f$UVPM, f1$UVPM)
+		expect_equal(dim(f$U), c(12L, 1L)); expect_equal(dim(f$V), c(8L, 1L))
+	}
+	# as in the sampler, a pair with one rank positive and the other zero fits without the term and says so
+	expect_message(
+		f10 <- suppressWarnings(do.call(lame:::lame_dynamic_als, c(args, list(R_row = 1, R_col = 0)))),
+		class = "lame_rank_pair_dropped"
+	)
+	expect_equal(c(f10$R_row, f10$R_col), c(0L, 0L))
+	# a rank given for one mode only is taken for both
+	f2x = suppressWarnings(do.call(lame:::lame_dynamic_als, c(args, list(R_row = 1))))
+	expect_equal(c(f2x$R_row, f2x$R_col), c(1L, 1L))
+	expect_equal(f2x$UVPM, f1$UVPM)
+	# a fit whose interaction is retired reports rank 0 on both sides (data without a product)
+	d0 = eb_sim(n = 12, nb = 8, Tt = 3, mode = "bipartite", seed = 16)
+	f0 = suppressMessages(suppressWarnings(lame(d0$Y, Xdyad = d0$X, family = "binary", mode = "bipartite",
+		method = "als", dynamic_ab = TRUE, R_row = 3, R_col = 2, verbose = FALSE)))
+	expect_equal(c(f0$R, f0$R_row, f0$R_col), c(0L, 0L, 0L))
+	expect_null(f0$U)
+	expect_true(all(f0$UVPM == 0))
 })
 
 test_that("a second-order random-walk coefficient path is an empirical-Bayes path", {
@@ -1776,11 +1807,13 @@ test_that("moving positions: a small directed panel is fitted by the default rou
 	expect_equal(fit$UVPM, fit$Oarr)
 	# the reported product is the product of the reported positions in every period
 	for (t in 1:4) expect_equal(fit$Oarr[, , t], tcrossprod(fit$U[, , t], fit$V[, , t]), ignore_attr = TRUE)
-	# the working values of the position law and the scale search are kept under their own record, not as estimates
+	# the values of the position law are kept under their own record and under the sampler's names at the top level
 	sm = fit$eb$uv_dynamics
 	expect_true(is.finite(sm$persistence) && abs(sm$persistence) < 1)
 	expect_true(is.finite(sm$innovation_sd) && sm$innovation_sd > 0)
-	expect_false(any(c("rho_uv", "sigma_uv") %in% c(names(fit), names(fit$eb))))
+	expect_false(any(c("rho_uv", "sigma_uv") %in% names(fit$eb)))
+	expect_identical(fit$rho_uv, sm$persistence)
+	expect_equal(fit$sigma_uv, sm$innovation_sd)
 	expect_identical(sm$role, lame:::.lde_dynamics_role(sm$estimated))
 	expect_true(is.logical(sm$estimated) && length(sm$estimated) == 1L)
 	expect_identical(sm$estimated, isTRUE(is.finite(sm$signal) && sm$signal >= sm$threshold))
@@ -1821,7 +1854,7 @@ test_that("verbose = TRUE reports the position scale search as it goes", {
 
 test_that("a position scale at the upper edge of the searched range returns the edge fit with the warning of an unsettled fit", {
 	skip_on_cran()
-	d = eb_sim(n = 8, Tt = 3, seed = 6, mu = -0.8)
+	d = eb_sim(n = 8, Tt = 3, seed = 6, mu = -0.8, uv = 2)
 	real = lame:::.lde_pos_profile
 	# the upper edge: the objective keeps falling as the scale grows
 	testthat::local_mocked_bindings(
@@ -1874,10 +1907,10 @@ test_that("a position scale at the lower edge retires the fit to the next rank d
 			dynamic_uv = TRUE,
 			verbose = FALSE
 		),
-		lame_als_retirement = function(cnd) { m <<- cnd; invokeRestart("muffleWarning") },
+		lame_als_retirement = function(cnd) { m <<- cnd; invokeRestart("muffleMessage") },
 		lame_fast_binary_density = function(cnd) invokeRestart("muffleWarning")
 	)
-	expect_s3_class(m, "warning")
+	expect_s3_class(m, "message")
 	expect_match(gsub("\\s+", " ", conditionMessage(m)), "Rank 1 was requested; the fit kept 0 multiplicative dimensions")
 	expect_s3_class(fit, "lame_dynamic_als")
 	expect_identical(as.integer(fit$R), 0L)
@@ -1889,7 +1922,7 @@ test_that("a position scale at the lower edge retires the fit to the next rank d
 
 test_that("a scale search that did not settle near its minimum returns the polished fit with a warning", {
 	skip_on_cran()
-	d = eb_sim(n = 8, Tt = 3, seed = 6, mu = -0.8)
+	d = eb_sim(n = 8, Tt = 3, seed = 6, mu = -0.8, uv = 2)
 	real = lame:::.lde_pos_profile
 	testthat::local_mocked_bindings(
 		.lde_pos_profile = function(...) { pr = real(...); pr$unsettled = TRUE; pr$grid$converged[which.min(
@@ -1997,18 +2030,11 @@ test_that("specifications the empirical-Bayes estimator cannot validate are refu
 		),
 		"matern32"
 	)
-	# a bootstrap is not run, the fit keeping its Laplace standard errors; a count below the minimum stays an error
-	expect_error(
-		do.call(lame, c(args, list(dynamic_ab = TRUE, bootstrap = 5L))),
-		class = "lame_als_bootstrap_replicates"
+	# a bootstrap is not run on this route: refused before fitting, whatever its count
+	for (B in c(5L, 40L)) expect_error(
+		do.call(lame, c(args, list(dynamic_ab = TRUE, bootstrap = B))),
+		class = "lame_dynamic_eb_unsupported"
 	)
-	f_eb = do.call(lame, c(args, list(dynamic_ab = TRUE)))
-	expect_message(
-		f_bt <- do.call(lame, c(args, list(dynamic_ab = TRUE, bootstrap = 30L))),
-		class = "lame_als_bootstrap_not_run"
-	)
-	expect_null(f_bt$bootstrap)
-	expect_equal(vcov(f_bt), vcov(f_eb), tolerance = 1e-12)
 	# the empirical-Bayes estimator is defined for the normal, binary and Poisson likelihoods: a normal panel is a fit, and a
 	# bootstrap count below the minimum is refused for it as for the others
 	dp = d
@@ -2019,7 +2045,7 @@ test_that("specifications the empirical-Bayes estimator cannot validate are refu
 	expect_null(fn$bias_correct)
 	expect_error(
 		lame:::lame_dynamic_als(dp$Y, dp$X, family = "normal", dynamic_ab = TRUE, bootstrap = 5L, verbose = FALSE),
-		class = "lame_als_bootstrap_replicates"
+		class = "lame_dynamic_eb_unsupported"
 	)
 })
 
@@ -2129,9 +2155,10 @@ test_that("static factors: the priors are the sampler's, the scale carries its u
 	expect_true(is.na(fp$eb$factor_scale$sd_log))
 	options(lame.eb_scale = "nonsense")
 	expect_error(eb_fit(d, R = 1), "cavity")
-	# bipartite: the receiver factor stays at the unit scale; undirected: a scale for every column of F
+	# bipartite: the factor of the mode with fewer actors (here the columns) stays at the unit scale; undirected:
+	# a scale for every column of F
 	options(lame.eb_scale = "cavity")
-	db = eb_sim(n = 12, nb = 8, Tt = 3, mode = "bipartite", seed = 4)
+	db = eb_sim(n = 12, nb = 8, Tt = 3, mode = "bipartite", seed = 4, uv = 1)
 	fb = suppressMessages(suppressWarnings(lame(
 		db$Y,
 		Xdyad = db$X,
@@ -2144,7 +2171,7 @@ test_that("static factors: the priors are the sampler's, the scale carries its u
 	)))
 	expect_identical(fb$eb$factor_prior$kind, "diag")
 	expect_equal(fb$eb$factor_prior$sv, 1)
-	ds = eb_sim(n = 12, Tt = 3, mode = "symmetric", seed = 5)
+	ds = eb_sim(n = 12, Tt = 3, mode = "symmetric", seed = 5, uv = 1)
 	fs = suppressMessages(suppressWarnings(lame(
 		ds$Y,
 		Xdyad = ds$X,
@@ -2156,7 +2183,9 @@ test_that("static factors: the priors are the sampler's, the scale carries its u
 		verbose = FALSE
 	)))
 	expect_identical(fs$eb$factor_prior$kind, "columns")
-	expect_length(fs$eb$factor_prior$tau, 2L)
+	# one scale for every column the fit keeps (the panel carries a rank-one product)
+	expect_gte(fs$R, 1)
+	expect_length(fs$eb$factor_prior$tau, fs$R)
 })
 
 test_that("a fit with static factors and a logit link is a logit fit", {
@@ -2565,10 +2594,10 @@ test_that("the pair problem at a correlation held at zero is the independent-cel
 		f1 = lame:::.lde_fit(ctx1, max_iter = 300L, tol = 5e-5)
 		expect_true(f0$converged && f1$converged)
 		expect_equal(f1$iterations, f0$iterations)
-		# on the panel without events the fixed point is held by the coefficient prior (at the static binary weight,
-		# .ae_eb_coef_weight = 1) and the two cell codes reach it 1e-7 apart, within the fit's tolerance of 5e-5
-		expect_equal(f1$st$theta, f0$st$theta, tolerance = if (zero) 1e-6 else 1e-8)
-		expect_equal(f1$st$x, f0$st$x, tolerance = if (zero) 1e-6 else 1e-8)
+		# the two cell codes reach the fixed point 1e-7 apart, within the fit's tolerance of 5e-5 (on the panel
+		# without events it is held by the coefficient prior, at the static binary weight, .ae_eb_coef_weight = 1)
+		expect_equal(f1$st$theta, f0$st$theta, tolerance = 1e-6)
+		expect_equal(f1$st$x, f0$st$x, tolerance = 1e-6)
 		expect_equal(f1$ev$objective, f0$ev$objective, tolerance = 1e-6)
 		expect_equal(f1$st$hyp$rho_d, 0)
 	}
@@ -3270,7 +3299,7 @@ test_that("a replay of an empirical-Bayes fit has the budget the fit used", {
 	}
 })
 
-test_that("ame_als_bootstrap() refuses a dynamic empirical-Bayes normal fit, and lame_dynamic_als(bootstrap = ) returns it with its own errors", {
+test_that("ame_als_bootstrap() and lame_dynamic_als(bootstrap = ) refuse a dynamic empirical-Bayes normal fit", {
 	d = rf_panel("normal", n = 8, Tt = 3)
 	fit = lame:::lame_dynamic_als(d$Y, d$X, family = "normal", dynamic_ab = TRUE, verbose = FALSE)
 	expect_null(fit$bias_correct)
@@ -3279,15 +3308,10 @@ test_that("ame_als_bootstrap() refuses a dynamic empirical-Bayes normal fit, and
 		gsub("\\s+", " ", conditionMessage(err)),
 		"A bootstrap is not offered for the dynamic empirical-Bayes estimator"
 	)
-	expect_error(
-		lame:::lame_dynamic_als(d$Y, d$X, family = "normal", dynamic_ab = TRUE, bootstrap = 3, verbose = FALSE),
-		class = "lame_als_bootstrap_replicates"
+	for (B in c(3, 40)) expect_error(
+		lame:::lame_dynamic_als(d$Y, d$X, family = "normal", dynamic_ab = TRUE, bootstrap = B, verbose = FALSE),
+		class = "lame_dynamic_eb_unsupported"
 	)
-	expect_message(
-		f30 <- lame:::lame_dynamic_als(d$Y, d$X, family = "normal", dynamic_ab = TRUE, bootstrap = 30, verbose = FALSE),
-		class = "lame_als_bootstrap_not_run"
-	)
-	expect_equal(vcov(f30), vcov(fit), tolerance = 1e-12)
 })
 
 test_that("a position scale search that ends at the upper edge or unsettled returns its fit with a warning for normal and count panels as for binary", {
@@ -3350,11 +3374,10 @@ test_that("a position scale search that ends at the upper edge or unsettled retu
 test_that("a constant normal response is refused: it has no variance to model", {
 	d = rf_panel("normal")
 	Y1 = lapply(d$Y, function(y) { y[!is.na(y)] = 2; y })
-	err = expect_error(
+	expect_error(
 		lame:::lame_dynamic_als(Y1, d$X, family = "normal", dynamic_ab = TRUE, verbose = FALSE),
-		class = "lame_dynamic_eb_unsupported"
+		class = "lame_constant_network"
 	)
-	expect_match(gsub("\\s+", " ", conditionMessage(err)), "a constant normal response")
 })
 
 test_that("static factors of a normal panel are found at any unit of the response: the start is relative to the weights", {
@@ -3390,4 +3413,16 @@ test_that("static factors of a normal panel are found at any unit of the respons
 		# unit shrinks the product slightly less
 		expect_equal(sqrt(mean(g$UVPM^2, na.rm = TRUE)), s * sqrt(mean(f1$UVPM^2, na.rm = TRUE)), tolerance = 6e-2)
 	}
+})
+
+test_that("a dynamic fit refit on new data is the direct fit of that data", {
+	skip_on_cran()
+	da = eb_sim(n = 12, Tt = 3, seed = 21, uv = 1)
+	db = eb_sim(n = 12, Tt = 3, seed = 22, uv = 1)
+	fa = eb_fit(da, R = 1)
+	fb = eb_fit(db, R = 1)
+	rb = suppressWarnings(suppressMessages(ame_als_refit(fa, Y_new = db$Y, X_new = db$X)))
+	expect_equal(rb$R, fb$R)
+	expect_equal(unname(coef(rb)), unname(coef(fb)), tolerance = 1e-6)
+	expect_equal(unname(rb$UVPM), unname(fb$UVPM), tolerance = 1e-6)
 })

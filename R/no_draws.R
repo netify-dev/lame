@@ -59,6 +59,8 @@
 		fit$GOF <- lapply(fit$GOF, function(g) if (is.matrix(g) && ncol(g) >= 1L) g[, 1L, drop = FALSE] else g)
 	}
 	fit$no_draws_stored <- TRUE
+	# the record counts the draws the fit stores
+	if (is.data.frame(fit[["record"]][["chains"]])) fit[["record"]][["chains"]][["draws"]][] <- 0L
 	fit
 }
 
@@ -68,7 +70,7 @@
 # the refusal of a method that summarises draws
 .lame_require_draws <- function(object, what) {
 	if (!.lame_has_no_draws(object)) return(invisible(TRUE))
-	cli::cli_abort(
+	.lame_abort(
 		c(
 			"The fit stores no posterior draws, so {.fn {what}} has nothing to summarise.",
 			"i" = "{.arg max_seconds} elapsed before the first stored draw.",

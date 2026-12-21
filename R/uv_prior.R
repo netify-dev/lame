@@ -18,14 +18,17 @@
 	sqrt(.lame_ab_scale(Y))
 }
 
-# probit moments of a binary response (a matrix, or an array of periods pooled): vscale
-# the variance of the actor means of the standardised residuals of the minority class,
-# and vdfmlt the inverse Bernoulli information 0.25 / mean(p (1 - p)) of the probit fit
-.lame_binary_probit_scale <- function(Y) {
+# probit moments of a binary response (a matrix, or an array of periods pooled), coded 1 where it
+# differs from its most common value: vscale the variance of the actor means of the standardised
+# residuals, and vdfmlt the inverse Bernoulli information 0.25 / mean(p (1 - p)) of the probit fit.
+# The diagonal is left out of a one-mode network (`one_mode`, by default a square response), never
+# out of a two-mode one; a response with one value takes vscale = vdfmlt = 1
+.lame_binary_probit_scale <- function(Y, one_mode = NULL) {
 	fallback <- list(vscale = 1, vdfmlt = 1)
 	d <- dim(Y)
 	if (length(d) == 2L) d <- c(d, 1L)
 	if (length(d) != 3L) return(fallback)
+	if (is.null(one_mode)) one_mode <- d[1L] == d[2L]
 	ydist <- table(Y)
 	if (length(ydist) < 2L) return(fallback)
 	ymode <- as.numeric(names(ydist)[ydist == max(ydist)])[1L]
@@ -34,14 +37,12 @@
 	if (!is.finite(ybar) || ybar <= 0 || ybar >= 1) return(fallback)
 	mu_bin <- stats::qnorm(ybar)
 	E <- (YB - ybar) / stats::dnorm(stats::qnorm(ybar))
-	if (d[1L] == d[2L]) for (t in seq_len(d[3L])) diag(E[, , t]) <- 0
-	if (d[3L] == 1L) {
-		a_tmp <- rowMeans(E[, , 1L], na.rm = TRUE); b_tmp <- colMeans(E[, , 1L], na.rm = TRUE)
-	} else {
-		a_tmp <- apply(E, 1L, mean, na.rm = TRUE); b_tmp <- apply(E, 2L, mean, na.rm = TRUE)
-	}
-	a_tmp[is.na(a_tmp)] <- 0; b_tmp[is.na(b_tmp)] <- 0
-	vscale <- mean(diag(stats::cov(cbind(a_tmp, b_tmp))))
+	# a period without an observed cell adds nothing, its diagonal included
+	if (one_mode) for (t in seq_len(d[3L])) if (any(is.finite(E[, , t]))) diag(E[, , t]) <- 0
+	ab <- .lame_actor_means(if (d[3L] == 1L) E[, , 1L] else E, two_d = d[3L] == 1L)
+	a_tmp <- ab$a; b_tmp <- ab$b
+	# per side, since the two sides of a two-mode network differ in length
+	vscale <- .lame_margin_var(a_tmp, b_tmp, mean(E^2, na.rm = TRUE), na.rm = FALSE)
 	if (!is.finite(vscale) || vscale <= 0) vscale <- 1
 	PHAT <- stats::pnorm(mu_bin + outer(a_tmp, b_tmp, "+"))
 	vdfmlt <- 0.25 / mean(PHAT * (1 - PHAT))
@@ -98,12 +99,22 @@
 # a bipartite network has no row covariance to put an inverse-Wishart prior on (G carries
 # the scale), so Suv0 and kappa0 are refused there, not ignored
 .lame_refuse_bipartite_suv0 <- function(prior) {
+	.lame_refuse_suv0(
+		prior,
+		"bipartite",
+		"The rows of the factors of a bipartite network have a unit-free N(0, I) prior and the interaction matrix {.code G} carries the scale."
+	)
+}
+
+# refusal of Suv0 and kappa0 in `prior` for a `network` kind whose position prior has no
+# inverse-Wishart covariance; `why` names the prior it has
+.lame_refuse_suv0 <- function(prior, network, why) {
 	given <- intersect(c("Suv0", "kappa0"), names(prior))
 	if (length(given)) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
-				"{.field {given}} of {.arg prior} {?does/do} not apply to a bipartite network.",
-				"i" = "The rows of the factors of a bipartite network have a unit-free N(0, I) prior and the interaction matrix {.code G} carries the scale.",
+				"{.field {given}} of {.arg prior} {?does/do} not apply to a {network} network.",
+				"i" = why,
 				"i" = "Remove {.field {given}} from {.arg prior}."
 			),
 			class = "lame_prior_unused",
@@ -116,19 +127,11 @@
 # a symmetric network has its own position prior with no inverse-Wishart covariance,
 # so Suv0 and kappa0 are refused
 .lame_refuse_symmetric_suv0 <- function(prior) {
-	given <- intersect(c("Suv0", "kappa0"), names(prior))
-	if (length(given)) {
-		cli::cli_abort(
-			c(
-				"{.field {given}} of {.arg prior} {?does/do} not apply to a symmetric network.",
-				"i" = "A symmetric network uses the symmetric position prior: in each dimension r the coordinates are N(0, 1 / tau_r) with tau_r ~ Gamma(1, rate 1/2), and the eigenvalue L_r is normal.",
-				"i" = "Remove {.field {given}} from {.arg prior}."
-			),
-			class = "lame_prior_unused",
-			given = given
-		)
-	}
-	invisible(NULL)
+	.lame_refuse_suv0(
+		prior,
+		"symmetric",
+		"A symmetric network uses the symmetric position prior: in each dimension r the coordinates are N(0, 1 / tau_r) with tau_r ~ Gamma(1, rate 1/2), and the eigenvalue L_r is normal."
+	)
 }
 
 # user prior Sigma_uv ~ IW(kappa0, kappa0 Suv0) of a directed one-mode network, put into `uv`;
@@ -139,7 +142,7 @@
 	k0 <- prior[["kappa0"]]
 	if (!is.null(k0)) {
 		if (!is.numeric(k0) || length(k0) != 1L || !is.finite(k0) || k0 <= d - 1L) {
-			cli::cli_abort(
+			.lame_abort(
 				"{.code prior$kappa0} must be a number above 2R - 1 = {d - 1L}.", class = "lame_prior_invalid"
 			)
 		}
@@ -149,9 +152,9 @@
 	if (!is.null(S0)) {
 		if (is.numeric(S0) && length(S0) == 1L) S0 <- diag(S0, d)
 		ok <- is.numeric(S0) && is.matrix(S0) && all(dim(S0) == d) && all(is.finite(S0)) && isSymmetric(unname(S0)) &&
-			isTRUE(tryCatch(all(eigen(S0, symmetric = TRUE, only.values = TRUE)$values > 0), error = function(e) FALSE))
+			isTRUE(tryCatch(all(eigen(S0, symmetric = TRUE, only.values = TRUE)$values > 0), error = .lame_halt_through(function(e) FALSE)))
 		if (!ok) {
-			cli::cli_abort(
+			.lame_abort(
 				"{.code prior$Suv0} must be a symmetric positive definite {d} x {d} matrix (or a positive number).",
 				class = "lame_prior_invalid"
 			)
@@ -169,7 +172,7 @@
 .lame_refuse_unused_suv0 <- function(prior, why) {
 	given <- intersect(c("Suv0", "kappa0"), names(prior))
 	if (length(given)) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"{.field {given}} of {.arg prior} {?does/do} not apply: {why}.",
 				"i" = "Remove {.field {given}} from {.arg prior}."

@@ -163,7 +163,7 @@ test_that("an additive block that overshoots is stepped back and the fit converg
 	# the solution is the unmocked one, to the tolerance
 	expect_lt(max(abs(fit$a_dynamic - ref$a_dynamic)), 5e-3)
 	expect_equal(unname(coef(fit)), unname(coef(ref)), tolerance = 5e-3)
-	expect_equal(fit$deviance, ref$deviance, tolerance = 1e-4)
+	expect_equal(fit$objective, ref$objective, tolerance = 1e-4)
 	# the monitored sequence is the accepted sweeps only
 	expect_lt(nrow(fit$diagnostics$convergence_trace), fit$iterations)
 })
@@ -273,7 +273,7 @@ test_that("a dynamic factor block that overshoots is stepped back", {
 	expect_identical(g$blocks, "mult")
 	expect_true(fit$converged)
 	expect_true(gd_non_increasing(fit))
-	expect_equal(fit$deviance, ref$deviance, tolerance = 1e-4)
+	expect_equal(fit$objective, ref$objective, tolerance = 1e-4)
 	expect_identical(fit$diagnostics$objective_increases, 0L)
 })
 
@@ -318,7 +318,7 @@ test_that("the guard also covers the working problems of the IRLS families", {
 	expect_gt(g$blocks_halved, 0L)
 	expect_true(fit$converged)
 	expect_identical(fit$diagnostics$objective_increases, 0L)
-	expect_equal(fit$deviance, ref$deviance, tolerance = 1e-5)
+	expect_equal(fit$objective, ref$objective, tolerance = 1e-5)
 	expect_lt(max(abs(fit$a_dynamic - ref$a_dynamic)), 5e-3)
 })
 

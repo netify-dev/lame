@@ -4,29 +4,50 @@
 \alias{lame_multi}
 \title{Multi-panel lame() with shared coefficients}
 \usage{
-lame_multi(Y_list, Xdyad_list, ...)
+lame_multi(Y_list, Xdyad_list = NULL, ...)
 }
 \arguments{
 \item{Y_list}{A list of length K, each element a list (or 3-D array)
 of T per-panel network observations.}
 
 \item{Xdyad_list}{A list of length K, each element a list of T
-dyadic covariate arrays.}
+dyadic covariate arrays, or \code{NULL} (the default) for panels without
+dyadic covariates. Where \code{Y_list} and \code{Xdyad_list} carry the same
+names, each panel takes the covariates of its name; where they share no name
+they are paired by position, and names that agree only in part are refused.}
 
 \item{...}{Arguments forwarded to \code{lame()} (e.g. family,
-R, mode, nscan, burn, odens, dynamic_beta, dynamic_beta_kind).
+R, mode, nscan, burn, odens, dynamic_beta, dynamic_beta_kind); the pooling
+reads posterior draws, so \code{method = "als"} is refused (class \code{lame_multi_method}).
 The pooled beta posterior is always returned, per-period when
-\code{dynamic_beta} is active (detected from the panel fits).}
+\code{dynamic_beta} is active (detected from the panel fits).
+\code{seed} (default that of \code{lame()}) seeds every panel fit and
+the joint draws; \code{seed = NULL} draws one and records it in the call.
+With several panels, a file or directory a fit writes
+(\code{checkpoint_path}, \code{out_file}, \code{log_lik_path}) is named
+for its panel, with \code{_panel1}, \code{_panel2}, ... before the
+extension (and before a chain's \code{_chain1}, ...); the chain of one
+panel is continued from its checkpoint with
+\code{lame_resume(file, Y = Y_list[[k]], Xdyad = Xdyad_list[[k]])}, and
+\code{resume_from} is refused (class \code{lame_bad_argument}).}
 }
 \value{
 A list with
 \itemize{
-\item \code{fits}: list of K per-panel \code{lame} fits.
+\item \code{fits}: list of K per-panel \code{lame} fits, under the
+names of \code{Y_list}.
 \item \code{beta_shared}: pooled posterior mean of beta
 (per-period when dynamic).
 \item \code{beta_deviations}: list of K panel-specific deviations
 from \code{beta_shared}.
 \item \code{K}: number of panels.
+\item \code{pooled}: one logical per panel, named as the panels, \code{TRUE} when the panel
+enters the pooled coefficients. A panel that stored fewer than
+two draws (a \code{max_seconds} reached early) is left out with
+a warning (class \code{lame_multi_not_pooled}); its fit stays in
+\code{fits}.
+\item \code{call}, \code{call_values}: the call and the arguments it was
+given, for \code{update()}.
 }
 Class \code{"lame_multi"}.
 }

@@ -150,86 +150,12 @@ test_that("PIT aligns named actors and excludes only unipartite self cells", {
 	expect_equal(suppressWarnings(forecast_pit(f, Y))$n_obs, 3)
 	f$symmetric = FALSE; f$mode = "bipartite"
 	expect_equal(suppressWarnings(forecast_pit(f, Y))$n_obs, 8)
+	# nothing observed is nothing to score
 	Y[, ] = NA
-	empty = suppressWarnings(forecast_pit(f, Y)); expect_equal(empty$n_obs, 0)
-	expect_true(is.na(empty$ks_stat)); expect_true(is.na(empty$cover_95))
+	expect_error(suppressWarnings(forecast_pit(f, Y)), class = "lame_pit_no_cells")
 	expect_match(a$ks_inference, "not calibrated")
 	print_body = paste(deparse(body(pit_distribution_private("print.forecast_pit"))), collapse = " ")
 	expect_match(print_body, "descriptive"); expect_false(grepl("KS rejects", print_body, fixed = TRUE))
-})
-
-pit_distribution_robust_fit = function(df = 6) {
-	n = 3L; tt = 2L; S = 3L; rank = 1L; actors = c("a", "b", "c")
-	hyper = cbind(
-		ve = c(.2, 2, 20),
-		rho_mu = .6,
-		rho_ab = .7,
-		rho_uv = .4,
-		var_mu = .3,
-		var_ab = .2,
-		var_uv = .1
-	)
-	structure(
-		list(
-			data = list(
-				n = n,
-				rank = rank,
-				tt = tt,
-				p = 0L,
-				actor_names = actors,
-				years = c("t1", "t2"),
-				X = matrix(numeric(), n * n * tt, 0)
-			),
-			R = rank,
-			family = "persistent and transient scale mixtures",
-			actor_df = 5,
-			observation_df = df,
-			draws = list(
-				hyper = hyper,
-				mu = matrix(seq_len(S * tt) / 10, S, tt),
-				A = array(0, c(n, tt, S)),
-				B = array(0, c(n, tt, S)),
-				a0 = matrix(0, n, S),
-				b0 = matrix(0, n, S),
-				U = array(.2, c(n, rank, tt, S)),
-				V = array(.3, c(n, rank, tt, S)),
-				beta = matrix(numeric(), S, 0),
-				lambda = array(rep(c(.25, 1, 4), each = n * n), c(n, n, S))
-			)
-		),
-		class = "lame_robust"
-	)
-}
-
-test_that("robust PIT uses genuine future innovations and fresh transient Student law", {
-	for (df in c(6, Inf)) {
-		f = pit_distribution_robust_fit(df); Y = list(pit_distribution_future(1), pit_distribution_future(-.3))
-		Y[[2]][3, 2] = NA
-		set.seed(698); eta = predict(
-			f,
-			h = 2,
-			by_draw = TRUE,
-			nsim = 2
-		); idx = attr(eta, "draw_index"); expected_rng = .Random.seed
-		oracle = numeric()
-		for (k in 1:2) {
-			keep = which(is.finite(Y[[k]]) & row(Y[[k]]) != col(Y[[k]]))
-			E = matrix(eta[, , k, , drop = FALSE], 9, 2)[keep, , drop = FALSE]
-			L = matrix(f$draws$lambda[, , idx, drop = FALSE], 9, 2)[keep, , drop = FALSE]
-			scale = sqrt(matrix(rep(f$draws$hyper[idx, "ve"], each = length(keep)), length(keep)) / L)
-			x = (Y[[k]][keep] - E) / scale
-			oracle = c(oracle, rowMeans(if (is.finite(df)) pt(x, df) else pnorm(x)))
-		}
-		set.seed(698); result = forecast_pit(f, Y, n_draws = 2)
-		expect_equal(result$pit, oracle, tolerance = 1e-14)
-		expect_identical(result$draw_index, idx); expect_identical(.Random.seed, expected_rng)
-		expect_equal(result$n_obs, 11)
-		set.seed(698); static = get(".lame_robust_prediction", asNamespace("lame"))(f,
-			get(".lame_robust_design", asNamespace("lame"))(f, 2, NULL), idx, 2, innovations = FALSE, noise = FALSE)
-		expect_gt(max(abs(eta - static), na.rm = TRUE), .01)
-		f$draws$lambda[1, 2, ] = 0
-		expect_error(forecast_pit(f, Y), "positive pair[[:space:]]+precisions")
-	}
 })
 
 test_that("LFO and shared Poisson log likelihood preserve valid tiny variances", {
@@ -247,19 +173,6 @@ test_that("LFO and shared Poisson log likelihood preserve valid tiny variances",
 	expect_error(fn(0, 0, Inf), "positive")
 })
 
-
-test_that("robust transient CDF matches an independent Gamma-scale integral", {
-	x = .8; df = 6
-	oracle = integrate(
-		function(w) pnorm(x * sqrt(w)) * dgamma(w, df / 2, rate = df / 2),
-		0,
-		Inf,
-		rel.tol = 1e-12
-	)$value
-	expect_equal(pt(x, df), oracle, tolerance = 1e-11)
-	f = pit_distribution_robust_fit(); f$draws$lambda = NULL
-	expect_error(forecast_pit(f, pit_distribution_future()), class = "lame_forecast_robust_draws")
-})
 
 test_that("post-hoc AME Poisson scoring reuses the named actual-variance law", {
 	f = pit_distribution_fit(log(2), 1e-20, "poisson")

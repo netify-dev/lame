@@ -299,22 +299,29 @@ test_that("the conditional trace of the factor rows is the trace of the diagonal
 	# the trace the scale update adds is the one of the information the Laplace
 	# covariance is built from, on the same scale, for both factor kinds
 	for (sym in c(FALSE, TRUE)) {
-		d = eb_panel(n = 10, seed = 72, mu = -0.6, R = 2, sym = sym, sd_uv = 0.8)
+		d = eb_panel(n = 14, seed = 72, mu = -0.6, R = 2, sym = sym, sd_uv = 1.6)
+		f2 = eb_fit(d, R = 2, symmetric = sym)
+		expect_identical(f2$R, 2L)
 		# the fit's state: the variational means (a weak product is withheld from the report)
-		fit = lame:::.ae_product_restore(eb_fit(d, R = 2, symmetric = sym))
+		fit = lame:::.ae_product_restore(f2)
 		lp = lame:::.ae_eb_laplace_state(fit)
 		Hf = lame:::.ae_jb_dense(lp$jp$sys); lay = lp$jp$lay; wsum = lp$jp$wsum
 		rows = function(i, side) vapply(1:2, function(r) if (side == "u") lay$iu(r)[i] else lay$iv(r)[i], 0L)
+		one = function(w, f, s) sum(vapply(seq_len(nrow(w)), function(i) {
+			sum(diag(solve(crossprod(f, w[i, ] * f) + diag(1 / s, 2))))
+		}, 0))
 		if (sym) {
 			fm = sweep(fit$U, 2, sqrt(abs(fit$L)), "*")
-			tr_h = sum(vapply(1:10, function(i) { ix = rows(i, "u"); sum(diag(solve(Hf[ix, ix]))) }, 0))
-			expect_equal(lame:::.ae_sym_trace(fm, wsum, fit$eb$sig2_u[1]), tr_h, tolerance = 1e-10)
+			tr_h = sum(vapply(seq_len(d$n), function(i) { ix = rows(i, "u"); sum(diag(solve(Hf[ix, ix]))) }, 0))
+			# the variational fit's undirected prior has a scale per column (its scale update reads the
+			# trace at a common scale, .ae_sym_trace, which is that trace when the scales are equal)
+			expect_identical(fit$eb$factor_posterior$prior$kind, "columns")
+			expect_equal(one(wsum, fm, fit$eb$sig2_u), tr_h, tolerance = 1e-10)
+			s1 = fit$eb$sig2_u[1]
+			expect_equal(lame:::.ae_sym_trace(fm, wsum, s1), one(wsum, fm, c(s1, s1)), tolerance = 1e-10)
 		} else {
-			tr_u = sum(vapply(1:10, function(i) { ix = rows(i, "u"); sum(diag(solve(Hf[ix, ix]))) }, 0))
-			tr_v = sum(vapply(1:10, function(i) { ix = rows(i, "v"); sum(diag(solve(Hf[ix, ix]))) }, 0))
-			one = function(w, f, s) sum(vapply(seq_len(nrow(w)), function(i) {
-				sum(diag(solve(crossprod(f, w[i, ] * f) + diag(1 / s, 2))))
-			}, 0))
+			tr_u = sum(vapply(seq_len(d$n), function(i) { ix = rows(i, "u"); sum(diag(solve(Hf[ix, ix]))) }, 0))
+			tr_v = sum(vapply(seq_len(d$n), function(i) { ix = rows(i, "v"); sum(diag(solve(Hf[ix, ix]))) }, 0))
 			expect_equal(one(wsum, fit$V, fit$eb$sig2_u), tr_u, tolerance = 1e-10)
 			expect_equal(one(t(wsum), fit$U, fit$eb$sig2_v), tr_v, tolerance = 1e-10)
 		}
@@ -347,7 +354,8 @@ test_that("the predictive variance is the variance of the predictor under the jo
 	pr = lame:::.ae_eb_predictive(fit)
 	lp = lame:::.ae_eb_laplace_state(fit)
 	S = lame:::.ae_ji_full(lp$jp$S); ctx = lp$jp$ctx; lay = lp$jp$lay
-	x = d$X[[1]][, , 1]
+	# the state is in the unit the estimator works in, and so is its design
+	x = lp$prep$X[, , 1, 1]
 	for (cell in list(c(2, 5), c(7, 3), c(11, 1))) {
 		i = cell[1]; j = cell[2]
 		g = numeric(nrow(S))
@@ -598,7 +606,7 @@ test_that("node covariates are fixed effects of the prior mean", {
 		ame_als(d$Y[[1]], Xdyad = d$X[[1]], Xrow = xr, Xcol = xc, family = "binary", verbose = FALSE)
 	))
 	expect_null(fit$bias_correct)
-	expect_identical(names(coef(fit)), c("intercept", "x_dyad", "xr_row", "xc_col"))
+	expect_identical(names(coef(fit)), c("intercept", "xr_row", "xc_col", "x_dyad"))
 	expect_equal(dim(vcov(fit)), c(4L, 4L))
 	eta = fit$coefficients["intercept"] + fit$coefficients["x_dyad"] * d$X[[1]][, , 1] +
 		fit$coefficients["xr_row"] * outer(xr[, 1], rep(1, 30)) +
@@ -635,7 +643,7 @@ test_that("sparse panels with a latent factor reach the full certificate", {
 		list(Y = y, X = array(x, c(n, n, 1), dimnames = list(nm, nm, "x_dyad")))
 	}
 	# the last entry of a case is the rank the fit keeps: below what the fast route keeps a product
-	# on, the factor column is retired with a warning
+	# on, the factor column is retired with a message
 	for (case in list(
 		c(30, -1, 7003058, 0),
 		c(50, -2.2, 7019029, 1),
@@ -646,17 +654,17 @@ test_that("sparse panels with a latent factor reach the full certificate", {
 		d = sim(case[1], case[2], case[3])
 		# the sparse panels give the fast route's density warning
 		fit_case = function() suppressWarnings(
-			suppressMessages(ame_als(
+			ame_als(
 				d$Y,
 				Xdyad = d$X,
 				R = 1,
 				family = "binary",
 				verbose = FALSE
-			)),
+			),
 			classes = "lame_fast_binary_density"
 		)
 		if (case[4] == 0) {
-			expect_warning(
+			expect_message(
 				{
 					fit = fit_case()
 				},

@@ -3,15 +3,13 @@
 # correction); it adds the EM step of ve and, for directed panels with dcor, an exact bivariate-normal pair
 
 # additive-effects hyperprior lame() uses for a normal response: Sab0 from the mean variance of the row and
-# column means of the centred response, with round(4 + 3 n / 100) degrees of freedom (n row actors)
+# column means of the centred response, with round(4 + 3 n / 100) degrees of freedom (n the actors of the
+# larger mode, .lame_ab_prior_df)
 .lde_hyperprior_nrm <- function(Yarr) {
-	Ec <- Yarr - mean(Yarr, na.rm = TRUE)
-	a_tmp <- apply(Ec, 1L, mean, na.rm = TRUE); a_tmp[is.na(a_tmp)] <- 0
-	b_tmp <- apply(Ec, 2L, mean, na.rm = TRUE); b_tmp[is.na(b_tmp)] <- 0
-	vscale <- mean(c(stats::var(a_tmp), stats::var(b_tmp)), na.rm = TRUE)
+	vscale <- .fast_margin_var(Yarr)
 	if (!is.finite(vscale) || vscale <= 0) vscale <- stats::var(c(Yarr), na.rm = TRUE)
 	if (!is.finite(vscale) || vscale <= 0) vscale <- 1
-	list(Sab0 = diag(2) * vscale, eta0 = round(4 + 3 * dim(Yarr)[1L] / 100))
+	list(Sab0 = diag(2) * vscale, eta0 = .lame_ab_prior_df(dim(Yarr)[1L], dim(Yarr)[2L]))
 }
 
 # starting intercept: the mean response

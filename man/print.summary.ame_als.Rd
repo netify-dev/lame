@@ -4,14 +4,14 @@
 \alias{print.summary.ame_als}
 \title{Print a fast AME summary}
 \usage{
-\method{print}{summary.ame_als}(x, digits = 4, ...)
+\method{print}{summary.ame_als}(x, digits = attr(x, "digits") \%||\% 4, ...)
 }
 \arguments{
 \item{x}{a \code{summary.ame_als} object.}
 
 \item{digits}{number of digits to display.}
 
-\item{...}{ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 \code{x}, invisibly.

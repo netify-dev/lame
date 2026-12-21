@@ -17,7 +17,7 @@ predictive means (\code{FALSE}); the default is the one of
 \code{\link{fitted.ame_als}}: \code{TRUE} for a Poisson fit, \code{FALSE}
 for a binary fit.}
 
-\item{...}{ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 A matrix (cross-sectional) or list of matrices (longitudinal).
@@ -33,7 +33,11 @@ response-scale fitted values, so \code{residuals()} reconciles with
 probabilities, or with \code{plug_in = TRUE} the plug-in ones, and for a
 Poisson fit the plug-in mean counts, or with \code{plug_in = FALSE} the
 predictive means that integrate the predictor.
-\code{type = "working"} returns the Gaussian working-scale
-residuals the estimator actually minimised (identical to \code{"response"}
-for the \code{normal} family).
+\code{type = "working"} returns the working residuals of a generalised
+linear model, \eqn{(y - \mu) / (d\mu / d\eta)}, at the fitted linear
+predictor \eqn{\eta} (\code{predict(type = "link")}) with \eqn{\mu} the
+link applied to it (for a count, the plug-in mean of \code{plug_in = TRUE});
+for the \code{normal} family they are the \code{"response"} residuals.
+\code{plug_in} applies to \code{"response"} only. The periods of a
+longitudinal fit carry the data's period names.
 }

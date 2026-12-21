@@ -21,7 +21,7 @@ test_that('ame() and lame() read one prior of the dyadic correlation', {
 	expect_equal(diff(lame:::.lame_rho_prior_log(r, power = -0.5)), diff(-0.5 * log(1 - r^2)))
 })
 
-test_that('ame() with next to no data returns the prior of the dyadic correlation, in every family', {
+test_that('ame() with no dyad observed in both directions fits no dyadic correlation, in every family', {
 	skip_on_cran()
 	n = 6L
 	nm = sprintf('a%02d', 1:n)
@@ -34,18 +34,17 @@ test_that('ame() with next to no data returns the prior of the dyadic correlatio
 			Y,
 			family = family,
 			R = 0,
-			burn = 200,
-			nscan = 3000,
+			burn = 20,
+			nscan = 300,
 			odens = 1,
 			seed = 1,
 			verbose = FALSE,
 			gof = FALSE
 		)))
-		rho = fit$VC[, 'rho']
-		# the uniform prior has variance 1/3 and mass 0.1 beyond |0.9| (2 Beta(2, 2) - 1: 0.2; the arc-sine prior: 0.5)
-		expect_lt(abs(var(rho) - 1 / 3), 0.07)
-		expect_lt(abs(mean(abs(rho) > 0.9) - 0.1), 0.05)
-		expect_lt(abs(mean(rho)), 0.2)
+		# the correlation has no cell pair to act on: the fit is that of dcor = FALSE (R111)
+		expect_true(all(fit$VC[, 'rho'] == 0), info = family)
+		expect_false(fit$dcor, info = family)
+		expect_true(fit$rho_no_pairs, info = family)
 	}
 })
 

@@ -85,8 +85,9 @@ vb_engine = function(d, R = 1, ...) {
 test_that("a variational fit records its estimator, its iteration and its lower bound", {
 	skip_on_cran()
 	for (kind in c("directed", "bipartite", "symmetric")) {
-		d = vb_panel(kind, seed = 3)
+		d = vb_panel(kind, seed = 3, sd_uv = 1.2)
 		fit = vb_fit(d)
+		expect_identical(fit$R, 1L, info = kind)
 		expect_identical(fit$eb$estimator, "variational", info = kind)
 		v = fit$eb$variational
 		expect_true(v$converged, info = kind)
@@ -114,8 +115,9 @@ test_that("a variational fit records its estimator, its iteration and its lower 
 })
 
 test_that("the factor covariances of a directed fit are positive definite and the prior couples a sender and a receiver", {
-	d = vb_panel("directed", n = 16, R = 2, seed = 5)
+	d = vb_panel("directed", n = 16, R = 2, seed = 5, sd_uv = 1.6)
 	fit = vb_fit(d, R = 2)
+	expect_identical(fit$R, 2L)
 	fp = fit$eb$factor_posterior
 	expect_identical(dim(fp$Sig), c(2L, 2L, 16L))
 	for (i in seq_len(16)) {
@@ -334,8 +336,9 @@ test_that("a fit that cannot converge in its budget is returned unsettled; the r
 })
 
 test_that("the effects of a variational fit sum to zero without node covariates and the predictor is the fitted one", {
-	d = vb_panel("directed", n = 14, R = 1, seed = 8)
+	d = vb_panel("directed", n = 14, R = 1, seed = 8, sd_uv = 1.6)
 	fit = vb_fit(d)
+	expect_identical(fit$R, 1L)
 	expect_lt(abs(sum(fit$a)) + abs(sum(fit$b)), 1e-7)
 	pr = lame:::.ae_eb_predictive(fit)
 	off = row(fit$EZ[[1]]) != col(fit$EZ[[1]])
@@ -407,7 +410,7 @@ test_that("the parametric bootstrap refits with the variational estimator", {
 	skip_on_cran()
 	d = vb_panel("directed", n = 20, R = 1, seed = 13)
 	fit = vb_fit(d)
-	bt = suppressWarnings(suppressMessages(ame_als_bootstrap(fit, R = 10, seed = 1, verbose = FALSE)))
+	bt = suppressWarnings(suppressMessages(ame_als_bootstrap(fit, R = 40, seed = 1, verbose = FALSE)))
 	expect_gte(bt$n_valid, 10L)
 	expect_true(all(is.finite(bt$se)))
 	ratio = bt$se[c("intercept", "x_dyad")] / fit$eb$se[c("intercept", "x_dyad")]
@@ -454,10 +457,13 @@ test_that("a longitudinal and a bipartite variational fit predict and summarise"
 test_that("the certificate of a variational fit is the one of the mode it starts from", {
 	# the cold start of the mode, whose trajectory this test follows (the default start is .ae_spectral_start)
 	testthat::local_mocked_bindings(.ae_spectral_start = function(ir0, R, start = NULL) start, .package = "lame")
-	d = vb_panel("directed", n = 14, R = 1, seed = 18)
+	# a panel whose rank-1 fit holds its column from the cold start (a fit that holds none is the rank-0 fit,
+	# with the certificate of the rank-0 mode)
+	d = vb_panel("directed", n = 14, R = 1, seed = 19)
 	md = vb_start(d, 1)$ir
 	expect_true(isTRUE(md$stationarity$pass))
 	vb = vb_fit(d, R = 1)
+	expect_identical(vb$R, 1L)
 	expect_true(isTRUE(vb$irls_diagnostics$pass))
 	expect_equal(vb$irls_diagnostics$max_score, md$stationarity$max_score)
 	# the mode and the variational fit differ in the product

@@ -9,7 +9,7 @@
 \arguments{
 \item{object}{a \code{boot_ame} object.}
 
-\item{...}{ignored.}
+\item{...}{must be empty: an extra argument is refused.}
 }
 \value{
 A named numeric vector of coefficient point estimates.

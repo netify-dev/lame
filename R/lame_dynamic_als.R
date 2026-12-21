@@ -37,27 +37,6 @@
 	}, numeric(1))
 }
 
-.lda_presence_col_cov <- function(
-	a_mat,
-	b_mat,
-	row_presence = NULL,
-	col_presence = NULL
-) {
-	if (is.null(row_presence) || is.null(col_presence) ||
-			!all(dim(row_presence) == dim(a_mat)) ||
-			!all(dim(col_presence) == dim(b_mat)) ||
-			nrow(a_mat) != nrow(b_mat)) {
-		return(vapply(seq_len(ncol(a_mat)), function(t) {
-			stats::cov(a_mat[, t], b_mat[, t])
-		}, numeric(1)))
-	}
-	vapply(seq_len(ncol(a_mat)), function(t) {
-		ok <- row_presence[, t] & col_presence[, t] &
-			is.finite(a_mat[, t]) & is.finite(b_mat[, t])
-		if (sum(ok) > 1L) stats::cov(a_mat[ok, t], b_mat[ok, t]) else NA_real_
-	}, numeric(1))
-}
-
 .lda_transition_from_presence <- function(presence) {
 	if (is.null(presence) || ncol(presence) < 2L) return(NULL)
 	out <- matrix(
@@ -92,7 +71,7 @@
 	if (lambda <= 0 || Tt < 2L) return(K)
 	if (identical(kind, "rw2")) {
 		if (Tt < 3L) {
-			cli::cli_abort("{.arg dynamic_beta_kind = \"rw2\"} requires at least 3 time periods.")
+			.lame_abort("{.arg dynamic_beta_kind = \"rw2\"} requires at least 3 time periods.")
 		}
 		D <- matrix(0, Tt - 2L, Tt)
 		for (t in seq_len(Tt - 2L)) {
@@ -168,12 +147,30 @@
 .lda_time_gaps <- function(time_index, Tt) {
 	if (is.null(time_index)) return(NULL)
 	if (!is.numeric(time_index) || length(time_index) != Tt || any(!is.finite(time_index))) {
-		cli::cli_abort("{.arg time_index} must be a finite numeric vector with one value per period.")
+		.lame_abort("{.arg time_index} must be a finite numeric vector with one value per period.", class = "lame_bad_argument")
 	}
 	gaps <- diff(as.numeric(time_index))
-	if (any(gaps <= 0)) cli::cli_abort("{.arg time_index} must be strictly increasing.")
+	if (any(gaps <= 0)) .lame_abort("{.arg time_index} must be strictly increasing.")
 	if (all(abs(gaps - 1) <= 1e-10)) return(NULL)
 	gaps
+}
+
+# a route whose paths `paths` move one step per period, given the gaps of time_index (.lda_time_gaps()):
+# unequal gaps ask for transitions over them, a model this route does not fit (R97, refused); equal gaps
+# are periods `gap` units apart, fitted as they are, the persistence being per period (a message)
+.lda_time_steps <- function(time_gaps, paths = "Its paths") {
+	if (is.null(time_gaps)) return(invisible(NULL))
+	if (diff(range(time_gaps)) > 1e-10 * max(time_gaps)) {
+		.lame_abort(c(
+			"The fast route of {.fn lame} moves its paths one step per period; {.arg time_index} has unequal gaps ({.val {unique(signif(time_gaps, 6))}}).",
+			"i" = "Put an all-{.code NA} network at each missing step: the paths then run through it and the periods are evenly spaced.",
+			"i" = "Or use {.code method = \"mcmc\"}, which takes the transitions over the gaps that {.arg time_index} describes ({.code ?lame})."
+		), class = "lame_als_model_argument")
+	}
+	cli::cli_inform(c(
+		"i" = "{.arg time_index} spaces the periods {signif(time_gaps[1L], 6)} unit{?s} apart: {paths} move one step per period, so their persistence is per period, not per unit of {.arg time_index}."
+	), class = "lame_als_time_steps")
+	invisible(NULL)
 }
 
 # gap-weighted innovations of paths whose last dimension is the periods: x_t - f_t x_{t-1}
@@ -288,7 +285,7 @@
 		K[[t]] <- Kt
 		A[[t]] <- Kt - Ct + diag(pdiag(t, t) + (.lda_level_prec + 1e-6) * row_unit, m)
 	}
-	inv <- function(M) tryCatch(solve(M), error = function(e) .lda_safe_pinv(M))
+	inv <- function(M) tryCatch(solve(M), error = .lame_halt_through(function(e) .lda_safe_pinv(M)))
 	Sinv <- vector("list", Tt)
 	B <- vector("list", Tt)
 	for (t in seq_len(Tt)) {
@@ -361,11 +358,11 @@
 	A <- (A + t(A)) / 2
 	eg <- tryCatch(
 		eigen(A, symmetric = TRUE),
-		error = function(e) cli::cli_abort(
+		error = .lame_halt_through(function(e) .lame_abort(
 			c('A path system of the dynamic ALS fit could not be decomposed.', 'x' = '{conditionMessage(e)}'),
 			class = 'lame_als_numerical',
 			call = NULL
-		)
+		))
 	)
 	lam <- eg$values
 	thr <- max(lam, 0) * sqrt(.Machine$double.eps)
@@ -440,7 +437,7 @@
 		"poisson log" = function(eta) .ae_irls_poisson(Yarr, eta),
 		"binary probit" = function(eta) .ae_irls_binary_probit(Yarr, eta),
 		"binary logit" = function(eta) .ae_irls_binary_logit(Yarr, eta),
-		cli::cli_abort("IRLS is not available for family {.val {family}} with link {.val {link}}.")
+		.lame_abort("IRLS is not available for family {.val {family}} with link {.val {link}}.")
 	)
 	wk <- work_fun(eta_arr)
 	Z <- wk$z
@@ -618,7 +615,7 @@
 	}
 	M <- crossprod(A, ref)
 	if (!all(is.finite(M))) return(diag(ncol(A)))
-	sv <- tryCatch(svd(M), error = function(e) NULL)
+	sv <- tryCatch(svd(M), error = .lame_halt_through(function(e) NULL))
 	if (is.null(sv)) return(diag(ncol(A)))
 	sv$u %*% t(sv$v)
 }
@@ -706,7 +703,7 @@
 	groups <- ifelse(mask, coef_block, "")
 	names(mask) <- coef_names
 	names(groups) <- coef_names
-	group_names <- sort(unique(groups[groups != ""]))
+	group_names <- .lame_sort_names(unique(groups[groups != ""]))
 	list(
 		any = any(mask),
 		mask = mask,
@@ -742,23 +739,6 @@
 	if (is.null(W_row)) return(W_col)
 	if (is.null(W_col)) return(W_row)
 	cbind(W_row, W_col)
-}
-
-.lda_bind_node_arrays <- function(A, B) {
-	if (is.null(A)) return(B)
-	if (is.null(B)) return(A)
-	n <- dim(A)[1L]
-	p <- dim(A)[2L] + dim(B)[2L]
-	Tt <- dim(A)[3L]
-	out <- array(0, dim = c(n, p, Tt))
-	out[, seq_len(dim(A)[2L]), ] <- A
-	out[, dim(A)[2L] + seq_len(dim(B)[2L]), ] <- B
-	dimnames(out) <- list(
-		NULL,
-		c(dimnames(A)[[2L]], dimnames(B)[[2L]]),
-		dimnames(A)[[3L]]
-	)
-	out
 }
 
 .lda_node_varies_names <- function(prep, margin) {
@@ -900,7 +880,7 @@
 # refuse by name a coefficient that is a linear combination of the others over
 # the observed cells, pooled over periods (see .lame_check_design_rank() in
 # R/design_rank.R)
-.lda_check_design_rank <- function(prep, coef_names, symmetric = FALSE) {
+.lda_check_design_rank <- function(prep, coef_names, symmetric = FALSE, static = NULL) {
 	nr <- prep$nr
 	nc <- prep$nc
 	p <- length(coef_names)
@@ -913,7 +893,15 @@
 			dimnames = list(NULL, NULL, coef_names)
 		)
 	})
-	.lame_check_design_rank(xlist, prep$Yarr)
+	# the columns with a constant coefficient are tested as the fit works on them (.lde_coef_design)
+	unit <- NULL
+	if (length(static) == p && any(static)) {
+		unit <- .lame_design_centre(
+			xlist, .lame_design_seen(prep$Yarr, one_mode = !isTRUE(prep$bip) && nr == nc), cols = static, scaled = static
+		)
+		xlist <- unit$x
+	}
+	.lame_check_design_rank(xlist, prep$Yarr, tol = .lame_fast_design_tol, unit = unit)
 }
 
 # mean square of every regression column over the observed cells (one for the
@@ -932,6 +920,38 @@
 	ms <- if (n > 0) tot / n else rep(1, length(coef_names))
 	ms[!is.finite(ms) | ms <= 0] <- 1
 	stats::setNames(ms, coef_names)
+}
+
+# the directed node covariates' part of a period-t linear predictor, added to xt: sender covariates
+# along the rows and receiver covariates along the columns. `src` holds the node matrices (the
+# prepared data or a fit), `coefs` the period's coefficients by name; a covariate's moving values
+# are used when it is in `dyn_names` or when `all_dynamic`
+.lda_add_node_directed <- function(xt, src, t, cn, coefs, nr, nc, dyn_names = NULL, all_dynamic = FALSE) {
+	if (!is.null(src$W_row)) {
+		for (nm in intersect(colnames(src$W_row), cn)) {
+			W_row_t <- .lda_node_matrix(
+				src,
+				"row",
+				t,
+				dynamic = all_dynamic || nm %in% dyn_names
+			)
+			g <- as.numeric(coefs[[nm]] * W_row_t[, nm])
+			xt <- xt + matrix(g, nr, nc)
+		}
+	}
+	if (!is.null(src$W_col)) {
+		for (nm in intersect(colnames(src$W_col), cn)) {
+			W_col_t <- .lda_node_matrix(
+				src,
+				"col",
+				t,
+				dynamic = all_dynamic || nm %in% dyn_names
+			)
+			g <- as.numeric(coefs[[nm]] * W_col_t[, nm])
+			xt <- xt + matrix(g, nr, nc, byrow = TRUE)
+		}
+	}
+	xt
 }
 
 .lda_xbeta_array <- function(
@@ -974,34 +994,49 @@
 				}
 			}
 		} else if (!is.null(cn)) {
-			if (!is.null(prep$W_row)) {
-				for (nm in intersect(colnames(prep$W_row), cn)) {
-					W_row_t <- .lda_node_matrix(
-						prep,
-						"row",
-						t,
-						dynamic = nm %in% dyn_node_names
-					)
-					g <- as.numeric(coef_path[nm, t] * W_row_t[, nm])
-					xt <- xt + matrix(g, nr, nc)
-				}
-			}
-			if (!is.null(prep$W_col)) {
-				for (nm in intersect(colnames(prep$W_col), cn)) {
-					W_col_t <- .lda_node_matrix(
-						prep,
-						"col",
-						t,
-						dynamic = nm %in% dyn_node_names
-					)
-					g <- as.numeric(coef_path[nm, t] * W_col_t[, nm])
-					xt <- xt + matrix(g, nr, nc, byrow = TRUE)
-				}
-			}
+			xt <- .lda_add_node_directed(xt, prep, t, cn, coef_path[, t], nr, nc, dyn_names = dyn_node_names)
 		}
 		out[, , t] <- xt
 	}
 	out
+}
+
+# the observed cells of row i (by_row) or column i of period t with a finite positive weight: their
+# indices along that row or column and their weights; NULL when there is none
+.lda_cells <- function(mask, W, i, t, by_row) {
+	ok <- if (by_row) mask[i, , t] else mask[, i, t]
+	if (!any(ok)) return(NULL)
+	wt <- if (by_row) W[i, ok, t] else W[ok, i, t]
+	keep <- is.finite(wt) & wt > 0
+	if (!any(keep)) return(NULL)
+	list(idx = which(ok)[keep], wt = wt[keep])
+}
+
+# weighted sums of the additive residuals of each sender's row (by_row) or receiver's column, per
+# period, with the partner side's paths `other` held: rhs the weighted residual sum and den the
+# weight sum (zero where no cell is observed)
+.lda_ab_side_sums <- function(Z, W, Xb, Oarr, mask, other, by_row) {
+	n <- dim(Z)[if (by_row) 1L else 2L]
+	Tt <- dim(Z)[3L]
+	den <- matrix(0, n, Tt)
+	rhs <- matrix(0, n, Tt)
+	for (i in seq_len(n)) {
+		for (t in seq_len(Tt)) {
+			cl <- .lda_cells(mask, W, i, t, by_row)
+			if (is.null(cl)) next
+			Ot <- .lda_o_slice(Oarr, t)
+			idx <- cl$idx
+			wt <- cl$wt
+			base <- if (by_row) {
+				Z[i, idx, t] - Xb[i, idx, t] - Ot[i, idx] - other[idx, t]
+			} else {
+				Z[idx, i, t] - Xb[idx, i, t] - Ot[idx, i] - other[idx, t]
+			}
+			rhs[i, t] <- sum(wt * base)
+			den[i, t] <- sum(wt)
+		}
+	}
+	list(den = den, rhs = rhs)
 }
 
 .lda_update_dynamic_ab <- function(
@@ -1019,34 +1054,14 @@
 	level_prec = 0,
 	gaps = NULL
 ) {
-	nr <- dim(Z)[1L]
-	nc <- dim(Z)[2L]
-	Tt <- dim(Z)[3L]
 	mask <- is.finite(Z)
 
 	# sender paths are separable given the receiver paths, so the whole block is
 	# solved at once under the per-period sum-to-zero gauge
-	den_a <- matrix(0, nr, Tt)
-	rhs_a <- matrix(0, nr, Tt)
-	for (i in seq_len(nr)) {
-		for (t in seq_len(Tt)) {
-			ok <- mask[i, , t]
-			if (!any(ok)) next
-			Ot <- .lda_o_slice(Oarr, t)
-			wt <- W[i, ok, t]
-			keep <- is.finite(wt) & wt > 0
-			if (!any(keep)) next
-			ok_idx <- which(ok)[keep]
-			wt <- wt[keep]
-			base <- Z[i, ok_idx, t] - Xb[i, ok_idx, t] - Ot[i, ok_idx] -
-				b_mat[ok_idx, t]
-			rhs_a[i, t] <- sum(wt * base)
-			den_a[i, t] <- sum(wt)
-		}
-	}
+	sa <- .lda_ab_side_sums(Z, W, Xb, Oarr, mask, b_mat, by_row = TRUE)
 	a_mat <- .lda_solve_paths_centred(
-		den_a,
-		rhs_a,
+		sa$den,
+		sa$rhs,
 		lambda_ab,
 		kind,
 		rho_ab,
@@ -1054,27 +1069,10 @@
 		level_prec = level_prec,
 		gaps = gaps
 	)
-	den_b <- matrix(0, nc, Tt)
-	rhs_b <- matrix(0, nc, Tt)
-	for (j in seq_len(nc)) {
-		for (t in seq_len(Tt)) {
-			ok <- mask[, j, t]
-			if (!any(ok)) next
-			Ot <- .lda_o_slice(Oarr, t)
-			wt <- W[ok, j, t]
-			keep <- is.finite(wt) & wt > 0
-			if (!any(keep)) next
-			ok_idx <- which(ok)[keep]
-			wt <- wt[keep]
-			base <- Z[ok_idx, j, t] - Xb[ok_idx, j, t] - Ot[ok_idx, j] -
-				a_mat[ok_idx, t]
-			rhs_b[j, t] <- sum(wt * base)
-			den_b[j, t] <- sum(wt)
-		}
-	}
+	sb <- .lda_ab_side_sums(Z, W, Xb, Oarr, mask, a_mat, by_row = FALSE)
 	b_mat <- .lda_solve_paths_centred(
-		den_b,
-		rhs_b,
+		sb$den,
+		sb$rhs,
 		lambda_ab,
 		kind,
 		rho_ab,
@@ -1098,8 +1096,6 @@
 	level_prec = 0,
 	gaps = NULL
 ) {
-	n <- dim(Z)[1L]
-	Tt <- dim(Z)[3L]
 	mask <- is.finite(Z)
 
 	# actor i enters both the row-i and column-i residuals, so the block is not
@@ -1108,41 +1104,11 @@
 	# curvature and H the full one, 2M - H is the weighted graph Laplacian plus a
 	# positive penalty diagonal, so this step always lowers the objective
 	a_old <- a_mat
-	den <- matrix(0, n, Tt)
-	rhs <- matrix(0, n, Tt)
-	for (i in seq_len(n)) {
-		for (t in seq_len(Tt)) {
-			Ot <- .lda_o_slice(Oarr, t)
-
-			ok_r <- mask[i, , t]
-			if (any(ok_r)) {
-				wt <- W[i, ok_r, t]
-				keep <- is.finite(wt) & wt > 0
-				if (any(keep)) {
-					idx <- which(ok_r)[keep]
-					wt <- wt[keep]
-					base <- Z[i, idx, t] - Xb[i, idx, t] - Ot[i, idx] -
-						a_old[idx, t]
-					rhs[i, t] <- rhs[i, t] + sum(wt * base)
-					den[i, t] <- den[i, t] + sum(wt)
-				}
-			}
-
-			ok_c <- mask[, i, t]
-			if (any(ok_c)) {
-				wt <- W[ok_c, i, t]
-				keep <- is.finite(wt) & wt > 0
-				if (any(keep)) {
-					idx <- which(ok_c)[keep]
-					wt <- wt[keep]
-					base <- Z[idx, i, t] - Xb[idx, i, t] - Ot[idx, i] -
-						a_old[idx, t]
-					rhs[i, t] <- rhs[i, t] + sum(wt * base)
-					den[i, t] <- den[i, t] + sum(wt)
-				}
-			}
-		}
-	}
+	sr <- .lda_ab_side_sums(Z, W, Xb, Oarr, mask, a_old, by_row = TRUE)
+	sc <- .lda_ab_side_sums(Z, W, Xb, Oarr, mask, a_old, by_row = FALSE)
+	# each cell's row part, then its column part, added to zero
+	den <- 0 + sr$den + sc$den
+	rhs <- 0 + sr$rhs + sc$rhs
 	a_mat <- .lda_solve_paths_centred(
 		den,
 		rhs,
@@ -1279,7 +1245,8 @@
 	d <- dim(other_cube)
 	R <- d[2L]
 	Tt <- d[3L]
-	n_path <- if (identical(margin, "row")) dim(target)[1L] else dim(target)[2L]
+	by_row <- identical(margin, "row")
+	n_path <- if (by_row) dim(target)[1L] else dim(target)[2L]
 	out <- array(0, dim = c(n_path, R, Tt))
 
 	for (idx_path in seq_len(n_path)) {
@@ -1293,26 +1260,11 @@
 		g <- numeric(R * Tt)
 		for (t in seq_len(Tt)) {
 			block <- ((t - 1L) * R + 1L):(t * R)
-			if (identical(margin, "row")) {
-				ok <- mask[idx_path, , t]
-				if (!any(ok)) next
-				wt <- W[idx_path, ok, t]
-				keep <- is.finite(wt) & wt > 0
-				if (!any(keep)) next
-				Xt <- matrix(other_cube[ok, , t], ncol = R)
-				yt <- target[idx_path, ok, t]
-			} else {
-				ok <- mask[, idx_path, t]
-				if (!any(ok)) next
-				wt <- W[ok, idx_path, t]
-				keep <- is.finite(wt) & wt > 0
-				if (!any(keep)) next
-				Xt <- matrix(other_cube[ok, , t], ncol = R)
-				yt <- target[ok, idx_path, t]
-			}
-			Xt <- Xt[keep, , drop = FALSE]
-			yt <- yt[keep]
-			wt <- wt[keep]
+			cl <- .lda_cells(mask, W, idx_path, t, by_row)
+			if (is.null(cl)) next
+			Xt <- matrix(other_cube[cl$idx, , t], ncol = R)
+			yt <- if (by_row) target[idx_path, cl$idx, t] else target[cl$idx, idx_path, t]
+			wt <- cl$wt
 			H[block, block] <- H[block, block] + crossprod(Xt * sqrt(wt))
 			g[block] <- g[block] + as.numeric(crossprod(Xt, wt * yt))
 		}
@@ -1326,6 +1278,90 @@
 		}
 	}
 	out
+}
+
+# the residual of the outcome after the regression and additive terms, per period: the target of a
+# multiplicative block update
+.lda_uv_target <- function(Z, Xb, a_mat, b_mat, Tt = dim(Z)[3L]) {
+	target <- array(0, dim = dim(Z))
+	for (t in seq_len(Tt)) {
+		target[, , t] <- Z[, , t] - Xb[, , t] -
+			outer(a_mat[, t], b_mat[, t], "+")
+	}
+	target
+}
+
+# a factor cube times the matrix M in every period, with column names `col_names`
+.lda_cube_times <- function(F_cube, M, col_names, Tt) {
+	d <- dim(F_cube)
+	out <- array(
+		0,
+		dim = c(d[1L], ncol(M), Tt),
+		dimnames = list(
+			dimnames(F_cube)[[1L]],
+			col_names,
+			dimnames(F_cube)[[3L]]
+		)
+	)
+	for (t in seq_len(Tt)) {
+		Ft <- matrix(F_cube[, , t], nrow = d[1L], ncol = d[2L])
+		out[, , t] <- Ft %*% M
+	}
+	out
+}
+
+# both sides of a directed or bipartite dynamic multiplicative block (cells observed where `mask`),
+# sender paths first, each given the other side's latest paths; a bipartite block's design is the other side's paths times its
+# core G (G = NULL: the paths themselves)
+.lda_update_uv_sides <- function(
+	target,
+	mask,
+	U_cube,
+	V_cube,
+	G,
+	W,
+	lambda_uv,
+	rho_uv,
+	transition_u,
+	transition_v,
+	level_prec,
+	ridge,
+	gaps
+) {
+	Tt <- dim(target)[3L]
+	udn <- dimnames(U_cube)
+	vdn <- dimnames(V_cube)
+	V_eff <- if (is.null(G)) V_cube else .lda_cube_times(V_cube, t(G), dimnames(U_cube)[[2L]], Tt)
+	U_cube <- .lda_update_uv_path_block(
+		target,
+		mask,
+		W,
+		V_eff,
+		margin = "row",
+		lambda_uv = lambda_uv,
+		rho_uv = rho_uv,
+		transition_weights = transition_u,
+		level_prec = level_prec,
+		ridge = ridge,
+		gaps = gaps
+	)
+	dimnames(U_cube) <- udn
+	U_eff <- if (is.null(G)) U_cube else .lda_cube_times(U_cube, G, dimnames(V_cube)[[2L]], Tt)
+	V_cube <- .lda_update_uv_path_block(
+		target,
+		mask,
+		W,
+		U_eff,
+		margin = "col",
+		lambda_uv = lambda_uv,
+		rho_uv = rho_uv,
+		transition_weights = transition_v,
+		level_prec = level_prec,
+		ridge = ridge,
+		gaps = gaps
+	)
+	dimnames(V_cube) <- vdn
+	list(U = U_cube, V = V_cube)
 }
 
 # sign pattern s of a symmetric factor pair, read off the incoming cubes:
@@ -1368,11 +1404,7 @@
 	sgn <- .lda_symmetric_signs(U_cube, V_cube)
 	U <- U_cube
 	if (R > 0L && n > 1L) {
-		target <- array(0, dim = dim(Z))
-		for (t in seq_len(Tt)) {
-			target[, , t] <- Z[, , t] - Xb[, , t] -
-				outer(a_mat[, t], b_mat[, t], "+")
-		}
+		target <- .lda_uv_target(Z, Xb, a_mat, b_mat, Tt)
 		obs <- is.finite(Z) & is.finite(W) & W > 0
 		Wz <- W
 		Wz[!obs] <- 0
@@ -1436,46 +1468,25 @@
 	ridge = 1e-6,
 	gaps = NULL
 ) {
-	Tt <- dim(Z)[3L]
-	udn <- dimnames(U_cube)
-	vdn <- dimnames(V_cube)
-	target <- array(0, dim = dim(Z))
-	for (t in seq_len(Tt)) {
-		target[, , t] <- Z[, , t] - Xb[, , t] -
-			outer(a_mat[, t], b_mat[, t], "+")
-	}
-	mask <- is.finite(Z)
-	U_cube <- .lda_update_uv_path_block(
+	target <- .lda_uv_target(Z, Xb, a_mat, b_mat)
+	uv <- .lda_update_uv_sides(
 		target,
-		mask,
-		W,
-		V_cube,
-		margin = "row",
-		lambda_uv = lambda_uv,
-		rho_uv = rho_uv,
-		transition_weights = transition_u,
-		level_prec = level_prec,
-		ridge = ridge,
-		gaps = gaps
-	)
-	dimnames(U_cube) <- udn
-	V_cube <- .lda_update_uv_path_block(
-		target,
-		mask,
-		W,
+		is.finite(Z),
 		U_cube,
-		margin = "col",
-		lambda_uv = lambda_uv,
-		rho_uv = rho_uv,
-		transition_weights = transition_v,
-		level_prec = level_prec,
-		ridge = ridge,
-		gaps = gaps
+		V_cube,
+		NULL,
+		W,
+		lambda_uv,
+		rho_uv,
+		transition_u,
+		transition_v,
+		level_prec,
+		ridge,
+		gaps
 	)
-	dimnames(V_cube) <- vdn
 	uv <- .lda_align_uv_cube(
-		U_cube,
-		V_cube,
+		uv$U,
+		uv[["V"]],
 		weights_u = transition_u,
 		weights_v = transition_v
 	)
@@ -1502,79 +1513,62 @@
 	ridge = 1e-6,
 	gaps = NULL
 ) {
-	Tt <- dim(Z)[3L]
-	RA <- dim(U_cube)[2L]
-	RB <- dim(V_cube)[2L]
-	target <- array(0, dim = dim(Z))
-	for (t in seq_len(Tt)) {
-		target[, , t] <- Z[, , t] - Xb[, , t] -
-			outer(a_mat[, t], b_mat[, t], "+")
-	}
-	mask <- is.finite(Z)
-	V_eff <- array(
-		0,
-		dim = c(dim(V_cube)[1L], RA, Tt),
-		dimnames = list(
-			dimnames(V_cube)[[1L]],
-			dimnames(U_cube)[[2L]],
-			dimnames(V_cube)[[3L]]
-		)
-	)
-	for (t in seq_len(Tt)) {
-		Vt <- matrix(V_cube[, , t], nrow = dim(V_cube)[1L], ncol = RB)
-		V_eff[, , t] <- Vt %*% t(G)
-	}
-	udn <- dimnames(U_cube)
-	vdn <- dimnames(V_cube)
-	gdn <- dimnames(G)
-	U_cube <- .lda_update_uv_path_block(
+	target <- .lda_uv_target(Z, Xb, a_mat, b_mat)
+	uv <- .lda_update_uv_sides(
 		target,
-		mask,
+		is.finite(Z),
+		U_cube,
+		V_cube,
+		G,
 		W,
-		V_eff,
-		margin = "row",
-		lambda_uv = lambda_uv,
-		rho_uv = rho_uv,
-		transition_weights = transition_u,
-		level_prec = level_prec,
-		ridge = ridge,
-		gaps = gaps
+		lambda_uv,
+		rho_uv,
+		transition_u,
+		transition_v,
+		level_prec,
+		ridge,
+		gaps
 	)
-	dimnames(U_cube) <- udn
-	U_eff <- array(
-		0,
-		dim = c(dim(U_cube)[1L], RB, Tt),
-		dimnames = list(
-			dimnames(U_cube)[[1L]],
-			dimnames(V_cube)[[2L]],
-			dimnames(U_cube)[[3L]]
-		)
-	)
-	for (t in seq_len(Tt)) {
-		Ut <- matrix(U_cube[, , t], nrow = dim(U_cube)[1L], ncol = RA)
-		U_eff[, , t] <- Ut %*% G
-	}
-	V_cube <- .lda_update_uv_path_block(
-		target,
-		mask,
-		W,
-		U_eff,
-		margin = "col",
-		lambda_uv = lambda_uv,
-		rho_uv = rho_uv,
-		transition_weights = transition_v,
-		level_prec = level_prec,
-		ridge = ridge,
-		gaps = gaps
-	)
-	dimnames(V_cube) <- vdn
-	dimnames(G) <- gdn
 	list(
-		U = U_cube,
-		V = V_cube,
+		U = uv$U,
+		V = uv[["V"]],
 		G = G,
-		Oarr = .lda_uvg_to_o_array(U_cube, V_cube, G)
+		Oarr = .lda_uvg_to_o_array(uv$U, uv[["V"]], G)
 	)
+}
+
+# one side of a static bipartite multiplicative block: each actor's factor row (by_row: a sender's
+# row of U, else a receiver's row of V) solved given the other side's factors `other` and the core
+# G (one matrix, or one per period)
+.lda_bip_g_side <- function(target, mask, W, own, other, G, by_row, ridge, level_prec) {
+	dg <- dim(G)
+	Rs <- ncol(own)
+	RA <- if (by_row) Rs else ncol(other)
+	RB <- if (by_row) ncol(other) else Rs
+	Tt <- dim(target)[3L]
+	for (i in seq_len(nrow(own))) {
+		H <- diag(level_prec + ridge, Rs)
+		g <- numeric(Rs)
+		for (t in seq_len(Tt)) {
+			cl <- .lda_cells(mask, W, i, t, by_row)
+			if (is.null(cl)) next
+			jj <- cl$idx
+			wt <- cl$wt
+			Gt <- if (length(dg) == 3L) matrix(G[, , t], RA, RB) else G
+			Xt <- matrix(0, length(jj), Rs)
+			if (by_row) {
+				for (m in seq_along(jj)) Xt[m, ] <- as.numeric(other[jj[m], ] %*% t(Gt))
+			} else {
+				for (m in seq_along(jj)) Xt[m, ] <- as.numeric(other[jj[m], ] %*% Gt)
+			}
+			Xtw <- Xt * sqrt(wt)
+			H <- H + crossprod(Xtw)
+			y <- if (by_row) target[i, jj, t] else target[jj, i, t]
+			g <- g + as.numeric(crossprod(Xt, wt * y))
+		}
+		own[i, ] <- .ae_safe_solve(H, g)
+	}
+	own
 }
 
 .lda_update_static_uv_bip_g <- function(
@@ -1587,55 +1581,11 @@
 	ridge = 1e-6,
 	level_prec = 0
 ) {
-	dg <- dim(G)
-	RA <- ncol(U)
-	RB <- ncol(V)
-	Tt <- dim(target)[3L]
 	udn <- dimnames(U)
 	vdn <- dimnames(V)
-
-	for (i in seq_len(nrow(U))) {
-		H <- diag(level_prec + ridge, RA)
-		g <- numeric(RA)
-		for (t in seq_len(Tt)) {
-			ok <- mask[i, , t]
-			if (!any(ok)) next
-			wt <- W[i, ok, t]
-			keep <- is.finite(wt) & wt > 0
-			if (!any(keep)) next
-			jj <- which(ok)[keep]
-			wt <- wt[keep]
-			Gt <- if (length(dg) == 3L) matrix(G[, , t], RA, RB) else G
-			Xt <- matrix(0, length(jj), RA)
-			for (m in seq_along(jj)) Xt[m, ] <- as.numeric(V[jj[m], ] %*% t(Gt))
-			Xtw <- Xt * sqrt(wt)
-			H <- H + crossprod(Xtw)
-			g <- g + as.numeric(crossprod(Xt, wt * target[i, jj, t]))
-		}
-		U[i, ] <- .ae_safe_solve(H, g)
-	}
+	U <- .lda_bip_g_side(target, mask, W, U, V, G, by_row = TRUE, ridge = ridge, level_prec = level_prec)
 	dimnames(U) <- udn
-
-	for (j in seq_len(nrow(V))) {
-		H <- diag(level_prec + ridge, RB)
-		g <- numeric(RB)
-		for (t in seq_len(Tt)) {
-			ok <- mask[, j, t]
-			if (!any(ok)) next
-			wt <- W[ok, j, t]
-			keep <- is.finite(wt) & wt > 0
-			if (!any(keep)) next
-			ii <- which(ok)[keep]
-			wt <- wt[keep]
-			Gt <- if (length(dg) == 3L) matrix(G[, , t], RA, RB) else G
-			Xt <- matrix(0, length(ii), RB)
-			for (m in seq_along(ii)) Xt[m, ] <- as.numeric(U[ii[m], ] %*% Gt)
-			Xtw <- Xt * sqrt(wt)
-			H <- H + crossprod(Xtw)
-			g <- g + as.numeric(crossprod(Xt, wt * target[ii, j, t]))
-		}
-		V[j, ] <- .ae_safe_solve(H, g)
-	}
+	V <- .lda_bip_g_side(target, mask, W, V, U, G, by_row = FALSE, ridge = ridge, level_prec = level_prec)
 	dimnames(V) <- vdn
 	list(
 		U = U,
@@ -1666,13 +1616,10 @@
 		Ut <- if (length(du) == 3L) matrix(U[, , t], nrow = du[1L], ncol = RA) else U
 		Vt <- if (length(dv) == 3L) matrix(V[, , t], nrow = dv[1L], ncol = RB) else V
 		for (i in seq_len(nrow(target))) {
-			ok <- mask[i, , t]
-			if (!any(ok)) next
-			wt <- W[i, ok, t]
-			keep <- is.finite(wt) & wt > 0
-			if (!any(keep)) next
-			jj <- which(ok)[keep]
-			wt <- wt[keep]
+			cl <- .lda_cells(mask, W, i, t, by_row = TRUE)
+			if (is.null(cl)) next
+			jj <- cl$idx
+			wt <- cl$wt
 			yt <- target[i, jj, t]
 			for (m in seq_along(jj)) {
 				x <- as.vector(outer(Ut[i, ], Vt[jj[m], ]))
@@ -1687,26 +1634,86 @@
 	out
 }
 
+# the transition weights of one side's t position paths: its actors' presence times the weights of
+# its moves
+.lda_t_side_transitions <- function(X, presence, rho_uv, lambda_uv) {
+	.lda_combine_transition_weights(
+		.lda_t_transition_weights(X, rho_uv, lambda_uv),
+		.lda_transition_from_presence(presence)
+	)
+}
+
+# the scales of a bipartite multiplicative term U G V' balanced: U, V and G rescaled (the product
+# unchanged) so the three penalties (level prior, and path smoothness of moving positions) are
+# equal at their geometric mean; NULL when a penalty is not finite and positive
+.lda_balance_bip <- function(U, V, G_static, transition_u, transition_v, prep, dynamic_uv, lambda_uv, rho_uv, level_prec_uv, level_prec_g) {
+	penalty_side <- function(cube, transition) {
+		value <- level_prec_uv * sum(cube^2)
+		if (isTRUE(dynamic_uv) && prep$Tt > 1L) {
+			for (i in seq_len(dim(cube)[1L])) {
+				P <- .lda_path_penalty_weighted(
+					prep$Tt,
+					lambda_uv,
+					if (is.null(transition)) NULL else transition[i, ],
+					rho_uv,
+					prep$uv_gaps
+				)
+				for (r in seq_len(dim(cube)[2L])) value <- value +
+					drop(crossprod(cube[i, r, ], P %*% cube[i, r, ]))
+			}
+		}
+		value
+	}
+	pu <- penalty_side(U, transition_u)
+	pv <- penalty_side(V, transition_v)
+	pg <- level_prec_g * sum(G_static^2)
+	if (!(all(is.finite(c(pu, pv, pg))) && min(pu, pv, pg) > 0)) return(NULL)
+	common <- exp(mean(log(c(pu, pv, pg))))
+	su <- sqrt(common / pu); sv <- sqrt(common / pv)
+	list(U = U * su, V = V * sv, G_static = G_static / (su * sv))
+}
+
 # degrees of freedom of the heavy-tailed transition kind
 .lda_t_nu <- 4
+
+# arguments the dynamic fast route does not act on are refused before anything is fitted: a bootstrap
+# and its settings (its intervals are those of its empirical-Bayes estimator) and multistart (its
+# start-sensitivity check is als_stability). `args` are the names given
+.lda_refuse_unused <- function(args, call = parent.frame()) {
+	boot <- intersect(args, c("bootstrap", "bootstrap_type", "bootstrap_block_length", "bootstrap_seed"))
+	if (length(boot)) {
+		.lame_abort(c(
+			"{.fn lame} with {.code method = \"als\"} and moving terms does not run a bootstrap: {.arg {boot}} {?is/are} not used.",
+			"i" = "Drop {.arg {boot}}: this fit's intervals are the Laplace (for a normal panel, exact Gaussian) errors of its empirical-Bayes estimator, which {.fn confint}, {.fn summary} and {.fn vcov} report. For posterior intervals fit with {.code method = \"mcmc\"}."
+		), class = c("lame_dynamic_eb_unsupported", "lame_als_unused_argument", "lame_bad_argument"), call = call)
+	}
+	if ("multistart" %in% args) {
+		.lame_abort(c(
+			"{.fn lame} with {.code method = \"als\"} and moving terms does not run {.arg multistart}.",
+			"i" = "Drop {.arg multistart}; {.arg als_stability} checks the fit's sensitivity to its start on this route."
+		), class = c("lame_als_unused_argument", "lame_bad_argument"), call = call)
+	}
+	invisible(NULL)
+}
 
 # the t kind is not fitted on bipartite panels: the interaction matrix carries
 # the scale of the positions, so the innovations the weights read stay small and
 # the fit is in effect an ar1 fit with a stiffer penalty. lame() and
 # lame_dynamic_als() refuse it with this message
 .lda_refuse_bipartite_t <- function(caller = c("lame", "lame_dynamic_als")) {
-	caller <- match.arg(caller)
+	caller <- .chk_choice(caller)
 	head <- if (identical(caller, "lame")) {
 		"{.code dynamic_uv_kind = \"t\"} with {.code method = \"als\"} is not available for bipartite networks."
 	} else {
-		"{.fn lame_dynamic_als} does not fit {.code dynamic_uv_kind = \"t\"} on bipartite networks."
+		"The fast route of {.fn lame} does not fit {.code dynamic_uv_kind = \"t\"} on bipartite networks."
 	}
-	cli::cli_abort(
+	.lame_abort(
 		c(
 			head,
 			"i" = "On simulated bipartite t panels its transition weights never marked a transition as heavy (all stayed between 1.2 and 1.5), so it fitted the latent product no differently from the {.val ar1} kind (correlation with the generating product 0.68 against 0.68).",
 			"i" = "Use {.code lame(..., dynamic_uv = TRUE, dynamic_uv_kind = \"ar1\")} with {.code method = \"als\"} or {.code method = \"mcmc\"}."
 		),
+		class = c("lame_dynamic_uv_kind_unsupported", "lame_als_model_argument"),
 		call = parent.frame()
 	)
 }
@@ -1807,7 +1814,7 @@
 	seed = 6886,
 	call_args = list()
 ) {
-	starts <- match.arg(starts)
+	starts <- .chk_choice(starts)
 	n_start <- if (identical(starts, "quick")) 2L else 4L
 	refits <- vector("list", n_start)
 	for (s in seq_len(n_start)) {
@@ -1820,11 +1827,11 @@
 		args$call <- NULL
 		refits[[s]] <- tryCatch(
 			# a restart keeps the estimator of the fit it restarts
-			.ae_notes_isolated(do.call(lame_dynamic_als, args)),
-			error = function(e) {
+			.ae_notes_isolated(do.call("lame_dynamic_als", args)),
+			error = .lame_halt_through(function(e) {
 				.ae_note_fallback("stability_restart")
 				e
-			}
+			})
 		)
 	}
 	ok <- vapply(refits, function(x) inherits(x, "lame_dynamic_als"), logical(1))
@@ -1923,21 +1930,9 @@
 	}
 	pen_ab <- 0
 	if (isTRUE(dynamic_ab) && lambda_ab > 0 && prep$Tt > 1L) {
-		for (i in seq_len(nrow(a_mat))) {
-			d <- if (is.null(prep$ab_gaps)) a_mat[i, -1L] - rho_ab * a_mat[i, -prep$Tt] else
-				as.numeric(.lda_gap_innov(a_mat[i, , drop = FALSE], rho_ab, prep$ab_gaps))
-			wa <- if (is.null(transition_a)) rep(1, prep$Tt - 1L) else
-				pmax(0, transition_a[i, -1L])
-			pen_ab <- pen_ab + lambda_ab * sum(wa * d^2)
-		}
+		pen_ab <- .fast_path_pen(pen_ab, a_mat, transition_a, rho_ab, lambda_ab, prep$Tt, prep$ab_gaps)
 		if (!isTRUE(symmetric)) {
-			for (j in seq_len(nrow(b_mat))) {
-				d <- if (is.null(prep$ab_gaps)) b_mat[j, -1L] - rho_ab * b_mat[j, -prep$Tt] else
-					as.numeric(.lda_gap_innov(b_mat[j, , drop = FALSE], rho_ab, prep$ab_gaps))
-				wb <- if (is.null(transition_b)) rep(1, prep$Tt - 1L) else
-					pmax(0, transition_b[j, -1L])
-				pen_ab <- pen_ab + lambda_ab * sum(wb * d^2)
-			}
+			pen_ab <- .fast_path_pen(pen_ab, b_mat, transition_b, rho_ab, lambda_ab, prep$Tt, prep$ab_gaps)
 		}
 	}
 	pen_beta <- 0
@@ -1964,39 +1959,10 @@
 		pen_uv <- .lda_t_path_penalty(U, rho_uv, lambda_uv, pres_u) +
 			.lda_t_path_penalty(V, rho_uv, lambda_uv, pres_v)
 	} else if (isTRUE(dynamic_uv) && lambda_uv > 0 && prep$Tt > 1L &&
-			!is.null(U) && !is.null(V) && length(dim(U)) == 3L &&
-			!is.null(prep$uv_gaps)) {
-		# unequal time gaps: each transition's innovation in units of a unit gap's
-		for (i in seq_len(dim(U)[1L])) {
-			wu <- if (is.null(transition_u)) rep(1, prep$Tt - 1L) else
-				pmax(0, transition_u[i, -1L])
-			pen_uv <- pen_uv + lambda_uv * sum(
-				wu * colSums(.lda_gap_innov(U[i, , , drop = FALSE], rho_uv, prep$uv_gaps)^2)
-			)
-		}
-		for (j in seq_len(dim(V)[1L])) {
-			wv <- if (is.null(transition_v)) rep(1, prep$Tt - 1L) else
-				pmax(0, transition_v[j, -1L])
-			pen_uv <- pen_uv + lambda_uv * sum(
-				wv * colSums(.lda_gap_innov(V[j, , , drop = FALSE], rho_uv, prep$uv_gaps)^2)
-			)
-		}
-	} else if (isTRUE(dynamic_uv) && lambda_uv > 0 && prep$Tt > 1L &&
 			!is.null(U) && !is.null(V) && length(dim(U)) == 3L) {
-		for (i in seq_len(dim(U)[1L])) {
-			d <- U[i, , -1L, drop = FALSE] -
-				rho_uv * U[i, , -prep$Tt, drop = FALSE]
-			wu <- if (is.null(transition_u)) rep(1, prep$Tt - 1L) else
-				pmax(0, transition_u[i, -1L])
-			pen_uv <- pen_uv + lambda_uv * sum(wu * colSums(d^2, dims = 2L))
-		}
-		for (j in seq_len(dim(V)[1L])) {
-			d <- V[j, , -1L, drop = FALSE] -
-				rho_uv * V[j, , -prep$Tt, drop = FALSE]
-			wv <- if (is.null(transition_v)) rep(1, prep$Tt - 1L) else
-				pmax(0, transition_v[j, -1L])
-			pen_uv <- pen_uv + lambda_uv * sum(wv * colSums(d^2, dims = 2L))
-		}
+		# with unequal time gaps each transition's innovation is in units of a unit gap's
+		pen_uv <- .fast_path_pen(pen_uv, U, transition_u, rho_uv, lambda_uv, prep$Tt, prep$uv_gaps)
+		pen_uv <- .fast_path_pen(pen_uv, V, transition_v, rho_uv, lambda_uv, prep$Tt, prep$uv_gaps)
 	}
 	# fixed-precision marginal level prior on the multiplicative terms, matching
 	# the diag(level_prec) of the factor block solves
@@ -2145,9 +2111,9 @@
 			beta_names = character(0)
 		))
 	}
-
+	# the penalised fit runs only as the warm start of a directed sampler (lame()), so each margin is
+	# decomposed on its own
 	Tt <- prep$Tt
-	obs_count <- apply(!is.na(prep$Yarr), c(1, 2), sum)
 	obs_row_time <- matrix(FALSE, prep$nr, Tt)
 	obs_col_time <- matrix(FALSE, prep$nc, Tt)
 	for (t in seq_len(Tt)) {
@@ -2157,37 +2123,8 @@
 	}
 	dimnames(obs_row_time) <- list(prep$row_names, prep$time_names)
 	dimnames(obs_col_time) <- list(prep$col_names, prep$time_names)
-	if (isTRUE(symmetric)) obs_count <- obs_count + t(obs_count)
 	active_row_time <- obs_row_time
 	active_col_time <- obs_col_time
-
-	if (isTRUE(symmetric)) {
-		W_node <- prep$W_row
-		if (!is.null(prep$W_col)) {
-			W_node <- if (is.null(W_node)) prep$W_col else cbind(W_node, prep$W_col)
-		}
-		W_node_arr <- .lda_bind_node_arrays(prep$W_row_arr, prep$W_col_arr)
-		active_sym_time <- obs_row_time | obs_col_time
-		dec <- .lda_decompose_margin_node_paths(
-			coef_path,
-			a_mat,
-			W_node,
-			active_sym_time,
-			prep$time_names,
-			intercept_multiplier = 2,
-			W_arr = W_node_arr,
-			presence = prep$row_presence
-		)
-		coef_path <- dec$coef_path
-		a_mat <- dec$e_mat
-		b_mat <- a_mat
-		return(list(
-			coef_path = coef_path,
-			a_mat = a_mat,
-			b_mat = b_mat,
-			beta_names = dec$beta_names
-		))
-	}
 
 	dec_r <- .lda_decompose_margin_node_paths(
 		coef_path,
@@ -2293,46 +2230,15 @@
 	nc <- prep$nc
 	Tt <- prep$Tt
 	if (is.null(Oarr)) Oarr <- .lda_o_array(Omat, Tt)
-	objective_diff <- diff(objective_trace)
-	objective_increase_tol <- 1e-10 * (abs(utils::head(objective_trace, -1L)) + 1)
-	if (length(reweight_steps)) {
-		keep_diff <- setdiff(seq_along(objective_diff), reweight_steps)
-		objective_diff <- objective_diff[keep_diff]
-		objective_increase_tol <- objective_increase_tol[keep_diff]
-	}
-	objective_increases <- if (length(objective_diff) > 0L) {
-		sum(objective_diff > objective_increase_tol, na.rm = TRUE)
-	} else {
-		0L
-	}
-	max_objective_increase <- if (length(objective_diff) > 0L) {
-		max(c(0, objective_diff), na.rm = TRUE)
-	} else {
-		0
-	}
-	objective_label <- if (identical(family, "normal")) {
-		"penalized least-squares objective"
-	} else {
-		"penalized IRLS working objective"
-	}
-	# the non-normal working objective is comparable only within one IRLS working
-	# problem, so the fit reports and stores the penalized deviance on the data
-	# scale; accepted deviances are non-increasing and the running minimum ends on
-	# the returned state
-	pdev_trace <- if (!identical(family, "normal") && length(irls_trace) > 0L) {
-		cummin(as.numeric(irls_trace))
-	} else NULL
-	reported_objective <- if (!is.null(pdev_trace)) {
-		pdev_trace[length(pdev_trace)]
-	} else {
-		objective_trace[length(objective_trace)]
-	}
-	reported_label <- if (!is.null(pdev_trace)) {
-		"penalized deviance"
-	} else {
-		objective_label
-	}
-	descent_history <- if (!is.null(pdev_trace)) pdev_trace else objective_trace
+	os <- .lda_objective_summary(objective_trace, reweight_steps, family, irls_trace)
+	objective_increases <- os$objective_increases
+	max_objective_increase <- os$max_objective_increase
+	objective_label <- os$objective_label
+	pdev_trace <- os$pdev_trace
+	reported_objective <- os$reported_objective
+	reported_label <- os$reported_label
+	descent_history <- os$descent_history
+	rm(os)
 	Omat_store <- if (isTRUE(dynamic_uv)) {
 		rowMeans(Oarr, dims = 2L)
 	} else Omat
@@ -2349,34 +2255,14 @@
 		symmetric = symmetric,
 		beta_dyn = beta_dyn
 	)
-	fitted_list <- vector("list", Tt)
-	resid_list <- vector("list", Tt)
-	Zresid <- if (is.null(Zwork)) prep$Yarr else Zwork
-	ve_num <- 0
-	ve_den <- 0
-	vew_num <- 0 # weighted (working-scale) numerator
-	for (t in seq_len(Tt)) {
-		fitted_list[[t]] <- .ae_link_inverse(EZ[[t]], family, link)
-		if (!prep$bip && nr == nc) {
-			diag(EZ[[t]]) <- NA_real_
-			diag(fitted_list[[t]]) <- NA_real_
-		}
-		dimnames(EZ[[t]]) <- list(prep$row_names, prep$col_names)
-		dimnames(fitted_list[[t]]) <- list(prep$row_names, prep$col_names)
-		ok <- is.finite(Zresid[, , t])
-		r <- Zresid[, , t] - EZ[[t]]
-		resid_list[[t]] <- r
-		ve_num <- ve_num + sum(r[ok]^2)
-		ve_den <- ve_den + sum(ok)
-		if (!is.null(obs_weights)) {
-			wt <- obs_weights[, , t]
-			okw <- ok & is.finite(wt)
-			vew_num <- vew_num + sum(wt[okw] * r[okw]^2)
-		}
-	}
-	names(EZ) <- prep$time_names
-	names(fitted_list) <- prep$time_names
-	names(resid_list) <- prep$time_names
+	cells <- .lda_fit_cells(prep, EZ, family, link, Zwork, obs_weights)
+	EZ <- cells$EZ
+	fitted_list <- cells$fitted_list
+	resid_list <- cells$resid_list
+	ve_num <- cells$ve_num
+	ve_den <- cells$ve_den
+	vew_num <- cells$vew_num
+	rm(cells)
 	ve <- if (ve_den > 0) ve_num / ve_den else NA_real_
 	pois_latent_var <- 0
 	obs_mask <- is.finite(prep$Yarr)
@@ -2384,10 +2270,11 @@
 	# weighted mean square (quasi-likelihood dispersion), since the IRLS weights
 	# carry the heteroskedasticity. df_static counts the static mean-model blocks;
 	# path df are added below
+	active <- .lda_active_actors(obs_mask)
 	df_static <- .ae_df_mean(
 		prep$p_dyad,
-		sum(rowSums(apply(obs_mask, c(1, 2), sum)) > 0),
-		sum(colSums(apply(obs_mask, c(1, 2), sum)) > 0),
+		sum(active$row),
+		sum(active$col),
 		max(R, R_row, R_col, 0L),
 		symmetric
 	)
@@ -2398,78 +2285,19 @@
 	# directions are subtracted on the same effective-period scale: one per margin
 	# for the additive effects, and 2r + r^2 (centring and rotation of u_t v_t')
 	# for the positions. without a penalty this is the per-period parameter count
+	wgt <- .lda_cell_weights(obs_weights, obs_mask)
 	df_paths <- 0
 	if (isTRUE(dynamic_ab) && Tt > 1L && !isTRUE(beta_dyn$any)) {
-		level_prec_path <- if (!identical(family, "normal")) .lda_level_prec else 0
-		transition_a_df <- .lda_transition_from_presence(prep$row_presence)
-		transition_b_df <- if (symmetric) NULL else .lda_transition_from_presence(prep$col_presence)
-		path_df <- function(den_mat, transition) {
-			n <- nrow(den_mat)
-			if (n == 0L) return(0)
-			total <- 0
-			for (i in seq_len(n)) {
-				tw <- if (is.null(transition)) NULL else transition[i, ]
-				Hi <- .lda_path_hessian(
-					den_mat[i, ],
-					lambda_ab,
-					"ar1",
-					rho_ab,
-					tw,
-					level_prec_path,
-					gaps = prep$ab_gaps
-				)
-				Si <- tryCatch(solve(Hi), error = function(e) .lda_safe_pinv(Hi))
-				total <- total + sum(diag(Si) * den_mat[i, ])
-			}
-			total
-		}
-		wgt <- if (is.null(obs_weights)) {
-			array(as.numeric(obs_mask), dim(obs_mask))
-		} else {
-			obs_weights
-		}
-		den_a <- matrix(0, nr, Tt)
-		den_b <- matrix(0, nc, Tt)
-		for (t in seq_len(Tt)) {
-			wt <- wgt[, , t]
-			wt[!obs_mask[, , t]] <- 0
-			wt[!is.finite(wt) | wt < 0] <- 0
-			if (symmetric) {
-				den_a[, t] <- rowSums(wt) + colSums(wt)
-			} else {
-				den_a[, t] <- rowSums(wt)
-				den_b[, t] <- colSums(wt)
-			}
-		}
-		tr_a <- path_df(den_a, transition_a_df)
-		n_act_a <- max(sum(rowSums(den_a) > 0), 1)
-		df_paths <- tr_a - tr_a / n_act_a
-		if (!symmetric) {
-			tr_b <- path_df(den_b, transition_b_df)
-			n_act_b <- max(sum(rowSums(den_b) > 0), 1)
-			df_paths <- df_paths + tr_b - tr_b / n_act_b
-		}
-		# the paths replace the static additive effects in df_static
-		df_paths <- df_paths - if (symmetric) {
-			max(sum(rowSums(den_a) > 0) - 1L, 0L)
-		} else {
-			max(sum(rowSums(den_a) > 0) - 1L, 0L) + max(sum(rowSums(den_b) > 0) - 1L, 0L)
-		}
-		# a symmetric fit pools the row-i and column-i cells into one path, so tr_a is
-		# on the unique-pair scale while ve_den and df_static count each pair twice
-		if (symmetric) df_paths <- 2 * df_paths
+		df_paths <- .lda_ab_paths_df(prep, family, symmetric, wgt, obs_mask, lambda_ab, rho_ab)
 	}
 	# regression paths share information with the additive paths: count their
 	# joint constrained smoother in place of the static count
 	if (isTRUE(beta_dyn$any)) {
-		mean_weights <- if (is.null(obs_weights)) {
-			array(as.numeric(obs_mask), dim(obs_mask))
-		} else obs_weights
 		mean_df <- .lda_joint_mean_df(
 			prep,
 			names(beta_dyn$mask),
 			beta_dyn,
-			mean_weights,
+			wgt,
 			dynamic_ab,
 			lambda_ab,
 			rho_ab,
@@ -2481,207 +2309,46 @@
 		)
 		base_mean_df <- .ae_df_mean(
 			prep$p_dyad,
-			sum(rowSums(apply(obs_mask, c(1, 2), sum)) > 0),
-			sum(colSums(apply(obs_mask, c(1, 2), sum)) > 0),
+			sum(active$row),
+			sum(active$col),
 			0L,
 			symmetric
 		)
 		if (symmetric) base_mean_df <- 2 * base_mean_df
 		df_paths <- mean_df - base_mean_df
 	}
-	# position paths (directed and bipartite, ar1 and t kinds): each actor's path
-	# is the penalized solve of .lda_update_uv_path_block() given the other margin.
-	# for the t kind the curvature at the fit adds 2 phi''(ss) (D'e)(D'e)' per
-	# transition to the weighted quadratic, with phi''(ss) = -2 lambda^2 w^2 / (nu + r)
-	R_uv <- if (is.array(U) && length(dim(U)) == 3L) dim(U)[2L] else 0L
-	R_uv_col <- if (is.array(V) && length(dim(V)) == 3L) dim(V)[2L] else 0L
-	G_uv <- if (prep$bip) G_static else NULL
-	bip_uv_ok <- !prep$bip || (is.matrix(G_uv) && nrow(G_uv) == R_uv &&
-			ncol(G_uv) == R_uv_col && all(is.finite(G_uv)))
-	if (isTRUE(dynamic_uv) && dynamic_uv_kind %in% c("ar1", "t") && !symmetric &&
-			bip_uv_ok && R_uv > 0L && R_uv_col > 0L && Tt > 1L) {
-		wgt_uv <- if (is.null(obs_weights)) {
-			array(as.numeric(obs_mask), dim(obs_mask))
-		} else {
-			obs_weights
-		}
-		t_kind <- identical(dynamic_uv_kind, "t")
-		uv_trace <- function(other_cube, margin, transition, own_cube) {
-			n_path <- if (identical(margin, "row")) nr else nc
-			Rm <- dim(other_cube)[2L]
-			total <- 0
-			n_act <- 0L
-			for (i in seq_len(n_path)) {
-				tw <- if (is.null(transition)) rep(1, Tt) else transition[i, ]
-				Kd <- matrix(0, Rm * Tt, Rm * Tt)
-				for (t in seq_len(Tt)) {
-					blk <- ((t - 1L) * Rm + 1L):(t * Rm)
-					if (identical(margin, "row")) {
-						ok <- obs_mask[i, , t]; wt <- wgt_uv[i, , t]
-					} else {
-						ok <- obs_mask[, i, t]; wt <- wgt_uv[, i, t]
-					}
-					keep <- ok & is.finite(wt) & wt > 0
-					if (!any(keep)) next
-					Xt <- matrix(other_cube[keep, , t], ncol = Rm)
-					Kd[blk, blk] <- crossprod(Xt * sqrt(wt[keep]))
-				}
-				if (!any(Kd != 0)) next
-				n_act <- n_act + 1L
-				P <- kronecker(
-					.lda_path_penalty_weighted(Tt, lambda_uv, tw, rho_uv, prep$uv_gaps),
-					diag(Rm)
-				)
-				if (t_kind) {
-					x <- matrix(own_cube[i, , ], Rm, Tt)
-					for (t in 2:Tt) {
-						w <- tw[t]
-						if (!is.finite(w) || w <= 0) next
-						e <- x[, t] - rho_uv * x[, t - 1L]
-						g <- numeric(Rm * Tt)
-						g[((t - 1L) * Rm + 1L):(t * Rm)] <- e
-						g[((t - 2L) * Rm + 1L):((t - 1L) * Rm)] <- -rho_uv * e
-						phi2 <- -2 * lambda_uv^2 * w^2 / (.lda_t_nu + Rm)
-						P <- P + 2 * phi2 * tcrossprod(g)
-					}
-				}
-				H <- Kd + P + diag((.lda_level_prec + 1e-6) * uv_unit_f, Rm * Tt)
-				S <- tryCatch(solve(H, Kd), error = function(e) .lda_safe_pinv(H) %*% Kd)
-				total <- total + sum(diag(S))
-			}
-			list(tr = total, n = n_act)
-		}
-		# row paths are solved against v_t g' and column paths against u_t g on a
-		# bipartite fit, against v_t and u_t otherwise
-		V_other <- V; U_other <- U
-		if (prep$bip) {
-			V_other <- array(0, dim = c(dim(V)[1L], R_uv, Tt))
-			U_other <- array(0, dim = c(dim(U)[1L], R_uv_col, Tt))
-			for (t in seq_len(Tt)) {
-				V_other[, , t] <- matrix(V[, , t], ncol = R_uv_col) %*% t(G_uv)
-				U_other[, , t] <- matrix(U[, , t], ncol = R_uv) %*% G_uv
-			}
-		}
-		tu <- uv_trace(V_other, "row", transition_u, U)
-		tv <- uv_trace(U_other, "col", transition_v, V)
-		if (tu$n > 0L && tv$n > 0L) {
-			t_eff <- (tu$tr + tv$tr) / (tu$n * R_uv + tv$n * R_uv_col)
-			# per effective period: the centring of each margin and the directions the two
-			# conditional traces share (rotation of u_t v_t', or the r_row x r_col span of
-			# u_t k v_t' on a bipartite fit)
-			df_uv <- if (prep$bip) {
-				# the joint trace already leaves out the directions u_t a, v_t b with
-				# a g b' = g, so only the centring of each margin is removed
-				.lda_bip_joint_trace(
-					U,
-					V,
-					G_uv,
-					resid_list,
-					obs_mask,
-					wgt_uv,
-					lambda_uv,
-					rho_uv,
-					transition_u,
-					transition_v,
-					row_unit = uv_unit_f,
-					gaps = prep$uv_gaps
-				) -
-					(R_uv + R_uv_col) * t_eff
-			} else {
-				tu$tr + tv$tr - (R_uv + R_uv_col + R_uv * R_uv_col) * t_eff
-			}
-			# the paths replace the static rank-r count in df_static
-			R_static <- max(R, R_row, R_col, 0L)
-			df_paths <- df_paths + df_uv - R_static * (tu$n + tv$n - R_static)
-		}
-	}
-	# position paths of a symmetric fit: one path per actor, solved by
-	# .lda_update_dynamic_uv_symmetric() with a Hessian twice the unique-pair one,
-	# so its trace is on the unique-pair scale. the shared per-period directions are
-	# the centring (r) and the transformations that keep u_t s u_t' (r (r - 1) / 2),
-	# r (r + 1) / 2 in all; ve_den and df_static count each pair twice, so the net
-	# df enters twice
-	if (isTRUE(dynamic_uv) && dynamic_uv_kind %in% c("ar1", "t") && symmetric &&
-			!prep$bip && R_uv > 0L && Tt > 1L &&
-			is.array(V) && length(dim(V)) == 3L) {
-		wgt_uv <- if (is.null(obs_weights)) {
-			array(as.numeric(obs_mask), dim(obs_mask))
-		} else {
-			obs_weights
-		}
-		t_kind <- identical(dynamic_uv_kind, "t")
-		sgn <- .lda_symmetric_signs(U, V)
-		tr_sym <- 0
-		n_act <- 0L
-		for (i in seq_len(nr)) {
-			others <- seq_len(nr)[-i]
-			tw_u <- if (is.null(transition_u)) rep(1, Tt) else transition_u[i, ]
-			tw_v <- if (is.null(transition_v)) rep(1, Tt) else transition_v[i, ]
-			Kd <- matrix(0, R_uv * Tt, R_uv * Tt)
-			for (t in seq_len(Tt)) {
-				blk <- ((t - 1L) * R_uv + 1L):(t * R_uv)
-				w_row <- wgt_uv[i, others, t]
-				w_col <- wgt_uv[others, i, t]
-				w_row[!obs_mask[i, others, t] | !is.finite(w_row) | w_row < 0] <- 0
-				w_col[!obs_mask[others, i, t] | !is.finite(w_col) | w_col < 0] <- 0
-				w_tot <- w_row + w_col
-				if (!any(w_tot > 0)) next
-				Xt <- sweep(matrix(U[others, , t], ncol = R_uv), 2, sgn, "*")
-				Kd[blk, blk] <- crossprod(Xt * sqrt(w_tot))
-			}
-			if (!any(Kd != 0)) next
-			n_act <- n_act + 1L
-			P <- kronecker(
-				.lda_path_penalty_weighted(Tt, lambda_uv, tw_u, rho_uv, prep$uv_gaps) +
-					.lda_path_penalty_weighted(Tt, lambda_uv, tw_v, rho_uv, prep$uv_gaps),
-				diag(R_uv)
-			)
-			if (t_kind) {
-				x <- matrix(U[i, , ], R_uv, Tt)
-				for (t in 2:Tt) {
-					e <- x[, t] - rho_uv * x[, t - 1L]
-					g <- numeric(R_uv * Tt)
-					g[((t - 1L) * R_uv + 1L):(t * R_uv)] <- e
-					g[((t - 2L) * R_uv + 1L):((t - 1L) * R_uv)] <- -rho_uv * e
-					for (w in c(tw_u[t], tw_v[t])) {
-						if (!is.finite(w) || w <= 0) next
-						phi2 <- -2 * lambda_uv^2 * w^2 / (.lda_t_nu + R_uv)
-						P <- P + 2 * phi2 * tcrossprod(g)
-					}
-				}
-			}
-			H <- Kd + P + diag((2 * .lda_level_prec + 1e-6) * uv_unit_f, R_uv * Tt)
-			S <- tryCatch(solve(H, Kd), error = function(e) .lda_safe_pinv(H) %*% Kd)
-			tr_sym <- tr_sym + sum(diag(S))
-		}
-		if (n_act > 0L) {
-			t_eff <- tr_sym / (n_act * R_uv)
-			df_uv <- tr_sym - (R_uv * (R_uv + 1L) / 2) * t_eff
-			R_static <- max(R, R_row, R_col, 0L)
-			df_mult_static <- R_static * n_act - R_static * (R_static + 1L) %/% 2L
-			df_paths <- df_paths + 2 * (df_uv - df_mult_static)
-		}
+	if (isTRUE(dynamic_uv) && dynamic_uv_kind %in% c("ar1", "t")) {
+		df_paths <- .lda_uv_paths_df(
+			df_paths,
+			prep,
+			symmetric,
+			U,
+			V,
+			G_static,
+			resid_list,
+			obs_mask,
+			wgt,
+			lambda_uv,
+			rho_uv,
+			transition_u,
+			transition_v,
+			identical(dynamic_uv_kind, "t"),
+			max(R, R_row, R_col, 0L),
+			uv_unit_f
+		)
 	}
 	df_mean <- df_static + df_paths
-	ve_noise <- if (!is.null(obs_weights) && ve_den > 0) {
-		vew_num / max(ve_den - df_static, 1)
-	} else if (ve_den > 0) {
-		ve_num / max(ve_den - df_static, 1)
-	} else {
-		ve
-	}
+	ve_noise <- .fast_ve_noise(ve_num, vew_num, ve_den, df_static, !is.null(obs_weights), ve)
 	# binary IRLS fits report the latent-scale error variance fixed by the probit
 	# identification, as the static ALS route and the MCMC do; the working
-	# dispersion is kept as ve_working
-	ve_working <- NULL
+	# dispersion is kept as ve_working (R/fast_assemble.R)
+	ve_working <- if (!is.null(link)) .fast_ve_working(resid_list, obs_weights, family)
 	if (identical(family, "binary") && !is.null(link)) {
-		ve_working <- ve
 		ve <- 1
 	} else if (identical(family, "poisson") && identical(link, "log")) {
 		# the IRLS fit solves the marginal log mean of the lognormal Poisson model
 		# (y ~ Pois(exp(z)), z ~ N(eta, ve)); ve comes from the count overdispersion,
 		# and the level moves to the latent scale by subtracting ve / 2
-		ve_working <- ve
 		ve_lat <- .ae_pois_latent_var(prep$Yarr, EZ, obs_mask, df_mean)
 		icpt_row <- match("intercept", rownames(coef_path))
 		if (is.finite(ve_lat) && !is.na(icpt_row)) {
@@ -2707,75 +2374,30 @@
 		ve <- if (ve_den > 0) ve_num / max(ve_den - df_mean, 1) else ve
 	}
 
-	dimnames(a_mat) <- list(prep$row_names, prep$time_names)
-	dimnames(b_mat) <- list(prep$col_names, prep$time_names)
-	a_bar <- .lda_presence_row_means(a_mat, prep$row_presence)
-	b_bar <- .lda_presence_row_means(b_mat, prep$col_presence)
-	# reported va / vb are variances of the actor levels, as in the MCMC VC: under
-	# dynamic_ab they come from the cross-period covariance profile of the paths,
-	# otherwise from the empirical variance minus the first-order sampling
-	# variance. the empirical values are kept as vc_raw and vc_period
-	va_period <- if (nr > 1L) mean(.lda_presence_col_vars(a_mat, prep$row_presence), na.rm = TRUE) else NA_real_
-	vb_period <- if (symmetric) NA_real_ else
-	if (nc > 1L) mean(.lda_presence_col_vars(b_mat, prep$col_presence), na.rm = TRUE) else NA_real_
-	va_raw <- if (nr > 1L) stats::var(a_bar) else NA_real_
-	vb_raw <- if (symmetric) NA_real_ else if (nc > 1L) stats::var(b_bar) else NA_real_
-	vc_noise <- list(va = NA_real_, vb = NA_real_)
-	if (isTRUE(dynamic_ab)) {
-		sides <- list(a = .ae_path_lag_profile(a_mat, prep$row_presence))
-		if (!symmetric) sides$b <- .ae_path_lag_profile(b_mat, prep$col_presence)
-		rho_within <- .ae_path_decay_rho(sides)
-		if (!is.finite(rho_within)) rho_within <- rho_ab
-		lev_a <- .ae_path_level_var(sides$a, rho_within)
-		va <- if (is.finite(lev_a$va)) lev_a$va else va_raw
-		vb <- if (symmetric) NA_real_ else {
-			lev_b <- .ae_path_level_var(sides$b, rho_within)
-			if (is.finite(lev_b$va)) lev_b$va else vb_raw
-		}
-	} else {
-		vc_noise <- .ae_effect_noise_var(
-			obs_mask,
-			obs_weights,
-			ve_noise,
-			symmetric,
-			as.numeric(rowSums(apply(obs_mask, c(1, 2), sum)) > 0),
-			as.numeric(colSums(apply(obs_mask, c(1, 2), sum)) > 0)
-		)
-		va <- if (is.finite(va_raw) && is.finite(vc_noise$va)) max(va_raw - vc_noise$va, 0) else va_raw
-		vb <- if (is.finite(vb_raw) && is.finite(vc_noise$vb)) max(vb_raw - vc_noise$vb, 0) else vb_raw
-	}
-	cab <- if (symmetric || prep$bip) NA_real_ else
-		mean(
-			.lda_presence_col_cov(a_mat, b_mat, prep$row_presence, prep$col_presence),
-			na.rm = TRUE
-		)
-	rho <- 0
-	rho_path <- NULL
-	if (!prep$bip && !symmetric) {
-		rho_path <- rep(NA_real_, Tt)
-		names(rho_path) <- prep$time_names
-		e_ij <- numeric(0)
-		e_ji <- numeric(0)
-		for (t in seq_len(Tt)) {
-			rt <- resid_list[[t]]
-			ut <- upper.tri(rt)
-			e_t <- rt[ut]
-			et_t <- t(rt)[ut]
-			ok_t <- is.finite(e_t) & is.finite(et_t)
-			if (sum(ok_t) > 2L) {
-				rho_path[t] <- suppressWarnings(stats::cor(e_t[ok_t], et_t[ok_t]))
-				if (!is.finite(rho_path[t])) rho_path[t] <- NA_real_
-			}
-			e_ij <- c(e_ij, e_t)
-			e_ji <- c(e_ji, et_t)
-		}
-		ok <- is.finite(e_ij) & is.finite(e_ji)
-		if (sum(ok) > 2L) {
-			rho <- suppressWarnings(stats::cor(e_ij[ok], e_ji[ok]))
-			if (!is.finite(rho)) rho <- 0
-		}
-	}
-	VC <- c(va = va, cab = cab, vb = vb, rho = rho, ve = ve)
+	vcs <- .lda_fit_vc(prep, symmetric, a_mat, b_mat, active, obs_mask, obs_weights, ve_noise, dynamic_ab, rho_ab, resid_list, ve)
+	a_mat <- vcs$a_mat
+	b_mat <- vcs$b_mat
+	a_bar <- vcs$a_bar
+	b_bar <- vcs$b_bar
+	va_raw <- vcs$va_raw
+	vb_raw <- vcs$vb_raw
+	va_period <- vcs$va_period
+	vb_period <- vcs$vb_period
+	vc_noise <- vcs$vc_noise
+	rho_path <- vcs$rho_path
+	VC <- vcs$VC
+	rm(vcs)
+	# deviance of the reported fit, as the static route defines it (.ae_fit_deviance); the penalised
+	# objective the solver lowered is `objective`
+	dev_reported <- .ae_fit_deviance(
+		prep$Yarr,
+		fitted_list,
+		resid_list,
+		family,
+		link,
+		eta = EZ,
+		latent_var = pois_latent_var
+	)
 
 	coef_names <- rownames(coef_path)
 	coef_overall <- rowMeans(coef_path)
@@ -2809,35 +2431,30 @@
 		)
 	}
 
-	out <- list(
-		call = call,
-		family = family,
-		mode = mode,
-		symmetric = symmetric,
-		R = R,
-		R_row = if (prep$bip) R_row else NULL,
-		R_col = if (prep$bip) R_col else NULL,
-		longitudinal = TRUE,
-		mu = coef_overall["intercept"],
-		beta = coef_overall[-1L],
-		coef_path = coef_path,
-		beta_dynamic_per_t = coef_path,
-		beta_dynamic_mask = beta_mask,
-		beta_dynamic_groups = beta_groups,
-		BETA = BETA,
-		a = a_bar,
-		b = b_bar,
-		a_dynamic = a_mat,
-		b_dynamic = b_mat,
-		APM = a_bar,
-		BPM = b_bar,
+	# the factors with the samplers' names, and on a symmetric fit the diagonal with U L U' the product of
+	# each period (the signs of the columns where V carries them, R/fast_assemble.R)
+	if (isTRUE(symmetric) && is.null(L) && is.array(U) && is.array(V) && dim(U)[2L] > 0L) {
+		L <- .lda_symmetric_signs(array(U, c(dim(U)[1:2], max(1L, dim(U)[3L], na.rm = TRUE))),
+			array(V, c(dim(V)[1:2], max(1L, dim(V)[3L], na.rm = TRUE))))
+	}
+	U <- .lda_uv_named(U, prep$row_names, prep)
+	V <- .lda_uv_named(V, prep$col_names, prep)
+	if (!is.null(G_static)) dimnames(G_static) <- NULL
+	if (is.null(Omat_store) || !length(Omat_store)) Omat_store <- .fast_zero_product(prep$row_names, prep$col_names)
+	if (is.null(dimnames(Omat_store))) dimnames(Omat_store) <- list(prep$row_names, prep$col_names)
+	beta_block <- .fast_beta_blocks(coef_path, beta_dyn, beta_mask, beta_groups, rho_beta, dynamic_beta_kind, Tt,
+		prep$beta_gaps)
+	out <- c(
+	# model, effects, multiplicative term, fitted values and residuals under the samplers' names (R/fast_assemble.R)
+	.fast_fit_shared_fields(call, family, mode, symmetric, R, R_row, R_col, TRUE, prep, a_bar, b_bar,
+		if (isTRUE(dynamic_uv)) Oarr else Omat_store, fitted_list, resid_list),
+		.lda_path_fields(coef_overall, coef_path, beta_mask, beta_groups, BETA, a_bar, b_bar, a_mat, b_mat), list(
 		U = U,
 		V = V,
 		L = L,
 		G = if (prep$bip && R_row > 0L && R_col > 0L) G_static else NULL,
 		Omat = Omat_store,
 		Oarr = Oarr,
-		UVPM = if (isTRUE(dynamic_uv)) Oarr else Omat_store,
 		coefficients = coef_overall,
 		VC = VC,
 		s2 = ve,
@@ -2850,12 +2467,9 @@
 		df_mean = df_mean,
 		pois_latent_var = if (pois_latent_var > 0) pois_latent_var else NULL,
 		EZ = EZ,
-		fitted = fitted_list,
-		YPM = fitted_list,
-		residuals = resid_list,
 		iterations = iterations,
 		converged = converged,
-		deviance = reported_objective,
+		deviance = dev_reported,
 		objective = reported_objective,
 		objective_label = reported_label,
 		# one entry per accepted working problem for the IRLS families, one per block
@@ -2864,21 +2478,10 @@
 		objective_history = objective_trace,
 		penalized_deviance = pdev_trace,
 		n_time = Tt,
-		dims = list(n_row = nr, n_col = nc, p = length(coef_overall)),
-		row_names = prep$row_names,
-		col_names = prep$col_names,
-		x_names = coef_names[-1L],
-		time_names = prep$time_names,
-		Y = prep$Yarr,
-		X = prep$X,
-		W_row = prep$W_row,
-		W_col = prep$W_col,
-		W_row_arr = prep$W_row_arr,
-		W_col_arr = prep$W_col_arr,
-		changing_composition = isTRUE(prep$changing_composition),
-		row_presence = prep$row_presence,
-		col_presence = prep$col_presence,
-		actor_presence = prep$actor_presence,
+		dims = list(n_row = nr, n_col = nc, p = length(coef_overall))
+	),
+	# the data fields of every fast fit (R/fast_assemble.R)
+	.fast_fit_data_fields(prep, coef_names[-1L]), list(
 		dynamic_uv = isTRUE(dynamic_uv),
 		dynamic_uv_kind = if (isTRUE(dynamic_uv)) dynamic_uv_kind else NULL,
 		dynamic_ab = isTRUE(dynamic_ab),
@@ -2895,34 +2498,10 @@
 		sigma_ab = if (isTRUE(dynamic_ab)) {
 			.lda_innov_sd(if (isTRUE(symmetric)) list(a_mat) else list(a_mat, b_mat), rho_ab, Tt, prep$ab_gaps)
 		} else NULL,
-		rho_beta = if (isTRUE(beta_dyn$any)) rho_beta else NULL,
-		# only evolving coefficients carry innovations; a static row would add
-		# (1 - rho) times its level to the scale
-		sigma_beta = if (isTRUE(beta_dyn$any) && any(beta_mask) &&
-				nrow(coef_path) == length(beta_mask)) {
-			# difference each row at its own persistence (1 for an rw1 intercept among ar1 blocks), an ar1
-			# row about its long-run mean
-			rho_rows <- if (is.null(beta_dyn$rho_k)) rho_beta else
-				c(beta_dyn$rho_k, rep(rho_beta, length(beta_mask)))[seq_along(beta_mask)][beta_mask]
-			rho_rows <- rep_len(rho_rows, sum(beta_mask))
-			rows <- coef_path[beta_mask, , drop = FALSE]
-			mu_rows <- vapply(
-				seq_len(nrow(rows)),
-				function(j) .lda_beta_path_mean(rows[j, ], dynamic_beta_kind, rho_rows[j]),
-				0
-			)
-			# over unequal time gaps a random-walk row takes the gaps (increments of variance d)
-			if (is.null(prep$beta_gaps)) .lda_innov_sd(rows - mu_rows, rho_rows, Tt) else {
-				innov <- unlist(lapply(seq_len(nrow(rows)), function(j) {
-					x <- matrix(rows[j, ] - mu_rows[j], 1L)
-					if (rho_rows[j] >= 1 || identical(dynamic_beta_kind, "rw1")) .lda_gap_innov(x, 1, prep$beta_gaps) else
-						x[, -1L] - rho_rows[j] * x[, -Tt]
-				}))
-				innov <- innov[is.finite(innov)]
-				out_sd <- if (length(innov) >= 2L) stats::sd(innov) else NA_real_
-				if (is.finite(out_sd) && out_sd > 0) out_sd else NULL
-			}
-		} else NULL,
+		# persistence and innovation sd of the moving coefficients, one per coefficient block, as the
+		# empirical-Bayes route reports them
+		rho_beta = beta_block$rho,
+		sigma_beta = beta_block$sigma,
 		# long-run means of the ar1 coefficient paths
 		mu_beta = if (isTRUE(beta_dyn$any) && any(beta_mask) && identical(dynamic_beta_kind, "ar1") &&
 				nrow(coef_path) == length(beta_mask)) {
@@ -2941,7 +2520,8 @@
 		lambda_beta_als = if (isTRUE(beta_dyn$any)) lambda_beta else NULL,
 		lowrank_method = lowrank_method,
 		non_normal_method = if (identical(family, "normal")) "none" else "irls",
-		link = link,
+		# the link of the response model ("identity" for a normal fit)
+		link = if (identical(family, "normal")) "identity" else link,
 		obs_weights = obs_weights,
 		irls_trace = irls_trace,
 		stability = stability,
@@ -2949,7 +2529,8 @@
 			uv = isTRUE(dynamic_uv),
 			uv_kind = if (isTRUE(dynamic_uv)) dynamic_uv_kind else NULL,
 			ab = isTRUE(dynamic_ab),
-			ab_kind = "ar1_penalty",
+			# the law of moving effects: a penalised AR(1) path; NULL when the effects do not move
+			ab_kind = if (isTRUE(dynamic_ab)) "ar1_penalty" else NULL,
 			beta = isTRUE(beta_dyn$any),
 			beta_kind = dynamic_beta_kind,
 			snap_model_estimated = FALSE,
@@ -3006,8 +2587,9 @@
 				"It provides fitted paths and diagnostics, not posterior draws."
 			)
 		)
-	)
+	))
 	class(out) <- c("lame_dynamic_als", "lame_als", "ame_als")
+	out$intercept_level <- "observed"
 	.ae_update_response_rho(out, link)
 }
 
@@ -3055,133 +2637,87 @@ lame_dynamic_als <- function(
 	time_index = NULL,
 	...
 ) {
+	# the arguments as given, for update() and lame_resume() (.lame_given_args)
+	.lame_call_values <- .lame_given_args(environment())
+	# a logical network is read as 0/1, as in ame() and lame()
+	if (!missing(Y)) Y <- .lame_logical_numeric(Y)
+	# the fingerprint of the data as given, by which update() checks that the saved call still names them
+	# (R/update.ame.R)
+	# the data arguments are forced once, here: an argument that fails to evaluate stops with its own
+	# error and is never forced a second time ("restarting interrupted promise evaluation")
+	if (!missing(Y)) force(Y)
+	force(Xdyad); force(Xrow); force(Xcol)
+	data_print <- .lame_input_fingerprint(Y, Xdyad, Xrow, Xcol)
 	notes_top <- .ae_notes_open()
 	if (notes_top) on.exit(.ae_notes_close(), add = TRUE)
 	lowrank_user <- !missing(lowrank_method)
-	mode <- match.arg(mode)
+	mode <- .chk_choice(mode)
+	# unnamed actors take the default names before any is left out (R13), and the data's actor grid is
+	# kept for unnamed newdata (R14)
 	# an actor with no observed cell in any period, once covariate missingness is carried into Y,
-	# leaves the fit, its restarts and its refits
-	dropped <- .lame_fast_drop(Y, Xdyad, Xrow, Xcol, mode, symmetric, longitudinal = TRUE, R)
+	# leaves the fit, its restarts and its refits (R/fast_als_entry.R)
+	dropped <- .fast_name_and_drop(Y, Xdyad, Xrow, Xcol, mode, symmetric, longitudinal = TRUE, R)
 	Y <- dropped$Y
 	Xdyad <- dropped$Xdyad
 	Xrow <- dropped$Xrow
 	Xcol <- dropped$Xcol
+	input_grid <- dropped$input_grid
 	dropped_actors <- dropped$dropped
+	constant_covariates <- dropped$constant
 	rm(dropped)
-	dynamic_uv_kind <- match.arg(dynamic_uv_kind)
-	dynamic_beta_kind <- match.arg(dynamic_beta_kind)
-	link <- match.arg(link)
-	stability <- match.arg(stability)
-	lowrank_method <- match.arg(lowrank_method)
-	bootstrap_type <- match.arg(bootstrap_type)
-	# the sampler's switches (NULL when unset): the EB estimator honours rvar,
-	# cvar, nvar, dcor and dynamic_beta_pool, and a route that cannot honour a
-	# switch says so
-	for (sw in c("rvar", "cvar", "nvar", "dcor")) {
-		v <- get(sw)
-		if (!is.null(v) && !(is.logical(v) && length(v) == 1L && !is.na(v))) {
-			cli::cli_abort("{.arg {sw}} must be {.code TRUE} or {.code FALSE}.")
-		}
+	# a two-mode network is fitted in its canonical orientation and the fit is returned in the orientation
+	# given (R/ame_als_orientation.R): the same call on the transposed data, with the row and column
+	# settings exchanged
+	if (.ae_orient_decide(Y, mode)) {
+		orient <- .ae_orient_data(Y, Xdyad, Xrow, Xcol)
+		# the arguments the call gave, at their current values: the defaults stay unset (missing() is read)
+		given <- intersect(names(as.list(match.call()))[-1L], setdiff(names(formals(sys.function())), "..."))
+		args <- mget(given, environment())
+		args$Y <- orient$Y
+		args$Xdyad <- orient$Xdyad
+		args$Xrow <- orient$Xrow
+		args$Xcol <- orient$Xcol
+		args[c("R_row", "R_col")] <- list(R_col, R_row)
+		args[c("rvar", "cvar")] <- list(cvar, rvar)
+		args$mode <- mode
+		if ("dynamic_beta" %in% given) args$dynamic_beta <- .ae_orient_dynamic_beta(dynamic_beta, Xdyad, orient$info)
+		args$call <- if (is.null(call)) match.call() else call
+		shown_old <- .ae_orient_show(orient$info)
+		on.exit(.ae_orient_unshow(shown_old), add = TRUE)
+		fit <- .ae_orient_held(do.call(lame_dynamic_als, c(args, list(...)), quote = TRUE))
+		.ae_orient_unshow(shown_old)
+		fit <- .ae_orient_flip(fit, orient$info)
+		fit$data_print <- data_print
+		return(.ae_with_grid(.lame_with_dropped(.ae_notes_attach(fit, notes_top), dropped_actors, constant_covariates), input_grid))
 	}
-	if (!is.null(dynamic_beta_pool)) {
-		dynamic_beta_pool <- match.arg(dynamic_beta_pool, c("none", "rho", "sigma", "both"))
-	}
-	.lda_warn_ignored_switches <- function(names_) {
-		if (!length(names_)) return(invisible(NULL))
-		ignored_text <- paste(names_, collapse = ", ")
-		cli::cli_warn(c(
-			"{.fn lame} {.arg method} = {.val als}: ignored MCMC-only arguments on the dynamic ALS route: {ignored_text}.",
-			"i" = "Use {.code method = \"mcmc\"} if you need those sampler controls."
-		))
-	}
-	# nothing is read from `...`, so an argument there was meant for a control
-	# this route does not have; say so
-	dots <- list(...)
-	if (length(dots) > 0L) {
-		dot_names <- names(dots)
-		if (is.null(dot_names)) dot_names <- rep("", length(dots))
-		dot_names[!nzchar(dot_names)] <- "<unnamed>"
-		static_only <- intersect(
-			dot_names,
-			c(
-				"linear_solver", "multistart"
-			)
-		)
-		hint <- if (length(static_only) > 0L) {
-			"{.arg {static_only}} {?is/are} a static ALS control; the dynamic route solves whole-path blocks with its own solver."
-		} else {
-			"Check the argument names against {.fn lame_dynamic_als}."
-		}
-		cli::cli_abort(c(
-			"{.fn lame_dynamic_als} does not accept {.arg {dot_names}}.",
-			"i" = hint,
-			"i" = "Use {.fn lame} with {.code method = \"als\"} for the documented dynamic ALS entry point."
-		))
-	}
-	# seed locally and restore the global RNG stream on exit
-	.had_seed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
-	.old_seed <- if (.had_seed) get(".Random.seed", envir = globalenv()) else NULL
-	on.exit({
-		if (.had_seed) {
-			assign(".Random.seed", .old_seed, envir = globalenv())
-		} else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
-			rm(".Random.seed", envir = globalenv())
-		}
-	}, add = TRUE)
-	amen_aliases <- c(nrm = "normal", bin = "binary", pois = "poisson")
-	if (length(family) == 1L && is.character(family) &&
-			family %in% names(amen_aliases)) {
-		new_family <- unname(amen_aliases[family])
-		cli::cli_inform(c(
-			"i" = "{.arg family} = {.val {family}} (amen-style) accepted as alias for {.val {new_family}}.",
-			"i" = "Update your script to {.code family = \"{new_family}\"} when convenient."
-		))
-		family <- new_family
-	}
-	if (length(family) != 1L || !is.character(family) ||
-			!family %in% c("normal", "binary", "poisson")) {
-		cli::cli_abort(c(
-			"{.fn lame_dynamic_als} currently supports {.val normal}, {.val binary}, and {.val poisson}.",
-			"i" = "Use {.code method = \"mcmc\"} for dynamic {.val {family}} models."
-		))
-	}
-	# Poisson responses must be non-negative integer counts, as in ame()/lame()
-	if (identical(family, "poisson")) .lame_check_poisson_counts(Y)
-	.lame_als_check_covariate_scale(Xdyad, Xrow, Xcol)
-	if (identical(family, "poisson")) link <- "log"
-	if (isTRUE(dynamic_uv) && identical(dynamic_uv_kind, "snap")) {
-		cli::cli_abort(c(
-			"{.fn lame_dynamic_als} supports smooth {.arg dynamic_uv_kind} values {.val ar1} and {.val t}.",
-			"i" = "The snap kind has no ALS route; use {.code dynamic_uv_kind = \"snap\"} with {.code method = \"mcmc\"}, or {.val ar1} here."
-		))
-	}
-	if (isTRUE(dynamic_uv) && identical(dynamic_uv_kind, "t") &&
-			identical(mode, "bipartite")) {
-		.lda_refuse_bipartite_t(caller = "lame_dynamic_als")
-	}
-	if (identical(dynamic_beta_kind, "matern32")) {
-		cli::cli_abort(c(
-			"{.arg dynamic_beta_kind = \"matern32\"} is not yet supported by {.fn lame_dynamic_als}.",
-			"i" = "Use {.val ar1}, {.val rw1}, or {.val rw2}, or fit with {.code method = \"mcmc\"}."
-		))
-	}
-	if (!is.numeric(bootstrap) || bootstrap < 0L ||
-			!isTRUE(all.equal(bootstrap, round(bootstrap)))) {
-		cli::cli_abort("{.arg bootstrap} must be a non-negative integer.")
-	}
-	bootstrap <- as.integer(bootstrap)
-	# a dynamic empirical-Bayes fit carries its own standard errors, so a requested
-	# bootstrap is not run and the fit reports those
-	if (bootstrap > 0L && is.null(bias_correct)) {
-		# a count below the minimum is an error before anything is fitted, as on the static route
-		.ae_check_bootstrap_n(bootstrap)
-		.ae_note_boot_not_run("A bootstrap is not offered for a dynamic fit; its standard errors are the Laplace (or, for a normal panel, the exact Gaussian) errors of the empirical-Bayes estimator.")
-		bootstrap <- 0L
-	}
-	if (!is.numeric(start_jitter) || length(start_jitter) != 1L ||
-			!is.finite(start_jitter) || start_jitter < 0) {
-		cli::cli_abort("{.arg start_jitter} must be a non-negative finite number.")
-	}
+	dynamic_uv_kind <- .chk_choice(dynamic_uv_kind)
+	dynamic_beta_kind <- .chk_choice(dynamic_beta_kind)
+	link <- .chk_choice(link)
+	stability <- .chk_choice(stability)
+	lowrank_method <- .chk_choice(lowrank_method)
+	bootstrap_type <- .chk_choice(bootstrap_type)
+	# the sampler's switches and `...` (.lda_check_switches())
+	dynamic_beta_pool <- .lda_check_switches(rvar, cvar, nvar, dcor, dynamic_beta_pool, list(...))
+	# restore the global RNG stream on exit (R/methods_simulate.R); the seed is set where the start jitter draws
+	.local_seed(NULL)
+	mc <- .lda_check_model(
+		family,
+		Y,
+		Xdyad,
+		Xrow,
+		Xcol,
+		link,
+		mode,
+		dynamic_uv,
+		dynamic_uv_kind,
+		dynamic_beta_kind,
+		bootstrap,
+		bias_correct,
+		start_jitter
+	)
+	family <- mc$family
+	link <- mc$link
+	bootstrap <- mc$bootstrap
 
 	if (is.null(call)) call <- match.call()
 	call_args <- list(
@@ -3222,103 +2758,31 @@ lame_dynamic_als <- function(
 	# kind of the intercept that the dynamic_ab rule adds to ar1 blocks
 	if (!is.null(beta_kind_intercept)) call_args$beta_kind_intercept <- beta_kind_intercept
 	if (!is.null(time_index)) call_args$time_index <- time_index
-	Y <- .ae_binary_input(Y, family)
-	prep <- .ae_prepare(
+	pd <- .lda_prepare_data(
 		Y,
 		Xdyad,
 		Xrow,
 		Xcol,
 		mode,
-		longitudinal = TRUE,
-		node_time_policy = "quiet",
-		symmetric = isTRUE(symmetric),
-		sym_node_merge = !isTRUE(sym_node_legacy)
+		family,
+		symmetric,
+		sym_node_legacy,
+		time_index,
+		dynamic_uv,
+		dynamic_uv_kind,
+		dynamic_ab
 	)
-	# family and data checks
-	prep$Yarr <- .ae_check_als_response(prep$Yarr, family)
-	if (mode == "unipartite" && prep$nr != prep$nc) {
-		cli::cli_abort("Unipartite dynamic ALS requires square network slices.")
-	}
-	if (symmetric && prep$bip) {
-		cli::cli_warn("{.arg symmetric} is ignored for bipartite networks.")
-		symmetric <- FALSE
-	}
-	# time gaps of time_index for the gap-aware transitions of ar1 position paths; NULL when all are 1
-	time_gaps <- .lda_time_gaps(time_index, prep$Tt)
-	prep$uv_gaps <- if (isTRUE(dynamic_uv) && identical(dynamic_uv_kind, "ar1")) time_gaps else NULL
-	# the deviations of moving effects and random-walk coefficient paths take the gaps likewise
-	prep$ab_gaps <- if (isTRUE(dynamic_ab)) time_gaps else NULL
-	prep$beta_gaps <- time_gaps
-	if (symmetric && prep$nr != prep$nc) {
-		cli::cli_abort("Symmetric dynamic ALS requires a square network.")
-	}
-	if (symmetric && prep$nr == prep$nc) {
-		for (t in seq_len(prep$Tt)) {
-			Yt <- prep$Yarr[, , t]
-			off <- Yt - t(Yt)
-			if (any(is.finite(off)) && max(abs(off), na.rm = TRUE) > 1e-8) {
-				cli::cli_abort(c(
-					"{.arg symmetric} = TRUE, but {.arg Y} is not symmetric.",
-					"i" = "Symmetrize the input or set {.arg symmetric} = FALSE."
-				))
-			}
-		}
-	}
-	if (prep$Tt < 2L) {
-		cli::cli_abort("{.fn lame_dynamic_als} requires at least 2 time periods.")
-	}
-	if (length(R) != 1L || anyNA(R) || R < 0 ||
-			!isTRUE(all.equal(R, round(R)))) {
-		cli::cli_abort("{.arg R} must be a single non-negative integer.")
-	}
-	R <- as.integer(R)
-	.validate_rank <- function(x, nm) {
-		if (length(x) != 1L || anyNA(x) || x < 0 ||
-				!isTRUE(all.equal(x, round(x)))) {
-			cli::cli_abort("{.arg {nm}} must be a single non-negative integer.")
-		}
-		as.integer(x)
-	}
-	if (prep$bip) {
-		R_row_eff <- .validate_rank(.ae_default(R_row, R), "R_row")
-		R_col_eff <- .validate_rank(.ae_default(R_col, R), "R_col")
-	} else {
-		if (!is.null(R_row) || !is.null(R_col)) {
-			cli::cli_warn("{.arg R_row} and {.arg R_col} are ignored for unipartite dynamic ALS.")
-		}
-		R_row_eff <- R
-		R_col_eff <- R
-	}
-	R_eff <- if (prep$bip) max(R_row_eff, R_col_eff) else R
-	if (isTRUE(dynamic_uv) &&
-			(R_row_eff <= 0L || R_col_eff <= 0L)) {
-		cli::cli_abort(c(
-			"Dynamic multiplicative ALS requires a positive multiplicative latent rank.",
-			"i" = if (prep$bip) {
-				"Set positive {.arg R_row} and {.arg R_col} values, or set {.arg R} > 0 for both."
-			} else {
-				"Set {.arg R} to at least 1, or turn off {.arg dynamic_uv}."
-			}
-		))
-	}
-	if (prep$bip) {
-		if (R_row_eff >= prep$nr) {
-			cli::cli_abort("{.arg R_row} = {R_row_eff} must be smaller than n_row = {prep$nr}.")
-		}
-		if (R_col_eff >= prep$nc) {
-			cli::cli_abort("{.arg R_col} = {R_col_eff} must be smaller than n_col = {prep$nc}.")
-		}
-	} else {
-		rmax <- min(prep$nr, prep$nc)
-		if (R >= rmax) {
-			cli::cli_abort("{.arg R} = {R} must be smaller than min(n_row, n_col) = {rmax}.")
-		}
-	}
-	if (symmetric && prep$p_dyad > 0L) {
-		for (k in seq_len(prep$p_dyad)) for (t in seq_len(prep$Tt)) {
-			prep$X[, , k, t] <- .ae_symmetrize(prep$X[, , k, t])
-		}
-	}
+	Y <- pd$Y
+	prep <- pd$prep
+	symmetric <- pd$symmetric
+	time_gaps <- pd$time_gaps
+	rm(pd)
+	rk <- .lda_check_ranks(prep, R, R_row, R_col, dynamic_uv)
+	R <- rk$R
+	R_row_eff <- rk$R_row_eff
+	R_col_eff <- rk$R_col_eff
+	R_eff <- rk$R_eff
+	if (symmetric && prep$p_dyad > 0L) prep <- .fast_symmetrize_x(prep)
 	if (symmetric && lowrank_method != "mm" && R > 0L) {
 		# the symmetric eigenmodel takes the majorise-minimise solver silently; only
 		# an explicit choice of an unavailable solver warns
@@ -3334,53 +2798,12 @@ lame_dynamic_als <- function(
 	# solver this fit used
 	call_args$lowrank_method <- lowrank_method
 
-	base_layout <- .lda_coef_layout(prep, include_nodes = FALSE)
-	full_layout <- .lda_coef_layout(prep, include_nodes = TRUE)
-	dynamic_beta_parse <- dynamic_beta
-	if (is.logical(dynamic_beta) && length(dynamic_beta) > 1L &&
-			length(dynamic_beta) == length(base_layout$names) &&
-			length(full_layout$names) > length(base_layout$names)) {
-		dynamic_beta_parse <- c(
-			dynamic_beta,
-			rep(
-				FALSE,
-				length(full_layout$names) -
-					length(base_layout$names)
-			)
-		)
-	}
-	beta_dyn_full <- parse_dynamic_beta(
-		dynamic_beta_parse,
-		full_layout$names,
-		full_layout$block,
-		Tn = prep$Tt,
-		family = family
-	)
-	node_dynamic <- beta_dyn_full$mask &
-		full_layout$block %in% c("row", "col")
-	if (any(node_dynamic) && "intercept" %in% full_layout$names) {
-		beta_dyn_full$mask[match("intercept", full_layout$names)] <- TRUE
-		beta_dyn_full <- .lda_beta_dyn_from_mask(
-			beta_dyn_full$mask,
-			full_layout$names,
-			full_layout$block
-		)
-	}
-	base_idx <- which(!full_layout$block %in% c("row", "col"))
-	node_idx <- which(full_layout$block %in% c("row", "col"))
-	include_idx <- sort(unique(c(base_idx, node_idx[beta_dyn_full$mask[node_idx]])))
-	coef_names <- full_layout$names[include_idx]
-	coef_block <- full_layout$block[include_idx]
-	beta_dyn <- .lda_beta_dyn_from_mask(
-		beta_dyn_full$mask[include_idx],
-		coef_names,
-		coef_block
-	)
-	# refuse exactly collinear design columns (node covariates included) for
-	# both the EB and the penalised estimators
-	.lda_check_design_rank(prep, full_layout$names, symmetric = isTRUE(symmetric))
-	# the smoothness weight of a moving coefficient is per unit of its covariate: lambda_beta times its mean square
-	if (beta_dyn$any) beta_dyn$ms <- .lda_design_ms(prep, coef_names, isTRUE(symmetric))
+	bs <- .lda_beta_setup(prep, dynamic_beta, family, symmetric)
+	full_layout <- bs$full_layout
+	dynamic_beta_parse <- bs$dynamic_beta_parse
+	coef_names <- bs$coef_names
+	beta_dyn <- bs$beta_dyn
+	rm(bs)
 	# binary, Poisson and normal dynamic fits are empirical-Bayes fits (lame_dynamic_als_eb.R),
 	# treating the paths as random to remove the incidental-parameter bias; bias_correct = "none"
 	# (the sampler's warm start, lame()) fits the penalised model below, and unsupported
@@ -3390,201 +2813,67 @@ lame_dynamic_als <- function(
 	if ((identical(family, "binary") || pln_eb || nrm_eb) &&
 			is.null(bias_correct) &&
 			(isTRUE(dynamic_ab) || isTRUE(beta_dyn$any) || isTRUE(dynamic_uv))) {
-		if (nrm_eb) {
-			# the Gaussian cell: identity link (the penalised fit's link argument is unused)
-			link <- "identity"
-		}
-		# the paths use period-specific node values, so the static-mean warnings
-		# below do not apply
-		.lame_inform_cov_na(prep$cov_na$n)
-		if (!is.null(time_gaps)) {
-			cli::cli_warn(c(
-				"The dynamic empirical-Bayes estimator treats periods as equally spaced: {.arg time_index} is ignored.",
-				"i" = "Use {.code method = \"mcmc\"} for the transitions over the gaps that {.arg time_index} describes ({.code ?lame})."
-			))
-		}
-		.lde_check_supported(
+		# EB iteration budget of lame(method = "als"), 1000 passes, unless set
+		eb_budget <- if (missing(max_iter)) 1000L else max_iter
+		fit_eb <- .lda_fit_eb(
 			prep,
+			family,
+			mode,
+			symmetric,
+			link,
+			prior,
+			eb_budget,
+			tol,
+			verbose,
+			seed,
+			call,
+			call_args,
+			start,
+			start_jitter,
+			stability,
+			time_gaps,
+			R_eff,
+			R_row_eff,
+			R_col_eff,
+			lowrank_user,
+			lowrank_method,
+			dcor,
+			rvar,
+			cvar,
+			nvar,
+			beta_dyn,
+			full_layout,
+			dynamic_beta_parse,
+			dynamic_beta_kind,
+			beta_kind_intercept,
+			dynamic_beta_pool,
+			dynamic_ab,
 			dynamic_uv,
 			dynamic_uv_kind,
-			beta_dyn,
-			dynamic_beta_kind,
-			link
-		)
-		if (isTRUE(lowrank_user) && R_eff > 0L) {
-			cli::cli_warn(c(
-				"{.arg als_lowrank_method} = {.val {lowrank_method}} does not apply to the empirical-Bayes estimator.",
-				"i" = "It solves the latent factors jointly with the other effects by Gauss-Newton."
-			))
-		}
-		# a bipartite interaction U G V' has rank min(R_row, R_col); the sampler
-		# takes both ranks or neither
-		R_eb <- R_eff
-		if (isTRUE(prep$bip)) {
-			if (xor(R_row_eff > 0L, R_col_eff > 0L)) {
-				cli::cli_abort(c(
-					"Only one of {.arg R_row} ({R_row_eff}) / {.arg R_col} ({R_col_eff}) is positive.",
-					"i" = "Set both {.arg R_row} and {.arg R_col} (or pass {.arg R}) to include latent factors."
-				))
-			}
-			R_eb <- min(R_row_eff, R_col_eff)
-			if (R_row_eff != R_col_eff) {
-				cli::cli_inform(c(
-					"i" = "{.arg R_row} = {R_row_eff} and {.arg R_col} = {R_col_eff}: the interaction U G V' has rank {R_eb}, which is what the empirical-Bayes estimator fits; the factor of the larger rank carries zero columns beyond it."
-				))
-			}
-		}
-		# a directed network's dyadic correlation is the sampler's dcor: a dyad's two
-		# cells form one bivariate probit observation with one correlation for all
-		# periods (lame_dynamic_als_eb_pair.R); undirected and bipartite networks have
-		# no cell pairs
-		dcor_eb <- if (is.null(dcor)) !symmetric else isTRUE(dcor)
-		dcor_eb <- dcor_eb && !symmetric && !isTRUE(prep$bip)
-		if (dcor_eb && identical(link, "logit") && !pln_eb) {
-			if (!is.null(dcor)) {
-				cli::cli_abort(
-					c(
-						"{.code dcor = TRUE} needs the probit link.",
-						"i" = "The dyadic correlation is the correlation of the latent normal errors of the two cells of a dyad, as in {.fn lame}; use {.code link = \"probit\"} or {.code dcor = FALSE}."
-					),
-					class = c("lame_dynamic_eb_unsupported", "lame_als_eb")
-				)
-			}
-			dcor_eb <- FALSE
-		}
-		# an undirected network has one effect per actor, switched by nvar (the
-		# sampler overrides rvar and cvar with it)
-		rvar_eff <- if (symmetric) isTRUE(.ae_default(nvar, TRUE)) else isTRUE(.ae_default(rvar, TRUE))
-		cvar_eff <- if (symmetric) rvar_eff else isTRUE(.ae_default(cvar, TRUE))
-		# the moving coefficients over the whole design, node covariates included
-		beta_mask <- if (isTRUE(beta_dyn$any)) {
-			parse_dynamic_beta(
-				dynamic_beta_parse,
-				full_layout$names,
-				full_layout$block,
-				Tn = prep$Tt,
-				family = family
-			)$mask
-		} else NULL
-		# refuses prior entries this route does not read for the parts that move
-		# (rw2 fits give every path the rw2 precision, .lde_beta_layout)
-		beta_kinds <- character(0)
-		if (!is.null(beta_mask) && any(beta_mask)) {
-			beta_kinds <- rep(dynamic_beta_kind, sum(beta_mask))
-			if (!is.null(beta_kind_intercept) && !identical(dynamic_beta_kind, "rw2")) {
-				beta_kinds[full_layout$block[beta_mask] == "intercept"] <- beta_kind_intercept
-			}
-		}
-		.ae_refuse_unused_prior(
-			prior,
-			c(
-				"Sab0",
-				"eta0",
-				"etaab",
-				if (pln_eb || nrm_eb) "s20",
-				if (isTRUE(dynamic_ab)) c("rho_ab_mean", "rho_ab_sd", "sigma_ab_shape", "sigma_ab_scale"),
-				if (isTRUE(dynamic_uv)) c(
-					"rho_uv_mean",
-					"rho_uv_sd",
-					"sigma_uv_shape",
-					"sigma_uv_scale",
-					if (identical(dynamic_uv_kind, "t")) "t_nu"
-				),
-				if (any(beta_kinds == "ar1")) c("rho_beta_mean", "rho_beta_sd", "rho_beta_lower", "rho_beta_upper"),
-				if (length(beta_kinds)) c("sigma_beta_shape", "sigma_beta_scale", "sigma_beta_init"),
-				if (any(beta_kinds == "rw1")) "beta0_var"
-			),
-			"dynamic fast (ALS) estimator"
-		)
-		# a replay of this call (ame_als_refit, stability restarts) must not read as a
-		# user choice of solver, which the EB estimator does not use
-		if (!isTRUE(lowrank_user)) call_args$lowrank_method <- NULL
-		# EB iteration budget of lame(method = "als"), 1000 passes, unless set; replays
-		# keep the budget the fit used
-		eb_budget <- if (missing(max_iter)) 1000L else max_iter
-		call_args$max_iter <- eb_budget
-		return(.lame_with_dropped(.ae_notes_attach(
-			.lde_dynamic_fit(
-				prep,
-				family,
-				mode,
-				symmetric,
-				link,
-				prior,
-				eb_budget,
-				tol,
-				verbose,
-				seed,
-				call,
-				call_args,
-				start = start,
-				start_jitter = start_jitter,
-				stability = stability,
-				R = R_eb,
-				beta_mask = beta_mask,
-				beta_kind = dynamic_beta_kind,
-				dynamic_ab = isTRUE(dynamic_ab),
-				rvar = rvar_eff,
-				cvar = cvar_eff,
-				R_row = if (isTRUE(prep$bip)) R_row_eff,
-				R_col = if (isTRUE(prep$bip)) R_col_eff,
-				beta_pool = .ae_default(dynamic_beta_pool, "none"),
-				dynamic_uv = isTRUE(dynamic_uv),
-				dynamic_uv_kind = dynamic_uv_kind,
-				dcor = dcor_eb,
-				beta_kind_by_block = if (!is.null(beta_kind_intercept)) c(intercept = beta_kind_intercept)
-			),
 			notes_top
-		), dropped_actors))
-	}
-	# the penalised routes honour none of these switches
-	.lda_warn_ignored_switches(names(Filter(
-		Negate(is.null),
-		list(
-			rvar = rvar,
-			cvar = cvar,
-			nvar = nvar,
-			dcor = dcor,
-			dynamic_beta_pool = dynamic_beta_pool
 		)
-	)))
-	# the gaps reach ar1 position paths, the effects' paths and random-walk coefficient paths
-	beta_rw_only <- !isTRUE(beta_dyn$any) || identical(dynamic_beta_kind, "rw1") ||
-		(identical(dynamic_beta_kind, "ar1") && identical(beta_kind_intercept, "rw1") &&
-				identical(names(beta_dyn$mask)[beta_dyn$mask], "intercept"))
-	if (!is.null(time_gaps) && (!beta_rw_only || (isTRUE(dynamic_uv) && is.null(prep$uv_gaps)))) {
-		cli::cli_warn(c(
-			"The penalised dynamic ALS fit takes the gaps of {.arg time_index} for moving positions of kind {.val ar1}, moving effects and random-walk coefficient paths only; other paths move one step per period.",
-			"i" = "Use {.code method = \"mcmc\"} for the transitions over the gaps that {.arg time_index} describes ({.code ?lame})."
-		))
+		return(.ae_with_grid(.lame_with_dropped(fit_eb, dropped_actors, constant_covariates), input_grid, prep$cov_na$cells))
 	}
-
-	dyn_node_names <- .lda_dynamic_node_names(beta_dyn)
-	vary_row_static <- setdiff(
-		.lda_node_varies_names(prep, "row"),
-		dyn_node_names
+	.lda_pen_checks(
+		prep,
+		symmetric,
+		rvar,
+		cvar,
+		nvar,
+		dcor,
+		beta_dyn,
+		dynamic_beta_pool,
+		dynamic_beta_kind,
+		beta_kind_intercept,
+		dynamic_uv,
+		dynamic_uv_kind,
+		time_gaps
 	)
-	vary_col_static <- setdiff(
-		.lda_node_varies_names(prep, "col"),
-		dyn_node_names
-	)
-	if (length(vary_row_static) > 0L) {
-		cli::cli_warn(c(
-			"Some row node covariates vary within actor across time slices.",
-			"i" = "{.fn lame_dynamic_als} uses period-specific row values only for row coefficients selected by {.arg dynamic_beta}.",
-			"i" = "Using per-actor means for static row coefficient{?s}: {.val {vary_row_static}}."
-		))
-	}
-	if (length(vary_col_static) > 0L) {
-		cli::cli_warn(c(
-			"Some column node covariates vary within actor across time slices.",
-			"i" = "{.fn lame_dynamic_als} uses period-specific column values only for column coefficients selected by {.arg dynamic_beta}.",
-			"i" = "Using per-actor means for static column coefficient{?s}: {.val {vary_col_static}}."
-		))
-	}
 	if (!isTRUE(dynamic_ab) && !isTRUE(beta_dyn$any) &&
 			!isTRUE(dynamic_uv)) {
-		# the static fit keeps the order this call was given; the user-facing call gives the density warning
+		# no moving part selected (dynamic_beta = character(0)): the static fit; the user-facing call gives the density warning
+		# the static fit of the dyadic correlation asked for (the default of the static route when not given)
+		dcor_static <- if (is.null(dcor)) !isTRUE(symmetric) else dcor
 		fit <- withCallingHandlers(
 			lame_als(
 				Y,
@@ -3596,364 +2885,148 @@ lame_dynamic_als <- function(
 				mode = mode,
 				symmetric = symmetric,
 				verbose = verbose,
-				seed = seed
+				seed = seed,
+				dcor = dcor_static
 			),
 			lame_fast_binary_density = function(w) invokeRestart("muffleWarning")
 		)
-		return(.lame_with_dropped(.ae_notes_attach(.ae_actor_order_kept(fit), notes_top), dropped_actors))
+		return(.ae_with_grid(.lame_with_dropped(.ae_notes_attach(fit, notes_top), dropped_actors, constant_covariates), input_grid))
 	}
 	# a static fit informs from its own preparation, a dynamic one here
 	.lame_inform_cov_na(prep$cov_na$n)
 
-	# unit of a normal response: directed and undirected position rows carry its
-	# square root, so their penalties carry the unit; bipartite rows are unit free
-	# (the interaction matrix carries the unit), so theirs carry its square. the
-	# convergence tests are relative to the unit
-	unit_sd <- .lame_unit_sd(prep$Yarr, family)
-	uv_unit <- if (!identical(family, "normal")) 1 else if (prep$bip) unit_sd^2 else unit_sd
-	lambda_uv_default <- is.null(lambda_uv)
-	lams <- .lda_default_lambdas(
+	ps <- .lda_pen_settings(
 		prep,
-		lambda_ab = lambda_ab,
-		lambda_beta = lambda_beta,
-		lambda_uv = lambda_uv
+		family,
+		prior,
+		lambda_ab,
+		lambda_beta,
+		lambda_uv,
+		beta_dyn,
+		beta_kind_intercept,
+		dynamic_beta_kind
 	)
-	lambda_ab <- as.numeric(lams$ab)
-	lambda_beta <- as.numeric(lams$beta)
-	lambda_uv <- as.numeric(lams$uv)
-	if (lambda_uv_default) lambda_uv <- lambda_uv * uv_unit
-	# AR(1) persistence of each penalty is not estimated: it sits at the MCMC prior mean;
-	# the penalised route reads these three prior entries and no other
-	.ae_refuse_unused_prior(prior, c("rho_ab_mean", "rho_beta_mean", "rho_uv_mean"), "penalised dynamic fast estimator")
-	rho_ab <- .lda_clip_rho(prior$rho_ab_mean, 0.8)
-	rho_beta <- .lda_clip_rho(prior$rho_beta_mean, 0.8)
-	# an rw1 intercept among ar1 blocks takes the ar1 path penalty at rho = 1
-	if (isTRUE(beta_dyn$any) && identical(beta_kind_intercept, "rw1") && identical(dynamic_beta_kind, "ar1")) {
-		beta_dyn$rho_k <- ifelse(names(beta_dyn$mask) == "intercept", 1, rho_beta)
-	}
-	rho_uv <- .lda_clip_rho(prior$rho_uv_mean, 0.9)
-
-	if (verbose) {
-		cli::cli_h3("Dynamic ALS / MAP point fit")
-		rank_msg <- if (prep$bip) {
-			paste0("R_row = ", R_row_eff, ", R_col = ", R_col_eff)
-		} else paste0("R = ", R)
-		cli::cli_text("Network: {prep$nr} x {prep$nc}, {prep$Tt} time slices, {rank_msg}")
-		cli::cli_text("Family: {.field {family}}{ifelse(identical(family, 'normal'), '', paste0(' / ', link, ' IWLS'))}")
-		cli::cli_text("Dynamic UV: {.val {isTRUE(dynamic_uv)}} | Dynamic additive effects: {.val {isTRUE(dynamic_ab)}} | Dynamic beta: {.val {isTRUE(beta_dyn$any)}}")
-	}
-
-	# seed the paths from a static fit: a warm start handed in by a refit, or a
-	# fresh internal pass over this data
-	fit0 <- .lda_usable_start(
+	if (verbose) .lda_print_header(prep, R, R_row_eff, R_col_eff, family, link, dynamic_uv, dynamic_ab, ps$beta_dyn)
+	# the starting state (R/dynamic_als_start.R), the iteration and the fit object, and the fit's last steps
+	s0 <- .lda_start_state(
 		start,
 		prep,
+		Y,
+		Xdyad,
+		Xrow,
+		Xcol,
+		R,
 		R_eff,
-		symmetric,
 		R_row_eff,
-		R_col_eff
+		R_col_eff,
+		family,
+		mode,
+		symmetric,
+		dynamic_uv,
+		max_iter,
+		tol,
+		seed,
+		call,
+		lowrank_method,
+		coef_names,
+		ps$unit_sd,
+		start_jitter
 	)
-	# only a warm start handed in by a refit is a state the fit may prefer over
-	# what its reweights find
-	warm_start_used <- !is.null(fit0)
-	if (!is.null(start) && is.null(fit0)) {
-		cli::cli_warn(c(
-			"{.arg start} does not match this model's actor set or latent rank.",
-			"i" = "Seeding the paths from a fresh static pass instead."
-		))
-	}
-	# the static seed pass is only an initializer: its iteration-limit condition
-	# is not shown (it is recorded in fit$diagnostics$static_seed), and the dynamic
-	# fit must pass its own score check
-	seed_pass <- NULL
-	if (is.null(fit0)) {
-		seed_stopped <- FALSE
-		fit0 <- withCallingHandlers(
-			.ae_run(
-				Y,
-				Xdyad,
-				Xrow,
-				Xcol,
-				R_eff,
-				family,
-				mode,
-				symmetric,
-				max_iter = min(100L, max_iter),
-				tol = tol,
-				verbose = FALSE,
-				seed = seed,
-				longitudinal = TRUE,
-				call = call,
-				lowrank_method = lowrank_method,
-				estimator = "transform",
-				link = "probit",
-				linear_solver = "eigen",
-				multistart = "none",
-				node_time_policy = "quiet",
-				report_cov_na = FALSE
-			),
-			lame_als_convergence = function(w) {
-				if (inherits(w, "warning")) {
-					seed_stopped <<- TRUE
-					invokeRestart("muffleWarning")
-				}
-			}
-		)
-		seed_pass <- list(converged = !seed_stopped, iterations = fit0$iterations)
-	}
-	coef0 <- fit0$coefficients[coef_names]
-	coef0[is.na(coef0)] <- 0
-	coef0[!is.finite(coef0)] <- 0
-	coef_path <- matrix(
-		rep(coef0, prep$Tt),
-		nrow = length(coef_names),
-		dimnames = list(coef_names, prep$time_names)
+	pf <- .lda_fit_penalised(
+		prep,
+		family,
+		mode,
+		link,
+		symmetric,
+		R,
+		R_eff,
+		R_row_eff,
+		R_col_eff,
+		call,
+		dynamic_beta_kind,
+		dynamic_ab,
+		dynamic_uv,
+		dynamic_uv_kind,
+		lowrank_method,
+		max_iter,
+		tol,
+		verbose,
+		ps,
+		s0
 	)
-	a_mat <- matrix(fit0$a, prep$nr, prep$Tt)
-	b_mat <- matrix(fit0$b, prep$nc, prep$Tt)
-	# a start that carries fitted trajectories seeds the paths with them rather
-	# than with their time mean
-	fits_path <- function(x, nr) is.matrix(x) && nrow(x) == nr &&
-		ncol(x) == prep$Tt && all(is.finite(x))
-	if (fits_path(fit0$a_path, prep$nr)) a_mat[] <- fit0$a_path
-	if (fits_path(fit0$b_path, prep$nc)) b_mat[] <- fit0$b_path
-	if (is.matrix(fit0$coef_path) && ncol(fit0$coef_path) == prep$Tt &&
-			all(coef_names %in% rownames(fit0$coef_path)) &&
-			all(is.finite(fit0$coef_path[coef_names, ]))) {
-		coef_path[] <- fit0$coef_path[coef_names, , drop = FALSE]
-	}
-	Omat <- matrix(0, prep$nr, prep$nc)
-	U <- NULL
-	V <- NULL
-	L <- NULL
-	G_static <- NULL
+	.lda_finish_fit(
+		pf,
+		prep,
+		s0$seed_pass,
+		max_iter,
+		bias_correct,
+		call_args,
+		seed,
+		stability,
+		data_print,
+		.lame_call_values,
+		dcor,
+		notes_top,
+		dropped_actors,
+		constant_covariates,
+		input_grid
+	)
+}
 
-	if (R_eff > 0L && !is.null(fit0$U) &&
-			(isTRUE(symmetric) || prep$bip || !is.null(fit0[["V"]]))) {
-		if (prep$bip) {
-			row_dim_names <- if (R_row_eff > 0L) {
-				paste0("row_dim", seq_len(R_row_eff))
-			} else character(0)
-			col_dim_names <- if (R_col_eff > 0L) {
-				paste0("col_dim", seq_len(R_col_eff))
-			} else character(0)
-			U <- .lda_coerce_factor(
-				fit0$U,
-				prep$nr,
-				R_row_eff,
-				seed = seed + 11L
-			)
-			V <- .lda_coerce_factor(
-				fit0[["V"]],
-				prep$nc,
-				R_col_eff,
-				seed = seed + 17L
-			)
-			dimnames(U) <- list(prep$row_names, row_dim_names)
-			dimnames(V) <- list(prep$col_names, col_dim_names)
-			G_static <- .lda_rect_identity(R_row_eff, R_col_eff)
-			if (is.matrix(fit0$G) &&
-					identical(dim(fit0$G), c(R_row_eff, R_col_eff)) &&
-					all(is.finite(fit0$G))) G_static[] <- fit0$G
-			if (identical(family, "normal")) {
-				# the static seed splits the response unit evenly over the rows of both sides;
-				# here the rows are unit free and the interaction matrix carries the unit
-				U <- U / sqrt(unit_sd)
-				V <- V / sqrt(unit_sd)
-				G_static <- G_static * unit_sd
-			}
-
-			dimnames(G_static) <- list(row_dim_names, col_dim_names)
-			if (isTRUE(dynamic_uv)) {
-				U <- array(
-					rep(U, prep$Tt),
-					dim = c(prep$nr, R_row_eff, prep$Tt),
-					dimnames = list(
-						prep$row_names,
-						row_dim_names,
-						prep$time_names
-					)
-				)
-				V <- array(
-					rep(V, prep$Tt),
-					dim = c(prep$nc, R_col_eff, prep$Tt),
-					dimnames = list(
-						prep$col_names,
-						col_dim_names,
-						prep$time_names
-					)
-				)
-				Oarr <- .lda_uvg_to_o_array(
-					U,
-					V,
-					G_static,
-					Tt = prep$Tt,
-					time_names = prep$time_names
-				)
-			} else {
-				Oarr <- .lda_uvg_to_o_array(
-					U,
-					V,
-					G_static,
-					Tt = prep$Tt,
-					time_names = prep$time_names
-				)
-			}
-			Omat <- rowMeans(Oarr, dims = 2L)
-		} else {
-			uv_names <- paste0("dim", seq_len(R))
-			if (isTRUE(dynamic_uv) && isTRUE(symmetric) && !is.null(fit0$L)) {
-				O0 <- fit0$U %*% (fit0$L * t(fit0$U))
-				sf <- .lda_symmetric_factor_slice(O0, R, prep$row_names, uv_names)
-				U <- sf$U
-				V <- sf[["V"]]
-				L <- NULL
-				Omat <- sf$O
-			} else {
-				U <- fit0$U
-				V <- if (isTRUE(symmetric) && !is.null(fit0$U)) {
-					if (!is.null(fit0$L)) {
-						sweep(fit0$U, 2, sign(fit0$L), "*")
-					} else fit0$U
-				} else fit0[["V"]]
-				L <- fit0$L
-				Omat <- if (isTRUE(symmetric) && !is.null(fit0$L)) {
-					fit0$U %*% (fit0$L * t(fit0$U))
-				} else {
-					tcrossprod(U, V)
-				}
-			}
-			if (isTRUE(dynamic_uv)) {
-				U <- array(
-					rep(U, prep$Tt),
-					dim = c(prep$nr, R, prep$Tt),
-					dimnames = list(prep$row_names, uv_names, prep$time_names)
-				)
-				V <- array(
-					rep(V, prep$Tt),
-					dim = c(prep$nc, R, prep$Tt),
-					dimnames = list(prep$col_names, uv_names, prep$time_names)
-				)
-				uv <- .lda_align_uv_cube(U, V)
-				U <- uv$U
-				V <- uv[["V"]]
-				Oarr <- .lda_uv_to_o_array(U, V)
-				if (isTRUE(symmetric)) {
-					sf <- .lda_symmetric_o_to_uv_cube(
-						Oarr,
-						R,
-						row_names = prep$row_names,
-						dim_names = uv_names,
-						time_names = prep$time_names
-					)
-					U <- sf$U
-					V <- sf[["V"]]
-					Oarr <- sf$Oarr
-				}
-				Omat <- rowMeans(Oarr, dims = 2L)
-				L <- NULL
-			} else {
-				if (!is.null(U)) dimnames(U) <- list(prep$row_names, uv_names)
-				if (!is.null(V)) dimnames(V) <- list(prep$col_names, uv_names)
-				Oarr <- .lda_o_array(Omat, prep$Tt)
-			}
-		}
-	} else {
-		Oarr <- .lda_o_array(Omat, prep$Tt)
-	}
-	if (R_eff > 0L && isTRUE(dynamic_uv) && !is.null(U) && !is.null(V) &&
-			length(dim(U)) == 3L) {
-		up <- fit0$U_path
-		vp <- fit0[["V_path"]]
-		if (length(dim(up)) == 3L && length(dim(vp)) == 3L &&
-				all(dim(up) == dim(U)) && all(dim(vp) == dim(V)) &&
-				all(is.finite(up)) && all(is.finite(vp))) {
-			U[] <- up
-			V[] <- vp
-			Oarr <- if (prep$bip) {
-				.lda_uvg_to_o_array(
-					U,
-					V,
-					G_static,
-					Tt = prep$Tt,
-					time_names = prep$time_names
-				)
-			} else {
-				.lda_uv_to_o_array(U, V)
-			}
-			Omat <- rowMeans(Oarr, dims = 2L)
-		}
-	}
-	if (start_jitter > 0) {
-		set.seed(seed)
-		coef_path <- coef_path +
-			matrix(
-				stats::rnorm(length(coef_path), 0, start_jitter / 5),
-				nrow = nrow(coef_path),
-				dimnames = dimnames(coef_path)
-			)
-		a_mat <- a_mat + matrix(
-			stats::rnorm(length(a_mat), 0, start_jitter),
-			nrow = nrow(a_mat),
-			dimnames = dimnames(a_mat)
-		)
-		b_mat <- b_mat + matrix(
-			stats::rnorm(length(b_mat), 0, start_jitter),
-			nrow = nrow(b_mat),
-			dimnames = dimnames(b_mat)
-		)
-		if (R_eff > 0L && !is.null(U) && !is.null(V)) {
-			U <- U + array(
-				stats::rnorm(length(U), 0, start_jitter),
-				dim = dim(U),
-				dimnames = dimnames(U)
-			)
-			V <- V + array(
-				stats::rnorm(length(V), 0, start_jitter),
-				dim = dim(V),
-				dimnames = dimnames(V)
-			)
-			if (prep$bip && !is.null(G_static)) {
-				Oarr <- .lda_uvg_to_o_array(
-					U,
-					V,
-					G_static,
-					Tt = prep$Tt,
-					time_names = prep$time_names
-				)
-				Omat <- rowMeans(Oarr, dims = 2L)
-			} else if (length(dim(U)) == 3L) {
-				uv <- .lda_align_uv_cube(U, V)
-				U <- uv$U
-				V <- uv[["V"]]
-				Oarr <- .lda_uv_to_o_array(U, V)
-				if (isTRUE(symmetric)) {
-					sf <- .lda_symmetric_o_to_uv_cube(
-						Oarr,
-						R,
-						row_names = prep$row_names,
-						dim_names = dimnames(U)[[2L]],
-						time_names = prep$time_names
-					)
-					U <- sf$U
-					V <- sf[["V"]]
-					Oarr <- sf$Oarr
-				}
-				Omat <- rowMeans(Oarr, dims = 2L)
-			} else {
-				Omat <- tcrossprod(U, V)
-				Oarr <- .lda_o_array(Omat, prep$Tt)
-			}
-		}
-	}
-
+# the iteration of a penalised dynamic fit from its starting state (block coordinate descent, with
+# IRLS as an outer loop for the non-normal families, the descent guard and the joint refinements)
+# and the fit object of the state it ends on (.lda_as_fit()); also returns what the last steps of the
+# fit read (.lda_finish_fit()). ps holds the penalties (.lda_pen_settings()), s0 the starting state
+# (.lda_start_state())
+.lda_fit_penalised <- function(
+	prep,
+	family,
+	mode,
+	link,
+	symmetric,
+	R,
+	R_eff,
+	R_row_eff,
+	R_col_eff,
+	call,
+	dynamic_beta_kind,
+	dynamic_ab,
+	dynamic_uv,
+	dynamic_uv_kind,
+	lowrank_method,
+	max_iter,
+	tol,
+	verbose,
+	ps,
+	s0
+) {
+	# the penalties (.lda_pen_settings()) and the starting state (.lda_start_state())
+	unit_sd <- ps$unit_sd
+	uv_unit <- ps$uv_unit
+	lambda_ab <- ps$lambda_ab
+	lambda_beta <- ps$lambda_beta
+	lambda_uv <- ps$lambda_uv
+	rho_ab <- ps$rho_ab
+	rho_beta <- ps$rho_beta
+	rho_uv <- ps$rho_uv
+	beta_dyn <- ps$beta_dyn
+	warm_start_used <- s0$warm_start_used
+	coef_path <- s0$coef_path
+	a_mat <- s0$a_mat
+	b_mat <- s0$b_mat
+	Omat <- s0$Omat
+	Oarr <- s0$Oarr
+	U <- s0$U
+	V <- s0[["V"]]
+	L <- s0$L
+	G_static <- s0$G_static
+	rm(ps, s0)
 	Z <- if (identical(family, "normal")) prep$Yarr else .ae_working_response(prep$Yarr, family)
 	W <- .lda_unit_weights(prep$Yarr)
 	if (isTRUE(symmetric)) {
-		for (t in seq_len(prep$Tt)) {
-			Z[, , t] <- .ae_symmetrize(Z[, , t])
-			W[, , t] <- .ae_symmetrize(W[, , t])
-		}
+		zw <- .fast_symmetrize_zw(Z, W, prep$Tt)
+		Z <- zw$Z
+		W <- zw$W
 	}
 	use_irls <- !identical(family, "normal")
 	irls_trace <- numeric(0)
@@ -4025,13 +3098,7 @@ lame_dynamic_als <- function(
 		)
 		Zn <- work$Z
 		Wn <- work$W
-		if (isTRUE(symmetric)) {
-			for (t in seq_len(prep$Tt)) {
-				Zn[, , t] <- .ae_symmetrize(Zn[, , t])
-				Wn[, , t] <- .ae_symmetrize(Wn[, , t])
-			}
-		}
-		list(Z = Zn, W = Wn)
+		if (isTRUE(symmetric)) .fast_symmetrize_zw(Zn, Wn, prep$Tt) else list(Z = Zn, W = Wn)
 	}
 	snapshot_state <- function() list(
 		coef_path = coef_path,
@@ -4073,7 +3140,39 @@ lame_dynamic_als <- function(
 	}
 	# penalized objective of the current state and working problem, which every
 	# block update minimizes in its own parameters
-	objective_now <- function() {
+	# the factor transitions at the current positions: from the actors' presence, and for a t path times
+	# its weights
+	factor_transitions <- function() {
+		if (isTRUE(dynamic_uv) && identical(dynamic_uv_kind, "t")) {
+			return(list(
+				u = .lda_t_side_transitions(U, prep$row_presence, rho_uv, lambda_uv),
+				v = .lda_t_side_transitions(V, prep$col_presence, rho_uv, lambda_uv)
+			))
+		}
+		list(u = .lda_transition_from_presence(prep$row_presence), v = .lda_transition_from_presence(prep$col_presence))
+	}
+	# the static block G of a two-mode fit updated at the current positions, with the O array it gives
+	g_step <- function() {
+		G <- .lda_update_static_g_bip(
+			target_mult,
+			is.finite(Z),
+			W,
+			U,
+			V,
+			G_static,
+			level_prec = level_prec_g
+		)
+		list(G = G, Oarr = .lda_uvg_to_o_array(
+			U,
+			V,
+			G,
+			Tt = prep$Tt,
+			time_names = prep$time_names
+		))
+	}
+	objective_now <- function() objective_at(Z, W)
+	# the same objective on the cells Z with weights W, with the given factor transitions
+	objective_at <- function(Z, W, tu = transition_u, tv = transition_v) {
 		.lda_objective(
 			Z,
 			W,
@@ -4097,8 +3196,8 @@ lame_dynamic_als <- function(
 			V = V,
 			lambda_uv = lambda_uv,
 			rho_uv = rho_uv,
-			transition_u = transition_u,
-			transition_v = transition_v,
+			transition_u = tu,
+			transition_v = tv,
 			dynamic_uv_kind = dynamic_uv_kind,
 			G_static = G_static,
 			level_prec_uv = level_prec_uv,
@@ -4222,50 +3321,10 @@ lame_dynamic_als <- function(
 			beta_dyn = beta_dyn
 		)
 		earr <- .lda_eta_array(etal)
-		tu <- .lda_transition_from_presence(prep$row_presence)
-		tv <- .lda_transition_from_presence(prep$col_presence)
-		if (isTRUE(dynamic_uv) && identical(dynamic_uv_kind, "t")) {
-			tu <- .lda_combine_transition_weights(
-				.lda_t_transition_weights(U, rho_uv, lambda_uv),
-				tu
-			)
-			tv <- .lda_combine_transition_weights(
-				.lda_t_transition_weights(V, rho_uv, lambda_uv),
-				tv
-			)
-		}
-		pen0 <- .lda_objective(
-			earr,
-			array(1, dim(earr)),
-			prep,
-			coef_path,
-			a_mat,
-			b_mat,
-			Oarr,
-			beta_dyn,
-			lambda_beta,
-			dynamic_beta_kind,
-			rho_beta,
-			dynamic_ab,
-			lambda_ab,
-			rho_ab,
-			transition_a = transition_a,
-			transition_b = transition_b,
-			symmetric = symmetric,
-			dynamic_uv = dynamic_uv,
-			U = U,
-			V = V,
-			lambda_uv = lambda_uv,
-			rho_uv = rho_uv,
-			transition_u = tu,
-			transition_v = tv,
-			dynamic_uv_kind = dynamic_uv_kind,
-			G_static = G_static,
-			level_prec_uv = level_prec_uv,
-			level_prec_g = level_prec_g,
-			level_prec_ab = level_prec_ab,
-			L = L
-		)
+		trans_now <- factor_transitions()
+		tu <- trans_now$u
+		tv <- trans_now$v
+		pen0 <- objective_at(earr, array(1, dim(earr)), tu, tv)
 		.lda_penalized_deviance(prep, family, link, etal, pen0)
 	}
 	# warm restarts keep the supplied state as a candidate; directed count paths
@@ -4294,18 +3353,9 @@ lame_dynamic_als <- function(
 			Z <- rw$Z
 			W <- rw$W
 		}
-		transition_u <- .lda_transition_from_presence(prep$row_presence)
-		transition_v <- .lda_transition_from_presence(prep$col_presence)
-		if (isTRUE(dynamic_uv) && identical(dynamic_uv_kind, "t")) {
-			transition_u <- .lda_combine_transition_weights(
-				.lda_t_transition_weights(U, rho_uv, lambda_uv),
-				transition_u
-			)
-			transition_v <- .lda_combine_transition_weights(
-				.lda_t_transition_weights(V, rho_uv, lambda_uv),
-				transition_v
-			)
-		}
+		trans_now <- factor_transitions()
+		transition_u <- trans_now$u
+		transition_v <- trans_now$v
 		coef_old <- coef_path
 		a_old <- a_mat
 		b_old <- b_mat
@@ -4428,44 +3478,13 @@ lame_dynamic_als <- function(
 					)
 					U <- uv$U
 					V <- uv[["V"]]
-					G_static <- .lda_update_static_g_bip(
-						target_mult,
-						is.finite(Z),
-						W,
-						U,
-						V,
-						G_static,
-						level_prec = level_prec_g
-					)
-					Oarr <- .lda_uvg_to_o_array(
-						U,
-						V,
-						G_static,
-						Tt = prep$Tt,
-						time_names = prep$time_names
-					)
-				} else if (isTRUE(symmetric)) {
-					uv <- .lda_update_dynamic_uv_symmetric(
-						Z,
-						W,
-						Xb,
-						a_mat,
-						b_mat,
-						U,
-						V,
-						lambda_uv = lambda_uv,
-						rho_uv = rho_uv,
-						transition_u = transition_u,
-						transition_v = transition_v,
-						level_prec = level_prec_uv,
-						ridge = 1e-6 * uv_unit,
-						gaps = prep$uv_gaps
-					)
-					U <- uv$U
-					V <- uv[["V"]]
-					Oarr <- uv$Oarr
+					gstep_now <- g_step()
+					G_static <- gstep_now$G
+					Oarr <- gstep_now$Oarr
 				} else {
-					uv <- .lda_update_dynamic_uv_directed(
+					# a one-mode path: the symmetric or the directed update, with the same arguments
+					update_uv <- if (isTRUE(symmetric)) .lda_update_dynamic_uv_symmetric else .lda_update_dynamic_uv_directed
+					uv <- update_uv(
 						Z,
 						W,
 						Xb,
@@ -4501,22 +3520,9 @@ lame_dynamic_als <- function(
 					)
 					U <- lr$U
 					V <- lr[["V"]]
-					G_static <- .lda_update_static_g_bip(
-						target_mult,
-						is.finite(Z),
-						W,
-						U,
-						V,
-						G_static,
-						level_prec = level_prec_g
-					)
-					Oarr <- .lda_uvg_to_o_array(
-						U,
-						V,
-						G_static,
-						Tt = prep$Tt,
-						time_names = prep$time_names
-					)
+					gstep_now <- g_step()
+					G_static <- gstep_now$G
+					Oarr <- gstep_now$Oarr
 					Omat <- rowMeans(Oarr, dims = 2L)
 					L <- NULL
 				} else {
@@ -4542,30 +3548,9 @@ lame_dynamic_als <- function(
 			}
 
 			if (prep$bip && R_eff > 0L) {
-				penalty_side <- function(cube, transition) {
-					value <- level_prec_uv * sum(cube^2)
-					if (isTRUE(dynamic_uv) && prep$Tt > 1L) {
-						for (i in seq_len(dim(cube)[1L])) {
-							P <- .lda_path_penalty_weighted(
-								prep$Tt,
-								lambda_uv,
-								if (is.null(transition)) NULL else transition[i, ],
-								rho_uv,
-								prep$uv_gaps
-							)
-							for (r in seq_len(dim(cube)[2L])) value <- value +
-								drop(crossprod(cube[i, r, ], P %*% cube[i, r, ]))
-						}
-					}
-					value
-				}
-				pu <- penalty_side(U, transition_u)
-				pv <- penalty_side(V, transition_v)
-				pg <- level_prec_g * sum(G_static^2)
-				if (all(is.finite(c(pu, pv, pg))) && min(pu, pv, pg) > 0) {
-					common <- exp(mean(log(c(pu, pv, pg))))
-					su <- sqrt(common / pu); sv <- sqrt(common / pv)
-					U <- U * su; V <- V * sv; G_static <- G_static / (su * sv)
+				bal <- .lda_balance_bip(U, V, G_static, transition_u, transition_v, prep, dynamic_uv, lambda_uv, rho_uv, level_prec_uv, level_prec_g)
+				if (!is.null(bal)) {
+					U <- bal$U; V <- bal[["V"]]; G_static <- bal$G_static
 					Oarr <- .lda_uvg_to_o_array(
 						U,
 						V,
@@ -4660,38 +3645,7 @@ lame_dynamic_als <- function(
 				beta_dyn = beta_dyn
 			)
 			eta_arr <- .lda_eta_array(eta_now_list)
-			pen <- .lda_objective(
-				eta_arr,
-				array(1, dim(eta_arr)),
-				prep,
-				coef_path,
-				a_mat,
-				b_mat,
-				Oarr,
-				beta_dyn,
-				lambda_beta,
-				dynamic_beta_kind,
-				rho_beta,
-				dynamic_ab,
-				lambda_ab,
-				rho_ab,
-				transition_a = transition_a,
-				transition_b = transition_b,
-				symmetric = symmetric,
-				dynamic_uv = dynamic_uv,
-				U = U,
-				V = V,
-				lambda_uv = lambda_uv,
-				rho_uv = rho_uv,
-				transition_u = transition_u,
-				transition_v = transition_v,
-				dynamic_uv_kind = dynamic_uv_kind,
-				G_static = G_static,
-				level_prec_uv = level_prec_uv,
-				level_prec_g = level_prec_g,
-				level_prec_ab = level_prec_ab,
-				L = L
-			)
+			pen <- objective_at(eta_arr, array(1, dim(eta_arr)))
 			pdev <- .lda_penalized_deviance(prep, family, link, eta_now_list, pen)
 			if (count_damping && !is.null(best_state) &&
 					(!is.finite(pdev) || pdev > best_pdev)) {
@@ -4787,15 +3741,8 @@ lame_dynamic_als <- function(
 		refinement <- refined$diagnostics
 		if (isTRUE(refined$accepted)) {
 			old_state <- snapshot_state()
-			st <- refined$state
-			coef_path <- st$coef_path
-			a_mat <- st$a_mat
-			b_mat <- st$b_mat
-			U <- st$U
-			V <- st$V
-			G_static <- st$G_static
-			Oarr <- st$Oarr
-			Omat <- st$Omat
+			# the refined state (every other field of the snapshot unchanged)
+			restore_state(refined$state)
 			converged <- TRUE
 			objective_trace <- c(objective_trace, refinement$objective_after)
 			old_eta <- .lda_eta_array(.lda_eta(
@@ -4850,14 +3797,7 @@ lame_dynamic_als <- function(
 		)
 		refinement <- refined$diagnostics
 		if (isTRUE(refined$accepted)) {
-			st <- refined$state
-			coef_path <- st$coef_path
-			a_mat <- st$a_mat
-			b_mat <- st$b_mat
-			U <- st$U
-			V <- st$V
-			Oarr <- st$Oarr
-			Omat <- st$Omat
+			restore_state(refined$state)
 			converged <- TRUE
 			irls_trace <- c(irls_trace, refinement$objective_after)
 		}
@@ -4877,15 +3817,9 @@ lame_dynamic_als <- function(
 	# a fit that did not converge is refused below, with the fit in the condition
 	if (isTRUE(dynamic_uv) && identical(dynamic_uv_kind, "t") &&
 			!is.null(U) && length(dim(U)) == 3L) {
-		transition_u <- .lda_combine_transition_weights(
-			.lda_t_transition_weights(U, rho_uv, lambda_uv),
-			.lda_transition_from_presence(prep$row_presence)
-		)
+		transition_u <- .lda_t_side_transitions(U, prep$row_presence, rho_uv, lambda_uv)
 		transition_v <- if (!is.null(V) && length(dim(V)) == 3L) {
-			.lda_combine_transition_weights(
-				.lda_t_transition_weights(V, rho_uv, lambda_uv),
-				.lda_transition_from_presence(prep$col_presence)
-			)
+			.lda_t_side_transitions(V, prep$col_presence, rho_uv, lambda_uv)
 		} else NULL
 	}
 
@@ -4935,89 +3869,57 @@ lame_dynamic_als <- function(
 		tol = tol,
 		reweight_steps = reweight_steps
 	)
-	fit_out$diagnostics$stationarity <- stationarity[c("pass", "max_score", "threshold", "by_block")]
-	fit_out$diagnostics$joint_refinement <- refinement
-	fit_out$diagnostics$irls_line_search <- line_search_trace
-	fit_out$diagnostics$static_seed <- seed_pass
-	# descent guard record (active = FALSE when no block solve raised the objective)
-	fit_out$diagnostics$descent_guard <- list(
-		active = guard_on,
-		first_iteration = guard_log$iteration,
-		sweeps_redone = guard_log$redone,
-		blocks_halved = guard_log$halved,
-		blocks_rolled_back = guard_log$rolled_back,
-		blocks = guard_log$blocks,
-		stalled = guard_log$stalled
+	list(
+		fit_out = fit_out,
+		stationarity = stationarity,
+		refinement = refinement,
+		line_search_trace = line_search_trace,
+		guard_on = guard_on,
+		guard_log = guard_log,
+		converged = converged,
+		stop_reason = stop_reason,
+		max_iter_run = max_iter_run
 	)
-	if (isTRUE(guard_log$stalled)) {
-		fit_out$diagnostics$message <- "Stopped: a block update could not lower the penalized objective and the others had nothing left to lower."
-		cli::cli_abort(
-			c(
-				"{.fn lame_dynamic_als} stopped without converging: a block update could not lower the penalized objective.",
-				"x" = "The {.field {guard_log$blocks}} block update raised the objective at every step the descent guard tried (it first intervened at iteration {guard_log$iteration}), and the other blocks had nothing left to lower.",
-				"i" = "The last state that lowered the objective is in the {.field fit} field of the condition; its score is in {.code fit$diagnostics$stationarity}."
-			),
-			class = "lame_als_convergence",
-			fit = fit_out
-		)
-	}
-	if (!converged) {
-		st_fin <- fit_out$diagnostics$stationarity
-		blk <- if (length(st_fin$by_block)) names(st_fin$by_block)[which.max(st_fin$by_block)] else NA_character_
-		limit <- identical(stop_reason, "iteration limit")
-		fit_out$diagnostics$message <- if (limit) {
-			"Stopped at the iteration limit before the convergence criteria were reached."
-		} else {
-			"Stopped: the reweighted solve could not lower the penalized deviance."
-		}
-		cli::cli_abort(
-			c(
-				"{.fn lame_dynamic_als} did not reach its convergence criterion within {.arg max_iter} = {max_iter}{if (limit && max_iter_run > max_iter) paste0(' (raised once to ', max_iter_run, ')') else ''}.",
-				"x" = "It stopped on the {stop_reason} after {fit_out$iterations} sweep{?s}: the largest scaled first-order score is {signif(st_fin$max_score, 3)} against a threshold of {signif(st_fin$threshold, 3)}, in the block {.field {blk}}.",
-				"i" = if (limit) {
-					"Increase {.arg max_iter}; for {.code R > 0} the objective is non-convex and a flat one converges slowly, so a lower {.arg R} may also finish it."
-				} else {
-					"The reweighted solve could not lower the penalized deviance, so a larger {.arg max_iter} does not help: lower {.arg R}."
-				},
-				"i" = "The last iterate is in the {.field fit} field of the condition."
-			),
-			class = "lame_als_convergence",
-			kind = "bcd",
-			state = st_fin,
-			max_iter = max_iter,
-			retry = FALSE,
-			fit = fit_out
-		)
-	}
-	fit_out$bias_correct <- list(
-		method = "none",
-		applied = FALSE,
-		requested = bias_correct,
-		reason = if (!converged) "the full fit has not converged" else "explicitly disabled"
-	)
-	# everything a refit needs except the data, which the fit already carries
-	fit_out$als_refit <- list(
-		fitter = "lame_dynamic_als",
-		args = call_args[setdiff(
-			names(call_args),
-			c("Y", "Xdyad", "call")
-		)],
-		seed = seed
-	)
-	if (!identical(stability, "none")) {
-		fit_out$stability <- .lda_dynamic_stability(
-			fit_out,
-			starts = stability,
-			seed = seed,
-			call_args = call_args
-		)
-	}
-	.lame_with_dropped(.ae_notes_attach(fit_out, notes_top), dropped_actors)
 }
 
 #' @export
 coef.lame_dynamic_als <- function(object, ...) {
-	if (isTRUE(object$dynamic_beta)) object$coef_path else object$coefficients
+	.lame_refuse_dots(list(...), "coef")
+	if (!isTRUE(object$dynamic_beta)) return(object$coefficients)
+	# the paths are held in the order of the design; they are returned in the order of the coefficients
+	# (the samplers', .ae_report_order)
+	cp <- object$coef_path
+	ord <- names(object$coefficients)
+	if (is.matrix(cp) && setequal(rownames(cp), ord) && nrow(cp) == length(ord)) cp <- cp[ord, , drop = FALSE]
+	cp
+}
+
+# empirical-Bayes binary or count fit, whose response integrates the link over the predictor's
+# variance unless plug_in (default: TRUE for a count, FALSE for a binary fit, as on the static route)
+.lde_uses_predictive <- function(object, plug_in) {
+	!isTRUE(.ae_resolve_plug_in(object, plug_in)) && object$family %in% c("binary", "poisson") && .ae_fit_eb(object)
+}
+
+# predictive response of the cells with predictor `EZ` (a list over periods) at design `Xn`: the
+# probability Phi(m / sqrt(1 + v)) of a binary fit, the mean exp(m + (v + ve) / 2) of a count fit,
+# v the predictor variance of the cell (.lde_predictive_var)
+.lde_predictive_mean <- function(object, EZ, Xn = object[["X"]]) {
+	# a two-mode fit transposed to the user's orientation: the predictive response of its canonical
+	# orientation, transposed back (R/ame_als_orientation.R)
+	if (!is.null(object$orientation)) {
+		return(.ae_orient_t(.lde_predictive_mean(.ae_orient_canonical(object), .ae_orient_t(EZ), .ae_orient_t(Xn))))
+	}
+	v <- .lde_predictive_var(object, Xn)
+	poisson <- identical(object$family, "poisson")
+	link <- if (poisson) "log" else .ae_default(object$link, "probit")
+	ve <- if (poisson) .ae_default(object$pois_latent_var, 0) else 0
+	out <- lapply(seq_along(EZ), function(t) {
+		val <- .ae_eb_integrate(EZ[[t]], v[[t]], link, ve)
+		dimnames(val) <- dimnames(EZ[[t]])
+		val
+	})
+	names(out) <- names(EZ)
+	out
 }
 
 #' @export
@@ -5025,47 +3927,31 @@ predict.lame_dynamic_als <- function(
 	object,
 	newdata = NULL,
 	type = c("response", "link"),
+	plug_in = NULL,
 	...
 ) {
-	# a withheld product (.ae_withhold_product) is restored to its variational means, which this reads
+	# newdata in the forms the fit takes, read by actor name where named (R/entry_data.R)
+	newdata <- .ae_read_newdata(object, newdata)
+	# argument checks (R/check_args.R)
+	type <- .chk_choice(type)
+	.chk_flag(plug_in, null_ok = TRUE)
+	type <- .chk_choice(type)
+	# a future horizon passed through ... must not return training-period fitted values: this method
+	# changes covariates on the fitted grid only and does not propagate dynamic paths beyond it
+	.ae_predict_dots(list(...))
+	# aligned by actor, covariate and period names as for a static fast fit (R/ame_als.R)
+	.ae_period_cut(.ae_predict_full(object, .ae_newdata_design(object, newdata), type, plug_in), object)
+}
+
+# predictions of a dynamic fast fit on its whole actor grid (.ae_predict_full()): the predictor at the
+# fitted design or at `Xn`; the response estimand is that of fitted() (R/dynamic_als_predictive.R):
+# the predictive probability of an EB binary fit at the requested design, the plug-in value with
+# plug_in = TRUE and for the other families
+.lde_predict_full <- function(object, Xn = NULL, type = "response", plug_in = NULL) {
+	# the fitted state behind the report (.ae_product_restore), which this reads
 	object <- .ae_product_restore(object)
-	type <- match.arg(type)
-	newdata <- .lame_newdata_kept(newdata, object$dropped_actors)
-	# a future horizon passed through ... must not return training-period fitted
-	# values: this method changes covariates on the fitted grid only and does not
-	# propagate dynamic paths beyond it
-	dots <- list(...)
-	if ("h" %in% names(dots)) {
-		h <- dots[["h"]]
-		if (!is.numeric(h) || length(h) != 1L || !is.finite(h) ||
-				h < 0 || h != floor(h))
-			cli::cli_abort("{.arg h} must be a single non-negative integer.")
-		if (h > 0) cli::cli_abort(c(
-			"{.fn predict.lame_dynamic_als} does not support h-step forecasting.",
-			"i" = "It predicts on the fitted periods; future ALS path propagation is not implemented.",
-			"i" = "Use {.fn lame} with {.code method = \"mcmc\"} and supported dynamic components for forecasts."
-		))
-	}
-	mcmc_args <- intersect(c("interval", "by_draw", "newexposure"), names(dots))
-	if (length(mcmc_args)) cli::cli_warn(c(
-		"Argument{?s} {.arg {mcmc_args}} only apply to MCMC fits and are ignored here.",
-		"i" = "The standard errors of a dynamic ALS fit are in {.fn vcov}, {.fn confint} and {.fn summary}."
-	))
 	EZ <- object$EZ
-	if (!is.null(newdata)) {
-		p_dyad <- dim(object[["X"]])[3L]
-		if (p_dyad == 0L) {
-			cli::cli_abort("This fit has no dyadic covariates; {.arg newdata} cannot be applied.")
-		}
-		Xn <- newdata
-		if (is.matrix(Xn)) Xn <- array(Xn, c(dim(Xn), 1L, 1L))
-		if (length(dim(Xn)) == 3L) Xn <- array(Xn, c(dim(Xn), 1L))
-		if (!identical(dim(Xn), dim(object[["X"]]))) {
-			cli::cli_abort(c(
-				"{.arg newdata} must match the fitted dyadic design dimensions.",
-				"i" = "Expected [{paste(dim(object[['X']]), collapse = ', ')}], got [{paste(dim(Xn), collapse = ', ')}]."
-			))
-		}
+	if (!is.null(Xn)) {
 		EZ <- vector("list", object$n_time)
 		coef_names <- rownames(object$coef_path)
 		for (t in seq_len(object$n_time)) {
@@ -5088,28 +3974,35 @@ predict.lame_dynamic_als <- function(
 		}
 		names(EZ) <- object$time_names
 	}
-	# the response estimand is that of fitted() (R/dynamic_als_predictive.R): the
-	# predictive probability of an EB binary fit at the requested design, the
-	# plug-in value otherwise
-	pred <- if (type == "link") EZ else if (.lde_is_binary_eb(object)) {
-		.lde_predictive_response(object, EZ, if (is.null(newdata)) object[["X"]] else Xn)
-	} else {
-		lapply(
-			EZ,
-			function(ez) .ae_link_inverse(
-				ez,
-				object$family,
-				object$link,
-				latent_var = .ae_default(object$pois_latent_var, 0)
-			)
-		)
+	if (type == "link") return(EZ)
+	if (.lde_uses_predictive(object, plug_in)) {
+		return(.lde_predictive_mean(object, EZ, if (is.null(Xn)) object[["X"]] else Xn))
 	}
-	pred
+	lapply(
+		EZ,
+		function(ez) .ae_link_inverse(
+			ez,
+			object$family,
+			object$link,
+			latent_var = .ae_default(object$pois_latent_var, 0)
+		)
+	)
+}
+
+# fitted values of a dynamic fast fit on its whole actor grid (fitted() and residuals() of
+# R/dynamic_als_predictive.R cut them to each period's actors)
+.lde_fitted_full <- function(object, plug_in = NULL) {
+	if (.lde_uses_predictive(object, plug_in)) return(.lde_predictive_mean(object, object$EZ))
+	object$fitted
 }
 
 #' @method print lame_dynamic_als
 #' @export
-print.lame_dynamic_als <- function(x, digits = 4, ...) {
+print.lame_dynamic_als <- function(x, compact = TRUE, digits = 4, ...) {
+	.lame_refuse_dots(list(...), "print")
+	# argument checks (R/check_args.R)
+	.chk_flag(compact)
+	.chk_digits(digits)
 	.lame_cli_stdout({
 		if (.ae_fit_eb(x)) {
 			cli::cli_text("{.strong Dynamic AME fit via empirical-Bayes ALS} (fast, MCMC-free)")
@@ -5128,10 +4021,11 @@ print.lame_dynamic_als <- function(x, digits = 4, ...) {
 		cli::cli_text("")
 		cli::cli_text("{.strong Coefficients:}")
 		if (isTRUE(x$dynamic_beta)) {
-			cli::cli_verbatim(utils::capture.output(print(round(x$coef_path, digits))))
+			cli::cli_verbatim(utils::capture.output(print(round(stats::coef(x), digits))))
 		} else {
 			cli::cli_verbatim(utils::capture.output(print(round(x$coefficients, digits))))
 		}
+		if (!is.null(s <- .lame_intercept_sentence(x))) cli::cli_text(cli::col_grey(s))
 		cli::cli_text("")
 		rho_note <- .ae_rho_not_estimated_text(x)
 		if (!is.null(rho_note)) cli::cli_text("{rho_note}")
@@ -5143,7 +4037,8 @@ print.lame_dynamic_als <- function(x, digits = 4, ...) {
 
 #' @method summary lame_dynamic_als
 #' @export
-summary.lame_dynamic_als <- function(object, ...) {
+summary.lame_dynamic_als <- function(object, digits = NULL, ...) {
+	.lame_refuse_dots(list(...), "summary")
 	out <- list(
 		call = object$call,
 		family = object$family,
@@ -5152,8 +4047,9 @@ summary.lame_dynamic_als <- function(object, ...) {
 		n_time = object$n_time,
 		dims = object$dims,
 		coefficients = .lde_coef_table(object$coefficients, object$eb$se),
-		coef_path = if (isTRUE(object$dynamic_beta)) .lde_path_table(object$coef_path, object$eb$se_path),
-		VC = object$VC,
+		coef_path = if (isTRUE(object$dynamic_beta)) .lde_path_table(stats::coef(object), object$eb$se_path),
+		# a fit with dcor = FALSE has no dyadic correlation to report
+		VC = object$VC[setdiff(names(object$VC), if (isFALSE(object$dcor)) "rho")],
 		vc_table = .lde_vc_table(object),
 		hyper_table = .lde_hyper_table(object),
 		rho_note = .ae_rho_not_estimated_text(object),
@@ -5166,19 +4062,21 @@ summary.lame_dynamic_als <- function(object, ...) {
 		iterations = object$iterations,
 		objective = .ae_default(object$objective, object$deviance),
 		objective_label = object$objective_label,
-		diagnostics = object$diagnostics,
-		dropped_line = .lame_dropped_line(object$dropped_actors)
+		diagnostics = object$diagnostics
 	)
-	class(out) <- "summary.lame_dynamic_als"
-	out
+	.lame_summary_digits(.fast_summary_close(out, object, "summary.lame_dynamic_als"), digits)
 }
 
 #' @method print summary.lame_dynamic_als
 #' @export
-print.summary.lame_dynamic_als <- function(x, digits = 4, ...) {
+print.summary.lame_dynamic_als <- function(x, digits = attr(x, "digits") %||% 4, ...) {
+	.lame_refuse_dots(list(...), "print")
+	# argument checks (R/check_args.R)
+	.chk_digits(digits)
 	.lame_cli_stdout({
 		cli::cli_h2("Dynamic ALS summary")
 		cli::cli_text("Family: {.field {x$family}} | Mode: {.field {x$mode}} | R = {x$R}")
+		if (!is.null(x$model_line)) cli::cli_text("Model: {x$model_line}")
 		cli::cli_text("Network: {x$dims$n_row} x {x$dims$n_col}, {x$n_time} time slices")
 		cli::cli_text("Dynamic UV: {.val {isTRUE(x$dynamic_uv)}} | Dynamic additive effects: {.val {isTRUE(x$dynamic_ab)}} | Dynamic beta: {.val {isTRUE(x$dynamic_beta)}}")
 		objective_label <- x$objective_label %||%
@@ -5205,6 +4103,7 @@ print.summary.lame_dynamic_als <- function(x, digits = 4, ...) {
 		cli::cli_rule()
 		cli::cli_text("{.strong Coefficients}")
 		cli::cli_verbatim(utils::capture.output(print(round(x$coefficients, digits))))
+		if (!is.null(s <- .lame_intercept_sentence(x))) cli::cli_text(cli::col_grey(s))
 		if (!is.null(x$coef_path)) {
 			cli::cli_text("")
 			cli::cli_text("{.strong Coefficient paths}")
@@ -5244,4 +4143,76 @@ print.summary.lame_dynamic_als <- function(x, digits = 4, ...) {
 		}
 	})
 	invisible(x)
+}
+
+# the working response Z and weights W of a symmetric fit, each period symmetrised
+#' @keywords internal
+#' @noRd
+.fast_symmetrize_zw <- function(Z, W, Tt) {
+	for (t in seq_len(Tt)) {
+		Z[, , t] <- .ae_symmetrize(Z[, , t])
+		W[, , t] <- .ae_symmetrize(W[, , t])
+	}
+	list(Z = Z, W = W)
+}
+
+# a static factor matrix M (n x R) repeated over the Tt periods of a dynamic path
+#' @keywords internal
+#' @noRd
+.fast_period_cube <- function(M, n, R, Tt, row_names, dim_names, time_names) {
+	array(
+		rep(M, Tt),
+		dim = c(n, R, Tt),
+		dimnames = list(row_names, dim_names, time_names)
+	)
+}
+
+# factor paths U, V aligned over the periods, with their O array; a symmetric fit takes its paths back
+# from the O array. `dim_names` (the factor names) default to those of the aligned U
+#' @keywords internal
+#' @noRd
+.fast_align_uv_cube <- function(U, V, R, symmetric, prep, dim_names = NULL) {
+	uv <- .lda_align_uv_cube(U, V)
+	U <- uv$U
+	V <- uv[["V"]]
+	Oarr <- .lda_uv_to_o_array(U, V)
+	if (isTRUE(symmetric)) {
+		sf <- .lda_symmetric_o_to_uv_cube(
+			Oarr,
+			R,
+			row_names = prep$row_names,
+			dim_names = if (is.null(dim_names)) dimnames(U)[[2L]] else dim_names,
+			time_names = prep$time_names
+		)
+		U <- sf$U
+		V <- sf[["V"]]
+		Oarr <- sf$Oarr
+	}
+	list(U = U, V = V, Oarr = Oarr)
+}
+
+# the AR(1) smoothness penalty of the paths of the rows of M (a matrix of effect paths, actors x periods,
+# or a cube of factor paths, actors x factors x periods), added to `pen` row by row: lambda times the
+# squared innovations, weighted by the row's transitions `trans` (NULL: all 1); with `gaps` the
+# innovations are in units of a unit gap's (.lda_gap_innov)
+#' @keywords internal
+#' @noRd
+.fast_path_pen <- function(pen, M, trans, rho, lambda, Tt, gaps) {
+	cube <- length(dim(M)) == 3L
+	for (i in seq_len(dim(M)[1L])) {
+		w <- if (is.null(trans)) rep(1, Tt - 1L) else
+			pmax(0, trans[i, -1L])
+		pen <- pen + lambda * if (!cube) {
+			d <- if (is.null(gaps)) M[i, -1L] - rho * M[i, -Tt] else
+				as.numeric(.lda_gap_innov(M[i, , drop = FALSE], rho, gaps))
+			sum(w * d^2)
+		} else if (is.null(gaps)) {
+			d <- M[i, , -1L, drop = FALSE] -
+				rho * M[i, , -Tt, drop = FALSE]
+			sum(w * colSums(d^2, dims = 2L))
+		} else {
+			sum(w * colSums(.lda_gap_innov(M[i, , , drop = FALSE], rho, gaps)^2))
+		}
+	}
+	pen
 }

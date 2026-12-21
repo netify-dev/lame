@@ -4,12 +4,14 @@
 \alias{summary.ame_als}
 \title{Summarize an ame_als object}
 \usage{
-\method{summary}{ame_als}(object, ...)
+\method{summary}{ame_als}(object, digits = NULL, ...)
 }
 \arguments{
 \item{object}{an \code{ame_als} object.}
 
-\item{...}{ignored.}
+\item{digits}{digits of the printed summary, kept in the summary for its print method (whose own \code{digits} overrides it).}
+
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 A list of class \code{"summary.ame_als"}, printed as a table.

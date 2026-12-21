@@ -205,7 +205,8 @@ test_that("chains too short to compare get a longer block and are returned, not 
 	expect_identical(f$auto_extend$block_nscan, 400L)
 	expect_identical(f$auto_extend$discarded_sweeps, 100L)
 	expect_equal(nrow(f$BETA), 2L * 80L)
-	expect_equal(f$auto_extend$next_seeds, c(7, 1007) + 20 + 100 + 400)
+	# the sweeps run, and for the one extension the distance between the chains' seeds
+	expect_equal(f$auto_extend$next_seeds, c(7, 1007) + 20 + 100 + 400 + 1000)
 	# still too short after the last extension: returned with a warning that names the series
 	local_mocked_bindings(.lame_gate_table = function(fits) short, .package = "lame")
 	expect_warning(
@@ -230,7 +231,7 @@ test_that("chains too short to compare get a longer block and are returned, not 
 	expect_s3_class(r, "ame")
 	expect_identical(r$chains, 2L)
 	expect_equal(nrow(r$BETA), 20L)
-	expect_identical(r$chain_seeds, g$auto_extend$next_seeds)
+	expect_equal(r$chain_seeds, g$auto_extend$next_seeds + diff(range(g$auto_extend$next_seeds)))
 	expect_true(r$auto_extend$settled)
 })
 
@@ -350,7 +351,7 @@ test_that("a pooled fit that settled resumes every chain from its own state", {
 	r = quiet(lame_resume(f, nscan = 50))
 	expect_identical(r$chains, 2L)
 	expect_equal(nrow(r$BETA), 20L)
-	expect_identical(r$chain_seeds, f$auto_extend$next_seeds)
+	expect_equal(r$chain_seeds, f$auto_extend$next_seeds + diff(range(f$auto_extend$next_seeds)))
 	expect_false(identical(r$BETA[1:10, ], f$BETA[1:10, ]))
 })
 
@@ -389,7 +390,7 @@ test_that("a resumed two-chain lame() fit holds nscan_more / odens draws per cha
 		)
 	)
 	expect_true(cut$terminated_early)
-	# a run stopped at max_seconds is not settled: its chains were not compared
+	# a run stopped at max_seconds is not settled, and print says that it did not finish
 	expect_false(cut$auto_extend$settled)
 	expect_match(lame:::.lame_chain_unsettled_line(cut$auto_extend), "max_seconds", fixed = TRUE)
 	# the resume inherits the time limit, so more scans than fit in it force the stop
@@ -548,4 +549,34 @@ test_that("a note kept from a chain is shown with a closing line break", {
 	expect_match(readChar(shown, file.size(shown)), "Last line[.]\n$")
 	expect_message(lame:::.lame_chains_resignal(kept, new.env()), "Last line")
 	expect_silent(suppressMessages(lame:::.lame_chains_resignal(kept, new.env())))
+})
+
+test_that("chains run one after another compute the count prior once and keep the draws of forked chains", {
+	skip_on_cran()
+	skip_on_os("windows")
+	# the start-up of a count fit (its effects prior) is the same for every chain: computed once for the call
+	set.seed(9)
+	ids = sprintf("a%02d", 1:15)
+	a = rnorm(15, 0, 0.5)
+	Y = lapply(1:3, function(t) {
+		y = matrix(rpois(225, exp(0.5 + outer(a, a, "+"))), 15, 15)
+		diag(y) = NA
+		dimnames(y) = list(ids, ids)
+		y
+	})
+	calls = 0L
+	prior_of = lame:::.ame_pois_effects_prior
+	local_mocked_bindings(.ame_pois_effects_prior = function(...) {
+		calls <<- calls + 1L
+		prior_of(...)
+	})
+	run = function(cores) suppressWarnings(suppressMessages(lame(
+		Y, family = "poisson", R = 1, burn = 20, nscan = 100, odens = 5, chains = 2L, cores = cores,
+		gof = FALSE, verbose = FALSE, seed = 2, prior = list(chain_extensions = 0)
+	)))
+	one = run(1L)
+	expect_identical(calls, 1L)
+	two = run(2L)
+	expect_identical(one$BETA, two$BETA)
+	expect_identical(one$VC, two$VC)
 })

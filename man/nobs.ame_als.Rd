@@ -9,10 +9,12 @@
 \arguments{
 \item{object}{an \code{ame_als} fit.}
 
-\item{...}{ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
-Integer: number of observed dyads.
+Integer: the number of cells the likelihood uses: observed cells off the diagonal of a
+one-mode network, each pair once on an undirected network, without the cells whose covariates
+are missing. The same count as \code{nobs()} of \code{ame()} and \code{lame()} fits.
 }
 \description{
 Mirrors \code{\link{nobs.ame}} so the MCMC and ALS fits expose the same

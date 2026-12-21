@@ -6,13 +6,14 @@
 #' Entry \eqn{y_{ij,t} = 1} means country \eqn{i} imposed sanctions on country
 #' \eqn{j} in year \eqn{t}. Network density is approximately 2\%.
 #'
-#' When loaded via \code{data(vignette_data)}, the following objects are placed
-#' in the calling environment: \code{Y}, \code{Xdyad}, \code{Xrow}, \code{Xcol}.
+#' The data are one list, \code{vignette_data}, so that no object with a
+#' name as common as \code{Y} sits on the search path: take the pieces out
+#' with \code{vignette_data$Y}, \code{vignette_data$Xdyad} and so on.
 #'
 #' @name vignette_data
 #' @docType data
 #' @usage data(vignette_data)
-#' @format Four objects:
+#' @format A list with four elements:
 #' \describe{
 #'   \item{Y}{List of 4 binary adjacency matrices (35 x 35), one per year.}
 #'   \item{Xdyad}{List of 4 arrays (35 x 35 x 2) of dyadic covariates:
@@ -28,6 +29,7 @@
 #' @keywords datasets
 #' @examples
 #' data(vignette_data)
+#' Y <- vignette_data$Y
 #' cat("Countries:", nrow(Y[[1]]), "\n")
 #' cat("Time periods:", length(Y), "\n")
 NULL
@@ -53,53 +55,5 @@ NULL
 #'     \item{X}{List of 4 numeric arrays, each \code{[50, 50, 3]} of
 #'       dyadic covariates.}
 #'   }
-#' @keywords datasets
-NULL
-
-#' Column covariates
-#'
-#' Column covariates loaded by \code{data(vignette_data)}.
-#' See \code{\link{vignette_data}} for full details.
-#'
-#' @name Xcol
-#' @docType data
-#' @format A list of matrices of column covariates
-#' @seealso \code{\link{vignette_data}}
-#' @keywords datasets
-NULL
-
-#' Dyadic covariates
-#'
-#' Dyadic covariates loaded by \code{data(vignette_data)}.
-#' See \code{\link{vignette_data}} for full details.
-#'
-#' @name Xdyad
-#' @docType data
-#' @format A list of arrays of dyadic covariates
-#' @seealso \code{\link{vignette_data}}
-#' @keywords datasets
-NULL
-
-#' Row covariates
-#'
-#' Row covariates loaded by \code{data(vignette_data)}.
-#' See \code{\link{vignette_data}} for full details.
-#'
-#' @name Xrow
-#' @docType data
-#' @format A list of matrices of row covariates
-#' @seealso \code{\link{vignette_data}}
-#' @keywords datasets
-NULL
-
-#' Relational matrix
-#'
-#' Relational matrix loaded by \code{data(vignette_data)}.
-#' See \code{\link{vignette_data}} for full details.
-#'
-#' @name Y
-#' @docType data
-#' @format A list of square binary adjacency matrices
-#' @seealso \code{\link{vignette_data}}
 #' @keywords datasets
 NULL

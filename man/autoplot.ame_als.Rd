@@ -12,13 +12,16 @@
 \arguments{
 \item{object}{A fitted \code{ame_als} / \code{lame_als} object.}
 
-\item{which}{One of \code{"beta"} (currently the only supported
-value).}
+\item{which}{One of \code{"beta"} (the coefficients),
+\code{"uv"} (the latent positions) or \code{"ab"} (the sender effects).
+Not given, the first of \code{"beta"}, \code{"ab"}, \code{"uv"} the fit has.}
 
 \item{conf.level}{Confidence level for the interval. Default
 \code{0.95}.}
 
-\item{...}{Passed to \code{\link{confint.ame_als}}.}
+\item{...}{\code{ci_type} of a fit with a bootstrap (passed to its
+\code{confint()}); any other argument is refused (class
+\code{lame_plot_argument}).}
 }
 \value{
 A \code{ggplot} object.
@@ -27,7 +30,11 @@ A \code{ggplot} object.
 Coefficient point-and-interval plot for an \code{\link{ame_als}} or
 \code{\link{lame_als}} fit. The body builds the same frame
 \code{\link{autoplot.lame}} uses, sourcing the point estimate from
-\code{coef(fit)} and the interval from \code{confint(fit)}.
-\code{which = "beta"} is the only mode supported; \code{which = "uv"} /
-\code{"ab"} return an informative error.
+\code{coef(fit)} and the interval from \code{confint(fit)}; a fit whose
+coefficients move by period (\code{coef()} a coefficient by period matrix)
+is drawn as paths, one panel per coefficient.
+\code{which = "uv"} draws the latent positions with \code{\link{uv_plot}}
+(their paths for a fit with moving positions) and \code{which = "ab"} the
+sender effects with \code{\link{ab_plot}} (their paths under
+\code{dynamic_ab}), as \code{\link{autoplot.lame}} does for a sampler fit.
 }

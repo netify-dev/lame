@@ -61,14 +61,12 @@
 }
 
 # parse `dynamic_beta` (FALSE or NULL, TRUE, names or block shortcuts, indices, or a logical mask);
-# each moving block gets its own rho_beta and sigma_beta; intercept_rule: added by dynamic_ab
+# each moving block gets its own rho_beta and sigma_beta
 parse_dynamic_beta <- function(
 	dynamic_beta,
 	coef_names,
 	coef_block,
-	Tn,
-	family,
-	intercept_rule = FALSE
+	Tn
 ) {
 	p <- length(coef_names)
 	stopifnot(length(coef_block) == p)
@@ -76,19 +74,11 @@ parse_dynamic_beta <- function(
 	if (is.null(dynamic_beta) ||
 			(is.logical(dynamic_beta) && length(dynamic_beta) == 1L &&
 					isFALSE(dynamic_beta))) {
-		return(list(
-			any = FALSE,
-			mask = rep(FALSE, p),
-			static_idx = seq_len(p),
-			dynamic_idx = integer(0),
-			groups = rep("", p),
-			group_names = character(0),
-			n_groups = 0L
-		))
+		return(.lame_static_beta_mask(p))
 	}
 	# the AR(1) prior needs at least two periods
 	if (!is.null(Tn) && Tn < 2L) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.arg dynamic_beta} requires at least 2 time periods.",
 			"i" = "Got {Tn}; use {.fn ame} for a single cross-section or pass more periods."
 		))
@@ -98,7 +88,7 @@ parse_dynamic_beta <- function(
 		mask[] <- TRUE
 	} else if (is.logical(dynamic_beta)) {
 		if (length(dynamic_beta) != p) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg dynamic_beta} as a logical vector must have length {p} (one entry per coefficient).",
 				"i" = "Got length {length(dynamic_beta)}.",
 				"i" = "Coefficient layout: {.val {coef_names}}."
@@ -108,7 +98,7 @@ parse_dynamic_beta <- function(
 	} else if (is.numeric(dynamic_beta)) {
 		# indices must be integer-valued; fractional ones are refused, not truncated
 		if (any(dynamic_beta != as.integer(dynamic_beta))) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg dynamic_beta} numeric indices must be integer-valued.",
 				"i" = "Got: {.val {dynamic_beta}}.",
 				"i" = "Use {.code as.integer(...)} explicitly if you mean to truncate."
@@ -116,10 +106,10 @@ parse_dynamic_beta <- function(
 		}
 		idx <- as.integer(dynamic_beta)
 		if (any(idx < 1L) || any(idx > p)) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg dynamic_beta} integer indices must lie in 1..{p}.",
 				"i" = "Got: {.val {dynamic_beta}}."
-			))
+			), class = "lame_bad_argument")
 		}
 		mask[idx] <- TRUE
 	} else if (is.character(dynamic_beta)) {
@@ -140,15 +130,15 @@ parse_dynamic_beta <- function(
 			} else if (r %in% coef_names) {
 				mask[match(r, coef_names)] <- TRUE
 			} else {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"{.arg dynamic_beta} name {.val {r}} is not a coefficient or block shortcut.",
 					"i" = "Recognised coefficient names: {.val {coef_names}}.",
 					"i" = "Recognised block shortcuts: {.val {shortcuts}}."
-				))
+				), class = "lame_bad_argument")
 			}
 		}
 	} else {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.arg dynamic_beta} must be FALSE, TRUE, a character vector, an integer index, or a logical mask.",
 			"i" = "Got class {.cls {class(dynamic_beta)[1]}}."
 		))
@@ -161,37 +151,17 @@ parse_dynamic_beta <- function(
 			(is.numeric(dynamic_beta) && length(dynamic_beta) > 0L) ||
 			(is.logical(dynamic_beta) && length(dynamic_beta) == p && any(dynamic_beta))
 		if (non_trivial_request) {
-			# ordinal fits have no intercept to make dynamic
-			if (family %in% c("ordinal") &&
-					is.character(dynamic_beta) && "intercept" %in% dynamic_beta) {
-				cli::cli_abort(c(
-					"{.arg dynamic_beta} requested block {.val intercept} but family {.val {family}} has no identified intercept.",
-					"i" = "Choose a different block (e.g. {.val dyad}) or pick a different family."
-				))
-			}
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg dynamic_beta} = {.val {dynamic_beta}} selected zero coefficients.",
 				"i" = "Available coefficient names: {.val {coef_names}}.",
 				"i" = "Available block labels: {.val {unique(coef_block)}}.",
 				"i" = "Pass {.arg dynamic_beta} = {.val FALSE} (the default) for a static fit."
 			))
 		}
-		return(list(
-			any = FALSE,
-			mask = rep(FALSE, p),
-			static_idx = seq_len(p),
-			dynamic_idx = integer(0),
-			groups = rep("", p),
-			group_names = character(0),
-			n_groups = 0L
-		))
-	}
-	# an ordinal intercept moves only by the dynamic_ab rule; dynamic_beta cannot name it (see ?lame)
-	if (family %in% c("ordinal") && !isTRUE(intercept_rule)) {
-		if (any(mask & coef_block == "intercept")) .lame_ordinal_dynamic_intercept_abort(family)
+		return(.lame_static_beta_mask(p))
 	}
 	groups <- ifelse(mask, coef_block, "")
-	group_names <- sort(unique(groups[groups != ""]))
+	group_names <- .lame_sort_names(unique(groups[groups != ""]))
 	list(
 		any = TRUE,
 		mask = mask,
@@ -203,19 +173,32 @@ parse_dynamic_beta <- function(
 	)
 }
 
+# the layout of a fit whose `p` coefficients are all static
+.lame_static_beta_mask <- function(p) {
+	list(
+		any = FALSE,
+		mask = rep(FALSE, p),
+		static_idx = seq_len(p),
+		dynamic_idx = integer(0),
+		groups = rep("", p),
+		group_names = character(0),
+		n_groups = 0L
+	)
+}
+
 # starting values of the per-block AR(1) parameters: rho_beta at 0.8 and sigma_beta at 0.25, set by
 # prior$rho_beta_mean and prior$sigma_beta_init; they only affect early mixing
 init_rho_beta <- function(group_names, prior = list()) {
-	pm <- if (!is.null(prior$rho_beta_mean)) prior$rho_beta_mean else 0.8
-	if (length(group_names) == 0L) return(numeric(0))
-	out <- rep(pm, length(group_names))
-	names(out) <- group_names
-	out
+	.lame_group_values(group_names, if (!is.null(prior$rho_beta_mean)) prior$rho_beta_mean else 0.8)
 }
 init_sigma_beta <- function(group_names, prior = list()) {
-	si <- if (!is.null(prior$sigma_beta_init)) prior$sigma_beta_init else 0.25
+	.lame_group_values(group_names, if (!is.null(prior$sigma_beta_init)) prior$sigma_beta_init else 0.25)
+}
+# one value per coefficient group, named by the groups
+.lame_group_values <- function(group_names, value) {
+	force(value)
 	if (length(group_names) == 0L) return(numeric(0))
-	out <- rep(si, length(group_names))
+	out <- rep(value, length(group_names))
 	names(out) <- group_names
 	out
 }
@@ -269,7 +252,7 @@ assemble_beta_path <- function(BETA_dyn_t, beta_static, dyn_idx, static_idx, p) 
 	blocks <- colnames(fit$RHO_BETA)
 	if (is.null(blocks)) {
 		g <- fit$beta_dynamic_groups
-		blocks <- if (is.null(g)) character(0) else sort(unique(g[nzchar(g)]))
+		blocks <- if (is.null(g)) character(0) else .lame_sort_names(unique(g[nzchar(g)]))
 	}
 	kinds <- fit$dynamic_beta_kind_by_block
 	if (is.null(kinds) || !all(blocks %in% names(kinds))) {

@@ -5,22 +5,25 @@
 #' \eqn{k}th predictor. A sender attribute is broadcast down the rows, a
 #' receiver attribute is broadcast across the columns, and a dyadic covariate
 #' is copied verbatim. An intercept slice of ones is prepended unless it is
-#' switched off or would duplicate an already-constant predictor.
+#' switched off; the fits drop a constant predictor beside it before this
+#' (R/empty_actors.R) and refuse a collinear set (R/design_rank.R).
 #'
-#' @usage design_array(Xrow=NULL,Xcol=NULL,Xdyad=NULL,intercept=TRUE,n,warn=TRUE)
+#' @usage design_array(Xrow=NULL,Xcol=NULL,Xdyad=NULL,intercept=TRUE,n,warn=TRUE,Y=NULL)
 #' @param Xrow an n x pr matrix of row (sender) covariates
 #' @param Xcol an n x pc matrix of column (receiver) covariates
 #' @param Xdyad an n x n x pd array of dyadic covariates
 #' @param intercept logical; prepend a constant slice of ones
 #' @param n number of rows/columns
-#' @param warn logical; warn when missing covariate values are zero-filled
-#'   (default \code{TRUE}). Set \code{FALSE} when the caller has already
-#'   propagated the missingness into the response.
+#' @param warn logical; warn when missing covariate values are filled with
+#'   their covariate's average (default \code{TRUE}). Set \code{FALSE} when
+#'   the caller has already propagated the missingness into the response.
+#' @param Y the n x n network, when at hand: the averages that fill missing
+#'   covariate values run over its observed ties
 #' @return an n x n x (pr+pc+pd+intercept) 3-way array
 #' @author lame authors
 #' @keywords internal
-#' @export design_array
-design_array <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, intercept = TRUE, n, warn = TRUE) {
+#' @noRd
+design_array <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, intercept = TRUE, n, warn = TRUE, Y = NULL) {
 
 	# coerce data frames first, since length() of a data frame counts columns
 	if (!is.null(Xrow) && is.data.frame(Xrow)) Xrow <- as.matrix(Xrow)
@@ -28,30 +31,20 @@ design_array <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, intercept = TRU
 
 	# collect n x n covariate layers and their labels, then build the array once
 	layers <- vector("list", 0L)
-	labels <- character(0L)
+	row_labels <- col_labels <- dyad_labels <- character(0L)
 
 	# row covariates: entry (i, j) carries actor i's value
 	if (!is.null(Xrow)) {
-		Xrow <- as.matrix(Xrow)
-		pr <- ncol(Xrow)
-		nms <- colnames(Xrow)
-		if (is.null(nms)) nms <- paste0("Xrow", seq_len(pr))
-		for (k in seq_len(pr)) {
-			layers <- c(layers, list(matrix(Xrow[, k], n, n)))
-		}
-		labels <- c(labels, .lame_apply_suffix(nms, "row"))
+		node <- .lame_node_layers(Xrow, n, "row")
+		layers <- c(layers, node$layers)
+		row_labels <- node$labels
 	}
 
 	# column covariates: entry (i, j) carries actor j's value
 	if (!is.null(Xcol)) {
-		Xcol <- as.matrix(Xcol)
-		pc <- ncol(Xcol)
-		nms <- colnames(Xcol)
-		if (is.null(nms)) nms <- paste0("Xcol", seq_len(pc))
-		for (k in seq_len(pc)) {
-			layers <- c(layers, list(matrix(Xcol[, k], n, n, byrow = TRUE)))
-		}
-		labels <- c(labels, .lame_apply_suffix(nms, "col"))
+		node <- .lame_node_layers(Xcol, n, "col")
+		layers <- c(layers, node$layers)
+		col_labels <- node$labels
 	}
 
 	# dyadic covariates enter as they are
@@ -59,11 +52,11 @@ design_array <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, intercept = TRU
 		dnms <- dimnames(Xdyad)[[3L]]
 		Xd <- if (length(dim(Xdyad)) == 3L) Xdyad else array(Xdyad, dim = c(n, n, 1L))
 		pd <- dim(Xd)[3L]
-		if (is.null(dnms)) dnms <- paste0("Xdyad", seq_len(pd))
+		if (is.null(dnms)) dnms <- .lame_default_cov_names(pd, "dyad")
 		for (k in seq_len(pd)) {
 			layers <- c(layers, list(Xd[, , k]))
 		}
-		labels <- c(labels, .lame_apply_suffix(dnms, "dyad"))
+		dyad_labels <- .lame_apply_suffix(dnms, "dyad")
 	}
 
 	p <- length(layers)
@@ -73,12 +66,7 @@ design_array <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, intercept = TRU
 		X <- array(numeric(0L), dim = c(n, n, 0L))
 	}
 
-	# drop the intercept when a supplied covariate is already constant
 	use_intercept <- isTRUE(intercept)
-	if (use_intercept && p > 0L) {
-		layer_var <- apply(X, 3L, function(s) var(as.vector(s), na.rm = TRUE))
-		if (any(layer_var == 0, na.rm = TRUE)) use_intercept <- FALSE
-	}
 
 	if (use_intercept) {
 		ones <- array(1, dim = c(n, n, 1L))
@@ -87,26 +75,53 @@ design_array <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, intercept = TRU
 		} else {
 			X <- ones
 		}
-		labels <- c("intercept", labels)
 	}
+	labels <- .design_coef_order(use_intercept, row_labels, col_labels, dyad_labels)
 
 	# predictor names go on the third dimension only
 	np <- dim(X)[3L]
 	if (np >= 1L) dimnames(X)[[3L]] <- labels
 
-	# zero-fill gaps, warning only for missing off-diagonal values
+	# a missing value takes its covariate's average over the observed ties (.lame_cov_fill); the
+	# warning is for missing off-diagonal values only
 	if (anyNA(X)) {
 		if (warn) {
 			n_missing <- sum(is.na(X))
 			n_diag <- sum(is.na(apply(X, 3L, diag)))
 			if (n_missing > n_diag && getOption("lame.warn.na", TRUE)) {
-				cli::cli_warn("Replacing NAs in design matrix with zeros")
+				cli::cli_warn("Replacing NAs in design matrix with their covariate's average")
 			}
 		}
-		X[is.na(X)] <- 0
+		X <- .lame_cov_fill(X, "dyad", seen = if (is.matrix(Y) && nrow(Y) == n && ncol(Y) == n) !is.na(Y), one_mode = TRUE)
 	}
 
 	X
+}
+
+#' The n x n layers of the node covariates of one margin, and their labels
+#'
+#' Row covariates (`kind` "row") give entry (i, j) actor i's value, column covariates ("col") actor j's.
+#' @return list of layers (one matrix per covariate) and labels
+#' @keywords internal
+#' @noRd
+.lame_node_layers <- function(X, n, kind) {
+	X <- as.matrix(X)
+	nms <- colnames(X)
+	if (is.null(nms)) nms <- .lame_default_cov_names(ncol(X), kind)
+	byrow <- identical(kind, "col")
+	layers <- lapply(seq_len(ncol(X)), function(k) matrix(X[, k], n, n, byrow = byrow))
+	list(layers = layers, labels = .lame_apply_suffix(nms, kind))
+}
+
+#' The coefficient labels of a design in the samplers' order
+#'
+#' The intercept (when `intercept`), then the row, the column and the dyadic covariates: the order of the
+#' slices of design_array() and of the coefficients of ame() and lame(), which the fast fits report too
+#' (.ae_sampler_coef_names).
+#' @keywords internal
+#' @noRd
+.design_coef_order <- function(intercept, row_labels, col_labels, dyad_labels) {
+	c(if (isTRUE(intercept)) "intercept", row_labels, col_labels, dyad_labels)
 }
 
 #' Propagate covariate missingness into the response
@@ -170,16 +185,50 @@ design_array <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, intercept = TRU
 	invisible(NULL)
 }
 
+# a symmetric dyad has one value: a cell missing in one triangle takes the value of its mirror cell.
+# x is n x n, or n x n x ... (each slice); returns the filled array and the number of cells filled
+.lame_mirror_holes <- function(x) {
+	d <- dim(x)
+	if (length(d) < 2L || d[1L] != d[2L]) return(list(x = x, n_fill = 0L))
+	flip <- aperm(x, c(2L, 1L, seq_along(d)[-(1:2)]))
+	hole <- is.na(x) & !is.na(flip)
+	n_fill <- sum(hole)
+	if (n_fill > 0L) x[hole] <- flip[hole]
+	list(x = x, n_fill = n_fill)
+}
+
+# the network of a symmetric one-mode fit, on every route: a matrix, an n x n x T array or a list of
+# matrices (one per period). a dyad observed in one cell only (one triangle given, or holes in either)
+# has that value in both cells; a dyad whose two observed cells differ is refused
+.lame_symmetric_y <- function(Y, call = parent.frame()) {
+	if (is.list(Y) && !is.data.frame(Y) && is.null(dim(Y))) {
+		Y[] <- lapply(Y, .lame_symmetric_y, call = call)
+		return(Y)
+	}
+	if (!(is.numeric(Y) || is.logical(Y))) return(Y)
+	d <- dim(Y)
+	if (length(d) < 2L || d[1L] != d[2L]) return(Y)
+	off <- Y - aperm(Y, c(2L, 1L, seq_along(d)[-(1:2)]))
+	off_max <- if (any(is.finite(off))) max(abs(off[is.finite(off)])) else 0
+	# against the size of the response, whatever its unit
+	if (off_max > 1e-8 * max(abs(Y[is.finite(Y)]), .Machine$double.xmin)) {
+		.lame_abort(c(
+			"{.arg symmetric} = TRUE, but {.arg Y} is not symmetric (max |Y - t(Y)| = {signif(off_max, 4)}).",
+			"i" = "Symmetrize every period (e.g. {.code (y + t(y)) / 2}) or set {.arg symmetric} = FALSE."
+		), class = c("lame_not_symmetric", "lame_bad_argument"), call = call)
+	}
+	.lame_mirror_holes(Y)$x
+}
+
 # fill a dyadic covariate missing in one triangle from the other triangle;
 # x is n x n x p, or n x n x p x t for a panel
 .lame_fill_symmetric_dyadic <- function(x) {
 	d <- dim(x)
 	if (length(d) < 3L || d[1L] != d[2L]) return(x)
-	flip <- aperm(x, c(2L, 1L, seq_along(d)[-(1:2)]))
-	hole <- is.na(x) & !is.na(flip)
-	n_fill <- sum(hole)
+	filled <- .lame_mirror_holes(x)
+	x <- filled$x
+	n_fill <- filled$n_fill
 	if (n_fill > 0L) {
-		x[hole] <- flip[hole]
 		if (getOption("lame.warn.na", TRUE)) {
 			cli::cli_inform(
 				c(
@@ -199,7 +248,9 @@ design_array <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, intercept = TRU
 	d <- dim(x)
 	if (length(d) < 3L || d[1L] != d[2L]) return(invisible(NULL))
 	off <- abs(x - aperm(x, c(2L, 1L, seq_along(d)[-(1:2)])))
-	bad <- !is.na(off) & off > 1e-8
+	# against the size of each covariate, whatever its unit
+	size <- apply(x, 3L, function(v) if (any(is.finite(v))) max(abs(v[is.finite(v)])) else 0)
+	bad <- !is.na(off) & off > 1e-8 * size[slice.index(off, 3L)]
 	if (!any(bad)) return(invisible(NULL))
 	asym <- which(apply(bad, 3L, any))
 	slice_nms <- dimnames(x)[[3L]] %||% paste0("k=", seq_len(d[3L]))
@@ -214,7 +265,7 @@ design_array <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, intercept = TRU
 	} else {
 		"e.g. {.code Xdyad[, , k] <- (Xdyad[, , k] + t(Xdyad[, , k])) / 2}"
 	}
-	cli::cli_abort(
+	.lame_abort(
 		c(
 			"{.arg symmetric} = TRUE, but {length(asym)} {.arg Xdyad} slice{?s} {.val {slice_nms[asym]}} {?is/are} not symmetric{where}.",
 			"i" = paste0(
@@ -269,7 +320,7 @@ design_array <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, intercept = TRU
 		out
 	}
 	given <- c(
-		stem(names_of(Xrow, pr), paste0("Xnode", seq_len(pr))),
+		stem(names_of(Xrow, pr), .lame_default_cov_names(pr, "node")),
 		stem(names_of(Xcol, pc)[extra], paste0("Xnode", pr + seq_along(extra)))
 	)
 	stems <- make.unique(given)

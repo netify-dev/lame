@@ -147,7 +147,7 @@ test_that("gof_plot ignores missing longitudinal predictive draws", {
 
 # gof_plot(statistics=) selects the requested panels, accepts both the display aliases and the internal
 # GOF column names of names(fit$GOF), and warns cleanly on an unknown name
-test_that("gof_plot statistics= accepts aliases, internal names, and warns on bad", {
+test_that("gof_plot statistics= accepts aliases, internal names, and refuses unknown names", {
 	skip_on_cran()
 	skip_if_not_installed("ggplot2")
 
@@ -184,15 +184,13 @@ test_that("gof_plot statistics= accepts aliases, internal names, and warns on ba
 	# an alias and its internal name name the same panel, not two
 	expect_identical(n_facet(gof_plot(fit_l, statistics = c("sd.row", "sd.rowmean"))), 1L)
 
-	# a genuinely unknown name warns cleanly and is dropped
-	expect_warning(
+	# a genuinely unknown name stops and lists the available ones
+	expect_error(
 		gof_plot(fit_l, statistics = c("sd.row", "not.a.stat")),
-		"Unknown gof statistic"
+		"Unknown gof statistic",
+		class = "lame_bad_argument"
 	)
-	expect_s3_class(
-		suppressWarnings(gof_plot(fit_l, statistics = "not.a.stat")),
-		"ggplot"
-	)
+	expect_error(gof_plot(fit_l, statistics = "not.a.stat"), class = "lame_bad_argument")
 
 	# same contract on the cross-sectional path
 	gof_mat = matrix(
@@ -205,7 +203,7 @@ test_that("gof_plot statistics= accepts aliases, internal names, and warns on ba
 
 	expect_s3_class(expect_no_warning(gof_plot(fit_a, statistics = "sd.rowmean")), "ggplot")
 	expect_no_warning(gof_plot(fit_a, statistics = c("sd.row", "sd.col")))
-	expect_warning(gof_plot(fit_a, statistics = "bogus"), "Unknown gof statistic")
+	expect_error(gof_plot(fit_a, statistics = "bogus"), "Unknown gof statistic", class = "lame_bad_argument")
 })
 
 # near-separable sparse binary data stay finite and bounded under dynamic_beta, without the divergence clip
@@ -233,8 +231,9 @@ test_that("dynamic_beta stays finite and bounded on sparse binary", {
 			verbose = FALSE
 		)
 	)
-	expect_true(all(is.finite(coef(fit))))
-	expect_lt(max(abs(coef(fit))), 1e2) # bounded without the clip
+	# the draws: coef() withholds the intercept of a sparse panel as summary() does
+	expect_true(all(is.finite(fit$BETA)))
+	expect_lt(max(abs(apply(fit$BETA, seq_along(dim(fit$BETA))[-1], mean))), 1e2) # bounded without the clip
 })
 
 test_that("dynamic_beta well-identified normal fit is not clipped", {
@@ -420,9 +419,6 @@ test_that("lame() poisson EZ is the linear predictor, not the rate", {
 	off = !is.na(fit$EZ[[1]])
 	expect_lt(max(abs(fit$EZ[[1]][off] - eta1[off])), 1e-6)
 	expect_true(any(fit$EZ[[1]][off] < 0))
-	# the response-scale residuals behind per_actor_slopes stay finite
-	pas = per_actor_slopes(fit, kind = "row")
-	expect_true(all(is.finite(pas$slopes)))
 })
 
 # a symmetric fit carries one effect per actor, and the effects kernel keeps its full prior variance

@@ -72,7 +72,7 @@ log_phi_diff <- function(hi, lo, width = NULL) {
 	lvls <- sort(unique(obs))
 	K <- length(lvls)
 	if (K < 2L) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"ordinal_cutpoints = 'explicit' requires at least 2 distinct observed categories.",
 			"i" = "Found {K}; check {.arg Y} or use a different family."
 		))
@@ -80,8 +80,8 @@ log_phi_diff <- function(hi, lo, width = NULL) {
 	# warn about sparse categories, whose cutpoints are weakly identified
 	counts <- tabulate(match(obs, lvls))
 	if (any(counts < 5L) && K >= 3L) {
-		cli::cli_warn(c(
-			"ordinal_cutpoints = 'explicit': category counts {.val {counts}} have at least one cell below 5.",
+		cli::cli_inform(c(
+			"i" = "ordinal_cutpoints = 'explicit': category counts {.val {counts}} have at least one cell below 5.",
 			"i" = "A category with fewer than 5 observations leaves its cutpoint weakly identified; collapsing categories removes it."
 		))
 	}

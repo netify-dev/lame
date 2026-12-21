@@ -14,10 +14,23 @@
 
 \item{level}{confidence level (default 0.95).}
 
-\item{...}{passed to \code{\link{vcov.ame_als}}.}
+\item{...}{\code{which}, the channel of a fit with a bootstrap
+(\code{"beta"}, the default, \code{"vc"}, \code{"a"}, \code{"b"},
+\code{"U"}, \code{"V"}, \code{"L"} or \code{"all"}, see
+\code{\link{confint.boot_ame}});
+and, with a bootstrap, its \code{ci_type}; any other argument is refused
+(class \code{lame_unused_argument}). A \code{parm} naming a
+variance component or effect of a fit with a bootstrap returns its
+bootstrap interval.}
 }
 \value{
-A matrix with one row per coefficient and lower/upper bound columns.
+A matrix with one row per coefficient (per coefficient and period,
+named \code{name[period]}, for a fit whose \code{coef()} is a coefficient
+by period matrix) and lower/upper bound columns.
+A fit without a bootstrap refuses \code{which} other than \code{"beta"}
+(class \code{"lame_confint_which"}) and an unknown \code{parm} (class
+\code{"lame_confint_parm"}, naming \code{which = "vc"} for a variance
+component).
 }
 \description{
 Wald confidence intervals for every regression coefficient of an
@@ -28,8 +41,11 @@ The intervals use the Laplace covariance of the empirical-Bayes fit, which
 propagates the uncertainty of the actor effects, the latent factors and the
 estimated hyperparameters that \code{fit$eb$vcov_includes} names (see
 \code{\link{vcov.ame_als}}), and covers the node-covariate coefficients too. A fit carrying a bootstrap
-returns the bootstrap intervals of \code{\link{confint.boot_ame}} instead,
-with analytic Wald intervals for the quantities the bootstrap gives none.
+returns the bootstrap intervals of its coefficients instead
+(\code{confint(fit$bootstrap, which = "beta")}, see \code{\link{confint.boot_ame}}),
+with analytic Wald intervals for the coefficients the bootstrap gives none;
+the intervals of the variance components, effects and positions are
+\code{confint(fit$bootstrap, which = ...)}.
 }
 \seealso{
 \code{\link{ame_als_bootstrap}} for bootstrap intervals on all

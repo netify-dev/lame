@@ -316,7 +316,7 @@ test_that("the prior of the actor effects of a count network has the sampler's s
 test_that("an all-zero count network is refused, not returned unconverged", {
 	d = sim_pln_net(16, seed = 6)
 	Y0 = d$Y; Y0[!is.na(Y0)] = 0
-	expect_error(ame_als(Y0, Xdyad = d$X, family = "poisson", verbose = FALSE), class = "lame_als_separation")
+	expect_error(ame_als(Y0, Xdyad = d$X, family = "poisson", verbose = FALSE), class = "lame_constant_network")
 })
 
 test_that("a covariate non-zero only on zero counts is fitted under the coefficient prior and warned about", {
@@ -513,9 +513,9 @@ test_that("the replicates of a bootstrap form the pair stage, so that their corr
 		.ae_pln_pair_stage = function(...) { calls <<- calls + 1L; orig(...) },
 		.package = "lame"
 	)
-	b = suppressWarnings(ame_als_bootstrap(f, R = 10, seed = 3, verbose = FALSE))
+	b = suppressWarnings(ame_als_bootstrap(f, R = 40, seed = 3, verbose = FALSE))
 	expect_gte(calls, 10L)
-	expect_equal(dim(b$vc_coefs), c(10L, 5L))
+	expect_equal(dim(b$vc_coefs), c(40L, 5L))
 })
 
 # a weak-information network of the validation against the sampler: a directed network of n actors with a latent product of
@@ -702,8 +702,8 @@ test_that("a bootstrap replicate whose noise-variance search ends on a stalled m
 		Y, Xdyad = X, Xrow = rep(list(xr), nt), Xcol = rep(list(xc), nt), R = 1, family = "poisson", verbose = FALSE
 	))
 	# the third replicate's refit used to stop on a start with no effects
-	boot = suppressWarnings(ame_als_bootstrap(fit, R = 10, seed = 1, verbose = FALSE))
-	expect_identical(boot$n_valid, 10L)
+	boot = suppressWarnings(ame_als_bootstrap(fit, R = 40, seed = 1, verbose = FALSE))
+	expect_identical(boot$n_valid, 40L)
 	expect_true(all(is.finite(boot$coefs)))
 })
 

@@ -83,23 +83,8 @@ test_that("glance() on an amen fit recovers R from U and keeps family NA", {
 	expect_silent(g <- glance(afit))
 	expect_identical(as.integer(g$R), 1L)
 	expect_true(is.na(g$family))
-	# nobs counts the finite cells of YPM, excluding the NA diagonal
-	expect_identical(as.integer(g$nobs), sum(is.finite(afit$YPM)))
-})
-
-test_that("sampler_describe() on an amen fit reports unknown family, not normal/0", {
-	skip_on_cran()
-	skip_if_no_amen()
-	afit = get_amen_fit()
-	out = paste(
-		cli::ansi_strip(
-			capture.output(sampler_describe(afit))
-		),
-		collapse = "\n"
-	)
-	expect_match(out, "unknown", fixed = TRUE)
-	expect_match(out, "Latent rank R: 1", fixed = TRUE)
-	expect_no_match(out, "\"normal\"", fixed = TRUE)
+	# nobs counts the observed dyads, and an amen fit does not keep the observed network
+	expect_true(is.na(g$nobs))
 })
 
 test_that("lame-native ame fit is unaffected: residuals/print/glance as before", {

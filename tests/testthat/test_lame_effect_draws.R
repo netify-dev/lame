@@ -40,8 +40,18 @@ test_that("saved panel effects reproduce fitted means and joint predictors", {
 		quiet = suppressWarnings(suppressMessages(do.call(lame, a)))
 		expect_identical(f$BETA, quiet$BETA)
 		expect_identical(f$VC, quiet$VC)
-		ab = suppressMessages(simulate_posterior(f, "ab"))
-		uv = suppressMessages(simulate_posterior(f, "UV"))
+		ab = if (dynamic_ab) list(a = f$a_draws, b = f$b_draws) else list(a = f$a_samples, b = f$b_samples)
+		# the reported product of stored position draw d in period tt: U G V' (G on two-mode fits), less the
+		# average its reported intercept carries (fit$UV_MEAN)
+		uv_at = function(d, tt) {
+			U = if (dynamic_uv) f$U_draws else f$U_samples
+			V = if (dynamic_uv) f$V_draws else f$V_samples
+			pos = function(x) matrix(if (dynamic_uv) x[, , tt, d] else x[, , d], dim(x)[1])
+			u = pos(U)
+			if (!is.null(f$G_samples)) u = u %*% f$G_samples[, , d]
+			s = if (length(f$uv_draw_index) >= d) f$uv_draw_index[d] else d
+			tcrossprod(u, pos(V)) - .lame_uv_mean_at(f, s, if (dynamic_uv) tt else 1L)
+		}
 		S = dim(f$BETA)[1]; nr = dim(a$Y)[1]; nc = dim(a$Y)[2]; nt = dim(a$Y)[3]
 		if (dynamic_ab) {
 			periods = dimnames(a$Y)[[3L]]
@@ -67,16 +77,13 @@ test_that("saved panel effects reproduce fitted means and joint predictors", {
 			for (d in seq_len(S)) {
 				av = if (dynamic_ab) ab$a[, tt, d] else ab$a[, d]
 				bv = if (dynamic_ab) ab$b[, tt, d] else ab$b[, d]
-				product = if (dynamic_uv) uv[, , tt, d] else uv[, , d]
+				product = uv_at(d, tt)
 				eta[, , d] = outer(av, bv, "+") + product
 				for (k in seq_len(dim(f$BETA)[2])) eta[, , d] = eta[, , d] + f$Xlist[[tt]][, , k] * f$BETA[d, k, tt]
 			}
 			target = f$EZ[[tt]]; average = apply(eta, c(1, 2), mean)
 			expect_equal(unname(average[is.finite(target)]), unname(target[is.finite(target)]), tolerance = 1e-8)
 		}
-		qs = suppressMessages(posterior_quantiles(f, "ab", probs = c(.1, .9)))
-		expected = apply(ab$a, seq_len(length(dim(ab$a)) - 1L), quantile, probs = c(.1, .9))
-		expect_equal(unname(qs$a), unname(expected), tolerance = 0)
 	}
 })
 
@@ -96,10 +103,4 @@ test_that("additive thinning retains matching draws and handles empty storage", 
 	expect_length(empty$ab_draw_index, 0L)
 	a$max_seconds = Inf; a$posterior_opts$thin_ab = 0
 	expect_error(do.call(lame, a), "positive integer")
-})
-
-
-test_that("longitudinal additive extraction requires actual saved draws", {
-	fit = structure(list(BETA = matrix(0, 10, 1), APM = c(0, 1), BPM = c(1, 0)), class = "lame")
-	expect_error(simulate_posterior(fit, "ab"), "Additive posterior draws were not saved")
 })

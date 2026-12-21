@@ -11,9 +11,9 @@
 #'   dyad-transposed vectorised design), \code{XX} (p x p Gram matrix
 #'   \code{crossprod(mX)}) and \code{XXt} (p x p cross Gram matrix
 #'   \code{crossprod(mX, mXt)}).
-#' @keywords internal
 #' @author lame authors
-#' @export precomputeX
+#' @keywords internal
+#' @noRd
 precomputeX <- function(X) {
 	dims <- dim(X)
 	n <- dims[1]

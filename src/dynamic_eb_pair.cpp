@@ -50,6 +50,7 @@
 #include <cmath>
 #include <vector>
 #include "ae_kernels.h"
+#include "ae_kernel_args.h"
 
 using namespace Rcpp;
 using namespace lame_ae;
@@ -106,10 +107,7 @@ inline void node_side(double x, bool kind0, NodeSide& s) {
 
 // log Phi2(a, b; r) as log_phi2_plan(), with both marginals of the plan's rule given
 inline double log_phi2_sides(const NodeSide& A, const NodeSide& B, const PairPlan& pp) {
-	const double a = A.x, b = B.x;
-	const double p = bvu_plan(-a, -b, pp.bv, A.ref, B.ref);
-	if (!std::isfinite(p) || p < 1e-6) return a <= b ? log_phi2_tail(a, b, pp.r, pp.kap) : log_phi2_tail(b, a, pp.r, pp.kap);
-	return std::log(std::max(p, 1e-300));
+	return log_phi2_refs(A.x, B.x, pp, A.ref, B.ref);
 }
 
 // the table values at the node (a, b) for the plan pp of correlation r: out[0..11] the information,
@@ -433,12 +431,9 @@ List lde_pair_apply_cpp(const List& table, const NumericVector& m1, const Numeri
 	if ((std::size_t) tab.size() != NN * (std::size_t) kTabCols) stop("The table does not fit its grid.");
 	rho_deriv = rho_deriv && deriv;
 	const int nout = 6 + (deriv ? 6 : 0) + (rho_deriv ? 7 : 0);
-	std::vector<NumericVector> out(nout);
-	std::vector<double*> op(nout);
-	for (int j = 0; j < nout; ++j) {
-		out[j] = NumericVector((R_xlen_t) n);
-		op[j] = out[j].begin();
-	}
+	std::vector<NumericVector> out;
+	std::vector<double*> op;
+	alloc_columns(nout, (R_xlen_t) n, out, op);
 	IntegerVector ok((R_xlen_t) n), Kn((R_xlen_t) n);
 	int* okp = ok.begin();
 	int* knp = Kn.begin();
@@ -493,16 +488,7 @@ List lde_pair_apply_cpp(const List& table, const NumericVector& m1, const Numeri
 			knp[p] = std::max(n1, n2);
 		}
 	}
-	List res = List::create(Named("ell") = out[0], Named("psi1") = out[1], Named("psi2") = out[2], Named("I11") = out[3],
-	                        Named("I22") = out[4], Named("I12") = out[5]);
-	if (deriv) {
-		res["I11a"] = out[6]; res["I11b"] = out[7]; res["I22a"] = out[8];
-		res["I22b"] = out[9]; res["I12a"] = out[10]; res["I12b"] = out[11];
-	}
-	if (rho_deriv) {
-		res["s0"] = out[12]; res["rc0"] = out[13]; res["psi1r"] = out[14]; res["psi2r"] = out[15];
-		res["I11r"] = out[16]; res["I22r"] = out[17]; res["I12r"] = out[18];
-	}
+	List res = pair_expect_list(out, deriv, rho_deriv);
 	res["ok"] = ok;
 	res["K"] = Kn;
 	return res;
@@ -541,12 +527,9 @@ List lde_pair_direct_cpp(const NumericVector& m1, const NumericVector& m2, const
 			}
 		}
 	}
-	std::vector<NumericVector> out(nout);
-	std::vector<double*> op(nout);
-	for (int j = 0; j < nout; ++j) {
-		out[j] = NumericVector((R_xlen_t) n);
-		op[j] = out[j].begin();
-	}
+	std::vector<NumericVector> out;
+	std::vector<double*> op;
+	alloc_columns(nout, (R_xlen_t) n, out, op);
 	IntegerVector ok((R_xlen_t) n), Kn((R_xlen_t) n);
 	int* okp = ok.begin();
 	int* knp = Kn.begin();
@@ -623,16 +606,7 @@ List lde_pair_direct_cpp(const NumericVector& m1, const NumericVector& m2, const
 			knp[p] = std::max(n1, n2);
 		}
 	}
-	List res = List::create(Named("ell") = out[0], Named("psi1") = out[1], Named("psi2") = out[2], Named("I11") = out[3],
-	                        Named("I22") = out[4], Named("I12") = out[5]);
-	if (deriv) {
-		res["I11a"] = out[6]; res["I11b"] = out[7]; res["I22a"] = out[8];
-		res["I22b"] = out[9]; res["I12a"] = out[10]; res["I12b"] = out[11];
-	}
-	if (rho_deriv) {
-		res["s0"] = out[12]; res["rc0"] = out[13]; res["psi1r"] = out[14]; res["psi2r"] = out[15];
-		res["I11r"] = out[16]; res["I22r"] = out[17]; res["I12r"] = out[18];
-	}
+	List res = pair_expect_list(out, deriv, rho_deriv);
 	res["ok"] = ok;
 	res["K"] = Kn;
 	return res;

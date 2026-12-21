@@ -36,7 +36,10 @@
 # weighted majorize-minimize update. a cell's step is its weight over the
 # largest weight, floored at `cfloor`: binary and count weights are at most one,
 # while a normal cell weighs 1 / ve, so the normal fit passes cfloor = 0 and the
-# largest weight takes a full step whatever the unit of the response
+# largest weight takes a full step whatever the unit of the response.
+# with `ridge` (a ridge on the factors, the penalised dynamic fit) the step is
+# soft-thresholded by ridge / (largest weight): at a fixed product the ridge is a
+# nuclear-norm penalty
 .ae_lowrank_mm <- function(
 	Omat,
 	Rbar,
@@ -46,11 +49,13 @@
 	symmetric,
 	maxit = 25L,
 	cfloor = 1,
-	rel = FALSE
+	rel = FALSE,
+	ridge = NULL
 ) {
 	cmax <- max(C); if (cmax < cfloor) cmax <- cfloor
 	cmax <- max(cmax, .Machine$double.xmin)
 	w_obs <- C[obs_dyad] / cmax
+	thr <- if (!is.null(ridge)) ridge / cmax
 	U <- V <- L <- block <- NULL
 	for (mm in seq_len(maxit)) {
 		A <- Omat
@@ -58,17 +63,24 @@
 			w_obs * (Rbar[obs_dyad] - Omat[obs_dyad])
 		if (symmetric) {
 			A <- (A + t(A)) / 2
-			eg <- .ae_sym_lead(A, R, block)
-			block <- if (is.null(eg$basis)) FALSE else eg$basis
-			U <- eg$vectors
-			L <- eg$values
+			if (is.null(ridge)) {
+				eg <- .ae_sym_lead(A, R, block)
+				block <- if (is.null(eg$basis)) FALSE else eg$basis
+				U <- eg$vectors
+				L <- eg$values
+			} else {
+				eg <- eigen(A, symmetric = TRUE)
+				idx <- order(abs(eg$values), decreasing = TRUE)[seq_len(R)]
+				U <- eg$vectors[, idx, drop = FALSE]
+				lraw <- eg$values[idx]
+				L <- sign(lraw) * pmax(abs(lraw) - thr, 0)
+			}
 			V <- U
 			Omat_new <- U %*% (L * t(U))
 		} else {
-			sv <- svd(A)
-			dd <- sqrt(pmax(sv$d[seq_len(R)], 0))
-			U <- sweep(sv$u[, seq_len(R), drop = FALSE], 2, dd, "*")
-			V <- sweep(sv$v[, seq_len(R), drop = FALSE], 2, dd, "*")
+			uv <- .fast_svd_factors(A, R, thr)
+			U <- uv$U
+			V <- uv[["V"]]
 			L <- NULL
 			Omat_new <- tcrossprod(U, V)
 		}
@@ -98,7 +110,9 @@
 # weighted alternating least squares (directed / bipartite): with V held fixed each
 # row is the exact weighted LS minimiser
 #   u_i = (sum_j c_ij v_j v_j')^+ (sum_j c_ij rbar_ij v_j)
-# and likewise for V, so the objective is non-increasing across sweeps
+# and likewise for V, so the objective is non-increasing across sweeps.
+# with `ridge` (and the rank R) the regressions carry a ridge on the factors and the objective its
+# penalty (.lda_lowrank_obj_ridge; the dynamic route's static block, .lda_lowrank_als_ridge)
 .ae_lowrank_als <- function(
 	Rbar,
 	C,
@@ -107,20 +121,29 @@
 	V_init,
 	maxit = 25L,
 	tol = 1e-6,
-	rel = FALSE
+	rel = FALSE,
+	ridge = NULL,
+	R = NULL
 ) {
 	nr <- nrow(Rbar); nc <- ncol(Rbar)
 	U <- U_init; V <- V_init
 	Rb0 <- Rbar; Rb0[!obs_dyad] <- 0
 	ss0 <- sum(C[obs_dyad] * Rbar[obs_dyad]^2)
-	obj_old <- .ae_lowrank_obj(tcrossprod(U, V), Rbar, C, obs_dyad)
+	rid <- if (!is.null(ridge)) diag(ridge, R)
+	objective <- function(U, V) {
+		if (is.null(ridge)) .ae_lowrank_obj(tcrossprod(U, V), Rbar, C, obs_dyad) else
+			.lda_lowrank_obj_ridge(U, V, Rbar, C, obs_dyad, ridge)
+	}
+	# the weighted cross-products of one row's (or column's) system, with the ridge when there is one
+	gram <- function(M, w) if (is.null(rid)) crossprod(M, w * M) else crossprod(M, w * M) + rid
+	obj_old <- objective(U, V)
 	it <- 0L
 	for (it in seq_len(maxit)) {
 		for (i in seq_len(nr)) {
 			ci <- C[i, ]
 			if (all(ci == 0)) { U[i, ] <- 0; next }
 			U[i, ] <- .ae_safe_solve(
-				crossprod(V, ci * V),
+				gram(V, ci),
 				crossprod(V, ci * Rb0[i, ])
 			)
 		}
@@ -128,12 +151,12 @@
 			cj <- C[, j]
 			if (all(cj == 0)) { V[j, ] <- 0; next }
 			V[j, ] <- .ae_safe_solve(
-				crossprod(U, cj * U),
+				gram(U, cj),
 				crossprod(U, cj * Rb0[, j])
 			)
 		}
 		rb <- .ae_rebalance_uv(U, V); U <- rb$U; V <- rb[["V"]]
-		obj_new <- .ae_lowrank_obj(tcrossprod(U, V), Rbar, C, obs_dyad)
+		obj_new <- objective(U, V)
 		# relative change of the objective; a normal response (`rel`) measures it
 		# against the objective, floored at 1e-12 of the target's weighted sum of squares
 		done <- (obj_old - obj_new) / (if (rel) max(
@@ -277,7 +300,7 @@
 # inverse of a small symmetric positive definite matrix, with the generalised
 # inverse when it is numerically singular
 .ae_safe_inverse <- function(g) {
-	ch <- tryCatch(chol(g), error = function(e) NULL)
+	ch <- tryCatch(chol(g), error = .lame_halt_through(function(e) NULL))
 	if (!is.null(ch)) return(chol2inv(ch))
 	eg <- eigen((g + t(g)) / 2, symmetric = TRUE)
 	keep <- eg$values > max(eg$values) * 1e-12

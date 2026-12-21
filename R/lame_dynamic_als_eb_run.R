@@ -22,7 +22,7 @@
 	.lde_run$inner <- 0L
 	.lde_run$stage <- "start"
 	.lde_run$verbose <- isTRUE(verbose)
-	.lde_run$t0 <- proc.time()[["elapsed"]]
+	.lde_run$t0 <- .lame_monotonic_seconds()
 	.lde_run$exhausted_at <- NA_character_
 	prev
 }
@@ -67,7 +67,7 @@
 			.lde_run$inner,
 			merit,
 			objective,
-			proc.time()[["elapsed"]] - .lde_run$t0
+			.lame_monotonic_seconds() - .lde_run$t0
 		))
 	}
 	invisible(NULL)

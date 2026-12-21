@@ -14,7 +14,7 @@ fitted values (\code{TRUE}) or the predictive means that integrate the link
 over the uncertainty of the predictor (\code{FALSE}). The default is
 \code{TRUE} for a Poisson fit and \code{FALSE} for a binary fit.}
 
-\item{...}{ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 A matrix or list of matrices of fitted values.
@@ -57,8 +57,9 @@ values in \code{fit$eb$ab_dynamics}), the
 product of the positions, and the coefficients' part at the design asked
 for; \code{plug_in = TRUE} returns \eqn{\Phi(m)}, which \code{fit$fitted}
 keeps. A fit stored without the variance record is an error of class
-\code{"lame_predictive_missing"}. The empirical-Bayes count fit returns the
-plug-in mean \eqn{e^{\eta + v_e / 2}}{exp(eta + ve / 2)} and the normal fit the
-predictor. The dynamic route
+\code{"lame_predictive_missing"}. The empirical-Bayes count fit returns, by
+default, the plug-in mean \eqn{e^{\eta + v_e / 2}}{exp(eta + ve / 2)}, and with
+\code{plug_in = FALSE} the predictive mean \eqn{e^{m + (v + v_e) / 2}}{exp(m + (v + ve) / 2)},
+as on the static route; the normal fit returns the predictor. The dynamic route
 has no exposure and no forecasts (\code{predict(h > 0)} is an error).
 }

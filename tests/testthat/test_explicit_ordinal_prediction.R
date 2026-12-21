@@ -59,10 +59,14 @@ test_that("explicit ordinal newdata returns joint posterior response means", {
 		eta = 2 * f$BETA[, 1]; alpha = f$ALPHA[, 1]
 		expected = mean(10 * pnorm(-eta) + 20 * (pnorm(alpha - eta) - pnorm(-eta)) + 50 * pnorm(eta - alpha))
 		y = if (long) predict(f, newdata = list(X))[[1]] else predict(f, newdata = X)
-		expect_equal(unname(y), matrix(expected, 3, 3), tolerance = 1e-12)
+		# a one-mode prediction holds no self-tie, as fitted() does
+		off = row(y) != col(y)
+		expect_equal(unname(y)[off], rep(expected, 6), tolerance = 1e-12)
+		expect_true(all(is.na(diag(y))))
 		if (long) {
 			y = predict(f, newdata = list(X[c(1, 3), c(1, 3), , drop = FALSE]))[[1]]
-			expect_equal(unname(y), matrix(expected, 2, 2), tolerance = 1e-12)
+			e2 = matrix(expected, 2, 2); diag(e2) = NA
+			expect_equal(unname(y), e2, tolerance = 1e-12)
 			expect_identical(rownames(y), c("a", "c"))
 		}
 	}
@@ -105,10 +109,14 @@ test_that("symmetric ordinal predictions average asymmetric designs with inactiv
 		10 * pnorm(-eta) + 20 * (pnorm(alpha - eta) - pnorm(-eta)) + 50 * pnorm(eta - alpha)
 	})
 	prediction = predict(f, newdata = list(X))[[1]]
-	expect_equal(unname(prediction), unname(Reduce(`+`, means) / 3), tolerance = 1e-12)
+	expected = unname(Reduce(`+`, means) / 3); diag(expected) = NA
+	expect_equal(unname(prediction), expected, tolerance = 1e-12)
 	forecast = suppressWarnings(lame:::.forecast_lame(f, h = 1, newdesign = list(X), type = "response", by_draw = TRUE))
 	idx = attr(forecast, "draw_index")
-	for (s in seq_along(idx)) expect_equal(unname(forecast[, , 1, s]), unname(means[[idx[s]]]), tolerance = 1e-12)
+	for (s in seq_along(idx)) {
+		m = unname(means[[idx[s]]]); diag(m) = NA
+		expect_equal(unname(forecast[, , 1, s]), m, tolerance = 1e-12)
+	}
 	set.seed(47328314)
 	raw = lame:::.predictive_observation(X[, , 1], f, 1)
 	set.seed(47328314)

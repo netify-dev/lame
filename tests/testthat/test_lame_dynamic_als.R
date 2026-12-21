@@ -52,7 +52,7 @@ test_that("lame method als fits Gaussian dynamic additive effects", {
 		)
 	)
 	expect_equal(nrow(conv_trace), fit$iterations)
-	expect_equal(utils::tail(conv_trace$objective, 1L), fit$deviance)
+	expect_equal(utils::tail(conv_trace$objective, 1L), fit$objective)
 	expect_equal(
 		fit$diagnostics$last_max_fitted_delta,
 		utils::tail(conv_trace$max_fitted_delta, 1L)
@@ -505,22 +505,16 @@ test_that("dynamic ALS aligns named bipartite panels with changing actor composi
 	expect_true(all(is.na(fit$Y[, "c1", "t2"])))
 })
 
-test_that("dynamic ALS rejects unnamed changing-composition panels", {
+test_that("dynamic ALS names unnamed periods of different sizes by place (R13)", {
+	set.seed(1)
 	Y = list(
 		matrix(rnorm(9), 3, 3),
 		matrix(rnorm(16), 4, 4)
 	)
-	expect_error(
-		lame(
-			Y,
-			family = "normal",
-			R = 0,
-			method = "als",
-			dynamic_ab = TRUE,
-			verbose = FALSE
-		),
-		"requires row and column names"
-	)
+	f = lame(Y, family = "normal", R = 0, method = "als", dynamic_ab = TRUE, verbose = FALSE)
+	fv = fitted(f)
+	expect_identical(rownames(fv[[1]]), c("a1", "a2", "a3"))
+	expect_identical(rownames(fv[[2]]), c("a1", "a2", "a3", "a4"))
 })
 
 test_that("dynamic ALS estimates unipartite row and column node beta paths", {
@@ -729,7 +723,7 @@ test_that("dynamic ALS uses period-specific row node values selected by dynamic_
 	)
 })
 
-test_that("dynamic ALS warns when varying node values are left static", {
+test_that("dynamic ALS says so when varying node values are left static", {
 	set.seed(203)
 	n = 7L
 	Tt = 3L
@@ -752,7 +746,8 @@ test_that("dynamic ALS warns when varying node values are left static", {
 	}
 
 	fit = NULL
-	expect_warning({
+	# information on the model fitted, a message (R10)
+	expect_message({
 		fit = lame(
 			Y,
 			Xdyad = X,
@@ -766,7 +761,7 @@ test_that("dynamic ALS warns when varying node values are left static", {
 			verbose = FALSE,
 			seed = 203
 		)
-	}, "per-actor means for static row coefficient")
+	}, "per-actor means for static row coefficient", class = "lame_als_node_mean")
 
 	expect_s3_class(fit, "lame_dynamic_als")
 	expect_false(fit$beta_dynamic_mask["sender_row"])
@@ -1035,7 +1030,7 @@ test_that("a bipartite panel with a moving interaction is fitted through dynamic
 })
 
 
-test_that("dynamic ALS honors unequal bipartite R_row and R_col", {
+test_that("dynamic ALS fits unequal bipartite R_row and R_col at the rank of the interaction", {
 	set.seed(156)
 	nr = 6L
 	nc = 5L
@@ -1066,13 +1061,15 @@ test_that("dynamic ALS honors unequal bipartite R_row and R_col", {
 		verbose = FALSE,
 		seed = 158
 	))
-	expect_equal(dim(fuv$U), c(nr, RA, Tt))
-	expect_equal(dim(fuv$V), c(nc, RB, Tt))
-	expect_equal(dim(fuv$G), c(RA, RB))
+	# the interaction of rank min(R_row, R_col) is what is fitted and reported, as on the static route
+	RK = min(RA, RB)
+	expect_equal(dim(fuv$U), c(nr, RK, Tt))
+	expect_equal(dim(fuv$V), c(nc, RK, Tt))
+	expect_equal(dim(fuv$G), c(RK, RK))
 	recon_uv = array(0, dim = c(nr, nc, Tt), dimnames = dimnames(fuv$Oarr))
 	for (t in seq_len(Tt)) {
-		Ut = matrix(fuv$U[, , t], nrow = nr, ncol = RA)
-		Vt = matrix(fuv$V[, , t], nrow = nc, ncol = RB)
+		Ut = matrix(fuv$U[, , t], nrow = nr, ncol = RK)
+		Vt = matrix(fuv$V[, , t], nrow = nc, ncol = RK)
 		recon_uv[, , t] = Ut %*% fuv$G %*% t(Vt)
 	}
 	expect_equal(fuv$Oarr, recon_uv, tolerance = 1e-8)
@@ -1171,9 +1168,11 @@ test_that("dynamic ALS expands static bipartite low-rank terms across time", {
 		verbose = FALSE,
 		seed = 159
 	))
-	expect_equal(dim(fit$U), c(nr, RA))
-	expect_equal(dim(fit$V), c(nc, RB))
-	expect_equal(dim(fit$G), c(RA, RB))
+	# the interaction of rank min(R_row, R_col) is what is fitted and reported, as on the static route
+	RK = min(RA, RB)
+	expect_equal(dim(fit$U), c(nr, RK))
+	expect_equal(dim(fit$V), c(nc, RK))
+	expect_equal(dim(fit$G), c(RK, RK))
 	expect_equal(dim(fit$Oarr), c(nr, nc, Tt))
 	recon = fit$U %*% fit$G %*% t(fit$V)
 	for (t in seq_len(Tt)) {
@@ -1185,7 +1184,7 @@ test_that("dynamic ALS expands static bipartite low-rank terms across time", {
 		family = "normal",
 		prior = pen,
 		mode = "bipartite",
-		R_row = RA,
+		R_row = RK,
 		R_col = 0,
 		method = "als",
 		dynamic_ab = TRUE,

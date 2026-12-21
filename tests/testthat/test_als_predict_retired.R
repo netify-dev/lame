@@ -1,5 +1,5 @@
-# predict() and fitted() of a fast fit whose report drops factor columns that carry no product: the
-# predictive mean is the fitted predictor and the product enters its mean and variance once
+# predict() and fitted() of a fast fit that dropped factor columns carrying no product (and fitted the rank that
+# is left): the predictive mean is the fitted predictor and the product enters its mean and variance once
 
 pr_net = function(n = 15, s = 0.4, seed = 702, sym = TRUE) {
 	set.seed(seed)
@@ -32,9 +32,9 @@ pr_check = function(f) {
 test_that("a fit that drops factor columns predicts its fitted predictor, with the product's variance counted once", {
 	f = pr_fit(3)
 	ret = f$eb$retirement
-	expect_gt(length(ret$empty_columns), 0L)
-	expect_gt(f$R, 0L)
-	expect_identical(f$R, ret$fitted_rank - length(ret$empty_columns))
+	expect_identical(ret$steps[[1L]]$reason, "no product")
+	expect_gt(f$R, 0L); expect_lt(f$R, 3L)
+	expect_identical(as.integer(ret$effective_rank), f$R)
 	pr = pr_check(f)
 	# the variance of the predictor drawn from the fit's approximate posterior (simulate(posterior = TRUE))
 	pd = lame:::.ae_sim_posterior(f)
@@ -57,7 +57,8 @@ test_that("a fit that drops factor columns predicts its fitted predictor, with t
 test_that("a fit that drops every factor column and a fit that drops none predict their fitted predictor", {
 	f0 = pr_fit(3, sym = FALSE, seed = 701)
 	expect_identical(f0$R, 0L)
-	expect_gt(f0$eb$retirement$fitted_rank, 0L)
+	expect_identical(f0$eb$retirement$requested_rank, 3L)
+	expect_identical(f0$eb$retirement$steps[[1L]]$reason, "no product")
 	pr_check(f0)
 	f1 = pr_fit(1, sym = FALSE, s = 1.5, seed = 3)
 	expect_null(f1$eb$retirement)
@@ -67,10 +68,10 @@ test_that("a fit that drops every factor column and a fit that drops none predic
 test_that("a bootstrap of a fit that drops factor columns reports the kept columns, and confint() labels them", {
 	d = pr_net()
 	f = suppressWarnings(suppressMessages(ame_als(d$Y, Xdyad = d$X, R = 3, family = "binary", symmetric = TRUE,
-		bootstrap = 30, bootstrap_seed = 1, verbose = FALSE)))
+		bootstrap = 40, bootstrap_seed = 1, verbose = FALSE)))
 	ret = f$eb$retirement
-	expect_gt(length(ret$empty_columns), 0L)
-	expect_gt(f$R, 0L)
+	expect_identical(ret$steps[[1L]]$reason, "no product")
+	expect_gt(f$R, 0L); expect_lt(f$R, 3L)
 	b = f$bootstrap
 	n = nrow(f$U)
 	expect_identical(dim(b$point_U), c(n, as.integer(f$R)))

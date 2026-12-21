@@ -102,34 +102,6 @@ test_that("zscores function computes correct scores", {
 	expect_false(any(is.na(z_na[-2])))
 })
 
-test_that("array_to_list conversion works", {
-	n = 10
-	Tn = 4
-
-	# an array with actor names
-	Y_array = array(rnorm(n * n * Tn), dim = c(n, n, Tn))
-	rownames(Y_array) = colnames(Y_array) = paste0("Actor", 1:n)
-
-	# every actor present at every time
-	actorList = lapply(1:Tn, function(t) paste0("Actor", 1:n))
-
-	# array_to_list() takes all three arguments
-	Y_list = array_to_list(Y_array, actorList, paste0("T", 1:Tn))
-
-	expect_true(is.list(Y_list))
-	expect_equal(length(Y_list), Tn)
-
-	# each element is a matrix
-	for (t in 1:Tn) {
-		expect_true(is.matrix(Y_list[[t]]))
-		expect_equal(dim(Y_list[[t]]), c(n, n))
-		# array_to_list() sets the diagonal to NA
-		Y_expected = Y_array[, , t]
-		diag(Y_expected) = NA
-		expect_equal(Y_list[[t]], Y_expected)
-	}
-})
-
 test_that("sampsonmonks liking layers share the roster actor order (regression)", {
 	# the like layers follow the roster order; these nominee sets match ergm::samplk1/2/3 cell for cell
 	data("sampsonmonks", package = "lame")
@@ -178,18 +150,10 @@ test_that("get_start_vals passes dynamic hyperparameter scalars through (regress
 		R = 2
 	)
 	expect_null(out2$sigma_uv)
-	# and junk is rejected loudly
+	# and junk is rejected loudly, by the one check of start values at the entry of lame()
 	expect_error(
-		get_start_vals(
-			list(rho_uv = "high"),
-			Y,
-			family = "normal",
-			xP = 0,
-			rvar = TRUE,
-			cvar = TRUE,
-			R = 2
-		),
-		"finite"
+		lame(lapply(1:2, function(t) Y[, , t]), R = 2, start_vals = list(rho_uv = "high"), nscan = 10, burn = 0, odens = 1, verbose = FALSE, gof = FALSE),
+		class = "lame_start_vals_invalid"
 	)
 })
 
@@ -362,7 +326,7 @@ test_that("check_format refuses a NULL Xdyad period", {
 	expect_no_error(check_format(Y_list, Xdyad = list(X_list[[1]], X_list[[1]])))
 })
 
-test_that("prediction_draws_long handles a fit with no coefficients", {
+test_that("predict() handles a panel fit with no coefficients", {
 	set.seed(43)
 	n = 8
 	nm = paste0("a", seq_len(n))
@@ -385,9 +349,9 @@ test_that("prediction_draws_long handles a fit with no coefficients", {
 		chains = 1
 	))
 	expect_equal(ncol(fit$BETA), 0L)
-	pd = prediction_draws_long(fit, n_draws = 3, seed = 1)
-	expect_equal(nrow(pd), 3L * 2L * n * n)
-	# with no coefficients the linear predictor is the additive effects alone
-	row1 = pd[pd$.draw == 1L & pd$period == 1L, ]
-	expect_equal(row1$.value, fit$APM[row1$i] + fit$BPM[row1$j], ignore_attr = TRUE)
+	p = predict(fit, type = "link")
+	expect_length(p, 2L)
+	# with no coefficients the linear predictor is the additive effects alone, with no self-tie
+	e = outer(fit$APM, fit$BPM, "+"); diag(e) = NA
+	for (m in p) expect_equal(unname(m[names(fit$APM), names(fit$BPM)]), unname(e), tolerance = 1e-10)
 })

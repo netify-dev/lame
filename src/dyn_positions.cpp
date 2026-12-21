@@ -76,7 +76,7 @@ mat rotation(const mat& X, const mat& Y) {
 
 } // namespace
 
-// [[Rcpp::export(name = ".dyn_pos_moments_cpp")]]
+// [[Rcpp::export(name = ".dyn_pos_moments_cpp", rng = false)]]
 Rcpp::List dyn_pos_moments_cpp(Rcpp::NumericVector Ud, Rcpp::NumericVector Vd, Rcpp::NumericVector Gd, Rcpp::IntegerVector keep,
 	arma::cube U_ref, arma::cube V_ref, Rcpp::List rows_u, Rcpp::List cols_v, int kind, int k, int n_pos, arma::vec scale,
 	double side, arma::vec col_sign) {

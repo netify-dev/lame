@@ -48,14 +48,15 @@ summary. Default \code{1}.}
 \item{seed}{Optional integer seed for reproducibility.}
 }
 \value{
-A list with components:
+A list (class \code{c("lame_dynamic_beta_prior_summary", "lame_list")}, whose \code{$} matches names exactly) with components:
 \describe{
 \item{\code{summary}}{Data frame with quantile rows for max-first-diff,
 roughness, path range, trend correlation.}
 \item{\code{prob_max_diff_gt_threshold}}{Empirical probability that the
 maximum absolute first difference exceeds \code{threshold}.}
 \item{\code{rho}}{Length \code{ndraws} vector of sampled rho values
-(\code{NA} for kinds with fixed rho).}
+(1 for \code{kind = "rw1"}, a random walk; \code{NA} for \code{"rw2"} and
+\code{"matern32"}, which have no such coefficient).}
 \item{\code{sigma}}{Length \code{ndraws} vector of sampled sigma values.}
 \item{\code{paths}}{\code{ndraws x n_periods} matrix of sample paths.}
 }

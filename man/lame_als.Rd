@@ -25,7 +25,8 @@ lame_als(
   verbose = TRUE,
   seed = 6886,
   dcor = !symmetric,
-  prior = NULL
+  prior = NULL,
+  ...
 )
 }
 \arguments{
@@ -39,7 +40,13 @@ object is also accepted and converted with
 An actor with no observed cell in any period (unipartite: none as sender and
 none as receiver; bipartite: a row or a column with none), counting a cell
 left unobserved by a missing covariate as unobserved, is left out of the fit:
-a message names it and \code{fit$dropped_actors} lists it.}
+a message names it and \code{fit$dropped_actors} lists it.
+An actor observed on one side only in every period stays in the fit, and a
+message names it. A cell whose covariate is missing is treated as
+unobserved, and a message counts those cells. A period whose observed
+cells all take one value (a binary period with no tie, say) carries no
+information on the latent factors within it, and a message of class
+\code{"lame_als_constant_period"} names it.}
 
 \item{Xdyad}{a list of \code{T} dyadic covariate matrices/arrays, or \code{NULL}.}
 
@@ -56,7 +63,8 @@ increases. Comparing against an \code{R = 0} fit is a useful check on
 whether the covariate story is being driven by the latent rank.}
 
 \item{family}{one of \code{"normal"}, \code{"binary"}, or
-\code{"poisson"}. The ordinal family is MCMC-only.}
+\code{"poisson"}. The ordinal family is MCMC-only. Not given, a logical
+\code{Y} is fitted as \code{"binary"} and any other \code{Y} as \code{"normal"}.}
 
 \item{mode}{\code{"unipartite"} (square) or \code{"bipartite"} (rectangular).}
 
@@ -98,9 +106,8 @@ variational stage stops when a full step moves the intercept and dyadic
 coefficients, the additive effects and the observed product cells by less
 than \code{tol} (in standard deviations of a normal response) and the
 hyperparameters by less than \code{10 * tol} (\code{100 * tol} at
-\code{R = 0} or with \code{options(lame.eb_scale = "plugin")}), or, along a
-flat direction, moves them by less than \code{100 * tol} while raising the
-objective by under 1e-8 of its size; that stage uses at least \code{1e-8}.
+\code{R = 0} or with \code{options(lame.eb_scale = "plugin")}); that stage
+uses at least \code{1e-8}.
 The sweeps inside a reweighting step stop on a relative change of the
 penalized residual sum of squares below \code{min(tol, 1e-8)}.}
 
@@ -108,12 +115,14 @@ penalized residual sum of squares below \code{min(tol, 1e-8)}.}
 or \code{"logit"}. \code{poisson} always uses the log link;
 ignored otherwise.}
 
-\item{linear_solver}{solver for the regression block: \code{"eigen"}
+\item{linear_solver}{solver for the least-squares regression block of a
+normal fit: \code{"eigen"}
 (default) eigendecomposes the normal equations; \code{"qr"} uses a QR
 factorisation of the observed design, which is more stable for
 ill-conditioned covariates; \code{"auto"} picks \code{"qr"} when the design
-is ill-conditioned but full rank. All give the same answer for
-well-conditioned designs.}
+is ill-conditioned but full rank. All give the same answer, to the
+convergence tolerance, for well-conditioned designs. Binary and count fits
+estimate their coefficients in the variational step, which has one solver.}
 
 \item{multistart}{for \code{R > 0} (a non-convex objective), \code{"none"}
 (default) fits from a single deterministic start; \code{"cheap"} (4 starts)
@@ -166,8 +175,9 @@ downstream accessors (\code{\link{vcov.ame_als}},
 \code{\link{confint.ame_als}}, \code{summary}, \code{print}) then report the
 bootstrap standard errors and intervals of the coefficients; a quantity the
 bootstrap gives none for keeps its analytic error, and
-\code{fit$bootstrap$se_source} names it with the reason. At least 30
-replicates are needed: a smaller positive number is an error of class
+\code{fit$bootstrap$se_source} names it with the reason. At least 40
+replicates are needed (the ends of a 95\\% interval from fewer than 39 are
+the smallest and largest replicate): a smaller positive number is an error of class
 \code{"lame_als_bootstrap_replicates"} raised before anything is fitted. A
 bootstrap that cannot run on the fitted model (too few valid replicates,
 for example) leaves the fit with its analytic standard errors and a message
@@ -180,14 +190,15 @@ carries analytic standard errors.}
 The block scheme gives no replicate standard error for the parameters that
 resampling time slices cannot vary (the node-covariate coefficients and the
 variance components of the actor effects, among others), which keep their
-analytic errors; on a panel too short for ten blocks it runs the parametric
-scheme, with a message. See \code{\link{ame_als_bootstrap}}.}
+analytic errors; on a panel too short for ten blocks it is refused before
+anything is fitted. See \code{\link{ame_als_bootstrap}}.}
 
 \item{bootstrap_block_length}{integer: block length for the block
 bootstrap; only used when \code{bootstrap_type = "block"}.}
 
-\item{bootstrap_seed}{optional integer seed for the bootstrap (the point
-fit uses \code{seed}).}
+\item{bootstrap_seed}{optional integer seed for the bootstrap; \code{NULL}
+(the default) uses \code{seed}, so the same call gives the same bootstrap.
+The seed used is kept in \code{fit$meta$bootstrap_seed}.}
 
 \item{verbose}{logical; print progress (default \code{TRUE}).}
 
@@ -195,7 +206,9 @@ fit uses \code{seed}).}
 \code{multistart = "cheap"} / \code{"full"}; the caller's random number
 state is restored afterwards. The fit itself is
 deterministic, so with \code{multistart = "none"} the point estimate does
-not depend on it.}
+not depend on it. \code{seed = NULL} draws one seed from the session's
+random numbers (so a \code{set.seed()} before the call governs it) and
+records it in the fit's call, so \code{update()} reruns the same starts.}
 
 \item{dcor}{logical; whether a directed binary probit, Poisson or normal fit models the
 dyadic correlation of the latent errors of the two cells of a dyad, as
@@ -206,8 +219,12 @@ part of the model that is fitted: the two cells of a dyad are one bivariate
 probit observation, \code{fit$VC["rho"]} is the correlation of that model, and the
 factors, the standard errors and the predictions are those of the model
 (see \strong{Dyadic correlation} in Details). \code{dcor = FALSE} fits
-independent cells and reports the correlation of the pairs of cells at the
-fitted predictor. A
+independent cells on every family and route, as the samplers'
+\code{dcor = FALSE} does: \code{fit$VC["rho"]} is 0, \code{summary()},
+\code{print()} and \code{confint()} show no \code{rho}, \code{simulate()}
+and \code{gof()} draw the two cells of a dyad independently, and the
+residual correlation of the pairs of cells is kept in
+\code{fit$rho_working}. A
 directed count fit takes the pairs at its fitted state (see
 \strong{Dyadic correlation of counts} in Details), and a directed normal
 fit takes the two cells of a dyad as one bivariate normal observation, in
@@ -236,6 +253,8 @@ samplers' prior list have no counterpart in the estimators: any of them, and \co
 error of class \code{"lame_prior_unused"}. The prior of the
 multiplicative effects of a directed network is the samplers' default (\code{\link{ame}}, \code{Suv0}
 and \code{kappa0}).}
+
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 An object of class \code{"ame_als"}; see \code{\link{ame_als}}.
@@ -247,7 +266,7 @@ fit (the expectation over the posterior of the predictor), as
 \code{\link{fitted.ame_als}} describes. The fit carries the fields of
 \code{ame_als()}, including the per-start fields (\code{multistart_coefficients},
 \code{multistart_product_distance} and the others) that a fit with
-\code{multistart} records. Named actors are returned sorted by name, as
+\code{multistart} records. Named actors are returned sorted by name (alphabetically without regard to case, the same on every machine), as
 \code{\link{lame}} returns them; covariates named with the same actors
 are matched to them by name.
 }
@@ -264,7 +283,7 @@ estimated effects (\code{mu}, \code{beta}, \code{a}, \code{b}, \code{U},
 \code{\link{lame}} fit.
 
 The estimation algorithm adapts the iterative block coordinate descent
-estimator of the Social Influence Regression model of Hoff & Minhas
+estimator of the Social Influence Regression model of Minhas & Hoff
 (\code{sir::sir_alsfit()}) to the AME model; it is a port and adaptation,
 not original \pkg{lame} methodology. See \code{\link{ame_als}} for the
 algorithm details.
@@ -281,7 +300,7 @@ intervals cover less often than stated, and the sampler (\code{\link{lame}}) is 
 \section{Fewer dimensions than requested}{
 
 A fit that keeps fewer multiplicative dimensions than were requested (\code{fit$R} below
-\code{fit$R_requested}) says so with a warning of class \code{"lame_als_retirement"}, which
+\code{fit$R_requested}) says so with a message of class \code{"lame_als_retirement"}, which
 \code{print()} and \code{summary()} repeat: how many dimensions were requested and kept, and why. For a
 binary fit it adds that a multiplicative structure too weak for the fast route to resolve may
 remain, which the standard errors do not account for, and that \code{method = "mcmc"} resolves
@@ -292,7 +311,10 @@ products.
 }
 
 \examples{
-Y <- replicate(4, { m <- matrix(rnorm(400), 20, 20); diag(m) <- NA; m },
+# four periods of a network with one multiplicative dimension
+set.seed(1)
+u <- rnorm(20); v <- rnorm(20)
+Y <- replicate(4, { m <- outer(u, v) + matrix(rnorm(400), 20, 20); diag(m) <- NA; m },
                simplify = FALSE)
 fit <- lame_als(Y, R = 1, family = "normal", verbose = FALSE)
 coef(fit)
@@ -306,10 +328,7 @@ coordinate descent estimator adapted here originates with that work
 }
 \seealso{
 \code{\link{ame_als}}, \code{\link{ame_als_bootstrap}},
-\code{\link{lame}} for the full MCMC estimator,
-\code{\link{als_dynamic_beta}} for a regression-only smoother
-that estimates \emph{only} a time-varying \eqn{\beta_t} (no
-\eqn{a, b, U, V}; not a special case of this function).
+\code{\link{lame}} for the full MCMC estimator.
 }
 \author{
 Cassy Dorff, Shahryar Minhas, Tosin Salau

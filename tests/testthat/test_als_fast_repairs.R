@@ -167,14 +167,15 @@ test_that("the reweighting loop detects a two-cycle of the objective", {
 
 test_that("a panel whose dyadic correlation cycles near the bound converges once its steps are relaxed", {
 	# a simulated 40-actor, 10-period network (tests/testthat/fixtures/panel_rho_cycle.rds) on which the variational
-	# refinement cycled through five correlation values (-0.85 to -0.95, then back) and stopped at its budget
+	# refinement cycled through five correlation values (-0.85 to -0.95, then back) and stopped at its budget;
+	# the cycle is now seen after three reversals and the steps relaxed then, well inside the budget of 400
 	fx = readRDS(test_path("fixtures", "panel_rho_cycle.rds"))
 	Y = lapply(fx$Y, function(y) { storage.mode(y) = "double"; y })
 	fit = suppressWarnings(lame_als(Y = Y, Xdyad = fx$Xdyad, family = "binary", R = 0, verbose = FALSE))
 	expect_true(fit$converged)
 	v = fit$eb$variational
 	expect_identical(v$termination, "converged")
-	expect_gt(v$iterations, 400L)
+	expect_lt(v$iterations, 400L)
 	expect_true(is.finite(fit$VC[["rho"]]) && abs(fit$VC[["rho"]]) < 0.98)
 	# the relaxed phase reaches the same fixed point with the budget doubled
 	fit2 = suppressWarnings(
@@ -306,4 +307,61 @@ test_that("an unsettled binary fit whose factors alone fit cells with certainty 
 	expect_match(conditionMessage(w), "lower rank, or the sampler")
 	un$separated = 0L
 	expect_match(lame:::.ae_unsettled_text(un), "found no step that improves its objective after 262 iterations")
+})
+
+# round 5: default names of unnamed data (R13), unnamed newdata on the data's grid (R14), a refit on
+# a list of periods, and confint() of a fit with a bootstrap
+
+test_that("unnamed two-mode data take row01 and col1 names on the fast routes (padded to the width of each count)", {
+	set.seed(5)
+	Yl = lapply(1:3, function(t) matrix(rnorm(12 * 9), 12, 9))
+	f = suppressMessages(lame(Yl, R = 0, family = "normal", mode = "bipartite", method = "als", verbose = FALSE))
+	expect_identical(rownames(f$Y), sprintf("row%02d", 1:12))
+	expect_identical(colnames(f$Y), sprintf("col%d", 1:9))
+	g = suppressMessages(lame(Yl, R = 0, family = "normal", mode = "bipartite", method = "als", dynamic_ab = TRUE, verbose = FALSE))
+	expect_identical(rownames(fitted(g)[[1]]), sprintf("row%02d", 1:12))
+})
+
+test_that("unnamed newdata after a dropped actor is placed on the data's grid on the moving route", {
+	set.seed(1)
+	n = 12
+	Yl = lapply(1:3, function(t) { y = matrix(rbinom(n * n, 1, 0.3), n, n); diag(y) = NA; y[3, ] = NA; y[, 3] = NA; y })
+	Xl = lapply(1:3, function(t) array(rnorm(n * n), c(n, n, 1)))
+	f = suppressMessages(lame(Yl, Xdyad = Xl, R = 1, family = "binary", method = "als", dynamic_ab = TRUE, verbose = FALSE))
+	expect_identical(f$dropped_actors, "a03")
+	expect_lt(max(abs(unlist(predict(f, newdata = Xl, type = "link")) - unlist(predict(f, type = "link"))), na.rm = TRUE), 1e-10)
+})
+
+test_that("actors named by numbers: unnamed newdata is never read as positions", {
+	set.seed(3)
+	nm = c("7", "20", "31", "9", "2", "40", "41", "42", "51", "52")
+	y = matrix(rnorm(100), 10, 10, dimnames = list(nm, nm)); diag(y) = NA; y["2", ] = NA; y[, "2"] = NA
+	x = array(rnorm(100), c(10, 10, 1), dimnames = list(nm, nm, "x"))
+	f = suppressMessages(ame(y, Xdyad = x, R = 0, family = "normal", method = "als", verbose = FALSE))
+	expect_identical(f$dropped_actors, "2")
+	xu = x; dimnames(xu) = list(NULL, NULL, "x")
+	expect_lt(max(abs(predict(f, newdata = xu) - predict(f, newdata = x)), na.rm = TRUE), 1e-10)
+})
+
+test_that("a refit takes Y_new as a list of periods, placed by period name", {
+	set.seed(4)
+	Yl = setNames(lapply(1:3, function(t) { y = matrix(rbinom(144, 1, 0.3), 12, 12); diag(y) = NA; y }), c("t1", "t2", "t3"))
+	f = suppressMessages(lame(Yl, R = 0, family = "binary", method = "als", verbose = FALSE))
+	a = suppressMessages(ame_als_refit(f, Y_new = Yl))
+	b = suppressMessages(update(f, Y_new = rev(Yl)))
+	expect_lt(max(abs(coef(a) - coef(suppressMessages(ame_als_refit(f))))), 1e-8)
+	# update() is the evaluation of its call, lame() on the periods in another order: the fit's numbers
+	expect_lt(max(abs(coef(b) - coef(f))), 1e-8)
+	expect_error(ame_als_refit(f, Y_new = Yl[1:2]), class = "lame_refit_periods")
+})
+
+test_that("confint() of a fit with a bootstrap reads which = and gives a variance's interval by name", {
+	set.seed(6)
+	y = matrix(rnorm(144), 12, 12); diag(y) = NA
+	f = suppressMessages(ame_als(y, R = 0, family = "normal", bootstrap = 40, bootstrap_seed = 1, verbose = FALSE))
+	expect_identical(confint(f, which = "vc"), confint(f$bootstrap, which = "vc"))
+	expect_identical(rownames(confint(f, parm = "va")), "va")
+	g = suppressMessages(ame_als(y, R = 0, family = "normal", verbose = FALSE))
+	expect_error(confint(g, parm = "va"), class = "lame_confint_parm")
+	expect_error(confint(g, which = "vc"), class = "lame_confint_which")
 })

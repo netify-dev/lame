@@ -1,10 +1,12 @@
 # lame 1.4.5
 
-* `fitted()`, `predict()` and `residuals()` of a fast binary or count fit that kept fewer latent dimensions than requested count the latent term once (they counted it twice), and `confint()` of such a fit with a bootstrap no longer stops.
-* `gof_plot()` and `gof()` on a fast fit draw their replicate networks with the uncertainty of the estimates, as the sampler's check does; `simulate(fit, posterior = TRUE)` returns such replicates.
-* `summary()` of a fast fit says which estimated quantities its standard errors account for.
-* Fast fits with moving effects or positions carry an estimated persistence in `fit$rho_ab` and `fit$rho_uv`.
-* `uv_plot(layout = "biplot")` draws senders and receivers on one common scale, and `prior_summary()` accepts a list that holds one fit.
+* The zero and the unit of the data no longer enter a fit: a response far from zero, a year, a logged size or a covariate in dollars gives the same fit on every route, with the coefficients written for the data as given. Normal and count fits, fits with covariates far from zero and fits with slopes by actor change; `ame()` no longer stops on covariates of very different scales and the fast routes no longer refuse large ones.
+* Missing ties: the coefficient prior is built from the cells that hold a tie, a tie whose covariate is missing is fitted at the covariate's average, and a fast fit averages a node covariate over an actor's observed ties, and a period without an observed tie adds nothing to a fit. Fits with missing ties change.
+* Networks, covariates and `newdata` are matched by name when named and by position otherwise, in the fits, in `lame_multi()` and in the helpers (`list_to_array()`, `nodefactor()`, `as_lame_y()`, `el2sm()`, `evaluate_heldout()`).
+* Every fit carries one record of its model, data, chains and files (`fit$record`): only chains of one model on the same data are pooled or continued, and `lame_resume()` continues a run ended by an interrupt or a time limit.
+* `fitted()`, `predict()`, `residuals()`, `simulate()`, `coef()`, `confint()`, `tidy()` and `summary()` agree on every route and pool all chains; `plot()` of a fit draws the trace, fit, effects and position figures, one page each.
+* Repairs: a fast fit that keeps fewer latent factors than asked for is the fit of the rank it keeps (count fits had fitted means far too large) and a higher rank never returns fewer factors, on the dynamic fast route too, whose static factors no longer end at a zero product the sampler does not find; sampler fits with blocks of unobserved dyads, rank-one moving positions, very dispersed counts, ordinal panels with an empty period, and verbose runs without burn-in; ordinal fits with explicit cutpoints have an intercept by default, ordinal forecasts are expected categories, and an argument value taken from a named vector or abbreviated is read as the value it names.
+* Retired: `lame_robust()`, `ame_memory_usage()`, `ame_memory_settings()`, `array_to_list()`, `per_actor_slopes()`, `als_dynamic_beta()`, `posterior_quantiles()`, `simulate_posterior()`, `prediction_draws_long()`, `rhat_dynamic_beta()` and `sampler_describe()`; internal helpers such as `design_array()` are no longer exported, and every stop carries the class `lame_error`.
 
 # lame 1.4.4
 

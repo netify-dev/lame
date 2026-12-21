@@ -1,11 +1,10 @@
-#' Reconstruct EZ and UVPM matrices from AME model output
+#' Reconstruct the linear predictor EZ from AME model output
 #'
 #' @description
-#' Helper functions to recover EZ (linear predictor) and UVPM (posterior
-#' mean of the multiplicative product) matrices. When the fit stores the
-#' quantity (\code{UVPM} on asymmetric fits, \code{ULUPM} on symmetric
-#' fits), the stored posterior mean is returned directly; otherwise it is
-#' reconstructed from the saved factors.
+#' Recovers EZ, the linear predictor of a fit: the regression term, the
+#' additive effects and the posterior mean of the multiplicative product
+#' (the stored \code{UVPM}, or \code{ULUPM} on symmetric fits, when the fit
+#' carries it; otherwise the product of the posterior-mean factors).
 #'
 #' Note: EZ returns the linear predictor (\eqn{\eta}), not the response:
 #' - For Gaussian: \eqn{EZ = \eta = \mu} (identity link)
@@ -14,14 +13,10 @@
 #' Use YPM for predictions on the response scale.
 #'
 #' @param fit Fitted AME model object
-#' @param X Covariate array (optional, will use \code{fit$X} if available)
 #'
-#' @return Reconstructed matrix
-#'
-#' @details
-#' Fits that carry the stored posterior mean (\code{UVPM} or, for
-#' symmetric fits, \code{ULUPM}) have it returned as-is; older fit objects
-#' without one are rebuilt from the posterior factor means.
+#' @return Reconstructed matrix. For a fit of one network, \code{reconstruct_EZ()}
+#'   carries the actor names of \code{fitted()} and, as \code{fitted()} does,
+#'   holds \code{NA} on the diagonal of a one-mode network.
 #'
 #' @examples
 #' set.seed(1)
@@ -30,17 +25,17 @@
 #' # chains = 1 keeps the example short; the default runs two chains and compares them
 #' fit <- ame(Y, R = 1, nscan = 20, burn = 5, odens = 1, verbose = FALSE, chains = 1)
 #' EZ <- reconstruct_EZ(fit)
-#' UVPM <- reconstruct_UVPM(fit)
 #' dim(EZ)
 #'
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
 #'
 #' @export
-reconstruct_EZ <- function(fit, X = NULL) {
+reconstruct_EZ <- function(fit) {
+	.chk_fit_object(fit)
 	# lame fits: YPM is a list, so return the stored EZ
 	if (!is.null(fit$YPM) && is.list(fit$YPM)) {
 		if (!is.null(fit$EZ)) return(.lame_stored_link(fit))
-		cli::cli_abort("reconstruct_EZ for lame objects requires fit$EZ to be stored")
+		.lame_abort("reconstruct_EZ for lame objects requires fit$EZ to be stored")
 	}
 	# amen fits store EZ directly and carry no mode or symmetric metadata
 	if (is.null(fit[["mode", exact = TRUE]]) && !is.null(fit[["EZ", exact = TRUE]]) &&
@@ -53,16 +48,14 @@ reconstruct_EZ <- function(fit, X = NULL) {
 		n <- nrow(fit$YPM)
 		m <- ncol(fit$YPM)
 	} else {
-		cli::cli_abort("Cannot determine dimensions from fit object")
+		.lame_abort("Cannot determine dimensions from fit object")
 	}
 
 	if (!is.null(fit$BETA)) {
 		beta_mean <- colMeans(fit$BETA)
 
-		if (!is.null(fit[["X"]])) {
-			X <- fit[["X"]]
-		}
-
+		# the design the fit holds
+		X <- fit[["X"]]
 		if (!is.null(X)) {
 			# symmetric fits keep one merged nodal coefficient per covariate, so map
 			# each design slice to its coefficient by name
@@ -74,7 +67,8 @@ reconstruct_EZ <- function(fit, X = NULL) {
 				}
 			}
 		} else {
-			EZ <- matrix(beta_mean[1], n, m)
+			# no stored design: the intercept alone, or nothing when the fit has no coefficient
+			EZ <- matrix(if (length(beta_mean)) beta_mean[1] else 0, n, m)
 		}
 	} else {
 		EZ <- matrix(0, n, m)
@@ -116,18 +110,24 @@ reconstruct_EZ <- function(fit, X = NULL) {
 		}
 	}
 
+	# cells as fitted() holds them: the data's actor names, and no self-tie on a one-mode network
+	if (identical(dim(fit$YPM), dim(EZ))) dimnames(EZ) <- dimnames(fit$YPM)
+	if (!identical(mode, "bipartite") && n == m) diag(EZ) <- NA_real_
 	return(EZ)
 }
 
-#' @rdname reconstruct_EZ
-#' @export
+# the posterior mean of the multiplicative product: the stored UVPM (ULUPM on symmetric fits) when
+# the fit carries it, otherwise rebuilt from the posterior-mean factors
+#' @keywords internal
+#' @noRd
 reconstruct_UVPM <- function(fit) {
+	.chk_fit_object(fit)
 	# prefer the stored posterior mean (ULUPM on symmetric fits)
 	if (!is.null(fit$UVPM)) {
-		return(fit$UVPM)
+		return(.uvpm_named(fit, fit$UVPM))
 	}
 	if (!is.null(fit$ULUPM)) {
-		return(fit$ULUPM)
+		return(.uvpm_named(fit, fit$ULUPM))
 	}
 	if (is.null(fit$U)) {
 		return(NULL)
@@ -171,6 +171,24 @@ reconstruct_UVPM <- function(fit) {
 	}
 
 	return(NULL)
+}
+
+# a stored product without dimnames (two-mode moving positions keep an unnamed cube) takes the actor
+# names of the positions, and the period names of the positions or of the fit's periods
+.uvpm_named <- function(fit, x) {
+	if (!is.null(dimnames(x))) return(x)
+	d <- dim(x)
+	U <- fit[["U", exact = TRUE]]
+	V <- fit[["V", exact = TRUE]] %||% U
+	rows <- if (!is.null(U)) dimnames(U)[[1L]]
+	cols <- if (!is.null(V)) dimnames(V)[[1L]]
+	if (length(rows) != d[1L] || length(cols) != d[2L]) return(x)
+	if (length(d) == 2L) {
+		dimnames(x) <- list(rows, cols)
+	} else if (length(d) == 3L) {
+		dimnames(x) <- list(rows, cols, .fit_period_names(fit, d[3L]))
+	}
+	x
 }
 
 # TRUE for a lame fit whose symmetric design keeps <v>_row and <v>_col slices for one stored

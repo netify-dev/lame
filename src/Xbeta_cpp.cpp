@@ -11,7 +11,7 @@
 using namespace Rcpp;
 using namespace arma;
 
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 arma::mat Xbeta_cpp(const arma::cube& X, const arma::vec& beta) {
   int n = X.n_rows;
   int m = X.n_cols;
@@ -29,7 +29,7 @@ arma::mat Xbeta_cpp(const arma::cube& X, const arma::vec& beta) {
   return XB;
 }
 
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 arma::mat gof_stats_cpp(const arma::mat& Y) {
   arma::vec stats(5, fill::zeros);
 

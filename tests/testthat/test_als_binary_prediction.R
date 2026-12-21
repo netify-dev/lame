@@ -73,6 +73,11 @@ test_that("unidentified binary dependence is explicit and perfect dependence is 
 	z = get('.ae_binary_pair_rho', asNamespace('lame'))(y, array(0, dim(y)), 'probit')
 	expect_false(z$identified);expect_true(is.na(z$rho));expect_equal(z$n_pairs, 0)
 	f = .als_prediction_fixture(n = 2L);f$rho_estimation = z;f$VC['rho'] = NA_real_
+	# no dyad observed in both directions: the two cells of a dyad are drawn independently (R98)
+	expect_identical(z$reason, "no dyad is observed in both directions")
+	expect_no_error(simulate(f, seed = 91))
+	# observed pairs that do not identify the correlation: refused
+	f$rho_estimation = list(identified = FALSE, n_pairs = 3L)
 	expect_error(simulate(f, seed = 91), class = 'lame_als_prediction')
 	f$rho_estimation = list(identified = TRUE);f$EZ = list(matrix(0, 2, 2))
 	for (rho in c(-1, 1)) {
@@ -85,7 +90,11 @@ test_that("unidentified binary dependence is explicit and perfect dependence is 
 test_that("the corrected fit estimates reciprocity at its reported predictor", {
 	set.seed(781148L);n = 30L
 	y = lapply(1:4, function(t) {z = matrix(rbinom(n * n, 1, .5), n);diag(z) = NA_real_;z})
-	f = lame_als(y, R = 0, family = 'binary', dcor = FALSE, verbose = FALSE)
+	# dcor = FALSE has no dyadic correlation; the logit link, which has no pair model, estimates it at the predictor
+	f0 = lame_als(y, R = 0, family = 'binary', dcor = FALSE, verbose = FALSE)
+	expect_identical(unname(f0$VC['rho']), 0)
+	expect_true(is.finite(f0$rho_working))
+	f = lame_als(y, R = 0, family = 'binary', link = 'logit', verbose = FALSE)
 	expect_true(f$converged)
 	reference = get('.ae_binary_pair_rho', asNamespace('lame'))(f$Y, array(unlist(f$EZ), dim(f$Y)), f$link)
 	expect_equal(unname(f$VC['rho']), reference$rho, tolerance = 1e-12)

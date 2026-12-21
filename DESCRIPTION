@@ -24,7 +24,6 @@ Imports:
     ggplot2,
     ggrepel,
     ggforce,
-    gridExtra,
     coda,
     patchwork,
     cli,
@@ -36,6 +35,7 @@ Imports:
     grDevices,
     parallel,
     stats,
+    tools,
     utils
 Suggests:
     knitr,

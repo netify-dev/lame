@@ -53,10 +53,12 @@ test_that('temporal prediction uses joint rows and identical observed-cell masks
 	expect_identical(.Random.seed, rng)
 	sim = simulate(f, nsim = 8, seed = 4826, type = 'posterior')
 	expected = t(vapply(sim$Y, function(yy) vapply(1:3, function(t) {
-		observed = f$Y[, , t];x = yy[[t]][rownames(observed), colnames(observed), drop = FALSE]
+		# a replicate holds the period's own actors
+		x = yy[[t]];observed = f$Y[rownames(x), colnames(x), t, drop = TRUE]
 		x[!is.finite(observed)] = NA_real_;mean(x, na.rm = TRUE)
 	}, numeric(1)), numeric(3)))
-	expect_equal(g$stat_rep_by_t, expected, tolerance = 1e-12)
+	expect_identical(colnames(g$stat_rep_by_t), names(g$stat_obs_by_t))
+	expect_equal(unname(g$stat_rep_by_t), expected, tolerance = 1e-12)
 	expect_equal(unname(g$stat_obs_by_t), unname(apply(f$Y, 3, mean, na.rm = TRUE)))
 	expect_equal(g$slope_rep, apply(expected, 1, function(x) unname(coef(lm(x ~ I(1:3)))[2])), tolerance = 1e-12)
 	expect_identical(g$draw_index, sim$draw_index)
@@ -86,7 +88,8 @@ test_that('constant observed trends and tied predictive slopes are compared corr
 		}, .package = 'stats')
 	}
 	testthat::with_mocked_bindings({
-		expect_warning(g <- gof_temporal(f, stat = 'mean', n_rep = 4), class = 'lame_gof_uninformative')
+		# a check with no spread is returned with its status and a message, not a warning
+		expect_message(g <- gof_temporal(f, stat = 'mean', n_rep = 4), class = 'lame_gof_uninformative')
 		expect_true(g$degenerate);expect_true(is.na(g$p_pp));expect_match(g$reason, 'identical')
 	}, simulate = function(...) make_sim(rep(0, 4)), .package = 'stats')
 })

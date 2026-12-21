@@ -32,7 +32,8 @@ test_that("with every posterior covariance at zero the draws give the replicates
 	for (f in fits) {
 		pd = lame:::.ae_sim_posterior(f)
 		expect_false(is.null(pd))
-		set.seed(17); at_est = lame:::.ae_sim_replicates(f, 4L)
+		# the replicates at the estimates themselves (a binary default draws from the fitted probabilities)
+		set.seed(17); at_est = lame:::.ae_sim_replicates(f, 4L, plug_in = TRUE)
 		set.seed(17); zero = lame:::.ae_sim_replicates(f, 4L, posterior = TRUE, draws = asp_zero(pd))
 		expect_identical(zero$Y, at_est$Y)
 		expect_identical(zero$method, "approximate posterior")

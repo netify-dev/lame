@@ -42,10 +42,18 @@ Can be a numeric index, "all" for a faceted plot, or "average" for time-averaged
 "faceted" (grid of time points), or "ribbon" (effect path with a 95\\% posterior
 band per period). For static effects, this parameter is ignored.}
 
-\item{show_actors}{Character vector of specific actors to highlight (for dynamic trajectory / ribbon plots)}
+\item{show_actors}{Character vector of specific actors to highlight (for dynamic trajectory / ribbon plots).
+When it is not given and there are many actors, a message says which are
+drawn: the five highest and five lowest by average effect in a trajectory
+plot (above 20 actors), the ten largest in absolute average effect in a
+ribbon plot (above 10 actors).}
 }
 \value{
-A ggplot2 object that can be further customized
+A ggplot2 object that can be further customized. Effects the fit does
+not hold are refused: receiver effects of a symmetric fit (class
+\code{lame_ab_no_receiver}) and a margin fitted with \code{rvar = FALSE} or
+\code{cvar = FALSE} (class \code{lame_ab_no_effect}); each refusal names the
+effect that can be drawn.
 }
 \description{
 Creates a visualization of the additive sender (row) and receiver (column)

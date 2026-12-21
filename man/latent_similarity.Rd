@@ -18,7 +18,8 @@ a period name; the default is the last). Fits with static positions take
 no \code{time_point}.}
 }
 \value{
-A symmetric matrix of similarities with the node names as dimnames,
+A symmetric matrix of similarities with the node names as dimnames
+(a fit without latent positions is refused, class \code{lame_no_positions}),
 with attributes \code{"order"} (the clustering order: average linkage on
 one minus the similarity, the weak nodes last) and \code{"weak"} (the
 names of the nodes not distinguishable from zero; \code{character(0)}

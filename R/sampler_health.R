@@ -24,7 +24,7 @@
 	bad <- health$numerical_failures > 0
 	if (any(bad)) {
 		labels <- paste0(health$step[bad], ' (', health$numerical_failures[bad], ')')
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				'The sampler failed numerically in {.val {labels}} of {total_iters} sweeps.',
 				'i' = 'A conditional update that fails keeps its previous state, so the chain is not a draw from the posterior and no fit is returned. The failure counts are in the {.code health} field of the condition.'
@@ -56,14 +56,17 @@
 }
 
 .lame_pool_sampler_diagnostics <- function(combined, chains) {
-	move_fields <- 'uv_split_move'
+	move_fields <- c('uv_split_move', 'ordinal_scale_move', 'binary_scale_move')
 	fields <- c('sampler_health', 'sampler_health_iterations', 'tryErrorChecks', move_fields)
 	records <- lapply(chains, function(f) {
 		setNames(lapply(fields, function(nm) f[[nm]]), fields)
 	})
 	combined$sampler_diagnostics_by_chain <- records
-	# move diagnostics stay per chain
-	for (nm in move_fields) combined[[nm]] <- NULL
+	# the counts of a move add up over the chains that made it (each chain's own stay in the records)
+	for (nm in move_fields) {
+		xs <- Filter(Negate(is.null), lapply(chains, `[[`, nm))
+		combined[[nm]] <- if (length(xs)) Reduce(`+`, xs)
+	}
 	hs <- lapply(chains, `[[`, 'sampler_health')
 	complete <- all(vapply(hs, is.data.frame, logical(1)))
 	combined['sampler_health'] <- list(NULL) # exact name, no partial match
@@ -100,7 +103,7 @@
 # warn when the dyads that remain are a sizeable share of the observed ones
 .lame_separation_check <- function(fit, eta_max = 8, share_max = 0.05) {
 	if (!identical(fit[['family', exact = TRUE]], 'binary')) return(invisible(NA_real_))
-	EZ <- tryCatch(reconstruct_EZ(fit), error = function(e) {
+	EZ <- tryCatch(reconstruct_EZ(fit), error = .lame_halt_through(function(e) {
 		cli::cli_warn(
 			c(
 				'The separation check was not run: the fitted linear predictor could not be formed.',
@@ -109,7 +112,7 @@
 			class = 'lame_separation_unchecked'
 		)
 		NULL
-	})
+	}))
 	if (is.null(EZ)) return(invisible(NA_real_))
 	Y <- fit[['Y', exact = TRUE]]
 	if (is.list(EZ)) {
@@ -129,7 +132,7 @@
 	}
 	eta <- unlist(lapply(parts, `[[`, 'eta'), use.names = FALSE)
 	# without a design or coefficient draws nothing is taken off the predictor
-	pinned <- tryCatch(.lame_pinned_part(fit, parts), error = function(e) NULL)
+	pinned <- tryCatch(.lame_pinned_part(fit, parts), error = .lame_halt_through(function(e) NULL))
 	if (length(pinned) != length(eta)) pinned <- numeric(length(eta))
 	ok <- is.finite(eta)
 	if (!any(ok)) return(invisible(NA_real_))
@@ -237,25 +240,43 @@
 			# default bipartite g of a slope per unit of its covariate, as in ame_bipartite()
 			ms <- vapply(k, function(j) {
 				x <- if (length(dim(Xdyad)) == 3L) Xdyad[, , j] else Xdyad
-				m <- mean(x^2, na.rm = TRUE)
+				m <- mean(x[!is.na(Y)]^2, na.rm = TRUE)
 				if (g_def && is.finite(m) && m > 0) m else 1
 			}, numeric(1))
 			return(sqrt(g_eff / ms * (prior[['s20']] %||% 1)))
 		}
 		n <- nrow(Y)
-		X <- precomputeX(design_array(Xrow, Xcol, Xdyad, intercept, n, warn = FALSE))
-		V0 <- solve(.beta_prior_precision(attributes(X)$XX, attributes(X)$mX, g_eff))
+		X <- precomputeX(design_array(Xrow, Xcol, Xdyad, intercept, n, warn = FALSE, Y = Y))
+		# the cross product of the cells that hold an outcome, as in the fit (.lame_prior_cross)
+		XX <- .lame_prior_cross(attributes(X)$mX, .lame_cells_without_outcome(Y), attributes(X)$XX)
+		V0 <- solve(.beta_prior_precision(XX, attributes(X)$mX, g_eff))
 		unname(sqrt(diag(V0))[dim(X)[3L] - dim(Xdyad)[3L] + k])
-	}, error = function(e) rep(NA_real_, length(k)))
+	}, error = .lame_halt_through(function(e) rep(NA_real_, length(k))))
+}
+
+# the cells of the observed matrix y on the fitted matrix e: by name when both name their actors
+# (e's actors among y's), by position when one is unnamed and the dimensions are equal, else refused
+.lame_match_cells <- function(y, e) {
+	if (is.null(y)) return(y)
+	named <- !is.null(rownames(e)) && !is.null(colnames(e)) && !is.null(rownames(y)) && !is.null(colnames(y))
+	if (named && all(rownames(e) %in% rownames(y)) && all(colnames(e) %in% colnames(y))) {
+		return(y[rownames(e), colnames(e), drop = FALSE])
+	}
+	if (!named && identical(dim(y), dim(e))) return(y)
+	.lame_abort(
+		c(
+			"The observed network does not match the fitted one.",
+			"x" = if (named) "The fitted actors are not all among the observed ones." else
+				"One of them does not name its actors, and their dimensions differ."
+		),
+		class = "lame_bad_argument"
+	)
 }
 
 # observed cells of y on the fitted matrix e, matching actors by name when
 # e covers only some of y's actors
 .lame_observed_cells <- function(e, y) {
-	if (!is.null(y) && !is.null(rownames(e)) && !is.null(colnames(e)) &&
-			all(rownames(e) %in% rownames(y)) && all(colnames(e) %in% colnames(y))) {
-		y <- y[rownames(e), colnames(e), drop = FALSE]
-	}
+	y <- .lame_match_cells(y, e)
 	if (!is.null(y) && identical(dim(y), dim(e))) return(!is.na(y))
 	if (nrow(e) == ncol(e)) row(e) != col(e) else matrix(TRUE, nrow(e), ncol(e))
 }

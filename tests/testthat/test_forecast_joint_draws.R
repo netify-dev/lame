@@ -56,6 +56,8 @@ test_that("terminal posterior states preserve uncertainty and reproduce fitted p
 			if (!is.null(f$UV_MEAN)) prod = prod - f$UV_MEAN[i, ncol(f$UV_MEAN)]
 			intercept = if (length(dim(f$BETA)) == 3L) f$BETA[i, 1, dim(f$BETA)[3]] else f$BETA[i, 1]
 			expected = intercept + outer(state$a[, i], state$b[, i], "+") + prod
+			# a one-mode network has no cell from an actor to itself: no forecast there
+			if (mode != "bipartite") diag(expected) = NA
 			expect_equal(unname(fc[, , 1, j]), unname(expected), tolerance = 1e-10)
 		}
 		average = apply(fc[, , 1, , drop = FALSE], c(1, 2), mean)
@@ -85,7 +87,7 @@ test_that("forecasts retain cancellation between correlated posterior blocks", {
 		class = "lame"
 	)
 	fc = suppressWarnings(predict(f, h = 1, type = "link", by_draw = TRUE, seed = 1))
-	expect_equal(as.numeric(fc), rep(0, 16), tolerance = 0)
+	expect_equal(as.numeric(fc), rep(c(NA, 0, 0, NA), 4), tolerance = 0)
 	f$forecast_state = NULL
 	expect_error(suppressWarnings(predict(f, h = 1)), class = "lame_forecast_draws")
 })

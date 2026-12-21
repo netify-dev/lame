@@ -4,24 +4,19 @@
 # posterior mean and sd of rho from the pair statistics A = sum E[e_ij^2 + e_ji^2], B = sum E[e_ij e_ji]
 # and their count P, on a grid of rho = sin(theta), refined on a rho grid when sd < 0.05
 .ae_gauss_rho_post <- function(A, B, P, ve, power = .ae_rho_prior_power(), ngrid = 1201L) {
-	# log density of rho up to a constant, and its grid moments
+	# log density of rho up to a constant
 	lden <- function(r) {
 		q <- 1 - r^2
 		-0.5 * P * log(q) - (A - 2 * r * B) / (2 * ve * q) + .lame_rho_prior_log(r, power)
 	}
-	moments <- function(r, lw) {
-		w <- exp(lw - max(lw))
-		m <- sum(w * r) / sum(w)
-		list(mean = m, sd = sqrt(sum(w * (r - m)^2) / sum(w)))
-	}
 	th <- (seq_len(ngrid) - 0.5) / ngrid * pi - pi / 2
 	r <- sin(th)
-	out <- moments(r, lden(r) + log(cos(th)))
+	out <- .ae_rho_grid_moments(r, lden(r) + log(cos(th)))
 	# a posterior narrower than the grid cells is integrated again over 12 sd about the mean
 	if (out$sd < 0.05) {
 		lo <- max(out$mean - 12 * out$sd, -0.99999); hi <- min(out$mean + 12 * out$sd, 0.99999)
 		rg <- seq(lo, hi, length.out = ngrid)
-		out <- moments(rg, lden(rg))
+		out <- .ae_rho_grid_moments(rg, lden(rg))
 	}
 	out
 }
@@ -80,8 +75,8 @@
 	ae_gauss_pair_info_w_cpp(cx$y, eta, V3, pc$one, pc$two, as.double(cv), rho, ve, .ae_threads())
 }
 
-# refuse a directed normal network whose reciprocal pairs are all exactly equal, as the sampler does
-# (.ame_check_normal_reciprocity): the posterior of rho is improper once the pairs exceed the mean rank bound
+# refuse a directed normal network whose reciprocal pairs are all exactly equal, as the samplers do
+# (.lame_reciprocity_refuse): the posterior of rho is improper once the pairs exceed the mean rank bound
 .ae_gauss_check_reciprocity <- function(prep, R) {
 	Y <- prep$Yarr
 	n <- prep$nr
@@ -98,23 +93,9 @@
 	}
 	m <- if (is.null(pairs)) 0L else nrow(pairs)
 	if (m == 0L || !all_equal) return(invisible(NULL))
-	# rank absorbed by the mean (.lame_panel_reciprocity_bound); the static effects, coefficients and factors count once
-	Xlist <- if (prep$p_dyad > 0L) lapply(
-		seq_len(prep$Tt),
-		function(tt) array(prep$X[, , , tt], c(n, n, prep$p_dyad))
-	) else
-		lapply(seq_len(prep$Tt), function(tt) array(0, c(n, n, 0L)))
-	bound <- .lame_panel_reciprocity_bound(Y, Xlist, TRUE, TRUE, R)$rank
-	excess <- .lame_rho_improper_dyads(.ae_rho_prior_power())
-	if (m - bound >= excess) {
-		cli::cli_abort(
-			c(
-				"This directed normal model has an improper posterior under the reciprocity prior.",
-				"i" = "All {m} observed reciprocal pairs are exactly equal; the actor, regression and factor rank bound is {bound}, and the posterior is improper once the pairs exceed it by {excess}.",
-				"i" = "Use {.code symmetric = TRUE} for an undirected network, or {.code dcor = FALSE} for fixed zero reciprocity."
-			),
-			class = "lame_improper_normal_reciprocity"
-		)
-	}
+	# the bound and refusal of the samplers (.lame_reciprocity_refuse), on the design this route fits:
+	# the static effects, coefficients (node covariates at their per-actor means) and factors count once
+	bound <- .lame_panel_reciprocity_bound(Y, .ae_design_xlist(prep), TRUE, TRUE, R)
+	.lame_reciprocity_refuse(bound, .ae_rho_prior_power())
 	invisible(NULL)
 }

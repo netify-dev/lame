@@ -1,4 +1,4 @@
-# unknown prior switch names give a warning that names them, and the same draws
+# unknown prior switch names are refused with an error that names them
 
 prs_removed = c(
 	's2u0', 'symmetric_node_tie', 'actor_move', 'actor_move_every', 'uv_rotation_move', 'level_move_every',
@@ -54,53 +54,16 @@ prs_lame = function(family, prior, nt = 3L) {
 	)
 }
 
-prs_same = function(a, b) {
-	for (nm in c('BETA', 'VC', 'APM', 'BPM', 'U', 'V', 'YPM')) expect_identical(a[[nm]], b[[nm]], label = nm)
-}
-
-test_that('ame() warns about each removed switch as an unknown prior element and draws as without it', {
-	for (family in c('normal', 'poisson')) {
-		d = prs_net(family = family)
-		ref = prs_ame(d, family, list())
-		for (nm in prs_removed) {
-			pr = setNames(list(if (grepl('every', nm)) 3 else if (nm == 's2u0') 4 else FALSE), nm)
-			w = NULL
-			fit = withCallingHandlers(
-				prs_ame(d, family, pr),
-				warning = function(cnd) {
-					if (grepl('Unknown', conditionMessage(cnd))) {
-						w <<- conditionMessage(cnd)
-						invokeRestart('muffleWarning')
-					}
-				}
-			)
-			expect_false(is.null(w), label = paste(family, nm))
-			expect_match(w, nm, fixed = TRUE)
-			prs_same(fit, ref)
-		}
+test_that('ame() and lame() refuse each removed switch as an unknown prior element', {
+	d = prs_net()
+	for (nm in prs_removed) {
+		pr = setNames(list(if (grepl('every', nm)) 3 else if (nm == 's2u0') 4 else FALSE), nm)
+		e = tryCatch(prs_ame(d, 'normal', pr), error = function(e) e)
+		expect_s3_class(e, 'lame_prior_unknown')
+		expect_match(conditionMessage(e), nm, fixed = TRUE)
+		expect_error(prs_lame('normal', pr), class = 'lame_prior_unknown')
 	}
-})
-
-test_that('lame() warns about each removed switch as an unknown prior element and draws as without it', {
-	for (family in c('normal', 'poisson')) {
-		ref = prs_lame(family, list())
-		for (nm in prs_removed) {
-			pr = setNames(list(if (grepl('every', nm)) 3 else if (nm == 's2u0') 4 else FALSE), nm)
-			w = NULL
-			fit = withCallingHandlers(
-				prs_lame(family, pr),
-				warning = function(cnd) {
-					if (grepl('Unknown', conditionMessage(cnd))) {
-						w <<- conditionMessage(cnd)
-						invokeRestart('muffleWarning')
-					}
-				}
-			)
-			expect_false(is.null(w), label = paste(family, nm))
-			expect_match(w, nm, fixed = TRUE)
-			prs_same(fit, ref)
-		}
-	}
+	expect_error(prs_ame(d, 'normal', list(g = 0.1)), 'top-level argument', class = 'lame_prior_unknown')
 })
 
 test_that('the switches that remain are recognised names', {

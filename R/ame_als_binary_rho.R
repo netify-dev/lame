@@ -43,7 +43,7 @@
 	if (n_pairs == 0L) {
 		return(list(
 			rho = NA_real_, identified = FALSE, n_pairs = 0L,
-			boundary = FALSE, log_likelihood = 0
+			boundary = FALSE, log_likelihood = 0, reason = .ae_rho_no_pairs
 		))
 	}
 	a <- context$sign1[keep] * eta[context$one[keep]]
@@ -79,7 +79,7 @@
 	}
 	best <- which.max(values)
 	if (!is.finite(values[best])) {
-		cli::cli_abort(
+		.lame_abort(
 			"The reciprocal binary likelihood is not finite at the fitted marginal probabilities.",
 			class = "lame_als_numerical"
 		)
@@ -98,8 +98,8 @@
 .ae_update_binary_rho <- function(object, link) {
 	if (object$family != "binary" || isTRUE(object$symmetric) ||
 			object$mode == "bipartite" || is.null(link)) return(object)
-	one <- unlist(lapply(object$residuals, function(x) x[upper.tri(x)]))
-	two <- unlist(lapply(object$residuals, function(x) t(x)[upper.tri(x)]))
+	one <- unlist(lapply(object$working_residuals, function(x) x[upper.tri(x)]))
+	two <- unlist(lapply(object$working_residuals, function(x) t(x)[upper.tri(x)]))
 	keep <- is.finite(one) & is.finite(two)
 	object$rho_working <- if (sum(keep) > 2L) {
 		suppressWarnings(stats::cor(one[keep], two[keep]))
@@ -107,15 +107,8 @@
 	# a fit with a dyadic correlation (ame_als_pair.R) reports its model's correlation
 	pr <- object$eb$pair
 	if (!is.null(pr)) {
-		object$VC["rho"] <- pr$rho
-		object$rho_estimation <- list(
-			rho = pr$rho,
-			identified = pr$n_pairs > 0L,
-			n_pairs = pr$n_pairs,
-			boundary = abs(pr$rho) >= 0.98,
-			sd = pr$sd,
-			method = "variational pair likelihood"
-		)
+		object$rho_estimation <- .ae_pair_rho_record(pr, "variational pair likelihood")
+		object$VC["rho"] <- object$rho_estimation$rho
 		return(object)
 	}
 	eta <- array(unlist(object$EZ), dim(object$Y))

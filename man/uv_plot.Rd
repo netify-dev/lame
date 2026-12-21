@@ -75,7 +75,7 @@ does nothing for a symmetric fit, which has one set of positions.}
 
 \item{label.size}{Size of node labels (default 3)}
 
-\item{show.usernames}{Which nodes to label: an integer (that many nodes, ranked by latent magnitude when available, else by degree), \code{TRUE} for all, a character vector of actor names, or \code{NULL} for the default}
+\item{show.usernames}{Which nodes to label: an integer (that many nodes, those with the longest position vectors in the plotted dimensions), \code{TRUE} for all, a character vector of actor names, \code{0} or \code{FALSE} for none, or \code{NULL} for the default}
 
 \item{sender.color}{Color for sender/row nodes, and for the nodes of a
 symmetric fit (default "darkred")}
@@ -85,13 +85,19 @@ symmetric fit (default "darkred")}
 \item{colors}{Optional vector with one value per drawn node: a group label,
 such as a community. Nodes are coloured by group through the default
 palette and a legend names the groups; add
-\code{ggplot2::scale_colour_manual()} to the plot to set the colours.}
+\code{ggplot2::scale_colour_manual()} to the plot to set the colours.
+A vector of another length stops with a message.}
 
 \item{title}{Optional title for the plot}
 
 \item{time_point}{For dynamic UV, which time point to plot (default: last).
 Can be numeric index or "average" for time-averaged
-positions (not for the heatmap, which draws one period)}
+positions (not for the heatmap, which draws one period).
+A message says which is drawn: the last period when
+\code{time_point} is not given, or the time-averaged
+positions for \code{"average"} (each actor over the
+periods it is present in); the caption of the map names
+the period.}
 
 \item{plot_type}{For dynamic UV: "snapshot" (single time), "trajectory" (evolution),
 "faceted" (grid of time points). For static UV, this is ignored.}
@@ -104,7 +110,8 @@ with the ColorBrewer Dark2 palette; all other actors are
 rendered in grey at lower alpha. Ignored for static or snapshot plots.}
 }
 \value{
-A ggplot2 object that can be further customized
+A ggplot2 object that can be further customized. A fit without
+latent positions is refused (class \code{lame_no_positions}).
 }
 \description{
 Visualizes the multiplicative effects (U and V) of an AME or LAME model:
@@ -150,7 +157,9 @@ dimensions shown; three or four values of \code{dims} draw every pair of
 them as panels of one plot. When a side has more than 50 nodes and
 \code{show.usernames} is not set, only its 20 nodes with the longest
 position vectors in the plotted dimensions are labelled and the rest are
-drawn as small light points. The biplot of a bipartite fit rescales the
+drawn as small light points; with no side over 50 but more than 50 nodes
+in all, the tenth with the longest position vectors are labelled. The
+biplot of a bipartite fit rescales the
 row positions for display so that their root-mean-square radius equals
 that of the column positions, and says so in the caption; directions and
 the relative lengths within each side are kept. A symmetric fit

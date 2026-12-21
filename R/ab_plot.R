@@ -40,8 +40,16 @@
 #' @param plot_type For dynamic effects: "snapshot" (single time), "trajectory" (evolution over time),
 #'                  "faceted" (grid of time points), or "ribbon" (effect path with a 95\% posterior
 #'                  band per period). For static effects, this parameter is ignored.
-#' @param show_actors Character vector of specific actors to highlight (for dynamic trajectory / ribbon plots)
-#' @return A ggplot2 object that can be further customized
+#' @param show_actors Character vector of specific actors to highlight (for dynamic trajectory / ribbon plots).
+#'   When it is not given and there are many actors, a message says which are
+#'   drawn: the five highest and five lowest by average effect in a trajectory
+#'   plot (above 20 actors), the ten largest in absolute average effect in a
+#'   ribbon plot (above 10 actors).
+#' @return A ggplot2 object that can be further customized. Effects the fit does
+#'   not hold are refused: receiver effects of a symmetric fit (class
+#'   \code{lame_ab_no_receiver}) and a margin fitted with \code{rvar = FALSE} or
+#'   \code{cvar = FALSE} (class \code{lame_ab_no_effect}); each refusal names the
+#'   effect that can be drawn.
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
 #' @examples
 #' \donttest{
@@ -70,14 +78,23 @@ ab_plot <- function(
 	plot_type = c("snapshot", "trajectory", "faceted", "ribbon"),
 	show_actors = NULL
 ) {
+	# argument checks (R/check_args.R)
+	effect <- .chk_choice(effect)
+	.chk_flag(sorted)
+	.chk_flag(labels, null_ok = TRUE)
+	.chk_time_point(time_point)
+	plot_type <- .chk_choice(plot_type)
+	.chk_strings(show_actors, null_ok = TRUE, min_len = 0L)
+	# an empty selection shows no actor apart
+	if (length(show_actors) == 0L) show_actors <- NULL
 	.lame_require_draws(fit, "ab_plot")
 
 	if (!inherits(fit, c("ame", "lame", "ame_als"))) {
-		cli::cli_abort("fit must be an object of class 'ame', 'lame', or 'ame_als'")
+		.lame_abort("fit must be an object of class 'ame', 'lame', or 'ame_als'")
 	}
 
-	effect <- match.arg(effect)
-	plot_type <- match.arg(plot_type)
+	effect <- .chk_choice(effect)
+	plot_type <- .chk_choice(plot_type)
 
 	is_dynamic <- !is.null(fit$a_dynamic) || !is.null(fit$b_dynamic)
 
@@ -96,7 +113,7 @@ ab_plot <- function(
 			} else {
 				paste0('plot_type = "', plot_type, '"')
 			}
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.code effect = \"both\"} is only available for static fits and dynamic snapshots (one period, or {.code time_point = \"average\"}).",
 				"i" = if (identical(fit$mode, "bipartite")) {
 					"Plot the row effects ({.val sender}) and column effects ({.val receiver}) separately with {.code {view}}."
@@ -157,8 +174,10 @@ ab_plot <- function(
 	is_dynamic = FALSE
 ) {
 	is_bip <- identical(fit$mode, "bipartite")
+	# a symmetric network has actors, not senders
+	is_sym <- isTRUE(fit$symmetric) && !is_bip
 	if (margin == "sender") {
-		what <- if (is_bip) "Row actor" else "Sender"
+		what <- if (is_bip) "Row actor" else if (is_sym) "Actor" else "Sender"
 		ylabel <- paste0(what, " effects (a)")
 		eff <- if (is_dynamic) fit$a_dynamic else fit$APM
 	} else {
@@ -166,12 +185,8 @@ ab_plot <- function(
 		ylabel <- paste0(what, " effects (b)")
 		eff <- if (is_dynamic) fit$b_dynamic else fit$BPM
 	}
-	if (is.null(eff)) {
-		cli::cli_abort(c(
-			"This fit has no receiver (b) effects.",
-			"i" = "Symmetric models store a single set of actor effects; use {.code effect = \"sender\"}."
-		))
-	}
+	if (is.null(eff)) .ab_refuse_no_receiver()
+	.ab_refuse_margin_off(fit, margin)
 	panel <- ylabel
 	suffix <- ""
 	if (is_dynamic) {
@@ -185,13 +200,13 @@ ab_plot <- function(
 		} else {
 			if (is.null(time_point)) time_point <- n_times
 			if (!is.numeric(time_point)) {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"{.arg time_point} must be a number, {.val average}, or {.val all}.",
 					"i" = "Got {.val {time_point}}."
-				))
+				), class = "lame_bad_argument")
 			}
 			if (time_point > n_times || time_point < 1) {
-				cli::cli_abort("{.arg time_point} must be between 1 and {n_times}.")
+				.lame_abort("{.arg time_point} must be between 1 and {n_times}.")
 			}
 			suffix <- paste0(" at ", time_labels[time_point])
 			eff <- eff[, time_point]
@@ -215,7 +230,8 @@ ab_plot <- function(
 	)
 }
 
-# lollipop chart of one effect per actor; mu_df has columns mu and id, plus
+# lollipop chart of one effect per actor, for static effects and for snapshots of moving ones
+# (one period, or the time average); mu_df has columns mu and id, plus
 # margin when both panels are drawn, each panel sorted on its own
 .ab_lollipop <- function(mu_df, ylabel, sorted, labels, title, default_title) {
 	facet <- "margin" %in% names(mu_df)
@@ -228,7 +244,7 @@ ab_plot <- function(
 	# keys back to actor names
 	mu_df$key <- if (facet) paste(mu_df$margin, mu_df$id, sep = "\r") else mu_df$id
 	ord <- if (facet) {
-		if (sorted) order(mu_df$margin, mu_df$mu) else order(mu_df$margin)
+		if (sorted) order(mu_df$margin, mu_df$mu, method = "radix") else order(mu_df$margin, method = "radix")
 	} else {
 		if (sorted) order(mu_df$mu) else seq_len(nrow(mu_df))
 	}
@@ -242,13 +258,7 @@ ab_plot <- function(
 		ggplot2::scale_x_discrete(labels = key_labels) +
 		ggplot2::xlab("") +
 		ggplot2::ylab(ylabel) +
-		ggplot2::theme_bw() +
-		ggplot2::theme(
-			panel.border = ggplot2::element_blank(),
-			plot.caption = ggplot2::element_text(hjust = 0),
-			axis.ticks = ggplot2::element_blank(),
-			legend.position = "top"
-		)
+		.plot_base_theme()
 
 	if (facet) {
 		p <- p + ggplot2::facet_wrap(~margin, scales = "free_x") +
@@ -332,6 +342,41 @@ ab_plot_both_internal <- function(
 }
 
 
+# a symmetric fit has one set of node effects, kept as the sender (a) effects
+.ab_refuse_no_receiver <- function() {
+	.lame_abort(c(
+		"This fit has no receiver (b) effects.",
+		"i" = "Symmetric models store a single set of actor effects; use {.code effect = \"sender\"}."
+	), class = "lame_ab_no_receiver", call = NULL)
+}
+
+# a margin fitted with rvar = FALSE (sender) or cvar = FALSE (receiver) is a point mass at zero:
+# there is nothing to plot or to sort
+.ab_refuse_margin_off <- function(fit, margin) {
+	sym <- isTRUE(fit$symmetric) && !identical(fit$mode, "bipartite")
+	off <- if (margin == "sender" || sym) identical(fit$rvar, FALSE) else identical(fit$cvar, FALSE)
+	if (!off) return(invisible(NULL))
+	other <- if (margin == "sender") "receiver" else "sender"
+	other_on <- !sym && !identical(if (other == "sender") fit$rvar else fit$cvar, FALSE)
+	arg <- if (margin == "sender" || sym) "rvar" else "cvar"
+	.lame_abort(c(
+		"This fit has no {margin} effects to plot: it was fitted with {.code {arg} = FALSE}.",
+		"i" = if (other_on) "Plot the {other} effects with {.code ab_plot(fit, effect = \"{other}\")}." else
+			"Refit with {.code {arg} = TRUE} to estimate them."
+	), class = "lame_ab_no_effect", call = NULL)
+}
+
+# one row per actor and period (actors inner), with the period's position and label and the columns in `...`
+.ab_period_frame <- function(actor_names, time_labels, n_actors, n_times, ...) {
+	data.frame(
+		actor = rep(actor_names, times = n_times),
+		time = rep(seq_len(n_times), each = n_actors),
+		time_label = rep(time_labels, each = n_actors),
+		...,
+		stringsAsFactors = FALSE
+	)
+}
+
 #' Internal function for dynamic additive effects plotting
 #' @keywords internal
 #' @noRd
@@ -348,9 +393,10 @@ ab_plot_dynamic_internal <- function(
 
 	# a bipartite network has row and column actors, not senders and receivers
 	is_bip <- identical(fit$mode, "bipartite")
+	is_sym <- isTRUE(fit$symmetric) && !is_bip
 	if (effect == "sender") {
 		effects_mat <- fit$a_dynamic
-		what <- if (is_bip) "Row actor" else "Sender"
+		what <- if (is_bip) "Row actor" else if (is_sym) "Actor" else "Sender"
 		ylabel <- paste0(what, " effects (a)")
 	} else {
 		effects_mat <- fit$b_dynamic
@@ -358,6 +404,7 @@ ab_plot_dynamic_internal <- function(
 		ylabel <- paste0(what, " effects (b)")
 	}
 	default_title <- paste0("Dynamic ", tolower(what), " effects")
+	if (is.null(effects_mat)) .ab_refuse_no_receiver()
 
 	n_actors <- nrow(effects_mat)
 	n_times <- ncol(effects_mat)
@@ -371,55 +418,14 @@ ab_plot_dynamic_internal <- function(
 		if (is.null(time_point)) {
 			time_point <- n_times
 		} else if (time_point == "average") {
-			mu_effect <- rowMeans(effects_mat)
-			names(mu_effect) <- actor_names
-
-			mu_df <- data.frame(
-				mu = mu_effect,
-				id = actor_names,
-				stringsAsFactors = FALSE
-			)
-
-			if (sorted) {
-				mu_df$id <- factor(mu_df$id, levels = mu_df$id[order(mu_df$mu)])
-			} else {
-				mu_df$id <- factor(mu_df$id, levels = mu_df$id)
-			}
-
-			if (is.null(labels)) {
-				labels <- n_actors <= 50
-			}
-
-			p <- ggplot2::ggplot(mu_df, ggplot2::aes(x = id, y = mu)) +
-				ggplot2::geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
-				ggplot2::geom_segment(ggplot2::aes(xend = id, yend = 0)) +
-				ggplot2::geom_point(size = 2) +
-				ggplot2::xlab("") + ggplot2::ylab(paste(ylabel, "(time-averaged)")) +
-				ggplot2::theme_bw() +
-				ggplot2::theme(
-					panel.border = ggplot2::element_blank(),
-					plot.caption = ggplot2::element_text(hjust = 0),
-					axis.ticks = ggplot2::element_blank(),
-					legend.position = "top"
-				)
-
-			if (!labels) {
-				p <- p + ggplot2::theme(
-					axis.text.x = ggplot2::element_blank()
-				) + ggplot2::xlab("Actors")
-			} else {
-				p <- p + ggplot2::theme(
-					axis.text.x = ggplot2::element_text(angle = 45, hjust = 1)
-				)
-			}
-
-			if (!is.null(title)) {
-				p <- p + ggplot2::ggtitle(title)
-			} else {
-				p <- p + ggplot2::ggtitle(paste(default_title, "- average across time"))
-			}
-
-			return(p)
+			return(.ab_lollipop(
+				data.frame(mu = unname(rowMeans(effects_mat)), id = actor_names, stringsAsFactors = FALSE),
+				paste(ylabel, "(time-averaged)"),
+				sorted,
+				labels,
+				title,
+				paste(default_title, "- average across time")
+			))
 		} else if (identical(time_point, "all")) {
 			return(ab_plot_dynamic_internal(
 				fit,
@@ -434,73 +440,28 @@ ab_plot_dynamic_internal <- function(
 		}
 
 		if (!is.numeric(time_point)) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg time_point} must be a number, {.val average}, or {.val all}.",
 				"i" = "Got {.val {time_point}}."
-			))
+			), class = "lame_bad_argument")
 		}
 		if (time_point > n_times || time_point < 1) {
-			cli::cli_abort("{.arg time_point} must be between 1 and {n_times}.")
+			.lame_abort("{.arg time_point} must be between 1 and {n_times}.")
 		}
 
-		mu_effect <- effects_mat[, time_point]
-		names(mu_effect) <- actor_names
-
-		mu_df <- data.frame(
-			mu = mu_effect,
-			id = actor_names,
-			stringsAsFactors = FALSE
-		)
-
-		if (sorted) {
-			mu_df$id <- factor(mu_df$id, levels = mu_df$id[order(mu_df$mu)])
-		} else {
-			mu_df$id <- factor(mu_df$id, levels = mu_df$id)
-		}
-
-		if (is.null(labels)) {
-			labels <- n_actors <= 50
-		}
-
-		p <- ggplot2::ggplot(mu_df, ggplot2::aes(x = id, y = mu)) +
-			ggplot2::geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
-			ggplot2::geom_segment(ggplot2::aes(xend = id, yend = 0)) +
-			ggplot2::geom_point(size = 2) +
-			ggplot2::xlab("") + ggplot2::ylab(ylabel) +
-			ggplot2::theme_bw() +
-			ggplot2::theme(
-				panel.border = ggplot2::element_blank(),
-				plot.caption = ggplot2::element_text(hjust = 0),
-				axis.ticks = ggplot2::element_blank(),
-				legend.position = "top"
-			)
-
-		if (!labels) {
-			p <- p + ggplot2::theme(
-				axis.text.x = ggplot2::element_blank()
-			) + ggplot2::xlab("Actors")
-		} else {
-			p <- p + ggplot2::theme(
-				axis.text.x = ggplot2::element_text(angle = 45, hjust = 1)
-			)
-		}
-
-		if (!is.null(title)) {
-			p <- p + ggplot2::ggtitle(title)
-		} else {
-			p <- p + ggplot2::ggtitle(paste(default_title, "at", time_labels[time_point]))
-		}
-
-		return(p)
+		return(.ab_lollipop(
+			data.frame(mu = unname(effects_mat[, time_point]), id = actor_names, stringsAsFactors = FALSE),
+			ylabel,
+			sorted,
+			labels,
+			title,
+			paste(default_title, "at", time_labels[time_point])
+		))
 
 
 	} else if (plot_type == "trajectory") {
-		traj_data <- data.frame(
-			actor = rep(actor_names, times = n_times),
-			time = rep(seq_len(n_times), each = n_actors),
-			time_label = rep(time_labels, each = n_actors),
-			effect = as.vector(effects_mat),
-			stringsAsFactors = FALSE
+		traj_data <- .ab_period_frame(actor_names, time_labels, n_actors, n_times,
+			effect = as.vector(effects_mat)
 		)
 
 		if (!is.null(show_actors)) {
@@ -524,31 +485,14 @@ ab_plot_dynamic_internal <- function(
 			ggplot2::geom_point(size = 2) +
 			ggplot2::geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
 			ggplot2::scale_x_continuous(breaks = 1:n_times, labels = time_labels) +
-			ggplot2::theme_bw() +
-			ggplot2::theme(
-				panel.border = ggplot2::element_blank(),
-				plot.caption = ggplot2::element_text(hjust = 0),
-				axis.ticks = ggplot2::element_blank(),
-				legend.position = "top"
-			) +
+			.plot_base_theme() +
 			ggplot2::labs(x = "Time", y = ylabel, color = "Actor")
 
-		if (!is.null(title)) {
-			p <- p + ggplot2::ggtitle(title)
-		} else {
-			p <- p + ggplot2::ggtitle(paste("Trajectories of", tolower(default_title)))
-		}
-
-		return(p)
+		return(p + ggplot2::ggtitle(title %||% paste("Trajectories of", tolower(default_title))))
 
 
 	} else if (plot_type == "faceted") {
-		if (n_times <= 6) {
-			show_times <- 1:n_times
-		} else {
-			# six evenly spaced time points
-			show_times <- round(seq(1, n_times, length.out = 6))
-		}
+		show_times <- .plot_six_periods(n_times)
 
 		sub <- effects_mat[, show_times, drop = FALSE]
 		facet_data <- data.frame(
@@ -567,32 +511,18 @@ ab_plot_dynamic_internal <- function(
 			ggplot2::geom_segment(ggplot2::aes(xend = actor, yend = 0)) +
 			ggplot2::geom_point(size = 1.5) +
 			ggplot2::facet_wrap(~time, scales = "free_x") +
-			ggplot2::theme_bw() +
-			ggplot2::theme(
-				panel.border = ggplot2::element_blank(),
-				plot.caption = ggplot2::element_text(hjust = 0),
-				axis.ticks = ggplot2::element_blank(),
-				legend.position = "top",
-				strip.background = ggplot2::element_rect(fill = "black", color = "black"),
-				strip.text = ggplot2::element_text(color = "white", hjust = 0),
-				axis.text.x = ggplot2::element_text(angle = 45, hjust = 1, size = 6)
-			) +
+			.plot_base_theme(strips = TRUE) +
+			ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1, size = 6)) +
 			ggplot2::labs(x = "", y = ylabel)
 
-		if (!is.null(title)) {
-			p <- p + ggplot2::ggtitle(title)
-		} else {
-			p <- p + ggplot2::ggtitle(paste(default_title, "over time"))
-		}
-
-		return(p)
+		return(p + ggplot2::ggtitle(title %||% paste(default_title, "over time")))
 
 
 	} else if (plot_type == "ribbon") {
 		# per-period posterior sd stored by lame() alongside the a_dynamic / b_dynamic means
 		sd_mat <- if (effect == "sender") fit$a_dynamic_sd else fit$b_dynamic_sd
 		if (is.null(sd_mat)) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"This fit has no per-time uncertainty for the additive effects.",
 				"i" = "Ribbon bands need {.code fit$a_dynamic_sd} / {.code fit$b_dynamic_sd}, which this fit does not carry.",
 				">" = "Re-fit with the current version, or use {.code plot_type = \"trajectory\"}."
@@ -600,14 +530,10 @@ ab_plot_dynamic_internal <- function(
 		}
 
 		# 95% normal band, mean +/- 1.96 per-period posterior sd
-		ribbon_data <- data.frame(
-			actor = rep(actor_names, times = n_times),
-			time = rep(seq_len(n_times), each = n_actors),
-			time_label = rep(time_labels, each = n_actors),
+		ribbon_data <- .ab_period_frame(actor_names, time_labels, n_actors, n_times,
 			mean_effect = as.vector(effects_mat),
 			lower = as.vector(effects_mat - 1.96 * sd_mat),
-			upper = as.vector(effects_mat + 1.96 * sd_mat),
-			stringsAsFactors = FALSE
+			upper = as.vector(effects_mat + 1.96 * sd_mat)
 		)
 
 		if (!is.null(show_actors)) {
@@ -628,21 +554,9 @@ ab_plot_dynamic_internal <- function(
 			ggplot2::geom_line(ggplot2::aes(color = actor), linewidth = 1) +
 			ggplot2::geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
 			ggplot2::scale_x_continuous(breaks = seq_len(n_times), labels = time_labels) +
-			ggplot2::theme_bw() +
-			ggplot2::theme(
-				panel.border = ggplot2::element_blank(),
-				plot.caption = ggplot2::element_text(hjust = 0),
-				axis.ticks = ggplot2::element_blank(),
-				legend.position = "top"
-			) +
+			.plot_base_theme() +
 			ggplot2::labs(x = "Time", y = ylabel, color = "Actor", fill = "Actor")
 
-		if (!is.null(title)) {
-			p <- p + ggplot2::ggtitle(title)
-		} else {
-			p <- p + ggplot2::ggtitle(paste(default_title, "with 95% credible intervals"))
-		}
-
-		return(p)
+		return(p + ggplot2::ggtitle(title %||% paste(default_title, "with 95% credible intervals")))
 	}
 }

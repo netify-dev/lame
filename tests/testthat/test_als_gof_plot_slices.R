@@ -31,13 +31,6 @@ test_that("a longitudinal fit's gof plot carries the statistics of every period"
 	expect_gt(length(unique(round(got, 6))), 1L)
 })
 
-test_that("the dispatcher and the method give the same plot data", {
-	fit = lame_als(gof_panel(), R = 0, family = "normal", verbose = FALSE)
-	p1 = gof_plot(fit, nsim = 10, seed = 3)
-	p2 = gof_plot.ame_als(fit, nsim = 10, seed = 3)
-	expect_equal(p1$data, p2$data)
-})
-
 test_that("a binary and a bipartite longitudinal fit are plotted over every period too", {
 	set.seed(5)
 	yb = lapply(1:3, function(t) {

@@ -9,7 +9,7 @@
   parm = NULL,
   level = 0.95,
   ci_type = c("percentile", "basic"),
-  which = c("all", "beta", "vc", "a", "b", "U", "V"),
+  which = c("all", "beta", "vc", "a", "b", "U", "V", "L"),
   ...
 )
 }
@@ -35,10 +35,14 @@ intercept + regression coefficients + variance components + sender effects
 \itemize{
 \item receiver effects + multiplicative U/V), or a single channel:
 \code{"beta"}, \code{"vc"}, \code{"a"}, \code{"b"}, \code{"U"},
-\code{"V"}.
+\code{"V"}, \code{"L"}. A symmetric model has the channels
+\code{"beta"}, \code{"vc"}, \code{"a"}, \code{"U"} and \code{"L"} (its
+eigenvalues, rows \code{L_d1}, ...); a directed or two-mode one has no
+\code{"L"}. A channel the model does not have is refused (class
+\code{lame_bad_argument}).
 }}
 
-\item{...}{ignored.}
+\item{...}{must be empty: an extra argument is refused.}
 }
 \value{
 A matrix with one row per parameter and lower/upper bound columns.

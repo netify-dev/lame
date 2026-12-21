@@ -51,29 +51,40 @@ struct PlnNode {
 	double s;    // the score dl/deta
 	double w;    // the observed information -d2l/deta2
 	double hp;   // d w / d eta = -d3l/deta3
+	double hpp;  // d2 w / d eta2 = -d4l/deta4 (pln_node<true> only; zero otherwise)
 	double ee;   // E[e^2] under the posterior of the noise, the sufficient statistic of the EM step of ve
 	double me;   // E[e]
 };
 
+// the mode of the posterior of the noise of one cell, in zeta = m + e: exp(zeta) + zeta / s = y + m / s, a monotone
+// Newton iteration from the right of the root (the left side of the equation is increasing and convex in zeta)
+inline double pln_mode_zeta(double y, double m, double s) {
+	const double ly = y > 0.0 ? std::log(y) : -std::numeric_limits<double>::infinity();
+	double zeta = std::max(m, ly);
+	const double u = y + m / s;
+	const double is = 1.0 / s;
+	for (int it = 0; it < 100; ++it) {
+		const double ez = std::exp(zeta);
+		const double step = (ez + zeta / s - u) / (ez + is);
+		zeta -= step;
+		if (std::fabs(step) <= 1e-13 * std::max(1.0, std::fabs(zeta))) break;
+	}
+	return zeta;
+}
+
 // y: the count; eta: the linear predictor; ve: the variance of the noise; zk, lwk: the nodes of the
-// standard normal Gauss-Hermite rule and the logs of its weights (K of them, at most kPlnMaxNodes)
+// standard normal Gauss-Hermite rule and the logs of its weights (K of them, at most kPlnMaxNodes).
+// kFourth = true (the dynamic route, dynamic_eb_pln.cpp) also forms the fourth cumulant, hpp = -kappa4 / ve^4, and
+// takes the powers of d and of 1 / ve in its own grouping (see the two branches below); the two groupings agree to
+// rounding, not to the bit, and each route keeps its own.
+template <bool kFourth = false>
 inline PlnNode pln_node(double y, double eta, double ve, int K, const double* zk, const double* lwk,
                         double lgamma_y1) {
 	// the linear predictor and the variance are held in a range where the exponentials are finite
 	eta = std::min(std::max(eta, -700.0), 700.0);
 	ve = std::min(std::max(ve, 1e-8), 1e6);
 	const double iv = 1.0 / ve;
-	const double ly = y > 0.0 ? std::log(y) : -std::numeric_limits<double>::infinity();
-	// the mode: exp(zeta) + zeta / ve = y + eta / ve, a monotone Newton iteration from the right of the root
-	// (the left side of the equation is increasing and convex in zeta)
-	double zeta = std::max(eta, ly);
-	const double u = y + eta / ve;
-	for (int it = 0; it < 100; ++it) {
-		const double ez = std::exp(zeta);
-		const double step = (ez + zeta / ve - u) / (ez + iv);
-		zeta -= step;
-		if (std::fabs(step) <= 1e-13 * std::max(1.0, std::fabs(zeta))) break;
-	}
+	const double zeta = pln_mode_zeta(y, eta, ve);
 	const double Xs = std::exp(zeta);
 	const double s = 1.0 / std::sqrt(Xs + iv);
 	const double estar = zeta - eta;
@@ -98,12 +109,19 @@ inline PlnNode pln_node(double y, double eta, double ve, int K, const double* zk
 		ez1 += lw[k] * zk[k];
 	}
 	// a node whose weight underflowed to zero carries nothing (and its exponential may overflow)
-	double vz = 0.0, k3 = 0.0, eex = 0.0;
+	double vz = 0.0, k3 = 0.0, m4 = 0.0, eex = 0.0;
 	for (int k = 0; k < K; ++k) {
 		if (lw[k] == 0.0) continue;
 		const double d = zk[k] - ez1;
-		vz += lw[k] * d * d;
-		k3 += lw[k] * d * d * d;
+		if constexpr (kFourth) {
+			const double d2 = d * d;
+			vz += lw[k] * d2;
+			k3 += lw[k] * d2 * d;
+			m4 += lw[k] * d2 * d2;
+		} else {
+			vz += lw[k] * d * d;
+			k3 += lw[k] * d * d * d;
+		}
 		eex += lw[k] * ex[k];
 	}
 	double cze = 0.0;
@@ -115,8 +133,19 @@ inline PlnNode pln_node(double y, double eta, double ve, int K, const double* zk
 	o.me = estar + s * ez1;
 	o.s = o.me / ve;
 	o.w = Xs * s * cze / ve;
-	o.hp = -(s * s * s) * k3 / (ve * ve * ve);
-	o.ee = s * s * vz + o.me * o.me;
+	if constexpr (kFourth) {
+		const double k4 = m4 - 3.0 * vz * vz;
+		const double s2 = s * s;
+		const double iv2 = iv * iv;
+		o.hp = -(s2 * s) * k3 * iv2 * iv;
+		o.hpp = -(s2 * s2) * k4 * iv2 * iv2;
+		o.ee = s2 * vz + o.me * o.me;
+	} else {
+		(void) m4;
+		o.hp = -(s * s * s) * k3 / (ve * ve * ve);
+		o.hpp = 0.0;
+		o.ee = s * s * vz + o.me * o.me;
+	}
 	const double gs = y * estar - Xs - estar * estar / (2.0 * ve);
 	o.l = y * eta - lgamma_y1 - 0.5 * std::log(6.283185307179586476925286766559 * ve) + gs + std::log(s) +
 	      0.918938533204672741780329736406 + mx + std::log(tot);
@@ -140,17 +169,7 @@ struct Pln2Node {
 
 // the mode of one cell alone, in the noise: exp(zeta) + zeta / s = y + m / s, e = zeta - m
 inline double pln_mode1(double y, double m, double s) {
-	const double ly = y > 0.0 ? std::log(y) : -std::numeric_limits<double>::infinity();
-	double zeta = std::max(m, ly);
-	const double u = y + m / s;
-	const double is = 1.0 / s;
-	for (int it = 0; it < 100; ++it) {
-		const double ez = std::exp(zeta);
-		const double step = (ez + zeta / s - u) / (ez + is);
-		zeta -= step;
-		if (std::fabs(step) <= 1e-13 * std::max(1.0, std::fabs(zeta))) break;
-	}
-	return zeta - m;
+	return pln_mode_zeta(y, m, s) - m;
 }
 
 inline Pln2Node pln2_node(double y1, double y2, double m1, double m2, double s11, double s22, double s12, int K,

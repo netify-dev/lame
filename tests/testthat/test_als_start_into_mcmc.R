@@ -226,12 +226,12 @@ test_that('ame() starts a bipartite fit from an ALS fit in every family', {
 	}
 })
 
-test_that('a bipartite ame() start whose slots do not fit the panel is reported and the defaults are used', {
+test_that('a bipartite ame() start whose slots do not fit the panel is refused by name', {
 	skip_on_cran()
 	pf = asm_panel('bipartite', 'poisson')
 	y = pf$Y[[1L]]; x = pf$X[[1L]]
 	sv = list(beta = c(0, 0, 0, 0), a = rep(0, 3L), U = matrix(0, 8L, 2L))
-	expect_warning(
+	expect_error(
 		m <- suppressMessages(ame(
 			y,
 			Xdyad = x,
@@ -247,9 +247,9 @@ test_that('a bipartite ame() start whose slots do not fit the panel is reported 
 			seed = 1,
 			start_vals = sv
 		)),
-		'do not match this bipartite panel'
+		'start_vals\\$beta',
+		class = 'lame_start_vals_invalid'
 	)
-	expect_true(all(is.finite(m$BETA)))
 	# a start that names only some slots keeps the defaults of the others
 	m2 = suppressMessages(ame(
 		y,

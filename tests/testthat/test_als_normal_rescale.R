@@ -54,7 +54,9 @@ test_that("a directed normal fit at R = 0 and R = 2 is returned in the response'
 
 test_that("bipartite, undirected and panel normal fits are returned in the response's units", {
 	d2 = rescale_net(20, 14); d3 = rescale_net(20, 20, sym = TRUE); dp = lapply(1:3, function(t) rescale_net(20, 20, seed = t))
-	check_units(function(c) ame_als(c * d2$Y, Xdyad = d2$x, R = 2, family = "normal", mode = "bipartite", verbose = FALSE))
+	# the two-mode fits of 1e9 y and 1e-9 y stop one iteration apart at the default tolerance (their data differ
+	# in the last bit), so the exact comparison is made at fits run to their fixed point
+	check_units(function(c) ame_als(c * d2$Y, Xdyad = d2$x, R = 2, family = "normal", mode = "bipartite", verbose = FALSE, tol = 1e-12, max_iter = 2000))
 	check_units(function(c) ame_als(c * d3$Y, Xdyad = d3$x, R = 1, family = "normal", symmetric = TRUE, verbose = FALSE))
 	check_units(function(c) lame_als(lapply(dp, function(d) c * d$Y), Xdyad = lapply(dp, `[[`, "x"), R = 2, family = "normal", verbose = FALSE))
 })

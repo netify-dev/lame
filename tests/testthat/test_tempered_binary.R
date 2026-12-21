@@ -124,11 +124,14 @@ test_that('both tempered priors continue exactly, including coordinate restorati
 
 test_that('optional storage and GOF leave forecasts and inference unchanged', {
 	full = .tempered_fit()
-	lean = .tempered_fit(posterior_opts = NULL)
+	lean = .tempered_fit(posterior_opts = list(save_ab = FALSE, save_UV_draws = FALSE))
 	thin = .tempered_fit(posterior_opts = posterior_options(save_UV = TRUE, save_ab = TRUE, thin_ab = 3))
 	with_gof = .tempered_fit(gof = TRUE)
 	expect_null(lean$a_draws)
 	expect_null(lean$U_samples)
+	# the default keeps the draws that simulate() and gof() replicate from
+	default = .tempered_fit(posterior_opts = NULL)
+	expect_false(is.null(default$a_draws)); expect_false(is.null(default$U_samples))
 	expect_identical(lean$forecast_state, full$forecast_state)
 	expect_identical(thin$ab_draw_index, c(1L, 4L, 7L, 10L))
 	expect_identical(thin$forecast_state, full$forecast_state)
@@ -176,7 +179,7 @@ test_that('tempered sampler refuses unsupported or malformed model settings', {
 	d = .tempered_fixture(); d$Y[[1]][1, 2] = 1 - d$Y[[1]][2, 1]
 	expect_error(.tempered_fit(Y = d$Y), 'symmetric')
 	d = .tempered_fixture(); d$X[[1]][1, 2, 1] = Inf
-	expect_error(.tempered_fit(Xdyad = d$X), 'finite off the diagonal')
+	expect_error(.tempered_fit(Xdyad = d$X), class = 'lame_nonfinite_data')
 	expect_error(lame(.tempered_fixture()$Y, family = 'binary', prior = list(uv_prior = 'unit')), 'only with')
 })
 
@@ -422,12 +425,15 @@ test_that('every tempered chain continues exactly from its replica state', {
 	withr::local_options(lame.chains = NULL)
 	ck = tempfile(fileext = '.rds'); saved = tempfile(fileext = '.rds')
 	withr::defer(unlink(c(saved, vapply(1:2, function(k) lame:::.lame_chain_path(ck, k), ''))))
-	# no extension, so the short blocks are returned with the warning that they could not be compared
+	# no extension, so the short blocks are returned with the warning that they had not settled or could
+	# not be compared (which of the two is a matter of the draws)
 	no_ext = .tempered_prior(chain_extensions = 0L)
-	expect_warning(
-		first <- .tempered_fit(seed = 1L, nscan = 240L, cores = 1L, checkpoint_path = ck, prior = no_ext),
-		class = 'lame_chain_not_compared'
+	told = character()
+	first = withCallingHandlers(
+		.tempered_fit(seed = 1L, nscan = 240L, cores = 1L, checkpoint_path = ck, prior = no_ext),
+		warning = function(w) { told <<- c(told, class(w)[1]); invokeRestart('muffleWarning') }
 	)
+	expect_true(any(told %in% c('lame_chain_not_compared', 'lame_chain_unsettled')))
 	# the continuation below writes the same per-chain files, so keep the second chain's checkpoint
 	expect_true(file.copy(lame:::.lame_chain_path(ck, 2), saved))
 	full = suppressWarnings(.tempered_fit(seed = 1L, nscan = 480L, cores = 1L, prior = no_ext))
@@ -460,7 +466,7 @@ test_that('the tempered prior takes the chain-extension setting', {
 test_that('the tempered intercept follows each requested kind', {
 	skip_on_cran()
 	for (kind in c('ar1', 'rw1', 'rw2', 'matern32')) {
-		f = .tempered_fit(dynamic_beta_kind = kind, prior = list(uv_prior = 'unit', matern32_length_scale = 3))
+		f = .tempered_fit(dynamic_beta_kind = kind, prior = c(list(uv_prior = 'unit'), if (kind == 'matern32') list(matern32_length_scale = 3)))
 		used = if (kind == 'ar1') 'rw1' else kind
 		expect_identical(f$dynamic_beta_kind, used)
 		expect_identical(f$dynamic_beta_kind_by_block, c(intercept = used))
@@ -470,7 +476,10 @@ test_that('the tempered intercept follows each requested kind', {
 		expect_true(all(f$sampler_health$numerical_failures == 0))
 		expect_true(all(is.finite(f$BETA)))
 	}
-	expect_error(.tempered_fit(prior = list(uv_prior = 'unit', matern32_length_scale = 0)), 'matern32_length_scale')
+	expect_error(.tempered_fit(dynamic_beta_kind = 'matern32', prior = list(uv_prior = 'unit', matern32_length_scale = 0)), 'finite positive')
+	# an entry this sampler does not read is refused, as on the other sampler
+	expect_error(.tempered_fit(prior = list(uv_prior = 'unit', matern32_length_scale = 3)), class = 'lame_prior_unused')
+	expect_error(.tempered_fit(prior = list(uv_prior = 'unit', ab_min_observed = 3)), class = 'lame_prior_unused')
 	# a checkpoint keeps its kind: resuming continues the same intercept model
 	ck = tempfile(fileext = '.rds')
 	withr::defer(unlink(ck))
@@ -479,4 +488,22 @@ test_that('the tempered intercept follows each requested kind', {
 	rest = lame_resume(ck, nscan_more = 40L)
 	expect_identical(rest$dynamic_beta_kind, 'matern32')
 	expect_identical(abind::abind(first$BETA, rest$BETA, along = 1), full$BETA, ignore_attr = TRUE)
+})
+
+# R243: the budget is the elapsed time of the call on the monotonic clock, so chains run one after another share
+# it (before: the second chain sampled for the whole budget again, 8 s and more here)
+test_that('tempered chains run one after another share the time budget of the call', {
+	skip_on_cran()
+	t0 = steady_seconds()
+	f = suppressWarnings(suppressMessages(.tempered_fit(nscan = 4000000L, odens = 400L, chains = 2L, cores = 1L, max_seconds = 4)))
+	took = steady_seconds() - t0
+	expect_true(f$terminated_early)
+	expect_gt(nrow(f$BETA), 0)
+	expect_lt(took, 6)
+})
+
+# R253: with several chains the refusal named `log_lik_path`, an argument the chains add themselves
+test_that('the tempered sampler refuses chunked likelihood storage in the same words for one chain and for several', {
+	skip_on_cran()
+	for (ch in 1:2) expect_error(.tempered_fit(save_log_lik = 'chunked', chains = ch), 'save_log_lik', fixed = TRUE)
 })

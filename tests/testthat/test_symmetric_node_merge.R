@@ -27,11 +27,11 @@ test_that("Xcol of a symmetric model is checked and aligned by actor name", {
 	d = sym_merge_data()
 	X = d$M(x = d$x)
 	Zbad = d$M(z = d$z); rownames(Zbad) = sprintf("b%02d", seq_along(d$nm))
-	expect_error(suppressMessages(fit_ame(d$Y, Xrow = X, Xcol = Zbad)), "carries actor names that do not match")
+	expect_error(suppressMessages(fit_ame(d$Y, Xrow = X, Xcol = Zbad)), class = "lame_covariate_actors")
 	expect_error(
 		suppressMessages(lame(list(d$Y, d$Y), Xrow = list(X, X), Xcol = list(Zbad, Zbad), symmetric = TRUE,
 			R = 0, burn = 10, nscan = 20, odens = 1, verbose = FALSE, plot = FALSE, gof = FALSE)),
-		"carries actor names that do not match"
+		class = "lame_covariate_actors"
 	)
 	Zrev = d$M(z = d$z)[rev(d$nm), , drop = FALSE]
 	a = suppressMessages(fit_ame(d$Y, Xrow = d$M(x = d$x, z = d$z)))

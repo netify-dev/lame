@@ -40,13 +40,6 @@ reference:
     - lame_multi
     - lame_resume
 
-  - title: "Robust Continuous Networks"
-    desc: "Persistent directed-pair variance and joint temporal prediction"
-    contents:
-    - lame_robust
-    - predict.lame_robust
-    - summary.lame_robust
-
   - title: "Forecasting and Temporal Diagnostics"
     desc: "Forecasts, counterfactuals, and diagnostics for dynamic fits"
     contents:
@@ -54,11 +47,7 @@ reference:
     - detect_change_point
     - lfo
     - forecast_pit
-    - rhat_dynamic_beta
     - dynamic_beta_prior_summary
-    - prediction_draws_long
-    - per_actor_slopes
-    - als_dynamic_beta
 
   - title: "Model Comparison and Posterior Diagnostics"
     desc: "Information criteria, posterior draws, and held-out evaluation"
@@ -71,7 +60,6 @@ reference:
     - prior_summary
     - evaluate_heldout
     - read_log_lik
-    - snap_index_draws
     - snap_index_summary
     - snap_category_summary
     - snap_rank_summary
@@ -97,7 +85,6 @@ reference:
     - als_start_vals
     - ame_als_bootstrap
     - ame_als_refit
-    - sampler_describe
 
   - title: "S3 Methods"
     desc: "Standard R methods for model objects"
@@ -129,6 +116,8 @@ reference:
     - predict.ame_als
     - logLik.ame_als
     - plot.ame_als
+    - plot.boot_ame
+    - plot.lfo_lame
     - print.ame_als
     - summary.ame_als
     - print.boot_ame
@@ -143,15 +132,12 @@ reference:
     - nobs.ame_als
     - update.ame
     - update.ame_als
+    - update.boot_ame
     - simulate.ame_als
-    - ab_plot.ame_als
-    - gof_plot.ame_als
-    - coef.als_dynamic_beta
-    - print.als_dynamic_beta
     - print.gof_temporal
     - print.lame_multi
+    - lame_multi_methods
     - print.lfo_lame
-    - print.per_actor_slopes
     - print.summary.ame_als
 
   - title: "Visualization"
@@ -167,8 +153,6 @@ reference:
     contents:
     - gof
     - gof_stats
-    - gof_stats_unipartite
-    - gof_stats_bipartite
 
   - title: "Latent Space"
     desc: "Extract and align latent positions"
@@ -180,11 +164,8 @@ reference:
   - title: "Posterior Utilities"
     desc: "Tools for working with posterior samples"
     contents:
-    - simulate_posterior
-    - posterior_quantiles
     - posterior_options
     - reconstruct_EZ
-    - reconstruct_UVPM
     - combine_ame_chains
     - compute_mcmc_diagnostics
 
@@ -194,47 +175,14 @@ reference:
     - print.ame.sim
     - summary.ame.sim
     - summary.lame.sim
-    - simY_nrm
-    - simY_bin
-    - simY_ord
-    - simY_pois
-    - simZ
 
   - title: "Data Manipulation"
     desc: "Convert between network data formats and build covariates"
     contents:
     - el2sm
-    - array_to_list
     - list_to_array
     - as_lame_y
     - nodematch
-    - check_format
-    - zscores
-
-  - title: "Memory and Performance"
-    desc: "Manage memory usage in large models"
-    contents:
-    - compact_ame
-    - ame_memory_usage
-    - ame_memory_settings
-
-  - title: "MCMC Samplers"
-    desc: "Gibbs sampling functions for regression coefficients and additive effects"
-    contents:
-    - rbeta_ab_fc
-    - init_dynamic_ab_cpp
-
-  - title: "Internal Helpers"
-    desc: "Design matrix construction and low-level utilities"
-    contents:
-    - design_array
-    - design_array_listwisedel
-    - get_design_rep
-    - get_fit_object
-    - get_start_vals
-    - precomputeX
-    - Xbeta
-    - rmvnorm
 
   - title: "Datasets"
     desc: "Example network datasets"
@@ -255,7 +203,3 @@ reference:
     - addhealthc3
     - addhealthc9
     - vignette_data
-    - "Y"
-    - Xdyad
-    - Xrow
-    - Xcol

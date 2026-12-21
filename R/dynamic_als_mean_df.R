@@ -82,9 +82,9 @@
 		}
 		total
 	}
-	value <- tryCatch(block_trace(), error = function(e) sparse_trace())
+	value <- tryCatch(block_trace(), error = .lame_halt_through(function(e) sparse_trace()))
 	if (!is.finite(value)) {
-		cli::cli_abort(
+		.lame_abort(
 			"The effective dimension of the fitted mean could not be evaluated.",
 			class = "lame_als_numerical"
 		)

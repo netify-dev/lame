@@ -5,14 +5,16 @@
 \alias{print.summary.boot_ame}
 \title{Summarize bootstrap results for a fast AME fit}
 \usage{
-\method{summary}{boot_ame}(object, ...)
+\method{summary}{boot_ame}(object, digits = NULL, ...)
 
-\method{print}{summary.boot_ame}(x, ...)
+\method{print}{summary.boot_ame}(x, digits = attr(x, "digits") \%||\% 4, ...)
 }
 \arguments{
 \item{object}{a \code{boot_ame} object.}
 
-\item{...}{ignored.}
+\item{digits}{digits of the printed summary, kept in the summary for its print method (whose own \code{digits} overrides it).}
+
+\item{...}{must be empty: an extra argument is refused.}
 
 \item{x}{a \code{summary.boot_ame} object.}
 }

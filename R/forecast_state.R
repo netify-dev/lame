@@ -42,7 +42,7 @@
 		# longitudinal latent storage is aligned with beta, while effects may be thinned
 		for (nm in c("U", "V", "G")) if (!is.null(state[[nm]])) {
 			if (dim(state[[nm]])[3L] != S) {
-				cli::cli_abort(
+				.lame_abort(
 					"Saved latent draws are not aligned with the coefficient draws.",
 					class = "lame_forecast_draws"
 				)
@@ -70,7 +70,7 @@
 			utils::tail(dim(x), 1L) == length(idx) && all(is.finite(x))
 	}, logical(1)))
 	if (!valid) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"This fit lacks aligned joint posterior states for forecasting.",
 				"i" = "Refit with the current version of {.fn lame}; terminal states are retained automatically."
@@ -98,7 +98,7 @@
 	sd <- rep(sigma, n)
 	if (identical(kind, "snap")) {
 		if (is.null(pi) || !is.finite(pi) || pi < 0 || pi > 1) {
-			cli::cli_abort(
+			.lame_abort(
 				"Snap forecasts require a saved reset probability.",
 				class = "lame_forecast_draws"
 			)
@@ -110,7 +110,7 @@
 	} else if (identical(kind, "t")) {
 		sd <- sigma / sqrt(stats::rgamma(n, shape = nu / 2, rate = nu / 2))
 	} else if (!identical(kind, "ar1")) {
-		cli::cli_abort("Unsupported position transition in this forecast.")
+		.lame_abort("Unsupported position transition in this forecast.")
 	}
 	mu + matrix(stats::rnorm(length(state)), n, ncol(state)) * sd
 }
@@ -118,7 +118,7 @@
 # pool terminal states across chains; NULL when any chain lacks them
 .lame_pool_forecast_states <- function(chains, offsets) {
 	if (!any(vapply(chains, function(f) !is.null(f$forecast_state), logical(1)))) return(NULL)
-	states <- lapply(chains, function(f) tryCatch(.lame_forecast_state(f), error = function(e) NULL))
+	states <- lapply(chains, function(f) tryCatch(.lame_forecast_state(f), error = .lame_halt_through(function(e) NULL)))
 	if (any(vapply(states, is.null, logical(1)))) return(NULL)
 	fields <- setdiff(unique(unlist(lapply(states, names))), "draw_index")
 	out <- list()
@@ -132,32 +132,71 @@
 	out
 }
 
-# put a complete stored design on the forecast grid and coefficient layout
-.lame_forecast_design <- function(X, beta_names, rows, cols, n, m) {
+# put a complete stored design (a `newdesign` period, or a design built from `newdata`) on the
+# forecast grid and coefficient layout: actors by name, slices by coefficient name, or unnamed in the
+# order of the coefficients; every refusal carries the class of the newdata readers
+.lame_forecast_design <- function(X, beta_names, rows, cols, n, m, arg = "newdesign") {
 	if (is.null(X)) return(NULL)
+	if (!(is.numeric(X) || is.logical(X)) || !length(dim(X)) %in% 2:3) {
+		given <- .chk_describe(X)
+		.lame_abort(
+			c(
+				"{.arg {arg}} must hold one numeric actor x actor x coefficient array per future period.",
+				"x" = "A period is {given}."
+			),
+			class = "lame_newdata_form"
+		)
+	}
 	if (length(dim(X)) == 2L) X <- array(X, c(dim(X), 1L))
 	dn <- dimnames(X)
+	omit <- function(want, have, side) {
+		.lame_abort(
+			c(
+				"The future covariates omit fitted {side} actor{?s} {.val {setdiff(want, have)}}.",
+				"i" = "Give every period the fit's actors, named as in the fit; an actor that has left is a row and a column of {.code NA}."
+			),
+			class = "lame_newdata_actors"
+		)
+	}
 	if (!is.null(rows) && !is.null(dn[[1L]])) {
-		if (!all(rows %in% dn[[1L]])) cli::cli_abort("Future covariates omit fitted row actors.")
+		if (!all(rows %in% dn[[1L]])) omit(rows, dn[[1L]], "row")
 		X <- X[match(rows, dn[[1L]]), , , drop = FALSE]
 	}
 	if (!is.null(cols) && !is.null(dn[[2L]])) {
-		if (!all(cols %in% dn[[2L]])) cli::cli_abort("Future covariates omit fitted column actors.")
+		if (!all(cols %in% dn[[2L]])) omit(cols, dn[[2L]], "column")
 		X <- X[, match(cols, dn[[2L]]), , drop = FALSE]
 	}
-	if (!identical(as.integer(dim(X)[1:2]), as.integer(c(n, m))))
-		cli::cli_abort("Future covariates must cover the fitted actor grid.")
+	if (!identical(as.integer(dim(X)[1:2]), as.integer(c(n, m)))) {
+		.lame_abort(
+			c(
+				"The future covariates must cover the fitted actor grid of {n} x {m}.",
+				"x" = "A period is {dim(X)[1L]} x {dim(X)[2L]}."
+			),
+			class = "lame_newdata_actors"
+		)
+	}
 	if (is.null(beta_names)) return(X)
 	xn <- dimnames(X)[[3L]]
+	refuse <- function(head) {
+		.lame_abort(
+			c(
+				head,
+				"i" = "Give one slice per coefficient of the fit ({.val {beta_names}}), named as the coefficients or unnamed in their order."
+			),
+			class = "lame_newdata_covariates",
+			.envir = parent.frame()
+		)
+	}
 	if (is.null(xn)) {
-		if (dim(X)[3L] != length(beta_names)) cli::cli_abort("The forecast design does not match the coefficients.")
+		k <- dim(X)[3L]
+		if (k != length(beta_names)) refuse("{.arg newdesign} has {k} unnamed slice{?s} but the fit has {length(beta_names)} coefficient{?s}.")
 		return(X)
 	}
 	out <- array(0, c(n, m, length(beta_names)), dimnames = list(rows, cols, beta_names))
 	slice_coef <- .lame_node_match(xn, beta_names)
 	for (j in seq_along(beta_names)) {
 		hit <- which(slice_coef == j)
-		if (!length(hit)) cli::cli_abort("The forecast design lacks coefficient {.val {beta_names[j]}}.")
+		if (!length(hit)) refuse("{.arg newdesign} has no slice for coefficient {.val {beta_names[j]}}.")
 		out[, , j] <- Reduce(`+`, lapply(hit, function(k) X[, , k]))
 	}
 	out

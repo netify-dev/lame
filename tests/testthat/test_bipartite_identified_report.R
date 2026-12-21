@@ -39,10 +39,14 @@ test_that("stored draws are centred and keep the predictor of the sampled state"
 		expect_identical(has_int, fam != "ordinal", label = lab)
 		b_last = f$BETA[nrow(f$BETA), ]
 		shown = (if (has_int) b_last[[1]] else 0) + outer(a_s, b_s, "+") + U_s %*% G_s %*% t(V_s)
-		drawn = (if (has_int) sv$beta[1] else 0) + outer(sv$a, sv$b, "+") + sv$U %*% sv$G %*% t(sv$V)
+		# the state's coefficients are written for covariates measured from `design_center` in units of
+		# `design_scale`, the stored draw's for the covariates as given
+		b_given = sv$beta / sv$design_scale
+		int_s = if (has_int) sv$beta[1] - sum(sv$design_center * b_given) else 0
+		drawn = int_s + outer(sv$a, sv$b, "+") + sv$U %*% sv$G %*% t(sv$V)
 		expect_equal(unname(shown), unname(drawn), tolerance = 1e-10, label = lab)
 		slopes = if (has_int) -1 else seq_along(b_last)
-		expect_equal(unname(b_last[slopes]), sv$beta[slopes], label = lab)
+		expect_equal(unname(b_last[slopes]), b_given[slopes], label = lab)
 		expect_gt(max(abs(colMeans(sv$U))), 1e-6, label = lab)
 		expect_equal(unname(f$APM), rowMeans(f$a_samples), tolerance = 1e-10, label = lab)
 		expect_equal(unname(f$BPM), rowMeans(f$b_samples), tolerance = 1e-10, label = lab)

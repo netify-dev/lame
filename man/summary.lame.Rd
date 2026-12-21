@@ -4,13 +4,15 @@
 \alias{summary.lame}
 \title{Summary of a LAME object}
 \usage{
-\method{summary}{lame}(object, ...)
+\method{summary}{lame}(object, digits = NULL, ...)
 }
 \arguments{
 \item{object}{an object of class "lame", typically the result of fitting a
 longitudinal AME model using the \code{lame} function}
 
-\item{...}{additional parameters (currently not used)}
+\item{digits}{digits of the printed summary, kept in the summary for its print method (whose own \code{digits} overrides it).}
+
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 A list of class "summary.lame" containing:
@@ -56,6 +58,9 @@ truncated prior it started from \code{prior_sd}, their ratio
 row per such coefficient: the posterior mean, standard deviation and 95
 percent interval of its long-run mean (\code{NULL} otherwise)}
 \item{n.periods}{Number of time periods in the longitudinal data}
+\item{cutpoints}{for an ordinal fit with explicit cutpoints, their posterior
+means, standard deviations and 95\\% intervals (the first fixed at 0);
+\code{NULL} otherwise}
 }
 \description{
 Summarizes a fitted LAME (Longitudinal Additive and Multiplicative Effects)

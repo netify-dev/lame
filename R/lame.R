@@ -1,3 +1,14 @@
+# time_index holds one period number per period
+.lame_time_index_length <- function(time_index, N) {
+	if (!is.null(time_index) && length(time_index) != N) {
+		.lame_abort(c(
+			"{.arg time_index} must have one entry per period.",
+			"i" = "{.arg Y} has {N} period{?s}, but {.arg time_index} has {length(time_index)}."
+		), class = "lame_bad_argument")
+	}
+	invisible(time_index)
+}
+
 # prior scale of the deviation innovation variance: the prior mean of the level variance times (1 - rho^2),
 # so a deviation path's stationary variance matches that of the levels. it is fixed before sampling
 .lame_sigma_ab_prior_scale <- function(Sab0, eta0, rho, rvar, cvar) {
@@ -44,11 +55,90 @@
 }
 # best-effort checkpoint write: the run continues when it fails, with one warning per run
 .lame_write_checkpoint <- function(ckpt, path, warned) {
-	ok <- !inherits(try(saveRDS(ckpt, file = path), silent = TRUE), "try-error")
+	# built here, so that only the writing of the file is the guarded step
+	force(ckpt)
+	ok <- .lame_try_write(.lame_write_whole(path, function(tmp) saveRDS(ckpt, tmp)))
 	if (!ok && !warned) {
 		cli::cli_warn(c(
 			"The checkpoint could not be written to {.path {path}}; the run continues without it.",
 			"i" = "Check that the directory exists and is writable; {.fn lame_resume} needs the file."
+		))
+	}
+	warned || !ok
+}
+
+# a file written whole: `write(tmp)` writes a temporary file beside `path`, which is then renamed over
+# `path`, so that `path` holds the previous or the new complete file whenever the run is cut off. The
+# file that is there keeps what it is: a symbolic link is followed and stays a link, the new file takes
+# the permissions of the old one, and a file that may not be written to is left alone. FALSE when the
+# file was not replaced. On Windows a rename does not replace a file, so the previous one is kept as
+# `<path>.previous` until the new one is in place
+.lame_write_whole <- function(path, write) {
+	real <- .lame_link_target(path.expand(path))
+	if (dir.exists(real) || (file.exists(real) && file.access(real, 2L) != 0L)) return(FALSE)
+	tmp <- tempfile(pattern = .lame_write_stem(real), tmpdir = dirname(real))
+	on.exit(unlink(tmp), add = TRUE)
+	write(tmp)
+	if (file.exists(real)) Sys.chmod(tmp, file.mode(real), use_umask = FALSE)
+	if (.Platform$OS.type != "windows" || !file.exists(real)) return(file.rename(tmp, real))
+	backup <- paste0(real, ".previous")
+	if (file.exists(backup)) unlink(backup)
+	if (!file.rename(real, backup)) return(FALSE)
+	if (!file.rename(tmp, real)) {
+		file.rename(backup, real)
+		return(FALSE)
+	}
+	unlink(backup)
+	TRUE
+}
+
+# the file a path stands for: a symbolic link is followed to the file it names
+.lame_link_target <- function(path) {
+	for (i in seq_len(40L)) {
+		to <- Sys.readlink(path)
+		if (is.na(to) || !nzchar(to)) break
+		path <- if (grepl("^([/\\\\]|[A-Za-z]:)", to)) to else file.path(dirname(path), to)
+	}
+	path
+}
+
+# the start of the names of the temporary files written beside the file `real` (.lame_write_whole);
+# a file name too long to carry it takes the bare start
+.lame_write_stem <- function(real) {
+	if (nchar(basename(real), type = "bytes") > 200L) ".lame-write-" else paste0(".lame-write-", basename(real), "-")
+}
+
+# TRUE when the expression `write`, which writes a file, runs without an error and does not give
+# FALSE; R's warnings about the file are muffled (the caller warns once), and a condition that ends
+# the call ends it
+.lame_try_write <- function(write) {
+	v <- tryCatch(
+		withCallingHandlers(write, warning = function(w) invokeRestart("muffleWarning")),
+		error = .lame_halt_through(function(e) e)
+	)
+	!inherits(v, "error") && !isFALSE(v)
+}
+
+# the periodic save of the fit so far to `path` (out_file); a save that fails warns once per run
+# (`warned`: it warned already) and the run goes on. The new value of `warned`
+# close the connections of `conns` that are still the ones opened. R hands the number of a closed
+# connection to the next one opened, and close() of the old object would close that one: a connection
+# is the same when its identifier is
+.lame_close_open <- function(conns) {
+	for (cc in conns) {
+		live <- tryCatch(getConnection(as.integer(cc)), error = function(e) NULL)
+		if (!is.null(live) && identical(attr(live, "conn_id"), attr(cc, "conn_id"))) close(cc)
+	}
+	invisible(NULL)
+}
+
+.lame_save_fit <- function(fit, path, warned) {
+	force(fit)
+	ok <- .lame_try_write(.lame_write_whole(path, function(tmp) save(fit, file = tmp)))
+	if (!ok && !warned) {
+		cli::cli_warn(c(
+			"The periodic save could not be written to {.path {path}}; the run continues without it.",
+			"i" = "Check that the directory exists and is writable."
 		))
 	}
 	warned || !ok
@@ -84,7 +174,7 @@
 	}
 	if (off) {
 		level_word <- if (identical(family, "poisson")) "mean count" else "tie rate"
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"The stored predictive draws have {level_word} {round(pred_level, 3)} against an observed {round(obs_level, 3)}.",
 				"i" = "The chain has not found the level of the panel, and no fit is returned."
@@ -157,7 +247,7 @@
 	}
 	a_tmp <- ifelse(cnt_a > 0, num_a / pmax(cnt_a, 1), 0)
 	b_tmp <- ifelse(cnt_b > 0, num_b / pmax(cnt_b, 1), 0)
-	vscale <- mean(c(stats::var(a_tmp), stats::var(b_tmp)), na.rm = TRUE)
+	vscale <- .lame_margin_var(a_tmp, b_tmp, 1)
 	if (!is.finite(vscale) || vscale <= 0) vscale <- 1
 	list(vscale = vscale, vdfmlt = 1, vscale_row = vscale, vscale_col = vscale)
 }
@@ -206,6 +296,9 @@
 	if (identical(reason, "sparse")) return(c("va", "vb"))
 	character(0)
 }
+# the coefficients a fit withholds (the intercept of a sparse binary panel), by name: the one rule of
+# coef(), summary(), confint(), tidy() and trace_plot()
+.lame_coef_withheld <- function(fit, coef_names) .lame_ab_coef_hidden_rows(.lame_ab_coef_reason(fit), coef_names)
 # coefficient rows a reason hides: the intercept of a sparse panel
 .lame_ab_coef_hidden_rows <- function(reason, coef_names) {
 	if (is.na(reason) || !length(coef_names)) return(character(0))
@@ -291,21 +384,21 @@
 .lame_expand_rho <- function(rho, n_time) {
 	if (!is.numeric(rho) || !length(rho) || any(!is.finite(rho)) ||
 			any(abs(rho) >= 1)) {
-		cli::cli_abort("Dyadic correlations must be finite and strictly between -1 and 1.")
+		.lame_abort("Dyadic correlations must be finite and strictly between -1 and 1.")
 	}
 	if (length(n_time) != 1L || !is.finite(n_time) || n_time < 1 ||
 			n_time != as.integer(n_time) || !length(rho) %in% c(1L, n_time)) {
-		cli::cli_abort("Dyadic correlations must have length one or match the number of periods.")
+		.lame_abort("Dyadic correlations must have length one or match the number of periods.")
 	}
 	if (length(rho) == n_time) as.numeric(rho) else rep(as.numeric(rho), n_time)
 }
 # error variances of a dynamic_rho fit: one per period (a single value is recycled)
 .lame_expand_s2 <- function(s2, n_time) {
 	if (!is.numeric(s2) || !length(s2) || any(!is.finite(s2)) || any(s2 <= 0)) {
-		cli::cli_abort("Error variances must be finite and positive.")
+		.lame_abort("Error variances must be finite and positive.")
 	}
 	if (!length(s2) %in% c(1L, n_time)) {
-		cli::cli_abort("Error variances must have length one or match the number of periods.")
+		.lame_abort("Error variances must have length one or match the number of periods.")
 	}
 	if (length(s2) == n_time) as.numeric(s2) else rep(as.numeric(s2), n_time)
 }
@@ -400,10 +493,23 @@
 #'
 #' @details
 #' This command provides posterior inference for parameters in AME models of
-#' longitudinal relational data, assuming one of six possible data
-#' types/models. The model supports both unipartite networks (square adjacency
+#' longitudinal relational data under one of four families (normal, binary,
+#' ordinal, poisson). The model supports both unipartite networks (square adjacency
 #' matrices) and bipartite networks (rectangular adjacency matrices with
 #' distinct row and column node sets) across multiple time points.
+#'
+#' \strong{The intercept:}
+#'
+#' \code{lame()} centres the additive effects over the observed actors, so
+#' the intercept it reports is the level of this set of actors (the
+#' population intercept plus the mean of their effects) and its interval is
+#' for that quantity. \code{\link{ame}} leaves the effects uncentred and
+#' reports the population intercept, whose interval also carries the
+#' uncertainty about the mean effect of the actors: one network gives the
+#' same estimate from both and a wider interval from \code{ame()}. On
+#' simulated panels of 30 actors the 95\% interval of \code{lame()} held
+#' the level of the observed actors in 0.90 to 0.99 of the fits, and that of
+#' \code{ame()} held the population intercept in 0.94.
 #'
 #' \strong{Tempered symmetric binary sampling:}
 #'
@@ -529,7 +635,18 @@
 #' zero-mean AR(1) deviation:
 #' \deqn{a_{i,t} = \mu^a_i + d_{i,t}, \quad d_{i,t} = \rho_{ab} d_{i,t-1} + \epsilon_{i,t}}
 #' \deqn{b_{j,t} = \mu^b_j + e_{j,t}, \quad e_{j,t} = \rho_{ab} e_{j,t-1} + \eta_{j,t}}
-#' where \eqn{\epsilon_{i,t}, \eta_{j,t} \sim N(0, \sigma_{ab}^2)}. The variance
+#' where \eqn{\epsilon_{i,t}, \eta_{j,t}} are independent \eqn{N(0, \sigma_{ab}^2)}
+#' draws. In a model with an intercept, the levels and each period's
+#' deviations are centred over the fit's actors (the row actors for
+#' \eqn{a}, the column actors for \eqn{b}) and their mean moves into the
+#' intercept path: each period's innovations have their mean over the
+#' \eqn{n} actors removed, so they sum to zero, one actor's innovation has
+#' variance \eqn{\sigma_{ab}^2 (1 - 1/n)}, two actors' innovations have
+#' covariance \eqn{-\sigma_{ab}^2 / n}, and a deviation's stationary variance
+#' is \eqn{\sigma_{ab}^2 (1 - 1/n) / (1 - \rho_{ab}^2)}. The sampler and
+#' \code{predict(h = )} both use this centred law; without an intercept the
+#' deviations are not centred and the innovations are the independent draws
+#' above. The variance
 #' of the levels across actors is the reported \code{va} / \code{vb};
 #' \eqn{\rho_{ab}} and \eqn{\sigma_{ab}} describe the deviations. This models
 #' time-varying individual activity levels (outdegree) and popularity (indegree).
@@ -651,8 +768,10 @@
 #' \code{nscan} that would be enough, and \code{fit$rhat} marks them
 #' \code{informative = FALSE}; that fit, like one whose run stopped at
 #' \code{max_seconds}, has \code{fit$auto_extend$settled} \code{FALSE}, \code{print()}
-#' says that its chains were not compared, and \code{lame_resume(fit, nscan = )}
-#' continues every chain. \code{prior = list(chain_extensions = 0)} decides on
+#' says so with a call that continues every chain as printed:
+#' \code{lame_resume(fit, nscan_more = K, max_seconds = Inf)}, \code{K} the
+#' sweeps the stopped chains had left, or \code{lame_resume(fit, nscan_more = K)},
+#' \code{K} one more block, when the chains were not compared. \code{prior = list(chain_extensions = 0)} decides on
 #' the first block; \code{chains = 1} runs one chain with the drift check only. No
 #' chain that still drifts, or an R-hat still above its threshold, after the last
 #' extension is returned with its draws.
@@ -799,13 +918,20 @@
 #' is built, and the covariate coefficients are estimated from the complete
 #' cells. A message gives the number of such cells. A missing value is never
 #' modelled as 0, which would bias the coefficient of a covariate that is not
-#' centred. In a symmetric panel a dyad has one covariate value: a hole in one
+#' centred: the fitted value of such a tie is computed at the covariate's
+#' average over the observed ties of its period. In a symmetric panel a
+#' dyad has one covariate value: a hole in one
 #' triangle of a dyadic covariate is filled from the other triangle (a message
 #' gives the number of values), so the slice stays symmetric and the dyad stays
 #' observed, and a dyad missing in both triangles is unobserved. A missing node
 #' covariate removes the actor's row and column in that period. A covariate
 #' that is missing in every period stops the fit. \code{\link{ame}} and the ALS
-#' routes apply the same rule and give the same messages.
+#' routes apply the same rule and give the same messages. Where the network is
+#' missing and the covariate is not, the covariate's value is what the sampler
+#' imputes and predicts the tie from: a code for a missing value there (say
+#' -99) is to be given as \code{NA}. Far from the covariate's other values it
+#' holds the coefficient's chain in place, and the fit says so (a warning of
+#' class \code{lame_unobserved_leverage}).
 #'
 #' \strong{Collinear covariates:}
 #'
@@ -817,13 +943,15 @@
 #' combination each equals: the data cannot separate their coefficients, so the
 #' posterior along that direction would be the prior's alone. The periods are
 #' pooled, so a covariate that duplicates another in some periods only is
-#' fitted, and period indicators that span the intercept still drop it, with the
-#' warning. A column is aliased when it is a combination of the columns before it
+#' fitted, and period indicators that span the intercept take its place: it is left out, with a
+#' message. A covariate constant over the observed cells is dropped instead (see
+#' \code{intercept}). A column is aliased when it is a combination of the columns before it
 #' to a relative 1.5e-7, the collinearity below which the cross products
 #' the coefficient updates work with keep fewer than two digits; a design that is only
-#' nearly collinear is fitted. \code{method = "als"} refuses the same designs
-#' with the same condition (fields \code{aliased}, \code{rank} and
-#' \code{n_col}) for every estimator and family.
+#' nearly collinear is fitted. \code{method = "als"} refuses with the same
+#' condition (fields \code{aliased}, \code{rank} and \code{n_col}) for every
+#' estimator and family, from a relative 1e-5: its iteration comes to rest only
+#' while those cross products keep about six digits.
 #'
 #' \strong{Standard AME Model Types:}
 #'
@@ -834,7 +962,7 @@
 #' "binary": A binary probit AME model.
 #'
 #' "ordinal": An ordinal probit AME model. An intercept is not identifiable with
-#' data-induced cutpoints. Explicit cutpoints anchored at zero support an intercept.
+#' data-induced cutpoints. Explicit cutpoints anchored at zero carry an intercept by default.
 #'
 #' "poisson": An overdispersed Poisson-lognormal model for counts (negative
 #' or non-integer observed values are an error):
@@ -960,12 +1088,14 @@
 #' \code{fit$als_start} records whether it was used.
 #'
 #' @param Y a T length list of relational matrices, or a 3D array of dimensions
-#' \code{[n_row, n_col, T]}, where T is the number of time periods. Named lists
+#' \code{[n_row, n_col, T]}, where T is the number of time periods. The periods
+#' are taken in the order of the list (or of the third dimension), whatever
+#' their names: give them in time order. Named lists
 #' may have changing actor composition; actors are aligned by row and column
 #' names. A longitudinal \pkg{netify} object is also accepted and converted with
 #' \code{netify::to_lame(lame = TRUE)}. When \code{family} or \code{mode} is
 #' omitted, the value inferred by \pkg{netify} is used. See family below for
-#' data types. An actor with no observed cell in any period (unipartite: none
+#' data types; logical matrices are read as 1 (\code{TRUE}) and 0, and fitted as binary when \code{family} is not given (a message says so; class \code{lame_logical_binary}). An actor with no observed cell in any period (unipartite: none
 #' as sender and none as receiver; bipartite: a row or a column with none),
 #' counting a cell left unobserved by a missing covariate as unobserved,
 #' carries no information and is left out of the fit before anything is
@@ -975,16 +1105,21 @@
 #' other side are drawn from their distribution given the rest of the model, and
 #' a message names it. An actor absent in some periods, and a period with no
 #' observed cell, need nothing further: their cells are drawn with the other
-#' missing cells.
-#' @param Xdyad a T length list of n x n x pd arrays of covariates. A lagged-tie covariate absorbs latent structure the model does not capture (moving positions fitted as static or not at all, or a multiplicative term too weak to be recovered on a sparse network), which biases the same-direction lag coefficient upward on both routes, more on the fast route.
-#' @param Xrow a T length list of n x pr matrices of nodal row covariates. In a symmetric model (\code{symmetric = TRUE}) each node covariate enters a dyad through both of its actors.
-#' @param Xcol a T length list of n x pc matrices of nodal column covariates. In a symmetric model a node covariate may be given in \code{Xrow}, in \code{Xcol} or in both, and each distinct covariate enters once, as \code{<name>_node}.
+#' missing cells. Matrices without row and column names are taken to hold the
+#' same actors in the same order in every period; the actors are then named
+#' \code{a01}, \code{a02}, ... (two-mode: \code{row01}, ... and \code{col01},
+#' ...), zero-padded so that every output keeps the order of the input, as on
+#' every route; \code{fit$dropped_actors} uses those names.
+#' @param Xdyad a T length list of n x n x pd arrays of covariates. A one-mode network has no cell on its diagonal: what a dyadic covariate holds there is not read. A lagged-tie covariate absorbs latent structure the model does not capture (moving positions fitted as static or not at all, or a multiplicative term too weak to be recovered on a sparse network), which biases the same-direction lag coefficient upward on both routes, more on the fast route. The covariates of \code{Xdyad}, \code{Xrow} and \code{Xcol} are matched across periods by name (a covariate with no name, or an empty or missing one, takes the name of its place, as in \code{\link{ame}}), and a list named by period is matched to the periods of \code{Y} by name, as \code{\link{list_to_array}} describes.
+#' @param Xrow a T length list of n x pr matrices of nodal row covariates, or an n x pr x T array. A data frame is read as its numeric matrix, and one text column of distinct actor names (the id column of a node table read from a file) is taken as its row names, and so is a first column of whole numbers that holds the actor names of the network (country codes, say; a note says so), here and in \code{Xcol}. In a symmetric model (\code{symmetric = TRUE}) each node covariate enters a dyad through both of its actors.
+#' @param Xcol a T length list of n x pc matrices of nodal column covariates, or an n x pc x T array. In a symmetric model a node covariate may be given in \code{Xrow}, in \code{Xcol} or in both, and each distinct covariate enters once, as \code{<name>_node}.
 #' @param rvar logical: fit row random effects (asymmetric case)?
 #'   With \code{method = "als"} and a normal, binary or Poisson dynamic fit by
 #'   the empirical-Bayes estimator, \code{rvar}, \code{cvar}, \code{nvar} and
 #'   \code{dcor} are honoured (a disabled margin is a point mass at zero, as in
-#'   the sampler; see \code{dcor} for the correlation); the penalised routes
-#'   name them in the warning about ignored arguments.
+#'   the sampler; see \code{dcor} for the correlation). The fast fit with no
+#'   dynamic argument always fits the additive effects: a call that switches one
+#'   off there is refused.
 #'   With one margin switched off, the coefficients are drawn with the other
 #'   margin's effects integrated out, then those effects given them, as with
 #'   both margins.
@@ -1065,8 +1200,8 @@
 #' factors and carry the uncertainty of that scale
 #' (\code{fit$eb$factor_scale$sd_log};
 #' \code{options(lame.eb_scale_uncertainty = FALSE)} leaves it out).
-#' @param R_row integer: for bipartite networks, dimension of row node multiplicative effects (defaults to R)
-#' @param R_col integer: for bipartite networks, dimension of column node multiplicative effects (defaults to R)
+#' @param R_row integer: for bipartite networks, dimension of row node multiplicative effects (defaults to R). When given, \code{R_row} and \code{R_col} decide the ranks and \code{R} fills only the one not given. A unipartite fit takes \code{R} and refuses \code{R_row} and \code{R_col}.
+#' @param R_col integer: for bipartite networks, dimension of column node multiplicative effects (defaults to R, or to \code{R_row} when only that one is given, and likewise for \code{R_row}). The product \code{U G t(V)} has rank \code{min(R_row, R_col)}; a fit with no moving part with \code{method = "als"} estimates it at that rank and says so in a message of class \code{"lame_als_rank_pair"}. With only one of the two positive, a sampler fit drops the multiplicative term and says so in a message of class \code{"lame_rank_pair_dropped"}.
 #' @param mode character: either "unipartite" (default) for square networks or "bipartite" for rectangular networks.
 #' A bipartite fit with static positions draws, every sweep and exactly, the split of scale and direction between the positions and the interaction matrix (\eqn{U A}, \eqn{A^{-1} G B^{-T}}, \eqn{V B}), which leaves every product unchanged.
 #' @param dynamic_uv logical: fit dynamic multiplicative effects (latent
@@ -1106,7 +1241,8 @@
 #' route's search otherwise (\code{als_start_vals()} starts the sampler at them
 #' either way); use \code{method = "mcmc"} to estimate them when the data carry
 #' too little signal. Directed, bipartite (\code{R_row} and \code{R_col} may differ: the
-#' interaction has rank \code{min(R_row, R_col)}) and undirected networks are
+#' interaction has rank \code{min(R_row, R_col)}, which is the rank fitted and reported,
+#' with a message, as on the static fast route) and undirected networks are
 #' covered.
 #' @param dynamic_ab logical: fit dynamic additive effects (sender/receiver effects) that
 #' evolve over time. When TRUE, the row effects (a) and column effects (b)
@@ -1128,7 +1264,10 @@
 #'   reported \code{va} / \code{vb}) and the deviation carries the
 #'   persistence \code{rho_ab} and innovation scale \code{sigma_ab}. The
 #'   marginal variance of a per-period effect is therefore
-#'   \code{va + sigma_ab^2 / (1 - rho_ab^2)}, and \code{rho_ab} describes the
+#'   \code{va + sigma_ab^2 / (1 - rho_ab^2)}, with the deviation part
+#'   \code{sigma_ab^2 (1 - 1/n) / (1 - rho_ab^2)} in a model with an
+#'   intercept, where the deviations are centred over the \code{n} actors in
+#'   each period (see Details), and \code{rho_ab} describes the
 #'   deviations, so on short panels it reads lower than the persistence of
 #'   the raw effect path. Both parts are drawn from the likelihood: the
 #'   levels given the deviations and the deviations given the levels, so
@@ -1266,10 +1405,10 @@
 #' between a sign change at a period and resets of the actors there.
 #' At every rank, \code{summary()}, \code{print()} and \code{trace_plot()}
 #' report \code{rho_uv}, \code{sigma_uv} and the reset rate \code{pi_snap} of
-#' a \code{"snap"} fit, and the two-chain check monitors them; at rank two or
-#' more exact rotations and reflections of the paths from a period on (see
-#' \code{prior$uv_split_move}) keep the orientations of the periods of a
-#' directed fit aligned, and bipartite and
+#' a \code{"snap"} fit, and the two-chain check monitors them; exact draws of
+#' the sign of the paths from a period on (rank one) and of their rotations and
+#' reflections (rank two or more; see \code{prior$uv_split_move}) keep the
+#' orientations of the periods of a directed fit aligned, and bipartite and
 #' symmetric fits draw their own gauge given the resets. They report \code{rho_uv} and
 #' \code{sigma_uv} of a \code{"t"} fit at every rank too, and the check
 #' monitors them. A \code{"t"} chain starts from a dynamic ALS fit by default
@@ -1332,7 +1471,11 @@
 #' with the first period drawn from the stationary law
 #' \eqn{N(\mu_k, \sigma_\beta^2 \lambda_k / (1 - \rho_\beta^2))}, where
 #' \eqn{\lambda_k} is the innovation scale of the coefficient (one over the
-#' mean square of its covariate). \eqn{\mu_k} has the prior the coefficient
+#' mean square of its covariate). A moving coefficient turns around the zero of
+#' its covariate, which is therefore part of the model: measure the covariate
+#' from a meaningful zero, such as its mean (\code{lame()} says so, with a
+#' message of class \code{lame_covariate_zero}, when the zero lies more than
+#' five standard deviations from the covariate's mean). \eqn{\mu_k} has the prior the coefficient
 #' has when static (see \code{g}): in a unipartite fit the marginal of the
 #' panel prior on its column, with precision from
 #' \code{sum_t(crossprod(X_t)) / (T g)} and free of \eqn{s^2}; in a bipartite
@@ -1380,7 +1523,8 @@
 #' \code{Xcol} values for every node coefficient, dynamic or static. The ALS estimator fits the same
 #' long-run means (\code{fit$mu_beta}), as random effects under the static
 #' coefficient prior, with Laplace standard errors in \code{fit$eb$mu_beta_se}.
-#' \code{dynamic_beta} cannot name the intercept when \code{family = "ordinal"}.
+#' \code{dynamic_beta} cannot name the intercept of an ordinal fit with data-induced cutpoints, which has none;
+#' with explicit cutpoints the intercept moves as any coefficient.
 #' Default FALSE.
 #' @param dynamic_beta_kind character: state-space prior on the dynamic
 #'   coefficient block(s). \code{"ar1"} (default) gives mean-reverting
@@ -1399,10 +1543,21 @@
 #'   \code{"rw1"} or \code{"rw2"}, including the empirical-Bayes estimator;
 #'   \code{"matern32"} is refused there and needs \code{method = "mcmc"}.
 #' @param family character: one of "normal","binary","ordinal","poisson" - see
-#' the details below
+#' the details below; not given, a logical \code{Y} is fitted as "binary" and any
+#' other \code{Y} as "normal"
 #' @param intercept logical: fit model with an intercept? An ordinal fit with data-induced
 #' cutpoints has none, as its cutpoints take its place: \code{intercept = TRUE} leaves it out with a
-#' warning.
+#' warning. An ordinal fit with explicit cutpoints (anchored at zero) has one unless
+#' \code{intercept = FALSE} is given.
+#' With \code{intercept = TRUE}, a covariate constant over the observed cells of every period (such as
+#' the first slice of \code{YX_bin$X}) is the intercept's: it is dropped before fitting, the fit is the fit
+#' without it, \code{fit$dropped_covariates} records it and \code{newdata} may still give it. A message
+#' (class \code{lame_constant_covariate}) says so unless the covariate is named \code{intercept} and equals one. A set of covariates that spans the constant
+#' across the observed panel (indicators of every period, say) takes the place of the intercept: it is left
+#' out with a message (class \code{lame_intercept_collinear}); \code{method = "als"}, which always fits an
+#' intercept, refuses such a set (class \code{lame_design_rank}) with the column to drop. A covariate constant
+#' within a period that changes over periods is fitted. With
+#' \code{intercept = FALSE} a constant covariate is the intercept under its own name.
 #' @param symmetric logical: is the sociomatrix symmetric? A symmetric fit needs a
 #'   symmetric \code{Y} in every period and symmetric \code{Xdyad} slices, as
 #'   in \code{\link{ame}}: the regression term of a symmetric fit is
@@ -1440,7 +1595,8 @@
 #'         \code{cab}, \code{vb}; \code{va} and \code{vb} for a two-mode fit,
 #'         \code{va} for a symmetric one), or at \code{diag(2)} times the
 #'         variance of the centred log row and column rates where that fit
-#'         fails; given only \code{eta0} or \code{etaab}, it takes that
+#'         fails or has three or fewer actors observed as senders, or as
+#'         receivers; given only \code{eta0} or \code{etaab}, it takes that
 #'         log-rate scale. See \code{\link{ame}} for the rationale. Pass
 #'         \code{diag(2)} explicitly for a fixed unit-scale prior.}
 #'   \item{eta0}{Prior degrees of freedom for the additive-effects covariance
@@ -1451,7 +1607,7 @@
 #'         when that period holds one value only); 4 for an \code{"ordinal"}
 #'         fit; 1 for a \code{"poisson"}
 #'         fit given no effects prior (see \code{Sab0}); round(4 + 3 \\* n/100)
-#'         otherwise, where n is the number of actors (of row actors in a
+#'         otherwise, where n is the number of actors (of the larger mode in a
 #'         two-mode fit)). Higher
 #'         values impose stronger shrinkage of the
 #'         row/column effects toward the prior scale. The multiplicative-effects
@@ -1462,8 +1618,8 @@
 #'         factors are shared by the periods). \code{Suv0} and
 #'         \code{kappa0} apply to a directed one-mode network with static positions, in \code{\link{ame}} and here (a number for
 #'         \code{Suv0} is read as that multiple of the identity). A network without that covariance refuses them with an
-#'         error of class \code{"lame_prior_unused"}: a bipartite network (the interaction matrix carries the scale), a
-#'         symmetric one (it has its own position prior), moving positions (AR(1) paths) and \code{R = 0}.}
+#'         error of class \code{"lame_prior_unused"}: a bipartite network and a symmetric one (the fixed
+#'         priors of their static positions are stated under \code{Suv0} in \code{\link{ame}}), moving positions (AR(1) paths) and \code{R = 0}.}
 #'   \item{etaab}{Prior degrees of freedom for covariance of additive effects
 #'         (default: the value of \code{eta0}; when both are given, \code{etaab} is
 #'         the one used). Controls shrinkage of row/column random effects.}
@@ -1679,12 +1835,14 @@
 #'   \code{fit$rho_uv}, \code{fit$U_draws} and \code{fit$V_draws}, the forecast states,
 #'   the two-chain check and \code{trace_plot()} all see one gauge; the sampler itself
 #'   goes on from its state, and \code{fit$start_vals} holds that state.
-#'   Recorded in \code{fit$uv_split_move} (visits, and visits that moved the split
-#'   or the gauge). \code{FALSE} omits these draws.}
+#'   A fit with moving positions records them in \code{fit$uv_split_move} (visits,
+#'   and visits that moved the split or the gauge). \code{FALSE} omits these draws.}
 #'   \item{rho_ab_mean}{For dynamic_ab=TRUE: Prior mean for additive effects AR(1)
 #'         parameter (default: 0.8). Controls temporal smoothness of sender/receiver effects.}
 #'   \item{rho_ab_sd}{For dynamic_ab=TRUE: Prior SD for additive effects AR(1)
-#'         parameter (default: 0.15).}
+#'         parameter (default: 0.15). The prior is the normal with this mean and SD
+#'         kept to (-0.99, 0.99), or to [0, 0.99) when the gaps between the
+#'         periods are not whole numbers.}
 #'   \item{sigma_ab_shape}{For dynamic_ab=TRUE: Shape parameter for inverse-gamma
 #'         prior on additive effects innovation variance (default: 2).}
 #'   \item{sigma_ab_scale}{For dynamic_ab=TRUE: scale parameter of the
@@ -1750,6 +1908,11 @@
 #'   scale well above the positions' spread makes a reset implausible for any
 #'   ordinary jump; choose this scale in the units of the latent coordinates
 #'   (the unit-variance paths of a symmetric fit, whose linked scale is 1).}
+#'   \item{snap_pi_a, snap_pi_b}{For \code{dynamic_uv_kind = "snap"}: the two
+#'   shape parameters of the Beta prior on the reset rate \code{pi_snap}, the
+#'   chance that a position is redrawn between two periods one unit of
+#'   \code{time_index} apart. Default 1 and 9, a prior mean of 0.1; both must
+#'   be positive.}
 #'   \item{rho_beta_mean}{For dynamic_beta: Prior mean for the per-block AR(1)
 #'         parameter on time-varying regression coefficients
 #'         (default: 0.8). Closer to 1 = smoother evolution.}
@@ -1787,40 +1950,68 @@
 #'   \item{beta0_mean}{For an RW1 path (a coefficient with
 #'         \code{dynamic_beta_kind = "rw1"}, or the intercept path that
 #'         \code{dynamic_ab} adds when the kind is \code{"ar1"} or \code{"rw1"}):
-#'         mean of the Gaussian prior on its first period (default: 0), one number.
-#'         An AR(1) path starts from its stationary law around its long-run mean,
-#'         whose prior is that of a static coefficient (see \code{dynamic_beta}),
+#'         mean of the Gaussian prior on its first period, one number (default: 0;
+#'         for the intercept path of a normal or count fit, the level of the
+#'         response, the mean of \code{Y} or the log of the count rate per unit of
+#'         exposure). An AR(1) path starts from its stationary law around its long-run mean,
+#'         whose prior is that of a static coefficient (see \code{dynamic_beta}; flat
+#'         for the intercept of a normal or count fit, see \code{g}),
 #'         and the level of an RW2 or Matern 3/2 path has that prior too, so a fit
 #'         without an RW1 path refuses \code{beta0_mean} and \code{beta0_var} with
 #'         an error of class \code{"lame_prior_unused"}.}
 #'   \item{beta0_var}{For an RW1 path: variance of the Gaussian prior on its
 #'         first period (default: 10; \code{10 * var(Y)} for the normal family, in
 #'         the unit of the response), one positive number. This prior is independent
-#'         of the sampled evolution parameters.}
+#'         of the sampled evolution parameters. With \code{method = "als"} the first
+#'         period of the intercept path of a normal or count fit has a flat prior.}
 #' }
 #' Common usage: prior = list(Sab0 = diag(c(1, 1)), eta0 = 10) for stronger
 #' shrinkage, or prior = list(rho_uv_mean = 0.95) for higher temporal persistence,
 #' or prior = list(rho_beta_mean = 0.95, sigma_beta_scale = 0.01) for very smooth
 #' time-varying coefficients with tight innovations.
+#' An entry the model at hand does not read is an error of class \code{"lame_prior_unused"} that names it
+#' and the part of the model it belongs to (\code{rho_uv_mean} of a fit without moving positions,
+#' \code{rho_ab_mean} without \code{dynamic_ab}, \code{s20} of a binary or ordinal fit, asking for a
+#' move the fit does not make; an entry set to \code{FALSE} switches a move off and is always taken).
 #' With \code{method = "als"} a prior entry the fast route does not read is an error of class
 #' \code{"lame_prior_unused"}: a static fit reads only \code{s20} (normal and Poisson); a dynamic fit reads
 #' \code{Sab0}, \code{eta0}, \code{etaab}, \code{s20} (normal and Poisson) and the entries of the parts that move
 #' (\code{rho_ab_*}, \code{sigma_ab_*}; \code{rho_uv_*}, \code{sigma_uv_*}, \code{t_nu}; \code{sigma_beta_*},
 #' \code{rho_beta_*} of an AR(1) path and \code{beta0_var} of an RW1 path).
-#' @param g optional scalar or vector for g-prior on regression coefficients.
+#' @param g optional positive scalar or vector for g-prior on regression coefficients.
 #' Default is \code{n^2}, where \code{n} is the number of actors (\code{nA} for a
 #' bipartite fit). The prior of the normal family scales with the response, for
 #' every unit of \code{Y}. The static coefficients of a unipartite fit have the
 #' panel prior with precision \code{sum_t(crossprod(X_t)) / (T g)}, whatever the
-#' residual variance, and take \code{g = n^2 * var(Y)} (\code{n^2} where the
+#' residual variance (the cross products, like every mean square of a covariate
+#' below, are taken over the cells that hold an outcome: what a covariate holds
+#' behind a missing tie does not enter the prior; \code{T} counts the periods that
+#' hold an observed cell, so a period of missing values adds nothing to a fit, the
+#' weight of its prior included), and take \code{g = n^2 * var(Y)} (\code{n^2} where the
 #' link fixes the scale); when other coefficients have paths (\code{dynamic_beta},
 #' or the intercept path that \code{dynamic_ab} adds), the static ones keep the
 #' marginal of that same prior, so the prior of a static slope does not depend
 #' on whether another coefficient moves. The coefficients of a bipartite fit
 #' have the prior \code{N(0, g s2)}, whose \code{s2} already carries the unit,
 #' and take \code{n^2} divided, for a slope, by the mean square of its
-#' covariate, with or without paths. In both modes the unit of a covariate only
-#' rescales its coefficient. The g-prior
+#' covariate, with or without paths (a \code{g} given in the call is per unit
+#' of the covariate as given). In both modes, and with \code{method = "als"},
+#' the unit of a covariate only rescales its coefficient, and its zero only moves
+#' the intercept: a covariate with a constant coefficient enters measured from
+#' its mean over the cells that hold an outcome in units of its standard
+#' deviation there, and the coefficients are reported for the covariates as
+#' given. A covariate in dollars, a year or a logged size far from zero gives
+#' the fit of the standardised covariate with the slope per unit and the
+#' intercept moved, in every family (the ranks of an ordinal response carry the
+#' level; a model without a level keeps the zero and takes the root mean square
+#' as the unit), the design is tested for collinearity in those units, and the
+#' prior of the intercept of a binary fit applies to the level at the average
+#' covariates. A covariate with a moving coefficient keeps its zero, which is
+#' part of that model. The intercept of a normal or count fit has a flat
+#' prior instead, static or moving: a response measured from another zero, or a
+#' count exposure (\code{period_exposure}) written in another unit, gives the
+#' same fit with the intercept moved, and the slopes keep the marginal prior
+#' they had beside the intercept. The g-prior
 #' controls the variance of regression coefficients: larger values allow for
 #' larger coefficient values. Can be a vector of length p for parameter-specific
 #' control. The default is a unit-information prior on the scale of a
@@ -1833,17 +2024,28 @@
 #' gives the intercept the same unit information, while \code{ame()} leaves it
 #' nearly flat, so the two can differ on a covariate collinear with the intercept.
 #' @param seed random seed for the MCMC sampler (default 6886). The sampler
-#'   is seeded internally with this value, so results are reproducible by
-#'   default and an external \code{set.seed()} call has \emph{no} effect on
-#'   the chain -- pass a different \code{seed} here to vary the draws (e.g.
-#'   when running multiple chains). The caller's \code{.Random.seed} is
-#'   restored on exit, so fitting never perturbs your RNG stream.
+#'   is seeded internally with this value, so the same call gives the same
+#'   draws in any session that uses the same random number generators
+#'   (\code{RNGkind()}; R's defaults unless changed), and an external
+#'   \code{set.seed()} call has \emph{no} effect on the chain -- pass a
+#'   different \code{seed} here to vary the draws (e.g. when running multiple
+#'   chains). The caller's \code{.Random.seed} is restored on exit, so fitting
+#'   never perturbs your RNG stream.
+#'   \code{seed = NULL} draws one seed from the session's random numbers (so a
+#'   \code{set.seed()} before the call governs it, and the stream moves on by that
+#'   one draw); the fit uses it and records it in its call, so \code{update()} and
+#'   \code{lame_resume()} rerun the same chain.
 #'   Changing \code{nscan} or \code{burn} changes the whole chain, not only
 #'   its length, because the sweep permutations are drawn up front; to
 #'   lengthen a finished chain use \code{\link{lame_resume}}.
 #' @param nscan number of iterations of the Markov chain (beyond burn-in)
 #' @param burn burn in for the Markov chain
-#' @param odens output density for the Markov chain
+#' @param odens output density (thinning interval) for the Markov chain: every
+#'   \code{odens}-th iteration after the burn-in is stored. Each stored
+#'   iteration also draws a posterior predictive replicate (for \code{YPM} and
+#'   the goodness-of-fit statistics) from the chain's random numbers, so runs
+#'   with one seed and different \code{odens} are different chains of the same
+#'   posterior.
 #' @param chains integer: the number of independently seeded chains (default 2,
 #'   or \code{getOption("lame.chains")}). Chain \eqn{k} runs with seed
 #'   \code{seed + 1000 * (k - 1)}. With \code{chains > 1} the chains are checked,
@@ -1852,15 +2054,18 @@
 #' @param cores integer or \code{NULL}: workers for the chains. The chains run
 #'   forked on Unix, at most one worker per chain; \code{NULL} uses
 #'   \code{getOption("lame.cores")} if set and otherwise all cores but one.
-#'   Windows runs the chains one after the other. A chain samples on up to 4
+#'   A forked chain whose R session ends (killed, say) stops at its next check
+#'   of the time, within a second, and exits. Windows runs the chains one after the other. A chain samples on up to 4
 #'   threads once its network has 10000 cells (its share of the free cores while
-#'   chains run at once); \code{options(lame.cores = k)} caps chains and threads
+#'   chains run at once, at most \code{OMP_NUM_THREADS} when that is a positive
+#'   whole number and no option is set); \code{options(lame.cores = k)} caps chains and threads
 #'   together at \code{k}, and while \code{R CMD check} runs (2 cores) or
 #'   \code{OMP_THREAD_LIMIT} is a positive whole number the package stays within
 #'   that limit. Inside a forked process (\code{parallel::mclapply()}) the chains
 #'   run one after the other on one thread.
 #' @param plot logical: plot the results when the run ends?
 #' @param verbose logical: print progress while running? Default FALSE.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #'   A dynamic fit with \code{method = "als"} names each stage as it starts
 #'   (the start fit, the position-scale search and its polish), prints a line
 #'   every 25 passes (the pass count and budget, the stage, the inner fit, the
@@ -1868,13 +2073,19 @@
 #'   with the passes and inner fits of the whole fit.
 #' @param method character: \code{"mcmc"} (default, the Bayesian MCMC fit) or
 #'   \code{"als"} (the fast, MCMC-free empirical-Bayes fit, which reports a
-#'   standard error for every estimate). With no dynamic
+#'   standard error for every estimate). With \code{method = "als"} the settings
+#'   of the sampler (\code{nscan}, \code{burn}, \code{start_vals}, ...) are named in a
+#'   message of class \code{"lame_als_ignored_args"} and not used, and an argument
+#'   that asks for a model the fast fit does not fit (\code{g}, \code{rvar = FALSE},
+#'   \code{intercept = FALSE}, \code{dynamic_rho = TRUE}, ...) is refused with class
+#'   \code{"lame_als_model_argument"}. With no dynamic
 #'   arguments, \code{method = "als"} uses the pooled-static
 #'   \code{\link{lame_als}} estimator; when that fit keeps fewer multiplicative
-#'   dimensions than \code{R} it says so with a warning of class
+#'   dimensions than \code{R} it says so with a message of class
 #'   \code{"lame_als_retirement"} (for a binary panel, that a weaker product may
 #'   remain, which \code{method = "mcmc"} resolves). Both methods return named actors
-#'   sorted by name. For normal, binary,
+#'   sorted by name: alphabetically without regard to case, digits before letters, in one
+#'   order on every machine whatever its locale. For normal, binary,
 #'   and Poisson panels, \code{method = "als"} also supports a dynamic
 #'   empirical-Bayes estimator (see the section \emph{Dynamic fast fits}) for
 #'   \code{dynamic_ab}, selected
@@ -1909,8 +2120,8 @@
 #'   With \code{method = "als"}, a binary network whose observed density \eqn{d} has
 #'   \eqn{\min(d, 1 - d) < 0.20} (ties among the observed cells, the diagonal of a one-mode network left out,
 #'   pooled over periods) is fitted with a warning: there the sampler is the better choice.
-#' @param als_stability character (only used when \code{method = "als"} and a
-#'   dynamic ALS path is selected): \code{"none"} (default), \code{"quick"}, or
+#' @param als_stability character (for \code{method = "als"} with a moving term;
+#'   asked of a static fast fit or of the sampler it is refused): \code{"none"} (default), \code{"quick"}, or
 #'   \code{"validation"}. The non-\code{"none"} presets rerun the dynamic ALS
 #'   fit from jittered starts and attach \code{fit$stability}, which reports
 #'   fitted-surface and coefficient-path differences across starts.
@@ -1950,7 +2161,7 @@
 #'   does not use it.
 #' @param als_linear_solver optional character (only used when
 #'   \code{method = "als"} with no dynamic arguments): linear solver for the
-#'   static block updates, \code{"eigen"}, \code{"qr"}, or \code{"auto"}.
+#'   least-squares regression block of a normal fit, \code{"eigen"}, \code{"qr"}, or \code{"auto"}.
 #'   \code{NULL} (default) keeps \code{\link{lame_als}}'s default
 #'   (\code{"eigen"}). The dynamic ALS route uses its own path solvers and
 #'   aborts if a value is given.
@@ -1959,8 +2170,8 @@
 #'   \code{"cheap"} (4 starts), or \code{"full"} (8 starts). Forwarded to
 #'   \code{\link{lame_als}}, which reruns the block-coordinate fit from
 #'   several starts and keeps the one with the lowest objective. The dynamic
-#'   ALS route has no multi-start and ignores this argument with a warning;
-#'   use \code{als_stability} there instead.
+#'   ALS route has no multi-start and refuses the argument (class
+#'   \code{"lame_als_unused_argument"}); use \code{als_stability} there instead.
 #'
 #' @section Dynamic fast fits:
 #'   A normal, binary or Poisson fit with \code{method = "als"} and
@@ -2028,21 +2239,33 @@
 #'   errors; the paths and levels are reported at their first-order posterior
 #'   mean, the linear predictor (\code{EZ}) and the intercept are on the
 #'   latent scale, and \code{fitted()} and \code{predict()} return
-#'   \code{exp(EZ + ve / 2)}.
+#'   \code{exp(EZ + ve / 2)}. A binary response reports its paths, levels
+#'   and intercept at the same first-order posterior mean, the statistic the
+#'   sampler reports. On simulated binary panels with moving effects (40 and
+#'   80 actors, 3 and 6 periods, density 0.36, 200 panels a design) the 95
+#'   percent interval of the intercept covered the level of the panel in
+#'   0.955 to 0.975 of the panels at rank 0, and in 0.91 and 0.90 at ranks 1
+#'   and 2 with a strong product. In sparse panels (density 0.08, rank 0) it
+#'   covered 0.84: the standard error was 0.033 where the estimates spread
+#'   0.042 and the sampler's was 0.043, so the sampler's interval is the one
+#'   to report for the level of a sparse binary panel.
 #'
-#'   A dynamic fit whose position-scale search ends at the smallest scale
-#'   searched (the positions carry nothing the panel resolves) retires to rank
-#'   \code{R - 1}, as the static route retires a column (a message of class
+#'   A dynamic fit with a factor column that carries no product, or whose
+#'   position-scale search ends at the smallest scale searched (the positions
+#'   carry nothing the panel resolves), fits rank \code{R - 1} in its place, one
+#'   rank at a time, as the static route does: a fit that keeps fewer factors
+#'   than asked for is the direct fit of the rank it keeps (a message of class
 #'   \code{"lame_als_retirement"}; \code{fit$R_requested} and
-#'   \code{fit$eb$retirement}); one whose objective keeps falling to the
+#'   \code{fit$eb$retirement}). One whose objective keeps falling to the
 #'   largest scale searched (the positions reproduce the panel) is returned at
 #'   that scale with a warning of class \code{"lame_als_unsettled"} that counts
 #'   the cells fitted with probability 1. A dynamic fit that did not meet its
 #'   convergence criterion is returned with the same warning (see
 #'   \code{als_max_iter}).
-#' @param bootstrap integer (only used when \code{method = "als"}): number of
+#' @param bootstrap integer (for \code{method = "als"}; a bootstrap, its settings or
+#'   \code{multistart} asked of the sampler is an error of class \code{"lame_unused_argument"}): number of
 #'   bootstrap replicates. \code{0} (default) skips the bootstrap: every fit
-#'   already carries analytic standard errors. \code{N >= 30} runs \code{N}
+#'   already carries analytic standard errors. \code{N >= 40} runs \code{N}
 #'   replicates of a static fit and attaches the result, so that
 #'   \code{vcov()}, \code{\link{confint}} and \code{summary()} report the
 #'   bootstrap errors of the coefficients, with the analytic error kept for any
@@ -2059,13 +2282,15 @@
 #' @param bootstrap_type character (only used when \code{method = "als"}):
 #'   \code{"parametric"} (default) or \code{"block"}. The block scheme needs
 #'   at least ten resampling blocks
-#'   (\code{ceiling(T / bootstrap_block_length)}); on a shorter panel it runs
-#'   the parametric scheme instead, with a message. The block scheme gives no
+#'   (\code{ceiling(T / bootstrap_block_length)}); on a shorter panel it is
+#'   refused before anything is fitted. The block scheme gives no
 #'   replicate standard error for the parameters that resampling time slices
 #'   cannot vary (see \code{\link{ame_als_bootstrap}}); they keep their
 #'   analytic errors.
 #' @param bootstrap_block_length integer: block length for the block bootstrap.
-#' @param bootstrap_seed optional integer seed for the bootstrap.
+#' @param bootstrap_seed optional integer seed for the bootstrap; \code{NULL}
+#'   (the default) uses \code{seed}, so the same call gives the same bootstrap.
+#'   The seed used is kept in \code{fit$meta$bootstrap_seed}.
 #' @param gof logical: calculate goodness of fit statistics?
 #' @param start_vals list of parameter starting values for the MCMC chain.
 #'   Tempered fits accept their own \code{fit$start_vals} replica matrix as a
@@ -2079,20 +2304,25 @@
 #'   fits, the scalars \code{rho_uv}, \code{sigma_uv}, \code{rho_ab} and
 #'   \code{sigma_ab}; bipartite fits also take \code{G}, use a slot only
 #'   when its shape matches the panel and warn about the ones they skip.
+#'   Every slot holds finite numbers (\code{Z} may hold \code{NA} for cells
+#'   started as in a cold start); other values are refused.
 #'   The \code{rho_uv}, \code{sigma_uv}, \code{rho_ab} and \code{sigma_ab}
 #'   values that \code{\link{als_start_vals}} emits only seed the chain: for the
 #'   empirical-Bayes fit of normal, binary and Poisson panels they are the values of its
 #'   search under the \code{lame()} hyperprior (\code{fit$eb$uv_dynamics},
 #'   \code{fit$eb$ab_dynamics}), estimates where their \code{estimated} flag is
 #'   \code{TRUE} and working values otherwise.
-#' @param periodic_save logical: indicating whether to periodically save MCMC results
-#' @param out_file character vector indicating name and path in which file should be stored if periodic_save is selected. For example, on an Apple OS out_file="~/Desktop/ameFit.rda".
-#' @param save_interval quantile interval indicating when to save during the post-burn-in period.
+#' @param periodic_save logical: save the results so far to \code{out_file} during the run, at the fractions \code{save_interval} of the stored draws.
+#' @param out_file path of the file for the periodic save (with \code{periodic_save = TRUE}), an R data file read with \code{load()}; for example \code{out_file = "~/Desktop/ameFit.rda"}. It holds one object, \code{fit}: the fit so far (class \code{ame}: the draws, posterior means and \code{GOF} stored at the save) with \code{start_vals}, the state of the chain at the save, from which a later call continues (\code{start_vals = fit$start_vals}). With several chains (the default) each chain writes its own file, named with \code{_chain1}, \code{_chain2}, ... before the extension. A directory that does not exist is created. Refused before sampling (class \code{lame_bad_argument}): a path that names a directory, a file whose directory cannot be created or written to, and a file that is there and may not be written to. Each save is written whole (to a temporary file beside the file, then renamed over it); a file that is there keeps its permissions, and a symbolic link is followed to the file it names. A save that fails later in the run warns once and the run goes on.
+#' @param save_interval quantile interval indicating when to save during the post-burn-in period, a number in (0, 1].
 #' @param log_lik_method one of \code{"observed_exact"} (default),
 #'   \code{"observed_approx"}, or \code{"augmented"}. Observed marginal scores
 #'   are supported for normal, binary, Poisson-lognormal and explicit-cutpoint
-#'   ordinal fits. Poisson integration uses an adaptive log-integral with
-#'   concavity bounds on omitted tails. Data-induced ordinal
+#'   ordinal fits. Poisson scores are integrals over the latent count scale,
+#'   computed for all cells of a draw at once: Gauss-Hermite rules at each
+#'   cell's mode, and for cells those leave open (noise variances above about
+#'   2) trapezoid rules between cuts whose omitted tails concavity bounds;
+#'   two rules must agree to 1e-10 or better. Data-induced ordinal
 #'   models do not have the cellwise observed likelihood claimed by
 #'   \code{"observed_exact"}; such requests fail explicitly.
 #'   \code{"observed_approx"} stores the scores of \code{"observed_exact"} for
@@ -2122,7 +2352,8 @@
 #'   actor-specific time-varying deviations for one dyadic covariate on the
 #'   selected margin. The default \code{per_actor_identifiability = "center"}
 #'   keeps the population coefficient in \code{coef(fit)} and enforces a
-#'   per-period sum-to-zero constraint on the actor deviations.
+#'   per-period sum-to-zero constraint on the actor deviations. A model of the
+#'   sampler: \code{method = "als"} refuses it.
 #'   Their innovation variance defaults to an inverse-Gamma(2, 1) prior
 #'   (scale \code{var(Y)} for the normal family: the unit of the response),
 #'   configurable through \code{prior$sigma_actor_shape} and
@@ -2131,8 +2362,11 @@
 #'   shapes \code{prior$rho_actor_shape1} and \code{prior$rho_actor_shape2}, restricted to
 #'   \eqn{-0.99 < \rho < 0.99}, with a stationary initial state. Priors act on
 #'   the centered subspace with one fewer dimension than the actor count.
-#'   All four hyperparameters must be finite and positive. Choose the innovation
-#'   scale for the outcome and covariate units.
+#'   All four hyperparameters must be finite and positive. The covariate enters
+#'   in units of its root mean square over the observed cells (it keeps its zero,
+#'   which the slopes by actor turn around), so these priors are the same whatever
+#'   unit the covariate is given in, and the slopes are reported per unit of the
+#'   covariate as given.
 #'   Stored fits record these choices in \code{per_actor_prior}. Draws are
 #'   stored in \code{fit$THETA_ACTOR} when retained; summary mode stores
 #'   \code{fit$theta_actor_mean} and \code{fit$theta_actor_sd}.
@@ -2199,10 +2433,15 @@
 #'   and effects as the fit did, and \code{predict(h = )},
 #'   \code{forecast_pit()} and \code{lfo()} move coefficient paths the same way
 #'   (forecasts over the last fitted gap).
-#'   \code{method = "als"} treats periods as equally
-#'   spaced and says so when the gaps differ.
+#'   \code{method = "als"} moves its paths one step per period: evenly
+#'   spaced times are fitted with the persistence per period (a message says
+#'   so, class \code{lame_als_time_steps}), and times with unequal gaps are
+#'   refused (class \code{lame_als_model_argument}): give each missing step
+#'   as an all-\code{NA} network, which the paths run through.
 #' @param period_exposure optional non-negative numeric vector of length
-#'   \eqn{T} giving period-level exposure offsets. **Wired for Poisson:**
+#'   \eqn{T} giving period-level exposure offsets; a vector named by period is matched to the
+#'   periods of \code{Y} by name (other names are refused), an unnamed one is read by position.
+#'   **Wired for Poisson:**
 #'   when supplied with any value != 1, the Poisson observation
 #'   likelihood becomes
 #'   \eqn{Y_{ij,t} \sim \text{Poisson}(e_t \cdot \exp(Z_{ij,t}))},
@@ -2212,11 +2451,22 @@
 #'   covariate offset). \code{NULL} (default) or all-ones uses the
 #'   unscaled likelihood path. Zero exposure is supported when all observed
 #'   counts in that period are zero; its observed log-likelihood is zero.
+#'   A model of the sampler: \code{method = "als"} refuses an exposure other
+#'   than one.
 #' @param max_seconds optional positive scalar; if the elapsed time of the
 #'   call (on the monotonic clock, unaffected by changes of the system time)
 #'   exceeds this many seconds, the chain terminates cleanly and
 #'   \code{fit$terminated_early} is set to \code{TRUE}. The draw arrays hold
-#'   the draws stored until then. When the time runs out before the first
+#'   the draws stored until then; when the time runs out during an extension or
+#'   a later round of several chains, they hold the last complete block. The
+#'   budget bounds the sampling and the scoring of the stored draws' pointwise
+#'   log-likelihood (\code{save_log_lik}), which follows the sampling: the
+#'   sampling stops early enough to leave time for it, at a cost per draw
+#'   measured as the chain runs. The rest of the fit is assembled afterwards,
+#'   which takes a little further time in proportion to the draws stored. Chains run one after another (\code{cores = 1}) each sample for
+#'   an equal share of the budget; a chain that stored no draw while another
+#'   did is named in a warning of class \code{lame_chain_no_draws}. When the
+#'   time runs out before the first
 #'   stored draw, \code{lame()} warns with class \code{lame_no_draws},
 #'   \code{fit$no_draws_stored} is \code{TRUE}, every draw array
 #'   (\code{BETA}, \code{VC} and the others) has no draws along its draw
@@ -2227,9 +2477,22 @@
 #'   chains.
 #' @param checkpoint_path optional file path. When set, the chain
 #'   periodically writes the full sampler state, seed, completed iteration
-#'   count, remaining burn-in and original call to this file. Use \code{\link{lame_resume}}
-#'   or pass the same path back as \code{resume_from = path} to
-#'   continue.
+#'   count, remaining burn-in and original call to this file. A call with more
+#'   than one chain (the default) writes one file per chain, with
+#'   \code{_chain1}, \code{_chain2}, ... before the extension. Use
+#'   \code{\link{lame_resume}} on a chain's file, or on the returned fit for
+#'   every chain, or pass a chain's file back as \code{resume_from = path} to
+#'   continue. A directory that does not exist is created. Refused before
+#'   sampling (class \code{lame_bad_argument}): a path that names a
+#'   directory, a file whose directory cannot be created or written to, and
+#'   a file that is there and may not be written to. Each file is written
+#'   whole (to a temporary file beside it, then renamed over it), so a run
+#'   that is cut off leaves the last complete checkpoint; a run that is
+#'   killed while it writes also leaves the temporary file, named
+#'   \code{.lame-write-} and the name of the file, which can be deleted. A
+#'   file that is there keeps its permissions, and a symbolic link is
+#'   followed to the file it names. A write that fails later in the run
+#'   warns once and the run goes on.
 #' @param checkpoint_every positive integer; the least number of
 #'   iterations between checkpoint writes. Default \code{100L}.
 #' @param sampler MCMC transition method. Default \code{"gibbs"} retains the
@@ -2292,30 +2555,48 @@
 #'   Compact joint terminal states are always retained on
 #'   \code{fit$forecast_state} for posterior forecasts, even when full
 #'   actor and position trajectories are not requested.
-#'   \code{thin_UV} remains accepted for compatibility but is not applied
-#'   here (\code{odens} already thins the stored chain). Requesting latent draw
+#'   \code{thin_UV} is an option of \code{\link{ame}}: \code{lame()} stores
+#'   the positions of every kept draw (\code{odens} thins the chain), in step
+#'   with the coefficient draws. Requesting latent draw
 #'   storage with a zero multiplicative rank warns and stores nothing.
-#'   Default \code{NULL}.
+#'   Default \code{NULL}: both samplers then keep every stored draw of the
+#'   additive effects and positions, which \code{simulate()}, \code{gof()} and
+#'   \code{gof_temporal()} replicate the network from.
 #' @param ordinal_cutpoints character: cutpoint convention for
 #'   \code{family = "ordinal"}. \code{"data_induced"} (default) uses the
 #'   data-induced cutpoints; \code{"explicit"} samples ordered cutpoints with the first fixed at zero and unit latent residual
-#'   variance. Independent directed and symmetric models use the Cowles (1996)
+#'   variance, the free cutpoints under a flat prior on their ordered values. Independent directed and symmetric models use the Cowles (1996)
 #'   marginal Metropolis-Hastings update. Directed models with \code{dcor = TRUE}
 #'   use cutpoint Gibbs updates conditional on the correlated latent observations,
 #'   each followed by a joint move of the cutpoint with the latent values of the
-#'   two categories it bounds.
+#'   two categories it bounds. A message reports a category with fewer than five
+#'   observations, whose cutpoint the data identify only weakly.
+#'   Under data-induced cutpoints a constant covariate has no level to explain,
+#'   as the cutpoints take the place of an intercept: it is left out of the fit
+#'   with a message that names it (class \code{lame_ordinal_constant_covariate});
+#'   a symmetric fit leaves out a constant dyadic covariate the same way and
+#'   refuses a constant nodal one (it pairs its row and column covariates by
+#'   position), with the same class.
 #'   Explicit cutpoints are supported for unipartite models; predictions retain
 #'   the original numeric category labels and use each saved cutpoint draw.
 #'   Ignored for other families.
 #' @param log_lik_path directory to write log-lik chunks to when
 #'   \code{save_log_lik = "chunked"}. Default \code{NULL} creates a
-#'   session-scoped subdirectory under \code{tempdir()}. With several chains,
+#'   session-scoped subdirectory under \code{tempdir()}. A relative path is read
+#'   from the working directory of the call and recorded in full (as are
+#'   \code{checkpoint_path} and \code{out_file}), so the fit and
+#'   \code{lame_resume()} find its files from any directory. With several chains,
 #'   chain \code{k} writes to its own directory, \code{<log_lik_path>_chain<k>},
 #'   and \code{read_log_lik(fit)} returns the chains stacked in the order of the
 #'   pooled draws.
 #'   \code{lame_resume()} writes the block it adds to
 #'   \code{<log_lik_path>_resume<k>}, so the chunks of the fit it continues stay
-#'   readable.
+#'   readable, and \code{update()} of a fit whose chunks are still in the
+#'   directory of its call writes to \code{<log_lik_path>_update<k>} for the
+#'   same reason. Any other later fit given the same directory writes over the chunks;
+#'   when it writes other values, \code{read_log_lik()} of the earlier fit
+#'   is refused (class \code{lame_log_lik_overwritten}), so give each fit
+#'   its own directory.
 #' @param log_lik_chunk_size column-width of each on-disk chunk when
 #'   \code{save_log_lik = "chunked"}. Larger chunks mean fewer files (and
 #'   one \code{readBin} per chunk on read) but more memory during MCMC.
@@ -2325,6 +2606,19 @@
 #' \code{extensions} (made), \code{discarded_sweeps}, \code{triggers} (a list with
 #' the flagged quantities of each extension), \code{settled} (\code{FALSE} when
 #' the chain was still moving after the last extension) and the thresholds used.}
+#' @return \item{record}{the fit record, one list every reader of the fit goes by:
+#'   \code{model} (the model as fitted: family, mode, rank, effects, dynamic
+#'   switches, prior, coefficient names), \code{data} (a print of the data as
+#'   fitted), \code{chains} (one row per chain: its \code{seed}; \code{burn},
+#'   \code{nscan} and \code{odens} as the call gave them; \code{draws}, the
+#'   draws the chain holds, which after an automatic extension are those of the
+#'   last, longer block (\code{fit$auto_extend}); the seed a continuation starts
+#'   from and whether the chain was stopped early) and \code{files} (the full
+#'   paths the fit wrote to). \code{fit$n_chains}, \code{fit$chains},
+#'   \code{fit$chain_seeds}, \code{fit$chain_indicator} and
+#'   \code{fit$terminated_early} are read from it.
+#'   \code{\link{combine_ame_chains}}, \code{\link{lame_resume}} and
+#'   \code{update()} compare and continue fits by this record.}
 #' @return \item{dropped_actors}{present when actors with no observed cell in
 #'   any period were left out of the fit (see \code{Y}): their names, a
 #'   character vector, or for \code{mode = "bipartite"} a list with the row
@@ -2371,7 +2665,12 @@
 #'   the effect variances to the prior (the sparse rule) the
 #'   reporting methods then show them under the supplied prior}
 #' \item{APM}{posterior mean of additive row effects a} \item{BPM}{posterior
-#' mean of additive column effects b}
+#' mean of additive column effects b}. With \code{dynamic_ab = TRUE} they are the
+#' time averages of the paths in \code{a_dynamic} and \code{b_dynamic}: over every
+#' period on the sampler, whose paths are drawn in every period, and on the fast
+#' route (\code{method = "als"}) over the periods in which the actor has an
+#' observed cell (\code{fit$actor_presence}), whether a period it is not in leaves
+#' it out or carries it as a row and column of \code{NA}
 #' \item{APM_sd, BPM_sd}{posterior standard deviation of each additive effect
 #'   (static effects), used by \code{simulate()} to draw the effects}
 #' \item{U}{multiplicative row effects u. For static positions, a matrix
@@ -2407,8 +2706,9 @@
 #'   \code{UVPM} is the fitted predictor}
 #' \item{L}{for symmetric fits, the diagonal of the product \eqn{U L U'}: the
 #'   eigenvalues of \code{ULUPM} (plus the mean of \code{UV_MEAN} when the fit
-#'   has one) when the positions are static; when they are
-#'   dynamic, one diagonal for every period that carries the scale and sign of
+#'   has one) when the positions are static, stored as an R x R diagonal matrix
+#'   by the sampler and as the vector of that diagonal by the fast route; when they are
+#'   dynamic, a vector, one diagonal for every period that carries the scale and sign of
 #'   each direction, so that \eqn{U_t L U_t'} is the best rank-R part of each
 #'   period's \code{ULUPM} (plus that period's mean of \code{UV_MEAN}) with
 #'   those signs}
@@ -2480,7 +2780,7 @@
 #' \code{sd.colmean}, \code{four.cycles}, with \code{four.cycle.dep}
 #' replacing the count for Gaussian outcomes). Weighted rectangle dependence
 #' is \code{NA} when no complete rectangle is observed or the values have
-#' zero variance; see \code{\link{gof_stats_bipartite}}. Each element is a
+#' zero variance; see \code{\link{gof_stats}}. Each element is a
 #' \code{[T, 1 + n_stored]} matrix: one row per period, the first column the
 #' observed value and the rest the posterior predictive draws. For the
 #' data-induced ordinal family the predictive draws are quantile-matched to
@@ -2505,8 +2805,6 @@
 #' \item{model.name}{Name of the model (if provided)}
 #' @seealso \code{\link{ame}} for cross-sectional models,
 #'   \code{\link{lame_als}} for the fast MCMC-free empirical-Bayes fit,
-#'   \code{\link{als_dynamic_beta}} for a regression-only penalised
-#'   smoother on the time-varying coefficient path,
 #'   \code{\link{lame_resume}} for resuming saved checkpoints,
 #'   \code{\link{gof}} for post-hoc goodness-of-fit computation,
 #'   \code{\link{gof_plot}} for visualizing GOF results,
@@ -2608,8 +2906,48 @@ lame <- function(
 	chains = .lame_chains_default(),
 	cores = NULL,
 	resume_from = NULL,
-	sampler = c("gibbs", "tempered")
+	sampler = c("gibbs", "tempered"),
+	...
 ) {
+	# an argument lame() does not take is refused by name, before anything is read
+	.lame_refuse_dots(as.list(match.call(expand.dots = FALSE)$...), "lame")
+	.lame_full_paths(c("log_lik_path", "checkpoint_path", "out_file"))
+	# the arguments as given, for update() and lame_resume() (.lame_given_args)
+	.lame_call_values <- .lame_given_args(environment())
+	# a fingerprint of the data arguments, so that update() and lame_resume() can tell whether the
+	# names in the saved call still hold the data this fit is built on
+	# the data arguments are forced once, here, so that an argument that fails to evaluate stops
+	# with its own error and is never forced a second time
+	if (!missing(Y)) force(Y)
+	force(Xdyad); force(Xrow); force(Xcol)
+	# one check per argument the caller gave (R/check_args.R)
+	.chk_fit_args()
+	# a panel: one data frame is neither a list of networks nor an array of them
+	if (!missing(Y) && is.data.frame(Y)) {
+		.chk_fail("Y", "a panel: a list of networks (one per period), an actors by actors by periods array or a {.cls netify} object", Y,
+			environment(), extra = c("i" = "One network is fitted with {.fn ame}."))
+	}
+	.core_save_targets_check(method, periodic_save, out_file, checkpoint_path, chains)
+	.lame_input_print <- .lame_input_fingerprint(if (!missing(Y)) Y, Xdyad, Xrow, Xcol)
+	# the network as the fits read it (.core_entry_network)
+	.family_logical <- FALSE
+	if (!missing(Y)) {
+		.entry <- .core_entry_network(
+			Y,
+			Xdyad,
+			Xrow,
+			Xcol,
+			family,
+			missing(family),
+			mode,
+			panel = TRUE,
+			xdyad_name = .ae_dyad_expr_name(substitute(Xdyad)),
+			start_vals = start_vals
+		)
+		Y <- .entry$Y; Xdyad <- .entry$Xdyad; Xrow <- .entry$Xrow; Xcol <- .entry$Xcol
+		if (.entry$logical) { family <- "binary"; .family_logical <- TRUE }
+		rm(.entry)
+	}
 	# max_seconds counts the elapsed time of the whole call, set-up and warm start included;
 	# the chains of a multi-chain call count from the call that started them
 	.lame_start_time <- .ame_core_env$call_start %||% .lame_monotonic_seconds()
@@ -2624,7 +2962,7 @@ lame <- function(
 			startsWith("model.name", sc_nms) &
 			!(sc_nms %in% names(formals(sys.function())))]
 	if (length(part) > 0L) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.arg {part[1]}} partially matched the {.arg model.name} argument.",
 			"i" = "If you meant to choose the distribution, use {.arg family} (e.g. {.code family = \"binary\"}).",
 			"i" = "{.arg model.name} is only a label; spell it out in full if intended."
@@ -2641,7 +2979,7 @@ lame <- function(
 		for (nm in user_named) {
 			val <- tryCatch(
 				get(nm, envir = environment(), inherits = FALSE),
-				error = function(e) NULL
+				error = .lame_halt_through(function(e) NULL)
 			)
 			if (!is.null(val)) usr[[nm]] <- val
 		}
@@ -2655,54 +2993,51 @@ lame <- function(
 			)
 		))
 	}
-	sampler <- match.arg(sampler)
+	sampler <- .chk_choice(sampler)
 	if (identical(sampler, "tempered")) {
 		if (missing(burn)) burn <- 15000L
 		if (missing(nscan)) nscan <- 200000L
 	} else if (is.list(prior) && !is.null(prior[["uv_prior"]])) {
-		cli::cli_abort("{.code prior$uv_prior} is supported only with {.code sampler = \"tempered\"}.")
+		.lame_abort("{.code prior$uv_prior} is supported only with {.code sampler = \"tempered\"}.")
 	}
-	family_missing <- missing(family)
-	mode_missing <- missing(mode)
-	symmetric_missing <- missing(symmetric)
-	netify_input <- .lame_prepare_netify_input(
-		Y = Y,
-		Xdyad = Xdyad,
-		Xrow = Xrow,
-		Xcol = Xcol,
-		mode = mode,
-		family = family,
-		mode_missing = mode_missing,
-		family_missing = family_missing,
-		symmetric = symmetric,
-		symmetric_missing = symmetric_missing,
+	# a netify input: the chain extension reruns lame() on the data and options read off it
+	.netify_converted <- .core_netify_input(
+		environment(),
+		Y,
+		Xdyad,
+		Xrow,
+		Xcol,
+		mode,
+		family,
+		missing(mode),
+		missing(family),
+		symmetric,
+		missing(symmetric),
 		longitudinal = TRUE,
 		caller = "lame",
-		fit_method = if (identical(method[1L], "als")) "als" else "gibbs"
+		method = method
 	)
-	if (isTRUE(netify_input$converted)) {
-		Y <- netify_input$Y
-		Xdyad <- netify_input$Xdyad
-		Xrow <- netify_input$Xrow
-		Xcol <- netify_input$Xcol
-		mode <- netify_input$mode
-		family <- netify_input$family
-		symmetric <- netify_input$symmetric
-	}
 	if (!identical(method[1L], "als") && length(family) == 1L && family %in% c("ordinal", "ord") &&
-			is.character(dynamic_beta) && "intercept" %in% dynamic_beta) {
+			!.lame_ordinal_explicit(family, ordinal_cutpoints) && is.character(dynamic_beta) && "intercept" %in% dynamic_beta) {
 		.lame_ordinal_dynamic_intercept_abort("ordinal")
 	}
-	if (!missing(intercept) && !identical(method[1L], "als")) {
-		intercept <- .lame_ordinal_intercept(intercept, family, ordinal_cutpoints)
+	if (!identical(method[1L], "als")) {
+		intercept <- if (missing(intercept)) .lame_ordinal_default_intercept(intercept, family, ordinal_cutpoints) else
+			.lame_ordinal_intercept(intercept, family, ordinal_cutpoints)
 	}
 	# capture the call so summary.lame can echo it
 	mc <- .lame_call_head(match.call(), "lame")
+	# the call records the family a logical network was fitted with, so update() does not ask again
+	if (.family_logical) mc$family <- "binary"
 	# the chain policy: a continuation block of an extension, or the user's call
 	.chain_ctx <- .lame_chain_enter(environment(), mc, parent.frame())
 	# the call as evaluated (the ALS start re-evaluates it); a chain's block shows the user's call
 	.mc_eval <- mc
 	if (isTRUE(.chain_ctx$block)) mc <- .chain_ctx$mc
+	# a chain's block keeps the fingerprint of the data the user gave (.lame_with_input_print)
+	if (isTRUE(.chain_ctx$block)) .lame_input_print <- .ame_core_env$input_print %||% .lame_input_print
+	# one copy of the arguments per fit, on the pooled fit, none per chain
+	if (isTRUE(.chain_ctx$block)) .lame_call_values <- NULL
 	# several chains: each is a call of this function with chains = 1, for either sampler; ALS fits have none
 	if (!isTRUE(.chain_ctx$block)) {
 		chains <- .lame_chains_check(chains)
@@ -2713,6 +3048,8 @@ lame <- function(
 	if (!is.null(attr(prior, "lame_chain_block", exact = TRUE))) attr(prior, "lame_chain_block") <- NULL
 	# lean schedule asked for by the chain policy (R/chains.R), for binary directed moving positions
 	.lame_lean <- isTRUE(.chain_ctx$lean)
+	.lame_prior_carried <- .core_prior_carried(prior)
+	if (.lame_prior_carried) attr(prior, "lame_prior_carried") <- NULL
 	.lame_input_prior <- attr(prior, "lame_checkpoint_input_prior", exact = TRUE)
 	if (!is.null(.lame_input_prior)) {
 		attr(prior, "lame_checkpoint_input_prior") <- NULL
@@ -2746,708 +3083,81 @@ lame <- function(
 	} else {
 		.lame_freeze_snapshot <- NULL
 	}
-	mode <- match.arg(mode)
-	bip <- identical(mode, "bipartite")
-	# validate the family early so every route, ALS included, gets the same amen-era aliases
-	valid_families <- c(
-		"normal", "binary", "ordinal",
-		"poisson"
+	step_out <- .lame_check_dynamic_args(
+		mode, family, .lame_refit_options, dynamic_beta_kind, dynamic_uv_kind, dynamic_uv, dynamic_rho,
+		dynamic_ab, intercept, dynamic_beta, Y, method, Xdyad, Xrow, Xcol, symmetric, .lame_refit_data
 	)
-	amen_aliases <- c(
-		nrm = "normal", bin = "binary", ord = "ordinal",
-		pois = "poisson"
-	)
-	if (length(family) == 1L && is.character(family) &&
-			family %in% names(amen_aliases)) {
-		new_family <- unname(amen_aliases[family])
-		# announce the alias once per session
-		if (!isTRUE(.lame_state$family_alias_msg_shown)) {
-			cli::cli_inform(c(
-				"i" = "{.arg family} = {.val {family}} (amen-style) accepted as alias for {.val {new_family}}.",
-				"i" = "Use {.code family = \"{new_family}\"} to avoid the alias message.",
-				"i" = "This note is shown once per session."
-			))
-			.lame_state$family_alias_msg_shown <- TRUE
-		}
-		family <- new_family
-		.lame_refit_options$family <- family
-	}
-	if (length(family) != 1L || !is.character(family) ||
-			!family %in% valid_families) {
-		cli::cli_abort(c(
-			"{.arg family} = {.val {family}} is not a recognised family.",
-			"i" = "Choose one of: {.val {valid_families}}."
-		))
-	}
-	# dynamic_beta_kind, with "random_walk" as an alias for "rw1"
-	if (length(dynamic_beta_kind) > 1L) dynamic_beta_kind <- dynamic_beta_kind[[1L]]
-	if (identical(dynamic_beta_kind, "random_walk")) dynamic_beta_kind <- "rw1"
-	if (!dynamic_beta_kind %in% c("ar1", "rw1", "rw2", "matern32")) {
-		cli::cli_abort(c(
-			"{.arg dynamic_beta_kind} must be one of {.val ar1}, {.val rw1}, {.val rw2}, {.val matern32}.",
-			"i" = "Got {.val {dynamic_beta_kind}}.",
-			"i" = "{.val random_walk} is accepted as an alias for {.val rw1}."
-		))
-	}
-	dynamic_beta_kind_requested <- dynamic_beta_kind
-	# dynamic_uv_kind: "ar1" smooth drift, or the "snap" and "t" transition models
-	dynamic_uv_kind <- match.arg(dynamic_uv_kind)
-	if (!isTRUE(dynamic_uv) && !identical(dynamic_uv_kind, "ar1")) {
-		cli::cli_abort(c(
-			"{.arg dynamic_uv_kind = \"{dynamic_uv_kind}\"} requires {.arg dynamic_uv = TRUE}.",
-			"i" = "Set {.arg dynamic_uv = TRUE} or leave {.arg dynamic_uv_kind} at {.val ar1}."
-		))
-	}
-	dynamic_uv_kind_requested <- dynamic_uv_kind
-	if (!is.logical(dynamic_rho) || length(dynamic_rho) != 1L || is.na(dynamic_rho)) {
-		cli::cli_abort("{.arg dynamic_rho} must be TRUE or FALSE.")
-	}
-	# dynamic_ab centres the effects per period, so the intercept carries the period shift (see ?lame)
-	dynamic_beta_user <- dynamic_beta
-	dynamic_beta <- .lame_ab_dynamic_intercept(dynamic_beta, dynamic_ab, intercept)
-	dynamic_intercept_from_ab <- !identical(dynamic_beta, dynamic_beta_user)
-	# the rule-added intercept is rw1 when the kind is ar1; with no other dynamic block the whole fit is rw1
-	dynamic_beta_kind_intercept <- NULL
-	if (dynamic_intercept_from_ab && identical(dynamic_beta_kind, "ar1")) {
-		user_dyn_none <- is.null(dynamic_beta_user) ||
-			(is.logical(dynamic_beta_user) && length(dynamic_beta_user) == 1L && isFALSE(dynamic_beta_user))
-		if (user_dyn_none) dynamic_beta_kind <- "rw1" else dynamic_beta_kind_intercept <- "rw1"
-	}
-	dynamic_beta_requested_global <- !is.null(dynamic_beta) &&
-		!(is.logical(dynamic_beta) && length(dynamic_beta) == 1L && isFALSE(dynamic_beta))
-	# an actor with no observed cell in any period, once covariate missingness is carried into Y,
-	# leaves a sampled fit; its chains, its fast-route start and its refits see the reduced data
-	dropped_actors <- NULL
-	if (!identical(method[1L], "als")) {
-		dropped <- .lame_drop_empty_actors(Y, Xdyad, Xrow, Xcol, bip, symmetric, longitudinal = TRUE)
-		if (!is.null(dropped$dropped)) {
-			Y <- dropped$Y
-			Xdyad <- dropped$Xdyad
-			Xrow <- dropped$Xrow
-			Xcol <- dropped$Xcol
-			.lame_refit_data <- list(Xdyad = Xdyad, Xrow = Xrow, Xcol = Xcol)
-			dropped_actors <- dropped$dropped
-		}
-		rm(dropped)
-	}
+	mode <- step_out$mode; bip <- step_out$bip; family <- step_out$family
+	.lame_refit_options <- step_out$.lame_refit_options; dynamic_beta_kind <- step_out$dynamic_beta_kind
+	dynamic_beta_kind_requested <- step_out$dynamic_beta_kind_requested
+	dynamic_uv_kind <- step_out$dynamic_uv_kind
+	dynamic_uv_kind_requested <- step_out$dynamic_uv_kind_requested
+	dynamic_beta_user <- step_out$dynamic_beta_user; dynamic_beta <- step_out$dynamic_beta
+	dynamic_intercept_from_ab <- step_out$dynamic_intercept_from_ab
+	dynamic_beta_kind_intercept <- step_out$dynamic_beta_kind_intercept
+	dynamic_beta_requested_global <- step_out$dynamic_beta_requested_global; Y <- step_out$Y
+	dropped_actors <- step_out$dropped_actors; constant_covariates <- step_out$constant_covariates
+	Xdyad <- step_out$Xdyad; Xrow <- step_out$Xrow; Xcol <- step_out$Xcol
+	.lame_refit_data <- step_out$.lame_refit_data
+	rm(step_out)
 	# choose the sampler or the fast route
-	method <- match.arg(method)
-	if (identical(sampler, "tempered")) return(.lame_tempered_fit(environment()))
-	als_stability <- match.arg(als_stability)
-	if (!is.numeric(als_max_iter) || length(als_max_iter) != 1L ||
-			anyNA(als_max_iter) || als_max_iter <= 0 ||
-			!isTRUE(all.equal(als_max_iter, round(als_max_iter)))) {
-		cli::cli_abort("{.arg als_max_iter} must be a positive integer.")
+	method <- .chk_choice(method)
+	# the sampler does not do the work of the fast route (a bootstrap, several starts, stability refits)
+	if (!identical(method, "als")) {
+		.core_mcmc_refuse_fast_requests(bootstrap, bootstrap_type, bootstrap_block_length, bootstrap_seed, multistart, als_stability)
 	}
-	als_max_iter <- as.integer(als_max_iter)
-	if (!is.null(als_tol) &&
-			(!is.numeric(als_tol) || length(als_tol) != 1L ||
-					!is.finite(als_tol) || als_tol <= 0)) {
-		cli::cli_abort("{.arg als_tol} must be NULL or a positive finite number.")
+	if (identical(sampler, "tempered")) {
+		# keep the draws simulate() and gof() replicate from, as the default sampler does
+		if (is.null(posterior_opts)) posterior_opts <- list(save_ab = TRUE, save_UV_draws = TRUE)
+		return(.lame_tempered_fit(environment()))
 	}
-	# ALS tuning knobs default to NULL so each route keeps its own default and refuses values it cannot honour
-	als_opt <- function(value, arg, allowed) {
-		if (is.null(value)) return(NULL)
-		if (!is.character(value) || length(value) != 1L || !value %in% allowed) {
-			cli::cli_abort("{.arg {arg}} must be NULL or one of {.val {allowed}}.")
-		}
-		value
-	}
-	als_lowrank_method <- als_opt(
-		als_lowrank_method,
-		"als_lowrank_method",
-		c("mm", "als", "hybrid")
+	step_out <- .lame_check_als_args(
+		als_stability, als_max_iter, als_tol, als_lowrank_method, als_linear_solver
 	)
-	als_linear_solver <- als_opt(
-		als_linear_solver,
-		"als_linear_solver",
-		c("eigen", "qr", "auto")
-	)
+	als_stability <- step_out$als_stability; als_max_iter <- step_out$als_max_iter
+	als_lowrank_method <- step_out$als_lowrank_method; als_linear_solver <- step_out$als_linear_solver
+	rm(step_out)
 	if (identical(method, "als")) {
-		# the fast route returns actors as the sampler does, sorted by name
-		als_sorted <- .ae_sort_panel_actors(Y, Xdyad, Xrow, Xcol, identical(mode, "bipartite"))
-		Y <- als_sorted$Y
-		Xdyad <- als_sorted$Xdyad
-		Xrow <- als_sorted$Xrow
-		Xcol <- als_sorted$Xcol
-		# check family support before the intercept guard, since the ordinal default sets intercept = FALSE itself
-		if (!family %in% .ae_supported_families) {
-			supported <- .ae_supported_families
-			cli::cli_abort(c(
-				"family = {.val {family}} is not supported by the ALS estimator.",
-				"i" = "Supported families: {.val {supported}}.",
-				"i" = "Use {.code method = \"mcmc\"} to fit {.val {family}} models longitudinally."
-			))
-		}
-		# poisson responses are counts on the ALS route too
-		if (identical(family, "poisson")) .lame_check_poisson_counts(Y)
-		if (isTRUE(dynamic_rho)) {
-			cli::cli_abort(
-				c(
-					"{.arg dynamic_rho = TRUE} is not supported with {.code method = \"als\"}.",
-					"i" = "ALS uses one pooled residual dyadic correlation; its per-period correlations are residual diagnostics.",
-					"i" = "Use {.code method = \"mcmc\"} with static latent positions ({.code dynamic_uv = FALSE}) for period-specific reciprocity."
-				),
-				class = "lame_als_dynamic_rho"
-			)
-		}
-		if (!isTRUE(intercept)) {
-			cli::cli_abort(c(
-				"{.fn lame} {.arg method} = {.val als} does not currently support {.code intercept = FALSE}.",
-				"i" = "Use {.code method = \"mcmc\"} for a no-intercept longitudinal fit, or keep the ALS intercept and center covariates as needed."
-			))
-		}
-		bootstrap_type <- match.arg(bootstrap_type)
-		if (!is.numeric(bootstrap) || length(bootstrap) != 1L || bootstrap < 0L ||
-				!isTRUE(all.equal(bootstrap, round(bootstrap)))) {
-			cli::cli_abort("{.arg bootstrap} must be a non-negative integer (0 = no bootstrap).")
-		}
-		bootstrap <- as.integer(bootstrap)
-		multistart <- match.arg(multistart)
-		# only the static lame_als() route reruns from several starts
-		warn_als_no_multistart <- function(route) {
-			if (multistart != "none") {
-				cli::cli_warn(c(
-					"{.arg multistart} is not available for {route} and is ignored.",
-					"i" = "{.arg als_stability} is still available for start-sensitivity checks."
-				))
-			}
-		}
-		dynamic_beta_requested <- !is.null(dynamic_beta) &&
-			!(is.logical(dynamic_beta) && length(dynamic_beta) == 1L && isFALSE(dynamic_beta))
-		als_user_args <- names(as.list(mc))[-1L]
-		warn_als_mcmc_controls <- function(route) {
-			ignored <- intersect(
-				als_user_args,
-				c(
-					"nscan", "burn", "odens", "g", "keep_snap_draws",
-					"save_log_lik", "posterior_opts",
-					"log_lik_path", "log_lik_chunk_size",
-					"log_lik_method", "start_vals", "periodic_save", "out_file",
-					"save_interval", "freeze_call",
-					"dynamic_beta_per_actor", "per_actor_covariate_idx",
-					"per_actor_identifiability", "keep_per_actor",
-					"period_exposure", "max_seconds", "checkpoint_path",
-					"checkpoint_every", "ordinal_cutpoints"
-				)
-			)
-			if (length(ignored) > 0L) {
-				ignored_text <- paste(ignored, collapse = ", ")
-				cli::cli_warn(c(
-					"{.fn lame} {.arg method} = {.val als}: ignored MCMC-only arguments on the {route} route: {ignored_text}.",
-					"i" = "Use {.code method = \"mcmc\"} if you need those sampler controls."
-				))
-			}
-		}
-		# no ALS route for the snap kind (.lame_snap_als_refuse), nor for the t kind on bipartite panels
-		if (isTRUE(dynamic_uv) && identical(dynamic_uv_kind, "snap")) {
-			.lame_snap_als_refuse(if (bip) "bipartite" else if (isTRUE(symmetric)) "symmetric" else "directed")
-		}
-		if (isTRUE(dynamic_uv) && identical(dynamic_uv_kind, "t") && bip) {
-			.lda_refuse_bipartite_t()
-		}
-		dyn_requested <- character()
-		if (isTRUE(dynamic_uv)) dyn_requested <- c(dyn_requested, "dynamic_uv")
-		if (isTRUE(dynamic_ab)) dyn_requested <- c(dyn_requested, "dynamic_ab")
-		if (isTRUE(dynamic_rho)) dyn_requested <- c(dyn_requested, "dynamic_rho")
-		if (dynamic_beta_requested) {
-			dyn_requested <- c(dyn_requested, "dynamic_beta")
-		}
-		# static lame_als() uses one latent rank
-		R_als <- R
-		R_row_als <- R_row
-		R_col_als <- R_col
-		if (!is.null(R_row) || !is.null(R_col)) {
-			rr <- R_row %||% R; rc <- R_col %||% R
-			if (rr != rc && !(length(dyn_requested) > 0L &&
-					identical(mode, "bipartite"))) {
-				cli::cli_warn(c(
-					"{.arg R_row} ({rr}) != {.arg R_col} ({rc}), but the ALS estimator uses a single latent dimension.",
-					"i" = "Using {.code R = {max(rr, rc)}} for the ALS fit (the larger of the two)."
-				))
-			}
-			R_als <- max(rr, rc, R)
-			R_row_als <- rr
-			R_col_als <- rc
-		}
-		if (length(dyn_requested) > 0L) {
-			warn_als_mcmc_controls("dynamic ALS")
-			warn_als_no_multistart("dynamic ALS")
-			if (!is.null(als_linear_solver)) {
-				cli::cli_abort(c(
-					"{.arg als_linear_solver} is not available for dynamic ALS fits.",
-					"i" = "The dynamic route solves whole-path blocks with its own eigen solver.",
-					"i" = "Drop the argument, or use the static ALS route (no dynamic arguments) where it applies."
-				))
-			}
-			dyn_args <- list(
-				Y = Y,
-				Xdyad = Xdyad,
-				Xrow = Xrow,
-				Xcol = Xcol,
-				R = R_als,
-				R_row = R_row_als,
-				R_col = R_col_als,
-				family = family,
-				mode = mode,
-				symmetric = symmetric,
-				dynamic_ab = dynamic_ab,
-				dynamic_uv = dynamic_uv,
-				dynamic_uv_kind = dynamic_uv_kind,
-				dynamic_beta = dynamic_beta,
-				dynamic_beta_kind = dynamic_beta_kind,
-				prior = prior,
-				bootstrap = bootstrap,
-				bootstrap_type = bootstrap_type,
-				bootstrap_block_length = bootstrap_block_length,
-				stability = als_stability,
-				bias_correct = als_estimator,
-				time_index = time_index,
-				max_iter = als_max_iter,
-				tol = if (is.null(als_tol)) 5e-5 else als_tol,
-				verbose = verbose,
-				seed = seed,
-				call = mc
-			)
-			# pass the factor solver only when one was asked for, so the fitter can tell it from its own default
-			if (!is.null(als_lowrank_method)) {
-				dyn_args$lowrank_method <- als_lowrank_method
-			}
-			# pass the sampler switches only when the caller set them; lame_dynamic_als() names those its route cannot honour
-			for (nm in intersect(als_user_args, c("rvar", "cvar", "nvar", "dcor", "dynamic_beta_pool"))) {
-				dyn_args[[nm]] <- get(nm, inherits = FALSE)
-			}
-			# pass the kind of the rule-added intercept, as in the sampler
-			if (!is.null(dynamic_beta_kind_intercept)) dyn_args$beta_kind_intercept <- dynamic_beta_kind_intercept
-			# a sparse or dense binary panel warns (.lame_fast_binary_warn); the sampler's warm start does not
-			if (is.null(als_estimator)) .lame_fast_binary_warn(Y, family, mode, "lame")
-			# quote = TRUE: the list already holds values, and `call` would otherwise be re-evaluated
-			fit <- do.call(lame_dynamic_als, dyn_args, quote = TRUE)
-			fit$call <- mc
-			if (is.null(als_estimator)) .ae_coef_separation_warn(fit)
-			if (!is.null(dynamic_beta_kind_intercept)) {
-				fit$dynamic_beta_kind_by_block <- fit$dynamic$beta_kind_by_block %||%
-					c(intercept = dynamic_beta_kind_intercept)
-			}
-			return(fit)
-		}
-		user_args <- names(as.list(mc))[-1L]
-		forwarded <- c(
-			"Y", "Xdyad", "Xrow", "Xcol", "R", "R_row", "R_col",
-			"family", "mode", "symmetric",
-			"bootstrap", "bootstrap_type",
-			"bootstrap_block_length", "bootstrap_seed",
-			"als_stability", "als_max_iter", "als_tol",
-			"als_lowrank_method", "als_linear_solver",
-			"multistart", "dcor",
-			"verbose", "seed", "method", "intercept", "prior",
-			# the dynamic flags choose between the static and dynamic ALS estimators
-			"dynamic_uv", "dynamic_ab", "dynamic_rho",
-			"dynamic_beta", "dynamic_beta_kind", "dynamic_uv_kind",
-			# cosmetic MCMC args with no ALS equivalent
-			"plot", "model.name"
-		)
-		dropped <- setdiff(user_args, forwarded)
-		if (length(dropped) > 0L) {
-			cli::cli_warn(c(
-				"{.fn lame} {.arg method} = {.val als}: ignored {length(dropped)} arguments that apply only to the MCMC path: {.arg {dropped}}.",
-				"i" = "Use {.code method = \"mcmc\"} (the default) if you need custom MCMC-only features."
-			))
-		}
-		fit <- lame_als(
-			Y = Y,
-			Xdyad = Xdyad,
-			Xrow = Xrow,
-			Xcol = Xcol,
-			R = R_als,
-			family = family,
-			mode = mode,
-			symmetric = symmetric,
-			bootstrap = bootstrap,
-			bootstrap_type = bootstrap_type,
-			bootstrap_block_length = bootstrap_block_length,
-			bootstrap_seed = bootstrap_seed,
-			multistart = multistart,
-			linear_solver = if (is.null(als_linear_solver)) "eigen" else
-				als_linear_solver,
-			max_iter = als_max_iter,
-			tol = if (is.null(als_tol)) 1e-6 else als_tol,
-			verbose = verbose,
-			seed = seed,
-			dcor = dcor,
-			prior = prior
-		)
-		fit$call <- mc
-		return(fit)
-	}
-	# dynamic "ar1" positions start from the deterministic dynamic ALS solution unless start values are given,
-	# since the cold start can settle on too little persistence; prior$als_start = FALSE keeps the cold start.
-	# a start that is not finite or leaves prior$uv_max_abs is dropped
-	als_start_used <- FALSE
-	# a rule-added dynamic intercept keeps the ALS start (its path starts flat at the ALS level)
-	dyn_beta_req <- !is.null(dynamic_beta_user) &&
-		!(is.logical(dynamic_beta_user) && length(dynamic_beta_user) == 1L && isFALSE(dynamic_beta_user))
-	if (is.null(start_vals) && isTRUE(dynamic_uv) && dynamic_uv_kind %in% c("ar1", "t") &&
-			!isTRUE(symmetric) && !identical(mode, "bipartite") &&
-			(family %in% c("normal", "poisson", "binary") && isTRUE(intercept) || identical(family, "ordinal")) &&
-			!isTRUE(dynamic_rho) &&
-			is.null(dynamic_beta_per_actor) && !dyn_beta_req &&
-			!isFALSE(prior[["als_start"]])) {
-		als_call <- .mc_eval
-		als_call$method <- "als"
-		# a "t" chain starts from the AR(1) solution
-		als_call$dynamic_uv_kind <- "ar1"
-		# moving effects with both margins off run as the fit without them (below), and so does their start
-		if (!isTRUE(rvar) && !isTRUE(cvar)) als_call$dynamic_ab <- NULL
-		als_call$verbose <- FALSE
-		als_call$plot <- FALSE
-		als_call$gof <- FALSE
-		for (nm in intersect(
-			names(als_call),
-			c(
-				"nscan", "burn", "odens", "seed", "start_vals", "periodic_save",
-				"out_file", "save_interval", "model.name", "save_log_lik",
-				"posterior_opts", "log_lik_method", "log_lik_path",
-				"log_lik_chunk_size", "keep_snap_draws", "g", "bootstrap",
-				"bootstrap_type", "multistart", "prior"
-			)
-		)) {
-			als_call[[nm]] <- NULL
-		}
-		# the start is the penalised point estimate of the dynamic fast route, asked for on prior
-		als_call$prior <- structure(list(), lame_als_estimator = "none")
-		# its paths take the gaps of time_index as the sampler's do
-		t_als <- proc.time()[["elapsed"]]
-		# a fit that stops short of its criterion still gives a usable start; the checks below drop unusable ones
-		# computed once for all chains of a multi-chain call (.lame_startup_value)
-		als_env <- parent.frame()
-		# ordinal starts from a normal fit to per-period normal scores (periods stick at U = V = 0);
-		# a panel that left actors out starts from a fit of the data it keeps
-		if (identical(family, "ordinal") || !is.null(dropped_actors)) {
-			als_env <- new.env(parent = als_env)
-			assign(
-				".lame_als_latent",
-				if (identical(family, "ordinal")) .lame_zscore_panel(Y) else Y,
-				envir = als_env
-			)
-			assign(".lame_als_xdyad", Xdyad, envir = als_env)
-			assign(".lame_als_xrow", Xrow, envir = als_env)
-			assign(".lame_als_xcol", Xcol, envir = als_env)
-			als_call$Y <- as.name(".lame_als_latent")
-			als_call$Xdyad <- as.name(".lame_als_xdyad")
-			als_call$Xrow <- as.name(".lame_als_xrow")
-			als_call$Xcol <- as.name(".lame_als_xcol")
-		}
-		if (identical(family, "ordinal")) {
-			als_call$family <- "normal"
-			als_call$intercept <- NULL
-			als_call$ordinal_cutpoints <- NULL
-		}
-		als_fit <- .lame_startup_value(
-			"als_start",
-			als_call,
-			function() tryCatch(
-				suppressWarnings(suppressMessages(eval(als_call, als_env))),
-				lame_als_convergence = function(e) e$fit,
-				error = function(e) NULL
-			)
-		)
-		if (!is.null(als_fit)) {
-			sv <- tryCatch(als_start_vals(als_fit), error = function(e) NULL)
-			# the normal fit is on another scale: an ordinal chain keeps only its positions and AR(1) terms
-			if (identical(family, "ordinal") && is.list(sv)) {
-				sv <- sv[intersect(names(sv), c("U", "V", "rho_uv", "sigma_uv"))]
-			}
-			sv_num <- if (is.list(sv)) unlist(
-				lapply(sv, function(z) if (is.numeric(z)) as.numeric(z) else NULL)
-			) else NA_real_
-			uv_cap <- as.numeric(prior$uv_max_abs %||% Inf)
-			sv_ok <- is.list(sv) && !is.null(sv$U) && length(sv_num) > 0L &&
-				all(is.finite(sv_num)) &&
-				max(abs(sv$U), abs(sv[["V"]] %||% 0)) <= uv_cap
-			if (isTRUE(sv_ok)) {
-				start_vals <- sv
-				als_start_used <- TRUE
-				if (isTRUE(verbose)) {
-					cli::cli_inform("Dynamic positions start from a dynamic ALS fit ({round(proc.time()[['elapsed']] - t_als, 1)} s).")
-				}
-			}
-		}
-		rm(als_call, als_fit)
-	}
-	log_lik_method <- match.arg(log_lik_method)
-	keep_snap_draws <- match.arg(keep_snap_draws)
-	# ordinal cutpoints use either data-induced thresholds or explicit MH updates
-	ordinal_cutpoints <- match.arg(ordinal_cutpoints)
-	if (identical(ordinal_cutpoints, "explicit") && family != "ordinal") {
-		cli::cli_warn(c(
-			"{.arg ordinal_cutpoints} = {.val explicit} only takes effect when {.code family = \"ordinal\"}.",
-			"i" = "Argument ignored for {.code family = \"{family}\"}."
-		))
-		ordinal_cutpoints <- "data_induced"
-	}
-	.lame_explicit_ordinal_support(
-		family,
-		ordinal_cutpoints,
-		bip,
-		symmetric,
-		dcor || isTRUE(dynamic_rho)
-	)
-	.lame_validate_score_request(
-		family,
-		ordinal_cutpoints,
-		log_lik_method,
-		isTRUE(save_log_lik) || identical(save_log_lik, "chunked")
-	)
-	if (identical(log_lik_method, "observed_approx") && family == "ordinal" &&
-			!identical(ordinal_cutpoints, "explicit") && (isTRUE(save_log_lik) || identical(save_log_lik, "chunked"))) {
-		# data-induced ordinal scores are read at the observed category shares; say so once per fit
-		cli::cli_inform(c(
-			"i" = "{.arg log_lik_method} = {.val observed_approx}: cumulative-probit scores at cutpoints set from the observed category shares.",
-			"!" = "They are approximate diagnostics, not the rank likelihood the fit uses; {.fn loo} and {.fn waic} refuse them."
+		return(.lame_als_route(
+			Y, Xdyad, Xrow, Xcol, mode, family, intercept, dynamic_rho, dynamic_uv, bootstrap_type,
+			bootstrap, multistart, dynamic_beta, mc, prior, dynamic_beta_per_actor, period_exposure, g,
+			dynamic_uv_kind, bip, symmetric, dynamic_ab, R, R_row, R_col, bootstrap_block_length,
+			bootstrap_seed, als_linear_solver, dynamic_beta_kind, als_stability, als_estimator, time_index,
+			als_max_iter, als_tol, verbose, seed, als_lowrank_method, rvar, cvar, nvar, dcor,
+			dynamic_beta_pool, dynamic_beta_kind_intercept, .lame_input_print, .lame_call_values
 		))
 	}
-	dynamic_beta_pool <- match.arg(dynamic_beta_pool)
-	# dynamic_beta_pool "none" runs per-block updates; "rho", "sigma" and "both" add a hierarchical pool across blocks
-	if (!is.null(time_index)) {
-		if (!is.numeric(time_index)) {
-			cli::cli_abort("{.arg time_index} must be numeric.")
-		}
-		if (any(diff(time_index) <= 0)) {
-			cli::cli_abort("{.arg time_index} must be strictly increasing.")
-		}
-		# unequal gaps use the joint Gaussian sampler
-	}
-	if (!is.null(period_exposure)) {
-		if (!is.numeric(period_exposure) || any(!is.finite(period_exposure)) ||
-				any(period_exposure < 0)) {
-			cli::cli_abort("{.arg period_exposure} must be a non-negative finite numeric vector.")
-		}
-		if (family != "poisson" && any(period_exposure != 1)) {
-			cli::cli_abort(c(
-				"{.arg period_exposure} != 1 is currently meaningful only for {.code family = \"poisson\"}.",
-				"i" = "Got {.val {family}} family with non-trivial exposure.",
-				"i" = "For other families, scale {.arg Y} manually or use a covariate offset."
-			))
-		}
-	}
-	# poisson exposures are active only when some value differs from one
-	poisson_exposure_active <- !is.null(period_exposure) &&
-		identical(family, "poisson") &&
-		any(period_exposure != 1)
-	# dynamic_beta_per_actor: pairwise contrast FFBS with sum-to-zero per period
-	per_actor_identifiability <- match.arg(per_actor_identifiability)
-	keep_per_actor <- match.arg(keep_per_actor)
-	per_actor_active <- !is.null(dynamic_beta_per_actor)
-	if (per_actor_active) {
-		if (!is.character(dynamic_beta_per_actor) ||
-				!dynamic_beta_per_actor %in% c("row", "col")) {
-			cli::cli_abort("{.arg dynamic_beta_per_actor} must be one of {.val NULL}, {.val row}, or {.val col}.")
-		}
-		if (isTRUE(symmetric)) cli::cli_abort("Actor-specific row or column coefficient paths require a directed or bipartite model.")
-		if (!is.null(time_index) && any(abs(diff(as.numeric(time_index)) - 1) > 1e-10))
-			cli::cli_abort("Actor-specific coefficient paths currently require unit-spaced periods.")
-		if (!is.numeric(per_actor_covariate_idx) || length(per_actor_covariate_idx) != 1L ||
-				!is.finite(per_actor_covariate_idx) || per_actor_covariate_idx != floor(per_actor_covariate_idx) ||
-				per_actor_covariate_idx < 1L) {
-			cli::cli_abort("{.arg per_actor_covariate_idx} must be a positive integer.")
-		}
-	}
-	# max_seconds and checkpointing
-	if (!is.null(max_seconds) && (!is.numeric(max_seconds) || max_seconds <= 0)) {
-		cli::cli_abort("{.arg max_seconds} must be a positive number or {.val Inf}.")
-	}
-	if (!is.null(checkpoint_path)) {
-		ck_dir <- dirname(checkpoint_path)
-		if (!dir.exists(ck_dir)) dir.create(ck_dir, recursive = TRUE, showWarnings = FALSE)
-	}
-	if (!is.numeric(checkpoint_every) || checkpoint_every <= 0) {
-		cli::cli_abort("{.arg checkpoint_every} must be a positive integer.")
-	}
+	# the warm start of moving positions: the dynamic ALS solution, since a cold start can settle on too
+	# little persistence
+	step_out <- .lame_als_warm_start(
+		intercept, dynamic_beta_user, start_vals, dynamic_uv, dynamic_uv_kind, symmetric, mode, family,
+		dynamic_rho, dynamic_beta_per_actor, prior, .mc_eval, rvar, cvar, dropped_actors, Y, Xdyad, Xrow,
+		Xcol, verbose, parent.frame()
+	)
+	als_start_used <- step_out$als_start_used; dyn_beta_req <- step_out$dyn_beta_req
+	als_start_can <- step_out$als_start_can; start_vals <- step_out$start_vals
+	rm(step_out)
+	step_out <- .lame_check_run_options(
+		log_lik_method, keep_snap_draws, ordinal_cutpoints, family, bip, symmetric, dcor, dynamic_rho,
+		save_log_lik, dynamic_beta_pool, time_index, period_exposure, dynamic_beta_per_actor,
+		per_actor_identifiability, keep_per_actor, per_actor_covariate_idx, max_seconds, checkpoint_every
+	)
+	log_lik_method <- step_out$log_lik_method; keep_snap_draws <- step_out$keep_snap_draws
+	ordinal_cutpoints <- step_out$ordinal_cutpoints; dynamic_beta_pool <- step_out$dynamic_beta_pool
+	poisson_exposure_active <- step_out$poisson_exposure_active
+	per_actor_identifiability <- step_out$per_actor_identifiability; keep_per_actor <- step_out$keep_per_actor
+	per_actor_active <- step_out$per_actor_active
+	rm(step_out)
 	.lame_terminated_early <- FALSE
-	# convert a 3d Y array to list format
-	if (is.array(Y) && length(dim(Y)) == 3L) {
-		dn <- dimnames(Y)
-		Y <- lapply(seq_len(dim(Y)[3]), function(t) {
-			mat <- Y[, , t]
-			if (!is.null(dn)) {
-				rownames(mat) <- dn[[1]]
-				colnames(mat) <- dn[[2]]
-			}
-			mat
-		})
-		if (!is.null(dn) && !is.null(dn[[3]])) {
-			names(Y) <- dn[[3]]
-		}
-	}
-	# split a 4-D Xdyad ([n, n, p, T], the amen layout) into a list of [n, n, p] arrays, keeping slice names
-	if (!is.null(Xdyad) && is.array(Xdyad) && length(dim(Xdyad)) == 4L) {
-		dn <- dimnames(Xdyad)
-		Xdyad <- lapply(seq_len(dim(Xdyad)[4L]), function(tt) {
-			sl <- array(Xdyad[, , , tt], dim = dim(Xdyad)[1:3])
-			if (!is.null(dn)) dimnames(sl) <- dn[1:3]
-			sl
-		})
-		if (!is.null(dn) && !is.null(dn[[4L]])) names(Xdyad) <- dn[[4L]]
-	}
-	# validate Y and the key MCMC arguments up front
-	if (!is.list(Y) || length(Y) == 0L) {
-		cli::cli_abort("{.arg Y} must be a non-empty list of relational matrices (or a 3D array).")
-	}
-	obs_y <- unlist(lapply(Y, function(y) y[is.finite(y)]), use.names = FALSE)
-	if (length(obs_y) == 0L) {
-		cli::cli_abort("{.arg Y} has no observed (non-missing, finite) values.")
-	}
-	if (length(nscan) != 1L || anyNA(nscan) || nscan < 1L) {
-		cli::cli_abort("{.arg nscan} must be a positive integer (post-burn-in iterations).")
-	}
-	if (length(burn) != 1L || anyNA(burn) || burn < 0L) {
-		cli::cli_abort("{.arg burn} must be a non-negative integer.")
-	}
-	if (length(odens) != 1L || anyNA(odens) || odens < 1L || odens > nscan) {
-		cli::cli_abort(c(
-			"{.arg odens} must be a positive integer no greater than {.arg nscan} = {nscan}.",
-			"i" = "Otherwise no posterior draws would be stored."
-		))
-	}
-	# poisson responses are non-negative integer counts
-	if (family == "poisson") .lame_check_poisson_counts(obs_y)
-	# a constant response cannot be fit under any family (as in ame())
-	{
-		eff_y <- if (family %in% "binary") 1 * (obs_y > 0) else obs_y
-		if (length(unique(eff_y)) == 1L) {
-			cli::cli_abort(c(
-				"{.arg Y} is constant; there is no relational variation to model.",
-				"i" = "Every observed cell equals {.val {unique(eff_y)}}."
-			))
-		}
-	}
-	# binary threshold via 1*(y>0); warn when counts are collapsed
-	if (family %in% "binary") {
-		uy <- unique(obs_y)
-		if (any(!uy %in% c(0, 1))) {
-			cli::cli_warn(c(
-				"{.arg family} = {.val {family}} but {.arg Y} contains values other than 0/1.",
-				"i" = "{.arg Y} will be thresholded to {.code 1 * (Y > 0)}; if you meant counts, use {.val poisson}, or {.val ordinal}/{.val normal} as appropriate."
-			))
-		}
-	}
-	if (family == "normal") {
-		uy <- unique(obs_y)
-		if (length(uy) <= 2L && all(uy %in% c(0, 1))) {
-			cli::cli_inform(c(
-				"i" = "{.arg Y} looks binary (values in {.val {{0, 1}}}) but {.arg family} = {.val normal}.",
-				"i" = "If this is a 0/1 network, pass {.code family = \"binary\"}."
-			))
-		}
-	}
-	if (burn > nscan) {
-		cli::cli_warn(c(
-			"{.arg burn} = {burn} is greater than {.arg nscan} = {nscan}.",
-			"i" = "Most iterations will be discarded; consider {.arg burn} <= {.arg nscan}."
-		))
-	}
-	# AR(1) dynamics need at least two time slices
-	if ((isTRUE(dynamic_uv) || isTRUE(dynamic_ab) || isTRUE(dynamic_rho)) && length(Y) < 2L) {
-		cli::cli_abort(c(
-			"{.arg dynamic_uv}, {.arg dynamic_ab}, and {.arg dynamic_rho} require at least 2 time periods.",
-			"i" = "Got {length(Y)} slice{?s}; use {.fn ame} for a single cross-section, or supply more periods."
-		))
-	}
-	# events per actor-period, the information that per-period effects, the level of a saturating
-	# panel and the dyadic correlation rest on; warn up front when per-period effects are prior-driven
-	.per_actor_period <- NA_real_
-	.per_actor_total <- NA_real_
-	if (family %in% c("binary", "poisson") && is.list(Y) && length(Y) >= 2L) {
-		.events_per_period <- suppressWarnings(vapply(Y, function(m) {
-			sum(as.matrix(m) > 0, na.rm = TRUE)
-		}, numeric(1)))
-		.rows_per_period <- vapply(Y, NROW, numeric(1))
-		.events_per_actor_period <- ifelse(
-			.rows_per_period > 0,
-			.events_per_period / pmax(.rows_per_period, 1),
-			NA_real_
-		)
-		.per_actor_period <- mean(.events_per_actor_period, na.rm = TRUE)
-		# events per row actor over the panel, an actor present in fewer periods counting at its own share
-		.row_names <- lapply(Y, rownames)
-		.n_row_actors <- if (all(!vapply(.row_names, is.null, logical(1)))) {
-			length(unique(unlist(.row_names)))
-		} else max(.rows_per_period)
-		if (.n_row_actors > 0) .per_actor_total <- sum(.events_per_period, na.rm = TRUE) / .n_row_actors
-	}
-	# a supplied effects prior (Sab0, eta0 or etaab): the effect variances are reported under it
-	.ab_prior_supplied <- .lame_ab_prior_given(.lame_input_prior)
-	# what the fit will not report, said before it runs
-	for (st_ in .lame_ab_statements(list(
-		family = family,
-		mode = if (bip) "bipartite" else "unipartite",
-		dynamic_ab = isTRUE(dynamic_ab),
-		events_per_actor_period = .per_actor_period,
-		prior_supplied = .ab_prior_supplied,
-		R = R,
-		ab_prior_text = .lame_ab_prior_text(list(prior = .lame_input_prior))
-	))) {
-		cli::cli_inform(c("i" = "{st_}"))
-	}
-	# the dynamic position kernel whitens each dyad's residual pair by one rho, so it cannot carry a period-varying rho
-	if (isTRUE(dcor) && !isTRUE(bip) && !isTRUE(symmetric) && isTRUE(dynamic_uv) &&
-			isTRUE(dynamic_rho)) {
-		cli::cli_abort(c(
-			"{.arg dynamic_rho} is not available with {.arg dynamic_uv = TRUE}.",
-			"i" = "The dynamic position kernel whitens each dyad pair by a single {.code rho}; fit static positions ({.code dynamic_uv = FALSE}) for a period-varying {.code rho}."
-		))
-	}
-	# note a panel with few mutual dyads; this does not change the likelihood
-	if (isTRUE(dcor) && !isTRUE(bip) && !isTRUE(symmetric) &&
-			family %in% c("binary", "poisson") && is.list(Y) && length(Y) >= 1L) {
-		.mutual_per_period <- suppressWarnings(vapply(Y, function(m) {
-			m <- as.matrix(m)
-			if (nrow(m) != ncol(m)) return(NA_real_)
-			sum(m > 0 & t(m) > 0, na.rm = TRUE) / 2
-		}, numeric(1)))
-		.mutual <- mean(.mutual_per_period, na.rm = TRUE)
-		if (is.finite(.mutual) && .mutual < 1) {
-			cli::cli_inform(c(
-				"i" = "This panel has about {round(.mutual, 1)} mutual dyads per period, so the data inform the dyadic correlation {.code rho} mainly through the absence of mutual ties.",
-				"i" = .lame_rho_few_mutual_text
-			))
-		}
-		# fewer than 30 mutual dyads in total, with at least one per period on average
-		.mutual_total <- sum(.mutual_per_period, na.rm = TRUE)
-		if (is.finite(.mutual) && .mutual >= 1 && .mutual_total < 30) {
-			cli::cli_inform(c(
-				"i" = "This panel has {round(.mutual_total)} mutual dyads in total, so the data inform the dyadic correlation {.code rho} mainly through the absence of mutual ties.",
-				"i" = .lame_rho_few_mutual_text
-			))
-		}
-	}
-	if (isTRUE(dynamic_rho)) {
-		if (isTRUE(bip) || isTRUE(symmetric) || !isTRUE(dcor)) {
-			cli::cli_abort("{.arg dynamic_rho} is for directed unipartite models with {.arg dcor = TRUE}.")
-		}
-		if (!identical(family, "normal")) {
-			cli::cli_abort("{.arg dynamic_rho} is for {.code family = \"normal\"}.")
-		}
-	}
-	# dynamic_beta needs at least two periods, like the other dynamics
-	if (!is.null(dynamic_beta) &&
-			!(is.logical(dynamic_beta) && length(dynamic_beta) == 1L && isFALSE(dynamic_beta)) &&
-			length(Y) < 2L) {
-		cli::cli_abort(c(
-			"{.arg dynamic_beta} requires at least 2 time periods.",
-			"i" = "Got {length(Y)} slice{?s}; use {.fn ame} for a single cross-section."
-		))
-	}
-	if (isTRUE(bip)) .lame_refuse_bipartite_suv0(prior)
-	if (isTRUE(symmetric) && !isTRUE(bip) && is.list(prior)) .lame_refuse_symmetric_suv0(prior)
-	if (!isTRUE(symmetric) && !isTRUE(bip) && is.list(prior)) {
-		if (is.null(R) || R < 1L) .lame_refuse_unused_suv0(prior, "the model has no multiplicative effects (R = 0)")
-		else if (isTRUE(dynamic_uv)) .lame_refuse_unused_suv0(
-			prior,
-			"moving positions have an AR(1) prior with their own variance (sigma_uv_shape, sigma_uv_scale), not an inverse-Wishart covariance"
-		)
-	}
+	step_out <- .lame_check_panel(
+		Y, Xdyad, nscan, burn, odens, family, dynamic_uv, dynamic_ab, dynamic_rho, prior,
+		.lame_input_prior, bip, R, dcor, symmetric, dynamic_beta
+	)
+	Y <- step_out$Y; Xdyad <- step_out$Xdyad; dynamic_rho <- step_out$dynamic_rho
+	.per_actor_period <- step_out$.per_actor_period; .per_actor_total <- step_out$.per_actor_total
+	.ab_prior_supplied <- step_out$.ab_prior_supplied; dcor <- step_out$dcor
+	.rho_no_pairs <- step_out$.rho_no_pairs
+	rm(step_out)
 	# unknown prior-list keys usually mean a typo
 	if (length(prior) > 0L && !is.null(names(prior))) {
 		known_prior <- c(
@@ -3473,1279 +3183,146 @@ lame <- function(
 			"uv_split_move", "ordinal_scale_move", "binary_scale_move", "binary_scale_every", "als_start",
 			"chain_extensions"
 		)
-		bad <- setdiff(names(prior), known_prior)
-		if (length(bad) > 0L) {
-			cli::cli_warn(c(
-				"Unknown {.arg prior} list element{?s}: {.val {bad}}.",
-				"i" = "Recognised names: {.val {known_prior}}.",
-				"i" = "Note: {.code g} is a top-level argument to {.fn lame}, not a {.arg prior} entry."
-			))
-		}
+		if (!.lame_prior_carried) .core_prior_unknown_keys(prior, known_prior, "lame")
 	}
-	.lame_chain_check_prior(prior)
-	for (nm_ in c("uv_split_move", "ordinal_scale_move", "binary_scale_move")) {
-		if (!is.null(prior[[nm_]]) && (!is.logical(prior[[nm_]]) || length(prior[[nm_]]) != 1L || is.na(prior[[nm_]])))
-			cli::cli_abort(paste0("prior$", nm_, " must be TRUE or FALSE."))
-	}
-	if (!is.null(prior[["binary_scale_every"]]) &&
-			(!is.numeric(prior[["binary_scale_every"]]) || length(prior[["binary_scale_every"]]) != 1L ||
-					!is.finite(prior[["binary_scale_every"]]) || prior[["binary_scale_every"]] < 1 ||
-					prior[["binary_scale_every"]] != floor(prior[["binary_scale_every"]])))
-		cli::cli_abort("prior$binary_scale_every must be a positive whole number.")
-	# posterior_opts: warn on unknown keys and accept save_UV (as in ame()) as an alias for save_UV_draws
-	if (!is.null(posterior_opts)) {
-		if (!is.list(posterior_opts)) {
-			cli::cli_abort(c(
-				"{.arg posterior_opts} must be a list.",
-				"i" = "Build it with {.fn posterior_options}, e.g. {.code posterior_opts = posterior_options(save_UV = TRUE)}."
-			))
-		}
-		known_posterior_opts <- c(
-			"save_UV", "save_UV_draws", "save_ab",
-			"thin_UV", "thin_ab"
-		)
-		bad_opts <- setdiff(names(posterior_opts), known_posterior_opts)
-		if (length(bad_opts) > 0L) {
-			cli::cli_warn(c(
-				"Unknown {.arg posterior_opts} list element{?s}: {.val {bad_opts}}.",
-				"i" = "Recognised names: {.val {known_posterior_opts}}."
-			))
-		}
-		if (isTRUE(posterior_opts$save_UV)) {
-			posterior_opts$save_UV_draws <- TRUE
-		}
-		if (isTRUE(posterior_opts$save_ab)) {
-			thin_ab <- posterior_opts[["thin_ab"]] %||% 1L
-			if (!is.numeric(thin_ab) || length(thin_ab) != 1L ||
-					!is.finite(thin_ab) || thin_ab < 1 || thin_ab != floor(thin_ab)) {
-				cli::cli_abort("{.code posterior_opts$thin_ab} must be a positive integer.")
-			}
-			posterior_opts$thin_ab <- as.integer(thin_ab)
-		}
-	}
-	# post-hoc gof(), posterior simulation and the pointwise log-likelihood need the saved additive and
-	# latent draws, so keep them by default; a latent cube too large to keep is dropped further down
-	posterior_opts_default <- is.null(posterior_opts)
-	if (posterior_opts_default) {
-		posterior_opts <- list(save_ab = TRUE, thin_ab = 1L, save_UV_draws = TRUE)
-	}
-	if (isTRUE(periodic_save) && is.null(out_file)) {
-		cli::cli_abort(c(
-			"{.arg periodic_save} = TRUE requires an {.arg out_file} path.",
-			"i" = "Supply {.arg out_file} or set {.arg periodic_save} = FALSE."
-		))
-	}
-	if (nscan %% odens != 0) { cli::cli_abort("{.arg nscan} must be a multiple of {.arg odens}.")}
+	step_out <- .lame_check_prior_opts(
+		prior, posterior_opts, periodic_save, out_file, nscan, odens
+	)
+	posterior_opts <- step_out$posterior_opts; posterior_opts_default <- step_out$posterior_opts_default
+	rm(step_out)
 	# set the seed locally and restore the global RNG stream on exit
 	.had_seed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
 	.old_seed <- if (.had_seed) get(".Random.seed", envir = globalenv()) else NULL
-	on.exit({
-		if (.had_seed) {
-			assign(".Random.seed", .old_seed, envir = globalenv())
-		} else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
-			rm(".Random.seed", envir = globalenv())
-		}
-	}, add = TRUE)
+	on.exit(.core_seed_restore(.had_seed, .old_seed), add = TRUE)
 	set.seed(seed)
-	# actors are identified by the row/column names of Y; unnamed matrices get default names,
-	# assuming a fixed actor composition
-	y_named <- vapply(Y, function(y) {
-		!is.null(rownames(y)) || !is.null(colnames(y))
-	}, logical(1))
-	if (!any(y_named)) {
-		# give Y and every covariate array the same default actor names
-		nr0 <- nrow(Y[[1]]); nc0 <- ncol(Y[[1]])
-		row_names_def <- if (bip) paste0("row", seq_len(nr0)) else paste0("a", seq_len(nr0))
-		col_names_def <- if (bip) paste0("col", seq_len(nc0)) else row_names_def
-		Y <- lapply(Y, function(y) {
-			rownames(y) <- row_names_def; colnames(y) <- col_names_def; y
-		})
-		.apply_default_dimnames <- function(arr, row_nm, col_nm) {
-			if (is.null(arr)) return(arr)
-			d <- dim(arr)
-			if (length(d) == 2L) {
-				if (d[1] == length(row_nm)) rownames(arr) <- row_nm
-				if (d[2] == length(col_nm)) colnames(arr) <- col_nm
-			} else if (length(d) == 3L) {
-				dn <- dimnames(arr); if (is.null(dn)) dn <- list(NULL, NULL, NULL)
-				if (d[1] == length(row_nm) && is.null(dn[[1]])) dn[[1]] <- row_nm
-				if (d[2] == length(col_nm) && is.null(dn[[2]])) dn[[2]] <- col_nm
-				dimnames(arr) <- dn
-			}
-			arr
-		}
-		if (!is.null(Xdyad)) {
-			Xdyad <- lapply(Xdyad, .apply_default_dimnames, row_names_def, col_names_def)
-		}
-		if (!is.null(Xrow)) {
-			Xrow <- lapply(
-				Xrow,
-				.apply_default_dimnames,
-				row_names_def,
-				colnames(Xrow[[1]]) %||% character(0)
-			)
-		}
-		if (!is.null(Xcol)) {
-			Xcol <- lapply(
-				Xcol,
-				.apply_default_dimnames,
-				col_names_def,
-				colnames(Xcol[[1]]) %||% character(0)
-			)
-		}
-	} else if (!all(y_named)) {
-		cli::cli_abort(c(
-			"Some {.arg Y} slices carry actor names and others do not.",
-			"i" = "Give every slice row/column names, or leave them all unnamed (names are then generated automatically)."
-		))
-	} else {
-		# covariate arrays without dimnames take Y's per-slice dimnames, so list_to_array sorts X and Y the same way.
-		# Xcol inherits colnames(Y); Xrow and the first dimension of Xdyad inherit rownames(Y)
-		.inherit_dimnames <- function(X, row_nm, col_nm) {
-			if (is.null(X)) return(X)
-			lapply(seq_along(X), function(t) {
-				arr <- X[[t]]
-				if (is.null(arr)) return(arr)
-				rn <- row_nm[[t]] ; cn <- col_nm[[t]]
-				d <- dim(arr)
-				if (length(d) == 2L) {
-					if (is.null(rownames(arr)) && !is.null(rn) && d[1] == length(rn))
-						rownames(arr) <- rn
-					if (is.null(colnames(arr)) && !is.null(cn) && d[2] == length(cn))
-						colnames(arr) <- cn
-				} else if (length(d) == 3L) {
-					dn <- dimnames(arr); if (is.null(dn)) dn <- list(NULL, NULL, NULL)
-					if (is.null(dn[[1L]]) && !is.null(rn) && d[1] == length(rn))
-						dn[[1L]] <- rn
-					if (is.null(dn[[2L]]) && !is.null(cn) && d[2] == length(cn))
-						dn[[2L]] <- cn
-					dimnames(arr) <- dn
-				}
-				arr
-			})
-		}
-		y_rn <- lapply(Y, rownames)
-		y_cn <- lapply(Y, colnames)
-		y_no <- vector("list", length(Y))
-		if (!is.null(Xdyad)) Xdyad <- .inherit_dimnames(Xdyad, y_rn, y_cn)
-		if (!is.null(Xrow)) Xrow <- .inherit_dimnames(Xrow, y_rn, y_no)
-		if (!is.null(Xcol)) Xcol <- .inherit_dimnames(Xcol, y_cn, y_no)
-	}
-	# a covariate that is entirely NA in every period can never be identified
-	.lame_cov_na_audit <- function(lst, nm, dyadic) {
-		if (is.null(lst) || !is.list(lst) || length(lst) == 0L) return(FALSE)
-		has_na <- any(vapply(lst, anyNA, logical(1L)))
-		p <- max(vapply(lst, function(x) {
-			d <- dim(x)
-			if (dyadic && length(d) == 3L) d[3L] else if (!dyadic && length(d) == 2L) d[2L] else 1L
-		}, numeric(1L)))
-		for (j in seq_len(p)) {
-			# count only periods whose shape carries slice j (a 2-D dyadic element is a single covariate)
-			slice_na <- vapply(lst, function(x) {
-				d <- dim(x)
-				if (dyadic && length(d) == 3L && d[3L] >= j) return(all(is.na(x[, , j])))
-				if (dyadic && length(d) == 2L && j == 1L) return(all(is.na(x)))
-				if (!dyadic && length(d) == 2L && d[2L] >= j) return(all(is.na(x[, j])))
-				NA
-			}, logical(1L))
-			slice_na <- slice_na[!is.na(slice_na)]
-			if (length(slice_na) > 0L && all(slice_na)) {
-				cli::cli_abort(c(
-					"{.arg {nm}} covariate {.val {j}} is entirely NA in every period.",
-					"i" = "An all-NA covariate cannot be identified; drop it or supply values."
-				))
-			}
-		}
-		has_na
-	}
-	.lame_cov_na_audit(Xdyad, "Xdyad", dyadic = TRUE)
-	.lame_cov_na_audit(Xrow, "Xrow", dyadic = FALSE)
-	.lame_cov_na_audit(Xcol, "Xcol", dyadic = FALSE)
-	# per-period checks on Y: rectangular slices need mode = "bipartite", and duplicated actor
-	# names would scramble the name-based alignment below
-	for (tt in seq_along(Y)) {
-		if (!bip && nrow(Y[[tt]]) != ncol(Y[[tt]])) {
-			cli::cli_abort(c(
-				"{.arg Y} period {tt} is rectangular ({nrow(Y[[tt]])} x {ncol(Y[[tt]])}) but {.arg mode} = {.val unipartite}.",
-				"i" = "Pass {.code mode = \"bipartite\"} for two-mode (rectangular) networks."
-			))
-		}
-		dup <- unique(c(
-			rownames(Y[[tt]])[duplicated(rownames(Y[[tt]]))],
-			colnames(Y[[tt]])[duplicated(colnames(Y[[tt]]))]
-		))
-		if (length(dup) > 0L) {
-			cli::cli_abort(c(
-				"{.arg Y} period {tt} has duplicated actor name{?s}: {.val {head(dup, 5)}}.",
-				"i" = "Actors are aligned by name across periods; every actor needs a unique name."
-			))
-		}
-	}
-	# actor sets
-	if (bip) {
-		row_actor_by_yr <- lapply(Y, rownames)
-		colActorByYr <- lapply(Y, colnames)
-		rowActorSet <- sort(unique(unlist(row_actor_by_yr)))
-		colActorSet <- sort(unique(unlist(colActorByYr)))
-		nA <- length(rowActorSet)
-		nB <- length(colActorSet)
-		# overlapping bipartite row and column names would label two different actors with the same key
-		overlap <- intersect(rowActorSet, colActorSet)
-		if (length(overlap) > 0L) {
-			more <- if (length(overlap) > 5L) sprintf(" (and %d more)", length(overlap) - 5L) else ""
-			cli::cli_warn(c(
-				"{.arg mode} = {.val bipartite} but {length(overlap)} actor label{?s} appear{?s/} on both the row and column sides: {.val {head(overlap, 5)}}{more}.",
-				"i" = "In bipartite networks the row and column actor sets should be disjoint; APM and BPM will carry the same label but refer to different actors.",
-				"i" = "Rename to disambiguate (e.g. prefix row actors with {.val r_} and column actors with {.val c_}) or refit with {.code mode = \"unipartite\"} if the data is square."
-			))
-		}
-		n <- nA
-		actorSet <- rowActorSet
-		actorByYr <- row_actor_by_yr
-	} else {
-		actorByYr <- lapply(Y, rownames)
-		actorSet <- sort(unique(unlist(actorByYr)))
-		n <- length(actorSet)
-		nA <- nB <- n
-	}
-	.lame_presence_matrix <- function(actor_set, actors_by_period) {
-		out <- matrix(
-			FALSE,
-			length(actor_set),
-			length(actors_by_period),
-			dimnames = list(actor_set, names(Y))
-		)
-		for (tt in seq_along(actors_by_period)) {
-			out[actors_by_period[[tt]], tt] <- TRUE
-		}
-		out
-	}
-	.lame_transition_eligible <- function(presence) {
-		out <- matrix(
-			FALSE,
-			nrow(presence),
-			ncol(presence),
-			dimnames = dimnames(presence)
-		)
-		if (ncol(presence) > 1L) {
-			out[, -1L] <- presence[, -1L, drop = FALSE] &
-				presence[, -ncol(presence), drop = FALSE]
-		}
-		out
-	}
-	if (bip) {
-		snap_eligible_u <- .lame_transition_eligible(
-			.lame_presence_matrix(rowActorSet, row_actor_by_yr)
-		)
-		snap_eligible_v <- .lame_transition_eligible(
-			.lame_presence_matrix(colActorSet, colActorByYr)
-		)
-	} else {
-		snap_presence <- .lame_presence_matrix(actorSet, actorByYr)
-		snap_eligible_u <- .lame_transition_eligible(snap_presence)
-		snap_eligible_v <- snap_eligible_u
-	}
-
-	# save points
-	save_points <- .ame_sweeps_every(odens, burn, nscan + burn)
-	save_points <- save_points[round(quantile(1:length(save_points), probs = seq(save_interval, 1, save_interval)))]
-
-	check_format(Y = Y, Xdyad = Xdyad, Xrow = Xrow, Xcol = Xcol)
-
-	N <- length(Y) ; pd_labs <- names(Y)
-	# time_index and period_exposure need one entry per period
-	if (!is.null(time_index) && length(time_index) != N) {
-		cli::cli_abort(c(
-			"{.arg time_index} must have one entry per period.",
-			"i" = "{.arg Y} has {N} period{?s}, but {.arg time_index} has {length(time_index)}."
-		))
-	}
-	if (!is.null(period_exposure) && length(period_exposure) != N) {
-		cli::cli_abort(c(
-			"{.arg period_exposure} must have one entry per period.",
-			"i" = "{.arg Y} has {N} period{?s}, but {.arg period_exposure} has {length(period_exposure)}."
-		))
-	}
-	if (!is.null(period_exposure)) for (t in which(period_exposure == 0)) {
-		observed <- Y[[t]]
-		if (!bip) diag(observed) <- NA_real_
-		if (any(observed != 0, na.rm = TRUE))
-			cli::cli_abort(c(
-				"An observed positive count requires strictly positive {.arg period_exposure}.",
-				"i" = "Zero exposure is valid only when every observed count in that period is zero."
-			))
-	}
-	.lame_sym_y <- FALSE
-	if (!bip) {
-		Y <- lapply(Y, function(y) {diag(y) <- NA; return(y)})
-		# symmetric data under the directed model: with a dyadic correlation its posterior concentrates near one
-		# (refused for the normal family once the design is built)
-		if (!isTRUE(symmetric)) {
-			# per period: NA when no dyad has both cells observed, else whether every observed pair agrees
-			sym_stat <- vapply(Y, function(y) {
-				off <- y - t(y)
-				f <- is.finite(off)
-				if (!any(f)) NA else max(abs(off[f])) <= 1e-8
-			}, logical(1))
-			if (any(!is.na(sym_stat)) && all(sym_stat[!is.na(sym_stat)])) {
-				.lame_sym_y <- TRUE
-			}
-		}
-	}
-
-	# a count sampler's default effects prior: one actor's weight at the fast route's effects
-	# covariance for this call (.ame_pois_effects_prior)
-	if (identical(family, "poisson") && !.lame_ab_prior_given(prior)) {
-		prior <- .lame_startup_value(
-			"pois_prior",
-			list(prior, Y, Xdyad, Xrow, Xcol, R, mode, symmetric),
-			function() .ame_pois_effects_prior(prior, Y, Xdyad, Xrow, Xcol, R, mode, symmetric, longitudinal = TRUE)
-		)
-	}
-	# the start-up values of a multi-chain call are all computed by now
-	.lame_startup_done()
-
-	# convert into large array format
-	if (bip) {
-		arrayObj <- list_to_array_bipartite(rowActorSet, colActorSet, Y, Xdyad, Xrow, Xcol)
-	} else {
-		arrayObj <- list_to_array(actorSet, Y, Xdyad, Xrow, Xcol)
-	}
-	Y <- arrayObj$Y ; Xdyad <- arrayObj$Xdyad ; Xrow <- arrayObj$Xrow
-	Xcol <- arrayObj$Xcol ; rm(arrayObj)
-	# a symmetric model uses each distinct node covariate of Xrow and Xcol once, under a unique
-	# name; when Xcol adds one or a name repeats, Xrow carries the merged set (R/design_array.R).
-	# both were checked and placed on the actors by name above
-	if (isTRUE(symmetric) && !bip && !(is.null(Xrow) && is.null(Xcol))) {
-		periods <- function(X) if (!is.null(X)) lapply(seq_len(dim(X)[3L]), function(t) {
-			matrix(X[, , t], dim(X)[1L], dim(X)[2L], dimnames = dimnames(X)[1:2])
-		})
-		sym_cov <- .lame_symmetric_node_covariates(periods(Xrow), periods(Xcol))
-		if (sym_cov$changed) {
-			dn <- dimnames(if (is.null(Xrow)) Xcol else Xrow)
-			Xrow <- array(
-				unlist(sym_cov$X, use.names = FALSE),
-				c(length(dn[[1L]]), length(sym_cov$stems), length(sym_cov$X)),
-				dimnames = list(dn[[1L]], sym_cov$stems, dn[[3L]])
-			)
-			Xcol <- NULL
-		}
-	}
-	if (bip && is.list(Xdyad) && !is.null(Xdyad) && length(Xdyad) > 0) {
-		pd_tmp <- dim(Xdyad[[1]])[3]
-		# keep the per-slice covariate names of the first period
-		slice_names <- dimnames(Xdyad[[1]])[[3]]
-		Xdyad_4d <- array(
-			NA,
-			dim = c(nA, nB, pd_tmp, length(Xdyad)),
-			dimnames = list(NULL, NULL, slice_names, NULL)
-		)
-		for (tt in seq_along(Xdyad)) {
-			Xdyad_4d[, , , tt] <- Xdyad[[tt]]
-		}
-		Xdyad <- Xdyad_4d
-		rm(Xdyad_4d)
-	}
-	if (bip) {
-		# a cell whose covariates are missing (an actor absent from a period) is treated as unobserved
-		# with its covariates set to zero, as in the unipartite design builder
-		n_na_before <- sum(is.na(Y))
-		if (is.array(Xdyad) && length(dim(Xdyad)) == 4L && anyNA(Xdyad)) {
-			for (tt in seq_len(dim(Xdyad)[4L])) {
-				Xt <- Xdyad[, , , tt, drop = FALSE]
-				na_cov <- apply(is.na(Xt), c(1L, 2L), any)
-				if (any(na_cov)) {
-					Yt <- Y[, , tt]
-					Yt[na_cov] <- NA
-					Y[, , tt] <- Yt
-					Xt[is.na(Xt)] <- 0
-					Xdyad[, , , tt] <- Xt
-				}
-			}
-		}
-		if (is.array(Xrow) && length(dim(Xrow)) == 3L && anyNA(Xrow)) {
-			for (tt in seq_len(dim(Xrow)[3L])) {
-				na_row <- apply(is.na(Xrow[, , tt, drop = FALSE]), 1L, any)
-				if (any(na_row)) Y[na_row, , tt] <- NA
-			}
-			Xrow[is.na(Xrow)] <- 0
-		}
-		if (is.array(Xcol) && length(dim(Xcol)) == 3L && anyNA(Xcol)) {
-			for (tt in seq_len(dim(Xcol)[3L])) {
-				na_col <- apply(is.na(Xcol[, , tt, drop = FALSE]), 1L, any)
-				if (any(na_col)) Y[, na_col, tt] <- NA
-			}
-			Xcol[is.na(Xcol)] <- 0
-		}
-		.lame_inform_cov_na(sum(is.na(Y)) - n_na_before)
-	}
-	# g-prior parameter when not provided; `g` may be a scalar or a per-coefficient vector
-	g_default <- length(g) == 1L && is.na(g)
-	if (g_default) {
-		# Zellner's g-prior default: for the unipartite panel prior g carries the unit of the response
-		# (n^2 times its variance, as in ame()); bipartite and per-actor fits use g = n^2 since their prior is N(0, g s2)
-		g <- n^2 * (if (isTRUE(bip) || !is.null(dynamic_beta_per_actor)) 1 else .lame_unit_var(Y, family))
-	}
-	# the unit of the response: 1 where the link fixes the latent scale, the response variance for the normal family.
-	# starting values, several prior variances and the rails of the dynamic priors are written in it
-	unit_var <- .lame_unit_var(Y, family)
-	unit_sd <- sqrt(unit_var)
-	weight_prior_var <- .lame_weight_prior_var(Y, family)
-	rail_units <- .lame_rail_units(Y, family, bip, symmetric)
-	# the interaction matrix is cut at 100 units of the response unless prior$G_max is set
-	g_rail_default <- 100 * rail_units$G
-	# prior variance of the initial dynamic coefficients: 10 in the unit of the response
-	beta0_var_default <- .lame_beta0_var_default(Y, family)
-
-	if (is.element(family, c("binary"))) { Y <- 1 * (Y > 0) }
-
-	ab_obs_mask <- is.finite(Y)
-	.lame_row_obs_ab <- apply(ab_obs_mask, 1L, sum)
-	.lame_col_obs_ab <- apply(ab_obs_mask, 2L, sum)
-
-	# symmetric = TRUE needs a symmetric Y: the sampler averages the two triangles
-	if (symmetric && !bip) {
-		off_max <- 0
-		one_sided <- FALSE
-		for (tt in seq_len(dim(Y)[3])) {
-			Yt <- Y[, , tt]
-			off <- Yt - t(Yt)
-			if (any(is.finite(off))) off_max <- max(off_max, max(abs(off), na.rm = TRUE))
-			ut <- upper.tri(Yt) ; lt <- lower.tri(Yt)
-			if ((sum(is.finite(Yt[ut])) == 0L) != (sum(is.finite(Yt[lt])) == 0L)) {
-				one_sided <- TRUE
-			}
-		}
-		if (off_max > 1e-8) {
-			cli::cli_abort(c(
-				"{.arg symmetric} = TRUE, but {.arg Y} is not symmetric (max |Y - t(Y)| = {signif(off_max, 4)}).",
-				"i" = "Symmetrize every slice (e.g. {.code lapply(Y, function(y) (y + t(y))/2)}) or set {.arg symmetric} = FALSE."
-			))
-		}
-		if (one_sided) {
-			cli::cli_abort(c(
-				"{.arg symmetric} = TRUE, but only one triangle of {.arg Y} is observed (the other is entirely {.val NA}).",
-				"i" = "The symmetric sampler would silently mirror the populated triangle.",
-				"i" = "Symmetrize explicitly with {.code y[lower.tri(y)] <- t(y)[lower.tri(y)]} (or vice versa) before fitting."
-			))
-		}
-		# a symmetric dyad has one covariate value: holes in one triangle are filled from the other,
-		# and the regression term must be symmetric (as in ame())
-		if (!is.null(Xdyad)) {
-			Xdyad <- .lame_fill_symmetric_dyadic(Xdyad)
-			.lame_check_symmetric_xdyad(Xdyad)
-		}
-		Xcol <- Xrow ; rvar <- cvar <- nvar
-	}
-	if (bip && symmetric) {
-		cli::cli_warn("`symmetric` ignored for bipartite networks")
-		symmetric <- FALSE
-	}
-	# validate latent ranks as in ame(); bipartite ranks are each bounded by their own mode,
-	# and a shared R by the smaller one
-	rmax_of <- c(
-		R = if (bip) min(nA, nB) else n,
-		R_row = if (bip) nA else n,
-		R_col = if (bip) nB else n
+	step_out <- .lame_actor_names(Y, bip, Xdyad, Xrow, Xcol)
+	Y <- step_out$Y; Xdyad <- step_out$Xdyad; Xrow <- step_out$Xrow; Xcol <- step_out$Xcol
+	rm(step_out)
+	step_out <- .lame_actor_sets(Xdyad, Xrow, Xcol, Y, bip)
+	nA <- step_out$nA; nB <- step_out$nB; n <- step_out$n; actorSet <- step_out$actorSet
+	actorByYr <- step_out$actorByYr; snap_eligible_u <- step_out$snap_eligible_u
+	snap_eligible_v <- step_out$snap_eligible_v
+	got <- names(step_out)
+	if ("colActorByYr" %in% got) colActorByYr <- step_out$colActorByYr
+	if ("rowActorSet" %in% got) rowActorSet <- step_out$rowActorSet
+	if ("colActorSet" %in% got) colActorSet <- step_out$colActorSet
+	rm(step_out, got)
+	step_out <- .lame_panel_layout(
+		odens, burn, nscan, save_interval, Y, Xdyad, Xrow, Xcol, time_index, period_exposure, bip,
+		symmetric, family, prior, R, mode
 	)
-	for (rr_nm in c("R", "R_row", "R_col")) {
-		rv <- get(rr_nm)
-		if (!is.null(rv)) {
-			if (length(rv) != 1L || anyNA(rv) || rv < 0 ||
-					!isTRUE(all.equal(as.numeric(rv), round(as.numeric(rv))))) {
-				cli::cli_abort("{.arg {rr_nm}} must be a single non-negative integer.")
-			}
-			rmax <- rmax_of[[rr_nm]]
-			if (rv >= rmax) {
-				cli::cli_abort("{.arg {rr_nm}} = {rv} must be smaller than the network dimension ({rmax}).")
-			}
-		}
+	save_points <- step_out$save_points; Y <- step_out$Y; N <- step_out$N; pd_labs <- step_out$pd_labs
+	.lame_sym_y <- step_out$.lame_sym_y; prior <- step_out$prior
+	period_exposure <- step_out$period_exposure
+	rm(step_out)
+	step_out <- .lame_panel_arrays(
+		bip, rowActorSet, colActorSet, Y, Xdyad, Xrow, Xcol, actorSet, symmetric, nA, nB
+	)
+	Y <- step_out$Y; Xdyad <- step_out$Xdyad; Xrow <- step_out$Xrow; Xcol <- step_out$Xcol
+	rm(step_out)
+	step_out <- .lame_units_ranks(
+		g, n, bip, dynamic_beta_per_actor, Y, family, symmetric, Xdyad, Xcol, Xrow, rvar, cvar, nvar, R,
+		nA, nB, R_row, R_col, dcor, dynamic_uv, dynamic_uv_kind, verbose
+	)
+	g <- step_out$g; g_default <- step_out$g_default; Y <- step_out$Y; unit_var <- step_out$unit_var
+	unit_sd <- step_out$unit_sd; weight_prior_var <- step_out$weight_prior_var
+	rail_units <- step_out$rail_units; symmetric <- step_out$symmetric
+	g_rail_default <- step_out$g_rail_default; beta0_var_default <- step_out$beta0_var_default
+	.lame_row_obs_ab <- step_out$.lame_row_obs_ab; .lame_col_obs_ab <- step_out$.lame_col_obs_ab
+	Xdyad <- step_out$Xdyad; Xcol <- step_out$Xcol; rvar <- step_out$rvar; cvar <- step_out$cvar
+	R <- step_out$R; R_row <- step_out$R_row; R_col <- step_out$R_col; dcor <- step_out$dcor
+	RB <- step_out$RB
+	got <- names(step_out)
+	if ("RA" %in% got) RA <- step_out$RA
+	rm(step_out, got)
+	step_out <- .lame_design(
+		Xrow, n, Xcol, bip, Xdyad, nA, nB, N, intercept, Y, actorSet, symmetric, dynamic_ab, rvar, cvar,
+		.lame_sym_y, family, dcor, RA, dynamic_rho, dynamic_beta_per_actor, dynamic_uv,
+		dynamic_beta_requested_global, ordinal_cutpoints, g, dynamic_beta = dynamic_beta,
+		dynamic_intercept_from_ab = dynamic_intercept_from_ab, per_actor_covariate_idx = per_actor_covariate_idx
+	)
+	pr <- step_out$pr; pc <- step_out$pc; intercept <- step_out$intercept; Y <- step_out$Y
+	# the sampler works on covariates measured from their mean in units of their standard deviation
+	# (R/design_centre.R): `x_unit` holds both, as the reported coefficients are written back from them
+	# (a design without an intercept has none to move), `Xlist_given` the design as given
+	Xlist_given <- step_out$Xlist_given
+	x_unit <- .lame_unit(
+		length(step_out$x_center),
+		if (isTRUE(intercept)) step_out$x_center else numeric(length(step_out$x_center)),
+		step_out$x_scale
+	)
+	dynamic_ab <- step_out$dynamic_ab; g <- step_out$g; pd <- step_out$pd; X <- step_out$X
+	# the prior scale of a bipartite coefficient is per unit of its covariate: one the call gave is written
+	# for the covariate as given and is carried to the design the sampler works on
+	if (bip && !isTRUE(g_default) && length(g) == length(x_unit$scale)) g <- g * x_unit$scale^2
+	xxLong <- step_out$xxLong; p <- step_out$p
+	got <- names(step_out)
+	if ("Xlist" %in% got) Xlist <- step_out$Xlist
+	if (".x_slice_sd" %in% got) .x_slice_sd <- step_out$.x_slice_sd
+	if ("dropped_covariates" %in% got) dropped_covariates <- step_out$dropped_covariates
+	rm(step_out, got)
+	step_out <- .lame_prior_resolve(
+		prior, Y, family, bip, nA, nB, N, R, symmetric, dynamic_uv, RA, RB, rail_units, dynamic_uv_kind,
+		dynamic_ab, rvar, cvar, dynamic_beta_requested_global, unit_sd, Xlist, n
+	)
+	prior <- step_out$prior; s2_prior_scale <- step_out$s2_prior_scale
+	uv_prior_static <- step_out$uv_prior_static; .dyn_uv_has_rank <- step_out$.dyn_uv_has_rank
+	Xlist <- step_out$Xlist
+	rm(step_out)
+	# the log exposure of each period of a count panel
+	loff <- if (identical(family, "poisson") && isTRUE(poisson_exposure_active)) log(as.numeric(period_exposure))
+	# the warm start is fitted without the exposures (no fast route fits them): its intercept is a log
+	# rate per period, and per unit of exposure it is lower by the log of the mean exposure of a cell
+	if (isTRUE(als_start_used) && !is.null(loff) && isTRUE(intercept) && length(start_vals[["beta"]])) {
+		cells <- apply(is.finite(Y), 3L, sum)
+		start_vals[["beta"]][1L] <- start_vals[["beta"]][1L] - log(sum(cells * exp(loff)) / sum(cells))
 	}
-	# rank dimensions
-	if (bip) {
-		RA <- R_row %||% R %||% 0L
-		RB <- R_col %||% R %||% 0L
-		dcor <- FALSE # no dyadic correlation in bipartite
-		# the bilinear term U G V' needs both ranks positive
-		if (xor(RA > 0L, RB > 0L)) {
-			cli::cli_warn(c(
-				"!" = "Only one of {.arg R_row} ({RA}) / {.arg R_col} ({RB}) is positive.",
-				"i" = "The multiplicative term U G V' needs both ranks > 0; it is dropped from this fit.",
-				"i" = "Set both {.arg R_row} and {.arg R_col} (or pass {.arg R}) to include latent factors."
-			))
-		}
-	} else {
-		if (!is.null(R_row) || !is.null(R_col)) {
-			cli::cli_warn("R_row/R_col ignored for unipartite networks")
-		}
-		RA <- RB <- as.integer(R %||% 0L)
-	}
-	.lame_has_uv_rank <- function(bip, R, RA, RB) {
-		if (isTRUE(bip)) return(isTRUE(RA > 0L) && isTRUE(RB > 0L))
-		isTRUE(R > 0L)
-	}
-	if (isTRUE(dynamic_uv) && !.lame_has_uv_rank(bip, R, RA, RB)) {
-		cli::cli_abort(c(
-			"{.arg dynamic_uv = TRUE} requires a positive multiplicative latent rank.",
-			"i" = if (bip) {
-				"Set positive {.arg R_row} and {.arg R_col} values, or set {.arg R} > 0 for both."
-			} else {
-				"Set {.arg R} > 0 or disable {.arg dynamic_uv}."
-			}
-		))
-	}
-	if (isTRUE(dynamic_uv) && isTRUE(bip) &&
-			identical(dynamic_uv_kind, "t")) {
-		cli::cli_abort(c(
-			"{.arg dynamic_uv_kind = \"{dynamic_uv_kind}\"} is not available for this bipartite MCMC path.",
-			"i" = "Use {.arg dynamic_uv_kind = \"ar1\"} or {.val snap}; the ALS route refuses bipartite t as well."
-		))
-	}
-	# the symmetric product's unit-variance coordinates do not hold their scale under the scale-mixture
-	# transitions
-	if (isTRUE(dynamic_uv) && isTRUE(symmetric) && !isTRUE(bip) &&
-			identical(dynamic_uv_kind, "t")) {
-		cli::cli_abort(c(
-			"{.arg dynamic_uv_kind = \"{dynamic_uv_kind}\"} is not available for symmetric fits on the MCMC path.",
-			"i" = "Use {.arg dynamic_uv_kind = \"ar1\"} or {.val snap}, which also follow paths with heavy-tailed steps or resets."
-		))
-	}
-	if (dynamic_uv && verbose) {
-		msg <- switch(
-			dynamic_uv_kind,
-			ar1 = c(
-				"i" = "Fitting AR(1) time-varying multiplicative latent effects.",
-				"i" = "Latent coordinates are gauge-dependent; interpret aligned trajectories, bilinear contributions, and predictive diagnostics."
-			),
-			snap = c(
-				"i" = "Fitting snap-shift dynamic multiplicative latent effects.",
-				"i" = "First-period snap probabilities are transition-ineligible and reported as NA."
-			),
-			t = c(
-				"i" = "Fitting heavy-tailed Student-t dynamic multiplicative latent effects.",
-				"i" = "Local transition scales diagnose unusually large movement; they are not discrete snap probabilities."
-			)
-		)
-		cli::cli_inform(msg)
-	}
-	# design matrix
-	pr <- length(Xrow[, , 1]) / n
-	pc <- length(Xcol[, , 1]) / n
-
-	# default Xlist for bipartite before building the design
-	if (bip) {
-		pd <- if (!is.null(Xdyad)) length(Xdyad[, , , 1]) / (nA * nB) else 0
-		if (!is.null(Xdyad) && length(Xdyad) > 0) {
-			# convert Xdyad (nA x nB x pd x N) to a list of 3d arrays, keeping the dyadic slice names
-			Xlist <- vector("list", N)
-			n_cov_d <- dim(Xdyad)[3]
-			n_cov_total <- n_cov_d
-			if (intercept) n_cov_total <- n_cov_total + 1L
-			dyad_names <- dimnames(Xdyad)[[3]]
-			if (is.null(dyad_names) || length(dyad_names) == 0L) {
-				dyad_names <- paste0("x", seq_len(n_cov_d))
-			}
-			slice_names <- if (intercept) c("intercept", dyad_names) else dyad_names
-			for (t in 1:N) {
-				Xt <- array(
-					0,
-					dim = c(nA, nB, n_cov_total),
-					dimnames = list(NULL, NULL, slice_names)
-				)
-				k_start <- 1L
-				if (intercept) {
-					Xt[, , 1] <- 1
-					k_start <- 2L
-				}
-				for (k in 1:n_cov_d) {
-					Xt[, , k_start + k - 1] <- Xdyad[, , k, t]
-				}
-				Xlist[[t]] <- Xt
-			}
-		} else {
-			# intercept-only Xlist
-			if (intercept) {
-				Xlist <- replicate(
-					N,
-					array(
-						1,
-						dim = c(nA, nB, 1L),
-						dimnames = list(NULL, NULL, "intercept")
-					),
-					simplify = FALSE
-				)
-			} else {
-				Xlist <- replicate(N, array(0, dim = c(nA, nB, 0L)), simplify = FALSE)
-			}
-		}
-		# add row/column covariates to Xlist
-		if (!is.null(Xrow) && length(Xrow) > 0) {
-			n_xr <- if (length(dim(Xrow)) >= 2) dim(Xrow)[2] else 1L
-			# carry the user's column names and append `_row` only when needed
-			xr_names <- if (length(dim(Xrow)) >= 2) dimnames(Xrow)[[2]] else NULL
-			if (is.null(xr_names) || length(xr_names) == 0L)
-				xr_names <- paste0("xrow", seq_len(n_xr))
-			xr_names <- .lame_apply_suffix(xr_names, "row")
-			for (t in 1:N) {
-				old_p <- dim(Xlist[[t]])[3]
-				old_nm <- dimnames(Xlist[[t]])[[3]]
-				new_Xt <- array(
-					0,
-					dim = c(nA, nB, old_p + n_xr),
-					dimnames = list(NULL, NULL, c(old_nm, xr_names))
-				)
-				if (old_p > 0L) new_Xt[, , seq_len(old_p)] <- Xlist[[t]]
-				for (k in 1:n_xr) {
-					xr_vals <- if (length(dim(Xrow)) == 3) Xrow[, k, t] else Xrow[, t]
-					new_Xt[, , old_p + k] <- matrix(xr_vals, nA, nB)
-				}
-				Xlist[[t]] <- new_Xt
-			}
-		}
-		if (!is.null(Xcol) && length(Xcol) > 0) {
-			n_xc <- if (length(dim(Xcol)) >= 2) dim(Xcol)[2] else 1L
-			xc_names <- if (length(dim(Xcol)) >= 2) dimnames(Xcol)[[2]] else NULL
-			if (is.null(xc_names) || length(xc_names) == 0L)
-				xc_names <- paste0("xcol", seq_len(n_xc))
-			xc_names <- .lame_apply_suffix(xc_names, "col")
-			for (t in 1:N) {
-				old_p <- dim(Xlist[[t]])[3]
-				old_nm <- dimnames(Xlist[[t]])[[3]]
-				new_Xt <- array(
-					0,
-					dim = c(nA, nB, old_p + n_xc),
-					dimnames = list(NULL, NULL, c(old_nm, xc_names))
-				)
-				if (old_p > 0L) new_Xt[, , seq_len(old_p)] <- Xlist[[t]]
-				for (k in 1:n_xc) {
-					xc_vals <- if (length(dim(Xcol)) == 3) Xcol[, k, t] else Xcol[, t]
-					new_Xt[, , old_p + k] <- t(matrix(xc_vals, nB, nA))
-				}
-				Xlist[[t]] <- new_Xt
-			}
-		}
-	} else {
-		# unipartite networks
-		pd <- length(Xdyad[, , , 1]) / n^2
-	}
-	# use the whole observed panel to decide whether the intercept is redundant
-	if (bip && isTRUE(intercept) && length(Xlist) > 0L && dim(Xlist[[1L]])[3L] > 1L) {
-		covariates <- lapply(Xlist, function(Xt) Xt[, , -1L, drop = FALSE])
-		if (.lame_panel_intercept_redundant(covariates, Y)) {
-			cli::cli_warn(c(
-				"The covariates are collinear with the intercept across the observed panel.",
-				"i" = "The intercept is dropped; the covariates carry the level."
-			))
-			Xlist <- covariates
-			intercept <- FALSE
-		}
-	}
-
-	if (!bip) {
-		# get_design_rep is unipartite only; a cell with a missing covariate comes back unobserved in Y
-		n_na_before <- sum(is.na(Y))
-		design_obj <- get_design_rep(
-			Y = Y,
-			Xdyad = Xdyad,
-			Xrow = Xrow,
-			Xcol = Xcol,
-			actorSet = actorSet,
-			intercept = intercept,
-			n = n,
-			N = N,
-			pr = pr,
-			pc = pc,
-			pd = pd,
-			symmetric = symmetric
-		)
-		Y <- design_obj$Y ; X <- design_obj$X ; Xlist <- design_obj$Xlist
-		.lame_inform_cov_na(sum(is.na(Y)) - n_na_before)
-		mXLong <- design_obj$mXLong
-		xxLong <- design_obj$xxLong
-		# adopt the panel-wide flag so a/b centring shifts the intercept only when the design contains it
-		intercept <- design_obj$intercept ; rm(design_obj)
-		.x_slice_sd <- .lame_check_covariate_scale(X)
-	} else {
-		# bipartite: Xlist was built above
-		X <- Xdyad
-		.lame_check_covariate_scale(Xlist)
-		mXLong <- NULL
-		xxLong <- NULL
-	}
-	# a design aliased over the observed panel has coefficients the data cannot separate
-	.lame_check_design_rank(Xlist, Y)
-	# an intercept dropped as redundant takes the dynamic_ab rule with it, as with intercept = FALSE
-	if (isTRUE(dynamic_intercept_from_ab) && !isTRUE(intercept)) {
-		dynamic_beta <- dynamic_beta_user
-		dynamic_intercept_from_ab <- FALSE
-		dynamic_beta_kind <- dynamic_beta_kind_requested
-		dynamic_beta_kind_intercept <- NULL
-		dynamic_beta_requested_global <- !is.null(dynamic_beta) &&
-			!(is.logical(dynamic_beta) && length(dynamic_beta) == 1L && isFALSE(dynamic_beta))
-	}
-	# moving effects with every margin off leave no effect to move, so the call runs without them
-	if (isTRUE(dynamic_ab) && !isTRUE(rvar) && !isTRUE(cvar)) {
-		dynamic_ab <- FALSE
-	}
-	# a directed normal model with a dyadic correlation has an improper posterior when every reciprocal
-	# pair is exactly equal and the pairs outnumber what the mean parameters absorb: check the pooled
-	# bound (.lame_panel_reciprocity_bound) and the per-period ame() check
-	if (.lame_sym_y && identical(family, "normal") && !bip && !isTRUE(symmetric) && isTRUE(dcor)) {
-		for (tt in seq_len(N)) {
-			tryCatch(
-				.ame_check_normal_reciprocity(Y[, , tt], Xlist[[tt]], rvar, cvar, dcor, symmetric, RA, family),
-				lame_improper_normal_reciprocity = function(e) {
-					cli::cli_abort(
-						c(
-							"Every period of {.arg Y} is exactly symmetric, but {.arg symmetric} = FALSE with {.arg dcor}.",
-							"i" = "The two cells of each dyad are equal, and the reciprocal pairs of period {tt} outnumber what the mean parameters absorb, so the posterior of the directed normal model is improper."
-						),
-						class = c("lame_symmetric_y", "lame_improper_normal_reciprocity"),
-						parent = e
-					)
-				}
-			)
-		}
-		if (!isTRUE(dynamic_rho) && is.null(dynamic_beta_per_actor)) {
-			bound <- .lame_panel_reciprocity_bound(
-				Y,
-				Xlist,
-				rvar,
-				cvar,
-				RA,
-				dynamic_ab = isTRUE(dynamic_ab),
-				dynamic_uv = isTRUE(dynamic_uv),
-				dynamic_beta = dynamic_beta_requested_global
-			)
-			if (bound$improper) {
-				need <- .lame_rho_improper_dyads()
-				cli::cli_abort(
-					c(
-						"Every period of {.arg Y} is exactly symmetric, but {.arg symmetric} = FALSE with {.arg dcor}.",
-						"i" = "The two cells of each dyad are equal: all {bound$pairs} reciprocal pairs of the panel are exactly equal, and the mean parameters absorb at most {bound$rank} of their contrasts ({bound$actor} for the actor effects, {bound$coef} for the coefficients, {bound$factor} for the latent factors). The posterior of the directed normal model is improper once the pairs exceed that bound by {need}.",
-						"i" = "Use {.code symmetric = TRUE} for an undirected network, or {.code dcor = FALSE} for fixed zero reciprocity."
-					),
-					class = c("lame_symmetric_y", "lame_improper_normal_reciprocity")
-				)
-			}
-		}
-	}
-	# an exactly symmetric Y under the directed model that passes the bound: say what it is
-	if (.lame_sym_y) .lame_inform_symmetric_y(dcor, panel = TRUE)
-
-	# warn about a constant covariate under data-induced ordinal cutpoints
-	if (!bip && is.element(family, c("ordinal")) && identical(ordinal_cutpoints, "data_induced") &&
-			!is.null(X) && length(dim(X)) == 4 &&
-			any(apply(X, c(3), function(x) {var(c(x))}) == 0)) {
-		cli::cli_warn("An intercept is not estimable using this procedure")
-	}
-
-	# the assembled bipartite design includes the intercept
-	if (bip && !is.null(Xlist) && length(Xlist) > 0) {
-		p <- dim(Xlist[[1]])[3]
-	} else if (!is.null(X) && length(dim(X)) >= 3) {
-		p <- dim(X)[3]
-	} else {
-		p <- if (intercept) 1L else 0L
-	}
-	# number of observed dyads, as in amen; `g` may also be a per-coefficient vector
-	if (length(g) == 1L && is.na(g)) {
-		n_dyads <- sum(!is.na(Y))
-		g <- max(n_dyads, n^2) # use number of observed dyads or n^2, whichever is larger
-	}
-	if (length(g) == 1) { g <- rep(g, p) }
-
-	# prior list
-	if (!is.list(prior)) {
-		if (!is.null(prior)) {
-			cli::cli_warn(c(
-				"{.arg prior} must be a named list; got {.cls {class(prior)[1]}}.",
-				"i" = "Ignoring it and fitting with the default priors."
-			))
-		}
-		prior <- list()
-	}
-	s2_prior_scale <- .lame_residual_prior_scale(Y, family, prior$s20)
-	if (is.null(prior$Sab0)) {
-		if (family %in% c("normal", "poisson")) {
-			# scale the additive-effects prior to the data, as in ame_unipartite.R
-			if (family == "poisson") {
-				# poisson uses log-rate moments (.ame_pois_effect_scale)
-				vscale_ab <- .ame_pois_effect_scale(Y)
-			} else {
-				Ec <- Y - mean(Y, na.rm = TRUE)
-				a_tmp <- apply(Ec, 1, mean, na.rm = TRUE); a_tmp[is.na(a_tmp)] <- 0
-				b_tmp <- apply(Ec, 2, mean, na.rm = TRUE); b_tmp[is.na(b_tmp)] <- 0
-				# variance per side (a and b can differ in length in bipartite)
-				vscale_ab <- mean(c(stats::var(a_tmp), stats::var(b_tmp)), na.rm = TRUE)
-				if (!is.finite(vscale_ab) || vscale_ab <= 0) {
-					vscale_ab <- max(stats::var(c(Y), na.rm = TRUE), 1e-12)
-				}
-			}
-			prior$Sab0 <- diag(2) * vscale_ab
-		} else if (family == "binary") {
-			# the probit-moment adaptive scale of ame_unipartite, so ame() and lame() share the prior on binary data
-			Y1 <- if (is.array(Y)) Y[, , 1] else Y
-			ydist <- table(Y1)
-			ymode <- as.numeric(names(ydist)[ydist == max(ydist)])[1]
-			YB <- 1 * (Y1 != ymode)
-			ybar <- mean(YB, na.rm = TRUE)
-			if (is.finite(ybar) && ybar > 0 && ybar < 1) {
-				E <- (YB - ybar) / dnorm(qnorm(ybar))
-				if (nrow(E) == ncol(E)) diag(E) <- 0
-				a_tmp <- rowMeans(E, na.rm = TRUE); a_tmp[is.na(a_tmp)] <- 0
-				b_tmp <- colMeans(E, na.rm = TRUE); b_tmp[is.na(b_tmp)] <- 0
-				vscale <- mean(c(stats::var(a_tmp), stats::var(b_tmp)))
-				if (!is.finite(vscale) || vscale <= 0) vscale <- 1
-				prior$Sab0 <- diag(2) * vscale
-			} else {
-				prior$Sab0 <- diag(2)
-			}
-		} else if (family %in% "ordinal") {
-			# the ordinal family takes the probit-moment scale (.lame_probit_ab_scale)
-			sc_ab <- .lame_probit_ab_scale(Y)
-			prior$Sab0 <- diag(2) * sc_ab$vscale
-		} else {
-			prior$Sab0 <- diag(2)
-		}
-	}
-	# binary eta0
-	if (family == "binary" && is.null(prior$eta0)) {
-		Y1 <- if (is.array(Y)) Y[, , 1] else Y
-		ydist <- table(Y1)
-		ymode <- as.numeric(names(ydist)[ydist == max(ydist)])[1]
-		YB <- 1 * (Y1 != ymode)
-		ybar <- mean(YB, na.rm = TRUE)
-		if (ybar > 0 && ybar < 1) {
-			mu_bin <- qnorm(ybar)
-			E <- (YB - ybar) / dnorm(qnorm(ybar))
-			if (!bip && nrow(E) == ncol(E)) diag(E) <- 0
-			a_tmp <- rowMeans(E, na.rm = TRUE)
-			b_tmp <- colMeans(E, na.rm = TRUE)
-			a_tmp[is.na(a_tmp)] <- 0
-			b_tmp[is.na(b_tmp)] <- 0
-			if (bip) {
-				vscale <- (var(a_tmp) + var(b_tmp)) / 2
-			} else {
-				vscale <- mean(diag(cov(cbind(a_tmp, b_tmp))))
-			}
-			PHAT <- pnorm(mu_bin + outer(a_tmp, b_tmp, "+"))
-			vdfmlt <- 0.25 / mean(PHAT * (1 - PHAT))
-			prior$eta0 <- round(4 * vdfmlt)
-		} else {
-			prior$eta0 <- round(4 + 3 * n / 100)
-		}
-	} else if (is.null(prior$eta0) && family %in% "ordinal") {
-		# prior degrees of freedom inflated by the inverse Bernoulli information, as for the binary family
-		prior$eta0 <- round(4 * .lame_probit_ab_scale(Y)$vdfmlt)
-	} else if (is.null(prior$eta0)) {
-		prior$eta0 <- round(4 + 3 * n / 100)
-	}
-	if (is.null(prior$etaab)) { prior$etaab <- prior$eta0 }
-	if (is.null(prior$ab_min_observed)) { prior$ab_min_observed <- max(10, N) }
-	# prior of the static multiplicative effects of a unipartite network, shared with ame() (R/uv_prior.R)
-	uv_prior_static <- if (!bip && !symmetric && R > 0L) .lame_uv_prior_user(.lame_uv_prior(Y, family, R), prior, R)
-
-	# dynamic UV needs the relevant multiplicative ranks
-	.dyn_uv_has_rank <- isTRUE(dynamic_uv) && .lame_has_uv_rank(bip, R, RA, RB)
-	# dynamic UV priors
-	if (.dyn_uv_has_rank) {
-		# persistence prior, one for every family, kind and mode (calibration in ?lame, prior)
-		if (is.null(prior$rho_uv_mean)) { prior$rho_uv_mean <- .7 }
-		if (is.null(prior$rho_uv_sd)) { prior$rho_uv_sd <- .3 }
-		# inverse-gamma prior on the stationary variance of the position paths (R/uv_var_prior.R); a fit
-		# that sets the innovation prior (sigma_uv_shape, sigma_uv_scale) keeps it, as do its checkpoints
-		prior <- .lame_uv_var_prior_resolve(
-			prior,
-			.lame_sigma_uv_scale_default(Y, family, bip, symmetric)
-		)
-		# a saturating likelihood can push the product scale up without limit once the fit separates the data,
-		# so those families cap the stationary variance of the coordinate paths; the probit-scale families also
-		# take a tighter coordinate rail and a bounded interaction matrix
-		.saturating <- !identical(family, "normal")
-		.probit_scale <- family %in% c("binary", "ordinal")
-		if (is.null(prior$uv_var_cap)) { prior$uv_var_cap <- if (.saturating) 4 else Inf }
-		# the rails are in the unit of the response: unipartite coordinates carry its square root, G the unit
-		if (is.null(prior$uv_max_abs)) { prior$uv_max_abs <- (if (.probit_scale) 8 else 50) * rail_units$uv }
-		if (is.null(prior$G_max)) { prior$G_max <- (if (.probit_scale) 20 else 100) * rail_units$G }
-		if (is.null(prior$sigma_uv_max)) { prior$sigma_uv_max <- if (bip) 10 else Inf }
-		# snap jump scale and beta prior on the snap rate
-		if (identical(dynamic_uv_kind, "snap")) {
-			# a NULL snap_kappa is the linked scale (.lame_snap_kappa)
-			if (!is.null(prior$snap_kappa) &&
-					(!is.numeric(prior$snap_kappa) || length(prior$snap_kappa) != 1L ||
-							!is.finite(prior$snap_kappa) || prior$snap_kappa <= 0)) {
-				cli::cli_abort(
-					c(
-						"{.code prior$snap_kappa} must be a single positive number.",
-						"i" = "Leave it unset to draw a reset from the stationary distribution of the position paths."
-					),
-					class = "lame_snap_kappa"
-				)
-			}
-			if (is.null(prior$snap_pi_a)) { prior$snap_pi_a <- 1 }
-			if (is.null(prior$snap_pi_b)) { prior$snap_pi_b <- 9 }
-		}
-		if (identical(dynamic_uv_kind, "t")) {
-			if (is.null(prior$t_nu)) { prior$t_nu <- 4 }
-		}
-	}
-
-	# dynamic ab priors
-	if (dynamic_ab) {
-		if (is.null(prior$rho_ab_mean)) { prior$rho_ab_mean <- 0.8 }
-		if (is.null(prior$rho_ab_sd)) { prior$rho_ab_sd <- 0.15 }
-		if (is.null(prior$sigma_ab_shape)) { prior$sigma_ab_shape <- 2 }
-		# fixed once from the prior inputs so the sigma_ab and Sab draws share one joint density
-		# (.lame_sigma_ab_prior_scale); reported as fit$sigma_ab_prior_scale
-		if (is.null(prior$sigma_ab_scale)) {
-			prior$sigma_ab_scale <- .lame_sigma_ab_prior_scale(
-				prior$Sab0,
-				prior$etaab,
-				prior$rho_ab_mean,
-				rvar,
-				cvar
-			)
-		}
-		# optional bound on the stationary variance of an additive-effect path, as a multiple of the
-		# observation variance; off by default, since the latent scale is held by the coordinate cap and G rail
-		if (is.null(prior$ab_var_cap)) { prior$ab_var_cap <- Inf }
-	}
-	# dynamic beta priors, mirroring the dynamic_ab block
-	if (is.null(prior$rho_beta_mean)) { prior$rho_beta_mean <- 0.8 }
-	if (is.null(prior$rho_beta_sd)) { prior$rho_beta_sd <- 0.15 }
-	if (is.null(prior$sigma_beta_shape)) { prior$sigma_beta_shape <- 2 }
-	# fixed once from the response scale (.lame_sigma_beta_prior_scale); reported as fit$sigma_beta_prior_scale
-	if (is.null(prior$sigma_beta_scale)) {
-		prior$sigma_beta_scale <- if (isTRUE(dynamic_beta_requested_global)) {
-			.lame_sigma_beta_prior_scale(Y, family, prior$sigma_beta_shape)
-		} else 1
-	}
-	if (is.null(prior$sigma_beta_init)) { prior$sigma_beta_init <- 0.25 * unit_sd }
-	if (is.null(prior$rho_beta_lower)) { prior$rho_beta_lower <- 0 }
-	if (is.null(prior$rho_beta_upper)) { prior$rho_beta_upper <- 0.999}
-
-	if (!bip && (is.null(Xlist) || length(Xlist) == 0L)) {
-		# unipartite: n x n intercept matrices if still needed
-		Xlist <- replicate(N, array(1, dim = c(n, n, 1L)), simplify = FALSE)
-	}
-
-	# starting values for MCMC (without the labels of their source, see .start_vals_plain)
-	start_vals <- .start_vals_plain(start_vals)
-	if (bip) {
-		# bipartite initialization
-		start_vals_obj <- init_bipartite_startvals(
-			Y,
-			family,
-			nA,
-			nB,
-			RA,
-			RB,
-			N,
-			Xlist,
-			unit_var = unit_var
-		)
-		# user-supplied start values replace the initialiser's defaults slot by slot
-		start_vals_obj <- .lame_bip_overlay_start(
-			start_vals_obj,
-			start_vals,
-			nA,
-			nB,
-			RA,
-			RB,
-			N,
-			dynamic_ab
-		)
-		Z <- start_vals_obj$Z
-		beta <- start_vals_obj$beta
-		a <- start_vals_obj$a
-		b <- start_vals_obj$b
-		U_full <- start_vals_obj$U
-		V_full <- start_vals_obj[["V"]]
-		# static case: first time point
-		if (!dynamic_uv) {
-			if (RA > 0) {
-				U <- U_full[, , 1, drop = FALSE] ; dim(U) <- c(nA, RA)
-			} else {
-				U <- matrix(0, nA, 1) # minimal dimension
-			}
-			if (RB > 0) {
-				V <- V_full[, , 1, drop = FALSE] ; dim(V) <- c(nB, RB)
-			} else {
-				V <- matrix(0, nB, 1) # minimal dimension
-			}
-		} else {
-			U <- U_full
-			V <- V_full
-		}
-		G <- start_vals_obj$G # rectangular interaction matrix
-		G_expected_dim <- c(max(1L, RA), max(1L, RB))
-		if (is.null(G) || length(G) == 0L ||
-				is.null(dim(G)) ||
-				!all(dim(G) == G_expected_dim) || !all(is.finite(G))) {
-			G <- if (RA > 0 && RB > 0) {
-				diag(min(RA, RB), RA, RB)
-			} else {
-				matrix(0, max(1L, RA), max(1L, RB))
-			}
-		}
-		sigma2_a <- start_vals_obj$sigma2_a
-		sigma2_b <- start_vals_obj$sigma2_b
-		s2 <- start_vals_obj$s2
-		rho <- 0 # no dyadic correlation in bipartite (0, not NULL)
-		Sab <- diag(c(sigma2_a, sigma2_b)) # independent variances
-	} else {
-		# unipartite initialization
-		start_vals_obj <- get_start_vals(
-			start_vals,
-			Y,
-			family,
-			xP = dim(X)[3],
-			rvar,
-			cvar,
-			R,
-			bip = bip,
-			unit_var = unit_var
-		)
-		Z <- start_vals_obj$Z ; beta <- start_vals_obj$beta ; a <- start_vals_obj$a
-		b <- start_vals_obj$b ; U <- start_vals_obj$U ; V <- start_vals_obj[["V"]]
-		rho <- start_vals_obj$rho ; s2 <- start_vals_obj$s2 ; Sab <- start_vals_obj$Sab
-		G <- NULL # no G matrix for unipartite
-		# slopes start on the latent scale, so a covariate in large units does not start the predictor
-		# far from the data
-		if (is.null(start_vals[["beta"]]) && length(beta) == length(.x_slice_sd)) {
-			.x_big <- is.finite(.x_slice_sd) & .x_slice_sd > 0
-			beta[.x_big] <- beta[.x_big] / .x_slice_sd[.x_big]
-		}
-		# static symmetric factors start from the signed eigenvectors of the starting residual, as in ame();
-		# from U = V = 0 a negative weight is reached only by passing through zero
-		if (symmetric && R > 0 && !isTRUE(dynamic_uv) &&
-				is.null(start_vals[["U"]]) && is.null(start_vals[["V"]])) {
-			UV0 <- .lame_signed_sym_start(Z, R, unit_sd = unit_sd, canonical_sign = identical(family, "normal"))
-			if (!is.null(UV0)) { U <- UV0$U ; V <- UV0$V }
-		}
-
-		# symmetric fits and fits without a dyadic correlation keep rho at zero
-		if (symmetric || !isTRUE(dcor)) {
-			rho <- 0
-			use_rho <- FALSE
-		} else {
-			use_rho <- TRUE
-		}
-		if (isTRUE(dynamic_rho)) {
-			rho <- .lame_expand_rho(rho, N)
-			s2 <- .lame_expand_s2(s2, N)
-		} else {
-			rho <- mean(.lame_expand_rho(rho, N), na.rm = TRUE)
-		}
-	}
-	# explicit ordinal cutpoints: Y_int is the 1..K recoded array, alpha the free cutpoints anchored at
-	# alpha[1] = 0, tau_prop the random-walk proposal sd in delta space (Robbins-Monro, burn-in only)
-	use_explicit_cutpoints <- (family == "ordinal" &&
-			identical(ordinal_cutpoints, "explicit"))
-	if (use_explicit_cutpoints) {
-		# explicit cutpoints have no bipartite branch
-		if (bip) {
-			cli::cli_warn(c(
-				"{.arg ordinal_cutpoints} = {.val explicit} is not available for bipartite ordinal fits.",
-				"i" = "Using {.val data_induced} instead."
-			))
-			use_explicit_cutpoints <- FALSE
-		}
-	}
-	if (use_explicit_cutpoints) {
-		ord_lvls <- sort(unique(c(Y[is.finite(Y)])))
-		K_ord <- length(ord_lvls)
-		if (K_ord < 2L) {
-			cli::cli_abort(c(
-				"{.arg ordinal_cutpoints} = {.val explicit} requires at least 2 distinct observed categories.",
-				"i" = "Found {K_ord}; check {.arg Y} or use a different family."
-			))
-		}
-		Y_int <- array(match(Y, ord_lvls), dim = dim(Y), dimnames = dimnames(Y))
-		alpha <- .init_alpha_from_data(Y)
-		# random-walk proposal sd in delta = log(diff(alpha)) space, adapted in burn-in and capped to [0.01, 2]
-		tau_prop <- 0.5
-		# alpha storage is allocated after beta storage below
-	} else {
-		alpha <- numeric(0)
-		Y_int <- NULL
-		tau_prop <- NA_real_
-		K_ord <- 0L
-	}
-	# dynamic ab parameters
-	if (dynamic_ab) {
-		n_a <- if (bip) nA else n
-		n_b <- if (bip) nB else n
-		# a and b as n_a x N and n_b x N matrices; a margin given as a path is kept, one given as levels
-		# (or not at all) is spread over the periods
-		a_path <- is.matrix(a) && ncol(a) == N
-		b_path <- is.matrix(b) && ncol(b) == N
-		if (length(a) == n_a && !is.matrix(a)) {
-			a_mat <- matrix(rep(a, N), nrow = n_a, ncol = N)
-			b_mat <- if (b_path) b else matrix(rep(b, N), nrow = n_b, ncol = N)
-			# small random variation across time
-			for (t in 2:N) {
-				a_mat[, t] <- prior$rho_ab_mean * a_mat[, t - 1] + rnorm(n_a, 0, 0.1 * unit_sd)
-				if (!b_path) b_mat[, t] <- prior$rho_ab_mean * b_mat[, t - 1] + rnorm(n_b, 0, 0.1 * unit_sd)
-			}
-		} else if (a_path) {
-			a_mat <- a
-			if (b_path) {
-				b_mat <- b
-			} else if (symmetric) {
-				b_mat <- a
-			} else {
-				b_mat <- matrix(rep(if (length(b) == n_b) as.numeric(b) else numeric(n_b), N), nrow = n_b, ncol = N)
-				for (t in 2:N) b_mat[, t] <- prior$rho_ab_mean * b_mat[, t - 1] + rnorm(n_b, 0, 0.1 * unit_sd)
-			}
-		} else {
-			# initialize from scratch
-			a_init <- init_dynamic_ab_cpp(n_a, N, prior$rho_ab_mean, 0.1 * unit_sd)
-			b_init <- init_dynamic_ab_cpp(n_b, N, prior$rho_ab_mean, 0.1 * unit_sd)
-			a_mat <- a_init$a
-			b_mat <- b_init$b
-		}
-		# disabled margins are fixed at zero, including their initial paths
-		if (!symmetric) {
-			if (!isTRUE(rvar)) { a_mat[] <- 0; a[] <- 0 }
-			if (!isTRUE(cvar)) { b_mat[] <- 0; b[] <- 0 }
-		}
-		# AR(1) parameters
-		rho_ab <- if (!is.null(start_vals_obj$rho_ab)) start_vals_obj$rho_ab
-		else if (!is.null(prior$rho_ab_mean)) prior$rho_ab_mean
-		else 0.8
-		sigma_ab <- if (!is.null(start_vals_obj$sigma_ab)) start_vals_obj$sigma_ab
-		else 0.1 * unit_sd
-		if (!symmetric) {
-			ab_shift <- numeric(N)
-			for (tt in seq_len(N)) {
-				af <- is.finite(a_mat[, tt])
-				bf <- is.finite(b_mat[, tt])
-				ma <- if (any(af)) mean(a_mat[af, tt]) else 0
-				mb <- if (any(bf)) mean(b_mat[bf, tt]) else 0
-				if (!is.finite(ma)) ma <- 0
-				if (!is.finite(mb)) mb <- 0
-				a_mat[af, tt] <- a_mat[af, tt] - ma
-				b_mat[bf, tt] <- b_mat[bf, tt] - mb
-				ab_shift[tt] <- ma + mb
-			}
-			if (isTRUE(intercept) && length(beta) > 0L && is.finite(beta[1L])) {
-				beta[1L] <- beta[1L] + mean(ab_shift, na.rm = TRUE)
-			}
-		}
-		# per-actor levels of the dynamic effects; the paths carry the deviations around them
-		a_lev <- rowMeans(a_mat, na.rm = TRUE); a_lev[!is.finite(a_lev)] <- 0
-		b_lev <- rowMeans(b_mat, na.rm = TRUE); b_lev[!is.finite(b_lev)] <- 0
-	} else {
-		ab_centered <- .lame_center_ab_state(a, b, beta, intercept, symmetric)
-		a <- ab_centered$a
-		b <- ab_centered$b
-		beta <- ab_centered$beta
-		ab_sparse <- .lame_shrink_sparse_ab(
-			a,
-			b,
-			.lame_row_obs_ab,
-			.lame_col_obs_ab,
-			prior$ab_min_observed,
-			symmetric
-		)
-		a <- ab_sparse$a
-		b <- ab_sparse$b
-		a_mat <- NULL
-		b_mat <- NULL
-		rho_ab <- NULL
-		sigma_ab <- NULL
-	}
-
-	# dynamic UV parameters
-	if (.dyn_uv_has_rank) {
-		n_u <- if (bip) nA else n
-		n_v <- if (bip) nB else n
-		R_u <- if (bip) RA else R
-		R_v <- if (bip) RB else R
-		# U and V as 3d arrays
-		if (length(dim(U)) == 2) {
-			U_cube <- array(0, dim = c(n_u, R_u, N))
-			V_cube <- array(0, dim = c(n_v, R_v, N))
-			for (t in 1:N) {
-				U_cube[, , t] <- U
-				V_cube[, , t] <- V
-			}
-		} else {
-			U_cube <- U
-			V_cube <- V
-		}
-		U <- matrix(U_cube[, , 1L], nrow = n_u, ncol = R_u)
-		V <- matrix(V_cube[, , 1L], nrow = n_v, ncol = R_v)
-		# a symmetric fit carries one set of unit-variance coordinates and a diagonal L holding the scale and sign
-		# of every direction: the product is U_t L U_t', and V_t = U_t L is what the directed kernel sees
-		L_dyn <- NULL
-		L_SUM <- NULL
-		L_N <- 0L
-		if (symmetric && !bip && R_u > 0L) {
-			L_dyn <- vapply(seq_len(R_u), function(r) {
-				den <- sum(U[, r]^2)
-				if (is.finite(den) && den > 1e-12) sum(V[, r] * U[, r]) / den else 1
-			}, numeric(1))
-			L_dyn[!is.finite(L_dyn) | L_dyn == 0] <- 1
-			if (all(U == 0)) {
-				# no start positions: directions, signs and scale from the eigen-decomposition of the double-centred
-				# mean latent matrix, eigenvectors scaled to unit variance
-				Zbar <- apply(Z, c(1L, 2L), mean, na.rm = TRUE)
-				Zbar[!is.finite(Zbar)] <- 0
-				Zbar <- (Zbar + t(Zbar)) / 2
-				diag(Zbar) <- 0
-				Zc <- Zbar - outer(rowMeans(Zbar), rep(1, n_u)) -
-					outer(rep(1, n_u), colMeans(Zbar)) + mean(Zbar)
-				ev <- eigen(Zc, symmetric = TRUE)
-				ord <- order(abs(ev$values), decreasing = TRUE)[seq_len(R_u)]
-				# a normal response takes the sign that makes the largest coordinate positive, so y and c y start alike
-				if (identical(family, "normal")) {
-					for (j in ord) {
-						if (ev$vectors[which.max(abs(ev$vectors[, j])), j] < 0) ev$vectors[, j] <- -ev$vectors[, j]
-					}
-				}
-				L_dyn <- ev$values[ord] / n_u
-				L_dyn[!is.finite(L_dyn)] <- 0
-				U0 <- ev$vectors[, ord, drop = FALSE] * sqrt(n_u)
-				for (t in seq_len(N)) U_cube[, , t] <- U0
-				U <- U0
-			}
-			# put each start direction at unit variance and fold its scale into L, leaving the product unchanged
-			for (r in seq_len(R_u)) {
-				sdr <- stats::sd(U_cube[, r, ])
-				if (is.finite(sdr) && sdr > 1e-8) {
-					U_cube[, r, ] <- U_cube[, r, ] / sdr
-					L_dyn[r] <- L_dyn[r] * sdr^2
-				}
-			}
-			U <- matrix(U_cube[, , 1L], nrow = n_u, ncol = R_u)
-			for (t in seq_len(N)) V_cube[, , t] <- matrix(U_cube[, , t], n_u, R_u) %*% diag(L_dyn, R_u)
-			V <- matrix(V_cube[, , 1L], nrow = n_v, ncol = R_v)
-		}
-		# persistence from the saved state or the resolved prior; never left unset
-		rho_uv <- if (!is.null(start_vals_obj$rho_uv)) start_vals_obj$rho_uv
-		else if (!is.null(prior$rho_uv_mean)) prior$rho_uv_mean
-		else 0.9
-		# the coordinate innovation sd carries the unit of the coordinates (rail_units$uv)
-		sigma_uv <- if (!is.null(start_vals_obj$sigma_uv)) start_vals_obj$sigma_uv
-		else 0.1 * rail_units$uv
-		# the symmetric gauge ties the innovation sd to rho_uv
-		if (!is.null(L_dyn)) sigma_uv <- .lame_sym_uv_innov_sd(rho_uv)
-		# snap rate starts at the beta prior mean
-		pi_snap <- if (identical(dynamic_uv_kind, "snap")) {
-			prior$snap_pi_a / (prior$snap_pi_a + prior$snap_pi_b)
-		} else { NULL }
-	} else {
-		U_cube <- NULL
-		V_cube <- NULL
-		rho_uv <- NULL
-		sigma_uv <- NULL
-		pi_snap <- NULL
-	}
-
+	# a start written for the covariates as given is carried to the design the sampler works on; the
+	# start_vals of a fit say which unit theirs is written for. Named values are read by name
+	start_vals <- .lame_start_by_name(start_vals, dimnames(X)[[3L]], dimnames(Y)[[1L]], dimnames(Y)[[2L]])
+	start_vals <- .lame_start_beta_unit(start_vals, x_unit)
+	step_out <- .lame_start_state(
+		start_vals, nA, nB, p, RA, RB, N, bip, Y, family, Xlist, unit_var, dynamic_ab, dynamic_uv, X,
+		rvar, cvar, R, .x_slice_sd, symmetric, unit_sd, dcor, dynamic_rho,
+		loff = loff, intercept = isTRUE(intercept)
+	)
+	start_vals <- step_out$start_vals; start_vals_obj <- step_out$start_vals_obj; Z <- step_out$Z
+	beta <- step_out$beta; a <- step_out$a; b <- step_out$b; V <- step_out$V; U <- step_out$U; G <- step_out$G
+	s2 <- step_out$s2; rho <- step_out$rho; Sab <- step_out$Sab
+	got <- names(step_out)
+	if ("sigma2_a" %in% got) sigma2_a <- step_out$sigma2_a
+	if ("sigma2_b" %in% got) sigma2_b <- step_out$sigma2_b
+	rm(step_out, got)
+	step_out <- .lame_cutpoint_state(family, ordinal_cutpoints, bip, Y)
+	use_explicit_cutpoints <- step_out$use_explicit_cutpoints; Y_int <- step_out$Y_int
+	alpha <- step_out$alpha; tau_prop <- step_out$tau_prop; K_ord <- step_out$K_ord
+	got <- names(step_out)
+	if ("ord_lvls" %in% got) ord_lvls <- step_out$ord_lvls
+	rm(step_out, got)
+	step_out <- .lame_dynamic_ab_state(
+		dynamic_ab, bip, nA, n, nB, a, b, N, prior, unit_sd, symmetric, rvar, cvar, start_vals_obj,
+		intercept, beta, .lame_row_obs_ab, .lame_col_obs_ab
+	)
+	a <- step_out$a; b <- step_out$b; a_mat <- step_out$a_mat; b_mat <- step_out$b_mat
+	rho_ab <- step_out$rho_ab; sigma_ab <- step_out$sigma_ab; beta <- step_out$beta
+	got <- names(step_out)
+	if ("a_lev" %in% got) a_lev <- step_out$a_lev; if ("b_lev" %in% got) b_lev <- step_out$b_lev
+	rm(step_out, got)
+	step_out <- .lame_dynamic_uv_state(
+		.dyn_uv_has_rank, bip, nA, n, nB, RA, R, RB, U, V, N, symmetric, Z, family, prior,
+		start_vals_obj, rail_units, dynamic_uv_kind, seen = !is.na(Y)
+	)
+	U <- step_out$U; V <- step_out$V; U_cube <- step_out$U_cube; V_cube <- step_out$V_cube
+	rho_uv <- step_out$rho_uv; sigma_uv <- step_out$sigma_uv; pi_snap <- step_out$pi_snap
+	got <- names(step_out)
+	if ("n_u" %in% got) n_u <- step_out$n_u; if ("n_v" %in% got) n_v <- step_out$n_v
+	if ("R_u" %in% got) R_u <- step_out$R_u; if ("R_v" %in% got) R_v <- step_out$R_v
+	if ("L_dyn" %in% got) L_dyn <- step_out$L_dyn; if ("L_SUM" %in% got) L_SUM <- step_out$L_SUM
+	if ("L_N" %in% got) L_N <- step_out$L_N
+	rm(step_out, got)
 	checkpoint_start <- start_vals[["checkpoint_state"]]
+	# start values that carry the state slots besides the checkpoint (a fit's start_vals)
+	.start_has_slots <- !isTRUE(attr(start_vals, "lame_continue")) && any(c("beta", "a", "b", "U", "V", "Z") %in% names(start_vals))
 	rm(list = c('start_vals_obj', 'start_vals'))
 
 	# the compiled core runs the chain (R/lame_core.R); the per-draw stores below start empty
@@ -4768,611 +3345,99 @@ lame <- function(
 	)
 	iter <- 1
 	.chain_acc <- NULL
-	# per-actor slope state
-	if (per_actor_active) {
-		# the actor-slope innovation variance has default scale unit_var (squared response unit per squared covariate unit)
-		pa_defaults <- list(
-			sigma_actor_shape = 2,
-			sigma_actor_scale = unit_var,
-			rho_actor_shape1 = 2,
-			rho_actor_shape2 = 2
-		)
-		for (nm in names(pa_defaults)) {
-			if (is.null(prior[[nm]])) prior[[nm]] <- pa_defaults[[nm]]
-			value <- prior[[nm]]
-			if (!is.numeric(value) || length(value) != 1L || !is.finite(value) || value <= 0)
-				cli::cli_abort("{.code prior${nm}} must be a finite positive number.")
-		}
-		if (per_actor_covariate_idx > pd) cli::cli_abort("{.arg per_actor_covariate_idx} exceeds the number of dyadic covariates.")
-		per_actor_design_idx <- as.integer(intercept) + (if (bip) 0L else pr + pc) + as.integer(per_actor_covariate_idx)
-		per_actor_X <- lapply(Xlist, function(x) matrix(x[, , per_actor_design_idx], dim(x)[1L], dim(x)[2L]))
-		per_actor_offset_sum <- array(0, dim(Y))
-		n_actors_init <- if (identical(dynamic_beta_per_actor, "row")) {
-			if (bip) nA else n
-		} else {
-			if (bip) nB else n
-		}
-		theta_actor <- matrix(0, n_actors_init, N)
-		theta_actor_prev <- theta_actor
-		rho_actor <- 0.8
-		sigma_actor_sq <- 0.1
-		# storage for per-actor draws / summary
-		n_stored_iters_pa <- nscan / odens
-		if (keep_per_actor %in% c("draws", "auto")) {
-			# memory check for auto mode
-			pa_bytes <- 8 * n_stored_iters_pa * n_actors_init * N
-			if (keep_per_actor == "auto" && pa_bytes > 250 * 1024^2) {
-				cli::cli_warn(c(
-					"!" = "{.code keep_per_actor = \"auto\"}: per-actor draws would require {.val {round(pa_bytes/1024^2, 1)}} MB.",
-					"i" = "Falling back to summary mode. Pass {.code keep_per_actor = \"draws\"} to force full storage."
-				))
-				keep_per_actor <- "summary"
-			} else {
-				THETA_ACTOR <- array(NA_real_, dim = c(n_stored_iters_pa, n_actors_init, N))
-			}
-		}
-		if (keep_per_actor == "summary") {
-			theta_actor_mean <- matrix(0, n_actors_init, N)
-			theta_actor_m2 <- matrix(0, n_actors_init, N) # streaming second moment
-			theta_actor_n_obs <- 0L
-		}
-		RHO_ACTOR <- numeric(n_stored_iters_pa)
-		SIGMA_ACTOR <- numeric(n_stored_iters_pa)
-	}
-	# output items
-	if (bip) {
-		n_beta <- if (!is.null(Xlist) && length(Xlist) > 0) dim(Xlist[[1]])[3] else 1
-		BETA <- matrix(nrow = n_keep, ncol = n_beta)
-	} else {
-		BETA <- matrix(nrow = n_keep, ncol = dim(X)[3] - pr * symmetric)
-	}
-	VC <- matrix(nrow = n_keep, ncol = 5 - 3 * symmetric)
-	# storage for the Cowles explicit cutpoints: alpha[1] = 0 is the anchor, so K - 2 free cutpoints are
-	# stored; none for K = 2
-	if (use_explicit_cutpoints && K_ord >= 3L) {
-		ALPHA <- matrix(
-			NA_real_,
-			nrow = nscan / odens,
-			ncol = K_ord - 2L,
-			dimnames = list(NULL, paste0("alpha_", seq.int(2L, K_ord - 1L)))
-		)
-	} else {
-		ALPHA <- NULL
-	}
-	# storage for the dynamic parameters: persistence and innovation-sd chains (fit$sigma_ab, fit$sigma_uv)
-	if (dynamic_ab) {
-		RHO_AB <- numeric(n_keep)
-		SIGMA_AB <- numeric(n_keep)
-	} else {
-		RHO_AB <- NULL
-		SIGMA_AB <- NULL
-	}
-	if (dynamic_uv) {
-		RHO_UV <- numeric(n_keep)
-		SIGMA_UV <- numeric(n_keep)
-	} else {
-		RHO_UV <- NULL
-		SIGMA_UV <- NULL
-	}
-	# per-period average of U_t G V_t' over the present actors' cells, carried by each draw's intercept
-	# when the intercept is identified only together with it; recorded by the core's replay
-	UV_MEAN <- if (.lame_uv_mean_class(
-		intercept,
-		.lame_has_uv_rank(bip, R, RA, RB),
-		.dyn_uv_has_rank,
-		rvar,
-		cvar,
-		identical(family, "ordinal") && !identical(ordinal_cutpoints, "explicit")
-	)) matrix(NA_real_, n_keep, N) else NULL
-	# optional draw-level latent-position storage: dynamic fits keep U_cube / V_cube per stored draw in
-	# fit$U_draws / fit$V_draws, static fits keep fit$U_samples / fit$V_samples, bipartite fits also fit$G_samples.
-	# additive draws use the same identified parameterisation as the summaries
-	A_SAMPLES <- B_SAMPLES <- A_LEVEL_SAMPLES <- B_LEVEL_SAMPLES <- NULL
-	ab_draw_index <- integer(0)
-	if (isTRUE(posterior_opts$save_ab)) {
-		thin_ab <- posterior_opts$thin_ab
-		n_ab_draws <- floor(n_keep / thin_ab)
-		ab_draw_index <- seq_len(n_ab_draws) * thin_ab
-		ab_dims <- if (dynamic_ab) c(N, n_ab_draws) else n_ab_draws
-		A_SAMPLES <- array(NA_real_, c(if (bip) nA else n, ab_dims))
-		B_SAMPLES <- array(NA_real_, c(if (bip) nB else n, ab_dims))
-		if (dynamic_ab) {
-			A_LEVEL_SAMPLES <- matrix(NA_real_, if (bip) nA else n, n_ab_draws)
-			B_LEVEL_SAMPLES <- matrix(NA_real_, if (bip) nB else n, n_ab_draws)
-		}
-	}
-	# one terminal state per retained draw supplies the joint forecast posterior
-	FC_STATE <- list(
-		a = matrix(NA_real_, if (bip) nA else n, n_keep),
-		b = matrix(NA_real_, if (bip) nB else n, n_keep)
+	step_out <- .lame_per_actor_state(
+		per_actor_active, unit_var, prior, per_actor_covariate_idx, pd, intercept, bip, pr, pc, Xlist, Y,
+		dynamic_beta_per_actor, nA, n, nB, N, nscan, odens, keep_per_actor
 	)
-	if (dynamic_ab) {
-		FC_STATE$a_level <- FC_STATE$a
-		FC_STATE$b_level <- FC_STATE$b
-	}
-	if (.lame_has_uv_rank(bip, R, RA, RB)) {
-		FC_STATE$U <- array(NA_real_, c(if (bip) nA else n, if (bip) RA else R, n_keep))
-		FC_STATE$V <- array(NA_real_, c(if (bip) nB else n, if (bip) RB else R, n_keep))
-		if (bip) FC_STATE$G <- array(NA_real_, c(RA, RB, n_keep))
-	}
-	# the actor-specific slopes at the last period: their h-step law is the forecast's (forecast_lame.R)
-	if (per_actor_active) FC_STATE$theta <- matrix(NA_real_, n_actors_init, n_keep)
-	U_DRAWS <- NULL
-	V_DRAWS <- NULL
-	U_SAMPLES <- NULL
-	V_SAMPLES <- NULL
-	G_SAMPLES <- NULL
-	if (posterior_opts_default && isTRUE(posterior_opts$save_UV_draws)) {
-		if (.dyn_uv_has_rank) {
-			est_bytes <- 8 * (nscan / odens) * N * (n_u * R_u + n_v * R_v)
-			if (est_bytes > 100 * 1024^2) {
-				posterior_opts$save_UV_draws <- FALSE
-				est_size <- format(structure(est_bytes, class = "object_size"), units = "auto")
-				cli::cli_inform(c(
-					"i" = "Latent trajectory draws ({est_size}) are not kept by default, so post-hoc {.fn gof} and {.code simulate(type = \"posterior\")} are unavailable for this fit.",
-					"i" = "Set {.code posterior_opts = posterior_options(save_UV = TRUE, save_ab = TRUE, thin_UV = 1, thin_ab = 1)} to keep them."
-				))
-			}
-		} else if (!.lame_has_uv_rank(bip, R, RA, RB)) {
-			posterior_opts$save_UV_draws <- FALSE
-		}
-	}
-	if (isTRUE(posterior_opts$save_UV_draws)) {
-		n_uv_draws <- n_keep
-		if (.dyn_uv_has_rank) {
-			U_DRAWS <- array(NA_real_, dim = c(n_u, R_u, N, n_uv_draws))
-			V_DRAWS <- array(NA_real_, dim = c(n_v, R_v, N, n_uv_draws))
-			est_bytes <- 8 * (nscan / odens) * N * (n_u * R_u + n_v * R_v)
-			if (est_bytes > 100 * 1024^2) {
-				est_size <- format(
-					structure(est_bytes, class = "object_size"),
-					units = "auto"
-				)
-				cli::cli_inform(c(
-					"i" = "{.arg posterior_opts$save_UV_draws} will allocate approximately {est_size} for the latent trajectory draws ({nscan / odens} draws x {N} periods).",
-					"i" = "Increase {.arg odens} or decrease {.arg nscan} to bound this."
-				))
-			}
-		} else if (.lame_has_uv_rank(bip, R, RA, RB)) {
-			# static multiplicative effects: per-draw latent-position matrices
-			U_SAMPLES <- array(
-				NA_real_,
-				dim = c(if (bip) nA else n, if (bip) RA else R, n_uv_draws)
-			)
-			# symmetric fits store V = U L per draw so U L U' can be rebuilt draw by draw
-			V_SAMPLES <- array(
-				NA_real_,
-				dim = c(if (bip) nB else n, if (bip) RB else R, n_uv_draws)
-			)
-		} else {
-			cli::cli_warn(c(
-				"{.arg posterior_opts} latent draw storage ({.code save_UV} / {.code save_UV_draws}) requires a positive multiplicative rank; ignoring it.",
-				"i" = "Refit with {.code R > 0} (or positive {.arg R_row} / {.arg R_col}) to store latent-position draws."
-			))
-		}
-		if (bip && RA > 0 && RB > 0) {
-			G_SAMPLES <- array(NA_real_, dim = c(RA, RB, n_uv_draws))
-		}
-	}
-	if (dynamic_uv && identical(dynamic_uv_kind, "snap")) {
-		PI_SNAP <- numeric(n_keep)
-	} else {
-		PI_SNAP <- NULL
-	}
-
-	# UV posterior sums, dynamic or static
-	R_eff <- if (bip) max(RA, RB) else R
-	# snap-indicator accumulators (sender and receiver sides)
-	DELTA_SUM <- NULL
-	DELTA_SUM_V <- NULL
-	DELTA_COUNT <- NULL
-	DELTA_COUNT_V <- NULL
-	SNAP_DRAWS <- NULL
-	SNAP_DRAWS_V <- NULL
-	SNAP_DRAWS_MODE <- keep_snap_draws
-	if (dynamic_uv && identical(dynamic_uv_kind, "snap") && R_eff > 0) {
-		DELTA_SUM <- matrix(0, if (bip) nA else n, N)
-		DELTA_SUM_V <- matrix(0, if (bip) nB else n, N)
-		DELTA_COUNT <- matrix(0L, if (bip) nA else n, N)
-		DELTA_COUNT_V <- matrix(0L, if (bip) nB else n, N)
-		if (identical(SNAP_DRAWS_MODE, "draws")) {
-			SNAP_DRAWS <- array(NA_real_, dim = c(n_keep, if (bip) nA else n, N))
-			if (!symmetric) {
-				SNAP_DRAWS_V <- array(NA_real_, dim = c(n_keep, if (bip) nB else n, N))
-			}
-		}
-	} else if (!identical(SNAP_DRAWS_MODE, "none")) {
-		cli::cli_warn(c(
-			"{.arg keep_snap_draws} only applies to MCMC fits with {.code dynamic_uv = TRUE} and {.code dynamic_uv_kind = \"snap\"}.",
-			"i" = "No snap-indicator draws will be stored for this fit."
-		))
-	}
-	if (dynamic_uv && R_eff > 0) {
-		if (bip) {
-			UVPS <- array(0, dim = c(nA, nB, N))
-			U_SUM <- array(0, dim = c(nA, RA, N))
-			V_SUM <- array(0, dim = c(nB, RB, N))
-			U_SUM_SQ <- array(0, dim = c(nA, RA, N))
-			V_SUM_SQ <- array(0, dim = c(nB, RB, N))
-		} else {
-			UVPS <- array(0, dim = c(n, n, N))
-			U_SUM <- array(0, dim = c(n, R_eff, N))
-			V_SUM <- array(0, dim = c(n, R_eff, N))
-			U_SUM_SQ <- array(0, dim = c(n, R_eff, N))
-			V_SUM_SQ <- array(0, dim = c(n, R_eff, N))
-		}
-	} else if (R_eff > 0) {
-		if (bip) {
-			UVPS <- matrix(0, nA, nB)
-		} else {
-			UVPS <- U %*% t(V) * 0
-		}
-	} else {
-		if (bip) {
-			UVPS <- matrix(0, nA, nB)
-		} else {
-			UVPS <- array(0, dim = c(n, n))
-		}
-	}
-
-	# APS and BPS sized for bipartite
-	if (bip) {
-		APS <- rep(0, nA) # row/sender effects
-		names(APS) <- rowActorSet
-		BPS <- rep(0, nB) # column/receiver effects
-		names(BPS) <- colActorSet
-		APS2 <- rep(0, nA)
-		BPS2 <- rep(0, nB)
-	} else {
-		APS2 <- BPS2 <- rep(0, n)
-		APS <- BPS <- rep(0, nrow(Y[, , 1]))
-	}
-	YPS <- array(0, dim = dim(Y), dimnames = dimnames(Y))
-	# GOF storage
-	if (!bip) {
-		GOF <- array(NA, dim = c(5, N, n_keep + 1))
-		dimnames(GOF)[[1]] <- c("sd.rowmean", "sd.colmean", "dyad.dep", "cycle.dep", "trans.dep")
-		if (!is.null(dimnames(Y)[[3]])) { dimnames(GOF)[[2]] <- dimnames(Y)[[3]] }
-		dimnames(GOF)[[3]] <- c('obs', seq_len(n_keep))
-		GOF[, , 1] <- apply(Y, 3, gof_stats, mode = "unipartite")
-	} else {
-		# bipartite: actor heterogeneity and family-appropriate rectangle dependence
-		GOF <- array(NA, dim = c(3, N, n_keep + 1))
-		dimnames(GOF)[[1]] <- .lame_bipartite_gof_names(family)
-		if (!is.null(dimnames(Y)[[3]])) { dimnames(GOF)[[2]] <- dimnames(Y)[[3]] }
-		dimnames(GOF)[[3]] <- c('obs', seq_len(n_keep))
-		GOF[, , 1] <- apply(Y, 3, gof_stats_bipartite, warn_square = FALSE, family = family)
-	}
-	if (bip) {
-		names(APS) <- rownames(Y[, , 1]) # row actors
-		names(BPS) <- colnames(Y[, , 1]) # column actors
-		rownames(U) <- rownames(Y[, , 1])
-		rownames(V) <- colnames(Y[, , 1])
-	} else {
-		names(APS) <- names(BPS) <- rownames(U) <- rownames(V) <- rownames(Y[, , 1])
-	}
-
-	# parameter names, asymmetric case
-	if (!symmetric) {
-		colnames(VC) <- c("va", "cab", "vb", "rho", "ve")
-		if (bip) {
-			# bipartite: names from Xlist
-			if (!is.null(Xlist) && length(Xlist) > 0) {
-				p_names <- dimnames(Xlist[[1]])[[3]]
-				if (is.null(p_names) || length(p_names) != ncol(BETA)) {
-					nc <- ncol(BETA)
-					n_extra <- nc - as.integer(intercept)
-					p_names <- if (nc == 0L) {
-						character(0)
-					} else if (intercept && n_extra > 0) {
-						c("intercept", paste0("x", seq_len(n_extra)))
-					} else if (intercept) {
-						"intercept"
-					} else {
-						paste0("x", seq_len(nc))
-					}
-				}
-				colnames(BETA) <- p_names
-			}
-		} else {
-			colnames(BETA) <- dimnames(X)[[3]]
-		}
-	}
-
-	# parameter names, symmetric case
-	if (symmetric) {
-		colnames(VC) <- c("va", "ve")
-		rb <- intercept + seq(1, pr, length = pr) ; cb <- intercept + pr + seq(1, pr, length = pr)
-		bnames <- dimnames(X)[[3]]
-		# index only when there are nodal covariates to drop: bnames[-numeric(0)] is character(0)
-		# and would clear the names
-		excl <- c(rb, cb)
-		if (intercept) {
-			bni <- bnames[1]
-			bnn <- .lame_node_name(bnames[rb])
-			bnd <- bnames[-c(1, excl)]
-			colnames(BETA) <- c(bni, bnn, bnd)
-		} else {
-			bnn <- .lame_node_name(bnames[rb])
-			bnd <- if (length(excl) > 0) bnames[-excl] else bnames
-			colnames(BETA) <- c(bnn, bnd)
-		}
-	}
-
-	# dynamic_beta: parse, initialise state and build the design caches the FFBS sampler needs;
-	# with dynamic_beta = FALSE every branch falls through to the static path
-	beta_dyn_labels <- .lame_coef_blocks(colnames(BETA), Xrow, Xcol, intercept, symmetric)
-	beta_dyn <- parse_dynamic_beta(
-		dynamic_beta = dynamic_beta,
-		coef_names = colnames(BETA),
-		coef_block = beta_dyn_labels,
-		Tn = N,
-		family = family,
-		intercept_rule = isTRUE(dynamic_intercept_from_ab)
+	prior <- step_out$prior; keep_per_actor <- step_out$keep_per_actor
+	got <- names(step_out)
+	if ("per_actor_design_idx" %in% got) per_actor_design_idx <- step_out$per_actor_design_idx
+	if ("per_actor_X" %in% got) per_actor_X <- step_out$per_actor_X
+	if ("per_actor_offset_sum" %in% got) per_actor_offset_sum <- step_out$per_actor_offset_sum
+	if ("n_actors_init" %in% got) n_actors_init <- step_out$n_actors_init
+	if ("theta_actor" %in% got) theta_actor <- step_out$theta_actor
+	if ("theta_actor_prev" %in% got) theta_actor_prev <- step_out$theta_actor_prev
+	if ("rho_actor" %in% got) rho_actor <- step_out$rho_actor
+	if ("sigma_actor_sq" %in% got) sigma_actor_sq <- step_out$sigma_actor_sq
+	if ("THETA_ACTOR" %in% got) THETA_ACTOR <- step_out$THETA_ACTOR
+	if ("theta_actor_mean" %in% got) theta_actor_mean <- step_out$theta_actor_mean
+	if ("theta_actor_m2" %in% got) theta_actor_m2 <- step_out$theta_actor_m2
+	if ("theta_actor_n_obs" %in% got) theta_actor_n_obs <- step_out$theta_actor_n_obs
+	if ("RHO_ACTOR" %in% got) RHO_ACTOR <- step_out$RHO_ACTOR
+	if ("SIGMA_ACTOR" %in% got) SIGMA_ACTOR <- step_out$SIGMA_ACTOR
+	rm(step_out, got)
+	step_out <- .lame_draw_stores(
+		bip, Xlist, n_keep, X, pr, symmetric, use_explicit_cutpoints, K_ord, nscan, odens, dynamic_ab,
+		dynamic_uv, intercept, R, RA, RB, .dyn_uv_has_rank, rvar, cvar, family, ordinal_cutpoints, N,
+		posterior_opts, nA, n, nB, per_actor_active, n_actors_init, posterior_opts_default, n_u, R_u,
+		n_v, R_v, dynamic_uv_kind
 	)
-	# the fit reports the mask and block labels on the stored layout
-	beta_dyn_fit <- beta_dyn
-	beta_to_store <- seq_along(beta_dyn$mask)
-	# a symmetric fit stores one coefficient per nodal covariate but samples its row and column slices
-	# separately, so the sampler's mask, indices and labels are expanded to the design layout
-	if (symmetric && beta_dyn$any && dim(X)[3] > ncol(BETA)) {
-		to_store <- integer(dim(X)[3])
-		if (intercept) to_store[1L] <- 1L
-		to_store[rb] <- intercept + seq_len(pr)
-		to_store[cb] <- intercept + seq_len(pr)
-		rest <- setdiff(seq_len(dim(X)[3]), c(if (intercept) 1L else integer(0), rb, cb))
-		to_store[rest] <- intercept + pr + seq_along(rest)
-		beta_dyn$mask <- beta_dyn$mask[to_store]
-		beta_dyn$groups <- beta_dyn$groups[to_store]
-		beta_dyn$dynamic_idx <- which(beta_dyn$mask)
-		beta_dyn$static_idx <- which(!beta_dyn$mask)
-		beta_dyn_labels <- beta_dyn_labels[to_store]
-		beta_to_store <- to_store
-	}
-	# per-period long-format design matrices and the XtX / n_dyads caches for the FFBS, built only when
-	# dynamic_beta is active
-	if (beta_dyn$any) {
-		p_beta <- ncol(BETA)
-		Xdyn_list_per_t <- vector("list", N)
-		Xstat_list_per_t <- vector("list", N)
-		XtX_per_t <- vector("list", N)
-		n_dyads_per_t <- vector("list", N)
-		# unipartite X[,,,t] -> n*n x p; bipartite Xlist[[t]] -> nA*nB x p, in the sampler's actor order
-		for (t in seq_len(N)) {
-			if (bip) {
-				Xt <- Xlist[[t]] # nA x nB x p
-				n_long <- nA * nB
-			} else {
-				Xt <- X[, , , t] # n x n x p
-				if (length(dim(Xt)) == 2L) Xt <- array(Xt, c(n, n, 1))
-				n_long <- n * n
-			}
-			p_t <- dim(Xt)[3]
-			Xmat <- matrix(0, n_long, p_t)
-			for (k in seq_len(p_t)) Xmat[, k] <- as.numeric(Xt[, , k])
-			if (length(beta_dyn$dynamic_idx) > 0L) {
-				Xdyn_list_per_t[[t]] <- Xmat[, beta_dyn$dynamic_idx, drop = FALSE]
-			} else {
-				Xdyn_list_per_t[[t]] <- matrix(0, n_long, 0)
-			}
-			if (length(beta_dyn$static_idx) > 0L) {
-				Xstat_list_per_t[[t]] <- Xmat[, beta_dyn$static_idx, drop = FALSE]
-			} else {
-				Xstat_list_per_t[[t]] <- matrix(0, n_long, 0)
-			}
-			XtX_per_t[[t]] <- crossprod(Xmat)
-			n_dyads_per_t[[t]] <- n_long
-		}
-		# default N(0, g s2) of a static bipartite slope per unit of its covariate: g over the mean square of its column
-		if (g_default && bip) {
-			for (k in setdiff(beta_dyn$static_idx, if (intercept) 1L else integer(0))) {
-				ms_k <- sum(vapply(XtX_per_t, function(m) m[k, k], numeric(1))) / max(sum(unlist(n_dyads_per_t)), 1)
-				if (is.finite(ms_k) && ms_k > 0) g[k] <- g[k] / ms_k
-			}
-		}
-		# unipartite static coefficients keep the panel design prior of a fit without paths: its marginal on
-		# their columns, free of s2 (NULL for bipartite, whose static coefficients are N(0, g s2) each)
-		panel_P <- if (!bip) .lame_replicated_prior(mXLong, xxLong, as.numeric(g[1L]), dim(xxLong)[1L], N)
-		static_P0 <- if (!bip && length(beta_dyn$static_idx)) {
-			.lame_static_panel_precision(panel_P, beta_dyn$static_idx)
-		} else NULL
-		# innovation scales: one diag(p_dyn) matrix per period
-		Lambda_list <- build_beta_state_scales(
-			beta_dyn,
-			XtX_per_t,
-			n_dyads_per_t
-		)
-		Lambda_full <- Lambda_list[[1]]
-		# per-coefficient rho / sigma, broadcast from the per-block parameters
-		rho_beta_by_group <- init_rho_beta(beta_dyn$group_names, prior)
-		# kind of each block: the fit's, or rw1 for the intercept the dynamic_ab rule adds to ar1 blocks
-		beta_kind_by_group <- stats::setNames(rep(dynamic_beta_kind, beta_dyn$n_groups), beta_dyn$group_names)
-		if (!is.null(dynamic_beta_kind_intercept) && "intercept" %in% names(beta_kind_by_group)) {
-			beta_kind_by_group[["intercept"]] <- dynamic_beta_kind_intercept
-		}
-		# rw1 pins rho to 1 and skips its sampling (the ar1 transition at rho = 1)
-		rw1_group <- unname(beta_kind_by_group == "rw1")
-		# prior$beta0_mean and prior$beta0_var give the first-state prior of the rw1 paths (required)
-		.lame_beta0_prior_check(prior, beta_kind_by_group)
-		n_ar1_groups <- sum(beta_kind_by_group == "ar1")
-		if (any(rw1_group)) rho_beta_by_group[rw1_group] <- 1
-		sigma_beta_by_group <- init_sigma_beta(beta_dyn$group_names, prior)
-		if (dynamic_beta_pool %in% c("rho", "both") &&
-				identical(dynamic_beta_kind, "ar1") && n_ar1_groups >= 2L) {
-			pool_rho_mu <- 0
-			pool_rho_tau <- 1
-		}
-		# integer group_id for the C++ FFBS / rho / sigma helpers
-		dyn_groups <- beta_dyn$groups[beta_dyn$dynamic_idx]
-		group_id <- as.integer(match(dyn_groups, beta_dyn$group_names))
-		rho_by_coef <- rho_beta_by_group[group_id]
-		sigma_by_coef <- sigma_beta_by_group[group_id]
-		# AR(1) state prior at t = 0
-		p_dyn <- length(beta_dyn$dynamic_idx)
-		beta0_mean <- rep(prior$beta0_mean %||% 0, p_dyn)
-		beta0_var <- prior$beta0_var %||% beta0_var_default
-		# the default prior variance is per unit of the covariate: the variance over the mean square of the
-		# design column (one for the intercept); a variance the caller sets is taken as given
-		beta0_ms <- if (is.null(prior$beta0_var)) {
-			vapply(beta_dyn$dynamic_idx, function(k) {
-				num <- sum(vapply(XtX_per_t, function(m) m[k, k], numeric(1)))
-				ms <- num / max(sum(unlist(n_dyads_per_t)), 1)
-				if (is.finite(ms) && ms > 0) ms else 1
-			}, numeric(1))
-		} else rep(1, p_dyn)
-		beta0_cov <- diag(beta0_var / beta0_ms, p_dyn)
-		# initial beta path: the static draw replicated across periods
-		beta_dyn_path <- matrix(0, N, p_dyn)
-		for (t in seq_len(N)) beta_dyn_path[t, ] <- beta[beta_dyn$dynamic_idx]
-		beta_static <- beta[beta_dyn$static_idx]
-		# an ar1 path reverts to its own long-run mean, with the static coefficient prior (R/dynamic_beta_mean.R)
-		beta_ar1 <- .lame_beta_ar1_mask(group_id, beta_kind_by_group)
-		beta_centred <- any(beta_ar1)
-		# an rw2 or matern32 path is its first-period level, under the static coefficient prior, plus its change
-		beta_smooth <- dynamic_beta_kind %in% c("rw2", "matern32")
-		beta_mu <- ifelse(beta_ar1, beta[beta_dyn$dynamic_idx], 0)
-		beta_mu_g <- .lame_beta_mean_scale(g, beta_dyn$dynamic_idx, XtX_per_t, n_dyads_per_t, g_default, intercept)
-		# a unipartite mean or level takes the prior its coefficient has when static: the marginal of the
-		# panel prior on its column, free of s2 (R/residual_variance_prior.R); bipartite keeps N(0, g_k s2)
-		beta_mu_v0 <- if (!bip && (beta_centred || beta_smooth)) {
-			.lame_static_panel_var(panel_P, beta_dyn$dynamic_idx)
-		} else NULL
-		# 3d BETA storage for dynamic beta, [iter, p, t]
-		BETA <- array(
-			NA_real_,
-			dim = c(nscan / odens, p_beta, N),
-			dimnames = list(
-				NULL,
-				colnames(BETA),
-				if (!is.null(pd_labs)) pd_labs else paste0("t", seq_len(N))
-			)
-		)
-		# storage for the per-block AR(1) hyperparameters
-		RHO_BETA <- matrix(
-			NA_real_,
-			nrow = nscan / odens,
-			ncol = beta_dyn$n_groups,
-			dimnames = list(NULL, beta_dyn$group_names)
-		)
-		SIGMA_BETA <- matrix(
-			NA_real_,
-			nrow = nscan / odens,
-			ncol = beta_dyn$n_groups,
-			dimnames = list(NULL, beta_dyn$group_names)
-		)
-		# storage for the long-run means, one column per stored ar1 coefficient
-		mu_store_cols <- sort(unique(beta_to_store[beta_dyn$dynamic_idx[beta_ar1]]))
-		MU_BETA <- if (beta_centred) matrix(
-			NA_real_,
-			nrow = nscan / odens,
-			ncol = length(mu_store_cols),
-			dimnames = list(NULL, colnames(BETA)[mu_store_cols])
-		) else NULL
-		# memory warning for large 3d BETA storage
-		est_bytes <- prod(dim(BETA)) * 8
-		if (est_bytes > 1024^3) {
-			cli::cli_warn(c(
-				"{.arg dynamic_beta} will allocate {.val {round(est_bytes/1024^3, 2)}} GB for 3-D BETA storage ({nscan/odens} draws x {p_beta} coefs x {N} periods).",
-				"i" = "Increase {.arg odens}, decrease {.arg nscan}, or pass {.arg dynamic_beta} as a subset of coefficients to bound this."
-			))
-		}
-	} else {
-		# defaults for variables downstream branches may reference when beta_dyn$any is FALSE
-		Xdyn_list_per_t <- NULL; Xstat_list_per_t <- NULL
-		XtX_per_t <- NULL; n_dyads_per_t <- NULL
-		Lambda_full <- NULL; Lambda_list <- NULL
-		rho_beta_by_group <- numeric(0)
-		sigma_beta_by_group <- numeric(0)
-		beta_kind_by_group <- character(0); rw1_group <- logical(0); n_ar1_groups <- 0L
-		.lame_beta0_prior_check(prior, beta_kind_by_group)
-		rho_by_coef <- numeric(0); sigma_by_coef <- numeric(0)
-		group_id <- integer(0)
-		beta_dyn_path <- NULL; beta_static <- NULL; static_P0 <- NULL
-		beta0_mean <- NULL; beta0_cov <- NULL
-		RHO_BETA <- NULL; SIGMA_BETA <- NULL
-		beta_ar1 <- logical(0); beta_centred <- FALSE; beta_smooth <- FALSE; beta_mu <- numeric(0); beta_mu_g <- numeric(0)
-		beta_mu_v0 <- NULL
-		MU_BETA <- NULL
-	}
-	# per-unit default g of a bipartite slope: g over the mean square of its design column
-	if (g_default && bip && !isTRUE(beta_dyn$any) && length(Xlist) > 0L) {
-		n_cells <- sum(vapply(Xlist, function(x) prod(dim(x)[1:2]), numeric(1)))
-		for (k in setdiff(seq_along(g), if (intercept) 1L else integer(0))) {
-			ms_k <- sum(vapply(Xlist, function(x) sum(x[, , k]^2, na.rm = TRUE), numeric(1))) / max(n_cells, 1)
-			if (is.finite(ms_k) && ms_k > 0) g[k] <- g[k] / ms_k
-		}
-	}
-	if (isTRUE(dynamic_rho)) {
-		RHO <- matrix(
-			NA_real_,
-			nrow = nscan / odens,
-			ncol = N,
-			dimnames = list(NULL, pd_labs %||% paste0("t", seq_len(N)))
-		)
-		VE <- RHO
-	} else {
-		RHO <- NULL
-		VE <- NULL
-	}
-	# pointwise log-likelihood storage for loo() / waic(): an in-memory [nscan/odens x n_obs] matrix, or with
-	# save_log_lik = "chunked" per-column-chunk binary files that read_log_lik(fit) stitches back together
-	log_lik_mode <- if (identical(save_log_lik, "chunked")) "chunked"
-	else if (isTRUE(save_log_lik)) "memory"
-	else "off"
-	if (log_lik_mode != "off") {
-		obs_idx <- .lame_score_index(Y, bipartite = bip, symmetric = symmetric)
-		n_obs_per_t <- tabulate(obs_idx[, 3L], nbins = N)
-		n_obs_total <- sum(n_obs_per_t)
-		n_stored <- nscan / odens
-		est_bytes <- as.numeric(n_stored) * n_obs_total * 8
-		if (log_lik_mode == "memory" && est_bytes > 1024^3) {
-			cli::cli_warn(c(
-				"{.arg save_log_lik} = TRUE will allocate {.val {round(est_bytes/1024^3, 2)}} GB for the log-lik matrix ({n_stored} draws x {n_obs_total} obs).",
-				"i" = "Increase {.arg odens}, switch to {.code save_log_lik = \"chunked\"}, or set {.arg save_log_lik} = FALSE."
-			))
-		}
-		if (log_lik_mode == "memory") {
-			LOG_LIK <- matrix(NA_real_, nrow = n_keep, ncol = n_obs_total)
-			LOG_LIK_CONNS <- NULL
-			LOG_LIK_META <- NULL
-		} else {
-			# chunked: one binary connection per chunk
-			LOG_LIK <- NULL
-			ll_dir <- if (is.null(log_lik_path)) {
-				tempfile(pattern = "lame_loglik_", tmpdir = tempdir())
-			} else log_lik_path
-			dir.create(ll_dir, showWarnings = FALSE, recursive = TRUE)
-			chunk_size <- max(1L, as.integer(log_lik_chunk_size))
-			n_chunks <- as.integer(ceiling(n_obs_total / chunk_size))
-			chunk_starts <- seq.int(1L, n_obs_total, by = chunk_size)
-			chunk_ends <- pmin(chunk_starts + chunk_size - 1L, n_obs_total)
-			chunk_files <- file.path(
-				ll_dir,
-				sprintf("loglik_chunk_%03d.bin", seq_len(n_chunks))
-			)
-			LOG_LIK_CONNS <- lapply(
-				chunk_files,
-				function(p)
-					file(p, open = "wb")
-			)
-			LOG_LIK_META <- list(
-				path = ll_dir,
-				files = chunk_files,
-				chunk_size = chunk_size,
-				n_obs_total = n_obs_total,
-				n_stored = n_stored,
-				chunk_starts = chunk_starts,
-				chunk_ends = chunk_ends,
-				n_chunks = n_chunks
-			)
-		}
-	} else {
-		LOG_LIK <- NULL
-		LOG_LIK_CONNS <- NULL
-		LOG_LIK_META <- NULL
-		obs_idx <- NULL
-	}
-
+	VC <- step_out$VC; UV_MEAN <- step_out$UV_MEAN; A_SAMPLES <- step_out$A_SAMPLES
+	B_SAMPLES <- step_out$B_SAMPLES; A_LEVEL_SAMPLES <- step_out$A_LEVEL_SAMPLES
+	B_LEVEL_SAMPLES <- step_out$B_LEVEL_SAMPLES; ab_draw_index <- step_out$ab_draw_index
+	posterior_opts <- step_out$posterior_opts; FC_STATE <- step_out$FC_STATE; U_DRAWS <- step_out$U_DRAWS
+	V_DRAWS <- step_out$V_DRAWS; U_SAMPLES <- step_out$U_SAMPLES; V_SAMPLES <- step_out$V_SAMPLES
+	G_SAMPLES <- step_out$G_SAMPLES; BETA <- step_out$BETA; ALPHA <- step_out$ALPHA; RHO_AB <- step_out$RHO_AB
+	SIGMA_AB <- step_out$SIGMA_AB; RHO_UV <- step_out$RHO_UV; SIGMA_UV <- step_out$SIGMA_UV
+	PI_SNAP <- step_out$PI_SNAP
+	got <- names(step_out)
+	if ("thin_ab" %in% got) thin_ab <- step_out$thin_ab
+	rm(step_out, got)
+	step_out <- .lame_summary_stores(
+		bip, RA, RB, R, keep_snap_draws, dynamic_uv, dynamic_uv_kind, nA, n, N, nB, n_keep, symmetric, U,
+		V, rowActorSet, colActorSet, Y, family, VC, Xlist, BETA, intercept, X, pr
+	)
+	R_eff <- step_out$R_eff; DELTA_SUM <- step_out$DELTA_SUM; DELTA_SUM_V <- step_out$DELTA_SUM_V
+	DELTA_COUNT <- step_out$DELTA_COUNT; DELTA_COUNT_V <- step_out$DELTA_COUNT_V
+	SNAP_DRAWS <- step_out$SNAP_DRAWS; SNAP_DRAWS_V <- step_out$SNAP_DRAWS_V
+	SNAP_DRAWS_MODE <- step_out$SNAP_DRAWS_MODE; YPS <- step_out$YPS; GOF <- step_out$GOF; VC <- step_out$VC
+	UVPS <- step_out$UVPS; U <- step_out$U; V <- step_out$V; APS <- step_out$APS; BPS <- step_out$BPS
+	APS2 <- step_out$APS2; BPS2 <- step_out$BPS2; BETA <- step_out$BETA
+	got <- names(step_out)
+	if ("U_SUM" %in% got) U_SUM <- step_out$U_SUM; if ("U_SUM_SQ" %in% got) U_SUM_SQ <- step_out$U_SUM_SQ
+	if ("V_SUM" %in% got) V_SUM <- step_out$V_SUM; if ("V_SUM_SQ" %in% got) V_SUM_SQ <- step_out$V_SUM_SQ
+	if ("rb" %in% got) rb <- step_out$rb; if ("cb" %in% got) cb <- step_out$cb
+	rm(step_out, got)
+	step_out <- .lame_dynamic_beta_setup(
+		dynamic_beta, BETA, Xrow, Xcol, intercept, symmetric, N, family, dynamic_intercept_from_ab, X,
+		rb, pr, cb, n, Xlist, nA, nB, bip, g, g_default, prior, xxLong, dynamic_beta_kind,
+		dynamic_beta_kind_intercept, dynamic_beta_pool, beta0_var_default, beta, nscan, odens, pd_labs, Y = Y
+	)
+	beta_dyn <- step_out$beta_dyn; beta_dyn_fit <- step_out$beta_dyn_fit
+	beta_to_store <- step_out$beta_to_store; g <- step_out$g; BETA <- step_out$BETA
+	XtX_per_t <- step_out$XtX_per_t; n_dyads_per_t <- step_out$n_dyads_per_t; static_P0 <- step_out$static_P0
+	Lambda_full <- step_out$Lambda_full; rho_beta_by_group <- step_out$rho_beta_by_group
+	beta_kind_by_group <- step_out$beta_kind_by_group; rw1_group <- step_out$rw1_group
+	n_ar1_groups <- step_out$n_ar1_groups; sigma_beta_by_group <- step_out$sigma_beta_by_group
+	group_id <- step_out$group_id; rho_by_coef <- step_out$rho_by_coef
+	sigma_by_coef <- step_out$sigma_by_coef; beta0_mean <- step_out$beta0_mean
+	beta0_cov <- step_out$beta0_cov; beta_dyn_path <- step_out$beta_dyn_path
+	beta_static <- step_out$beta_static; beta_ar1 <- step_out$beta_ar1; beta_centred <- step_out$beta_centred
+	beta_mu <- step_out$beta_mu; beta_mu_g <- step_out$beta_mu_g; beta_mu_v0 <- step_out$beta_mu_v0
+	RHO_BETA <- step_out$RHO_BETA; SIGMA_BETA <- step_out$SIGMA_BETA; MU_BETA <- step_out$MU_BETA
+	got <- names(step_out)
+	if ("panel_P" %in% got) panel_P <- step_out$panel_P
+	if ("pool_rho_mu" %in% got) pool_rho_mu <- step_out$pool_rho_mu
+	if ("pool_rho_tau" %in% got) pool_rho_tau <- step_out$pool_rho_tau
+	if ("beta0_var" %in% got) beta0_var <- step_out$beta0_var
+	if ("mu_store_cols" %in% got) mu_store_cols <- step_out$mu_store_cols
+	rm(step_out, got)
+	step_out <- .lame_loglik_setup(
+		g, g_default, bip, beta_dyn, Xlist, intercept, dynamic_rho, nscan, odens, N, pd_labs,
+		save_log_lik, Y, symmetric, n_keep, log_lik_path, log_lik_chunk_size
+	)
+	g <- step_out$g; RHO <- step_out$RHO; VE <- step_out$VE; obs_idx <- step_out$obs_idx
+	LOG_LIK <- step_out$LOG_LIK; LOG_LIK_CONNS <- step_out$LOG_LIK_CONNS
+	# a run that stops before its end (an interrupt, an error) leaves no chunk file open
+	if (!is.null(LOG_LIK_CONNS)) on.exit(.lame_close_open(LOG_LIK_CONNS), add = TRUE)
+	LOG_LIK_META <- step_out$LOG_LIK_META
+	got <- names(step_out)
+	if ("n_obs_total" %in% got) n_obs_total <- step_out$n_obs_total
+	if ("n_stored" %in% got) n_stored <- step_out$n_stored
+	if ("n_chunks" %in% got) n_chunks <- step_out$n_chunks
+	if ("chunk_starts" %in% got) chunk_starts <- step_out$chunk_starts
+	if ("chunk_ends" %in% got) chunk_ends <- step_out$chunk_ends
+	rm(step_out, got)
 	# numerical stability message, shown once
 	if (verbose && symmetric) {
 		cli::cli_div(theme = list(span.note = list(color = "grey60", "font-style" = "italic")))
@@ -5400,31 +3465,13 @@ lame <- function(
 		lambda_u <- matrix(1, n, N)
 		lambda_v <- matrix(1, n, N)
 	}
-	checkpoint_layout <- list(
-		family = family,
-		mode = mode,
-		symmetric = symmetric,
-		dim_y = dim(Y),
-		names_y = dimnames(Y),
-		rank = R,
-		intercept = intercept,
-		rvar = rvar,
-		cvar = cvar,
-		dynamic_ab = dynamic_ab,
-		dynamic_uv = dynamic_uv,
-		dynamic_uv_kind = dynamic_uv_kind,
-		dynamic_rho = dynamic_rho,
-		dynamic_beta = beta_dyn_fit,
-		dynamic_beta_kind = dynamic_beta_kind,
-		dynamic_beta_pool = dynamic_beta_pool,
-		per_actor = dynamic_beta_per_actor,
-		ordinal_cutpoints = ordinal_cutpoints
+	step_out <- .lame_checkpoint_layout_of(
+		family, mode, symmetric, Y, R, intercept, rvar, cvar, dynamic_ab, dynamic_uv, dynamic_uv_kind,
+		dynamic_rho, beta_dyn_fit, dynamic_beta_kind, dynamic_beta_pool, dynamic_beta_per_actor,
+		ordinal_cutpoints, dynamic_beta_kind_intercept, rw1_group, beta_kind_by_group, per_actor_active
 	)
-	# record mixed kinds (ar1 blocks with the rw1 intercept of dynamic_ab) in the checkpoint layout
-	if (!is.null(dynamic_beta_kind_intercept) && any(rw1_group)) {
-		checkpoint_layout$dynamic_beta_kind_by_block <- beta_kind_by_group
-	}
-	if (per_actor_active) checkpoint_layout$per_actor_model_version <- 2L
+	checkpoint_layout <- step_out$checkpoint_layout
+	rm(step_out)
 	# the current sampler state as a start_vals list, written into every checkpoint and returned as fit$start_vals
 	.lame_snapshot_state <- function() {
 		st <- list(
@@ -5438,6 +3485,8 @@ lame <- function(
 			s2 = s2,
 			Sab = Sab
 		)
+		# `beta` is the sampler's: written for covariates measured from `design_center` in units `design_scale`
+		st <- .lame_unit_stamp(st, x_unit)
 		if (.dyn_uv_has_rank) {
 			st$rho_uv <- rho_uv
 			st$sigma_uv <- sigma_uv
@@ -5455,17 +3504,6 @@ lame <- function(
 		)
 		st
 	}
-	# gauge draws of the positions (scale split of U and V, factors against eigen-weights, paths);
-	# prior$uv_split_move = FALSE switches them off
-	uv_split_on <- !bip && !symmetric && R > 0L && !isTRUE(dynamic_uv) && !isTRUE(.dyn_uv_has_rank) && !is.null(uv_prior_static) &&
-		!identical(prior[["uv_split_move"]], FALSE)
-	uv_split_sym_on <- !bip && symmetric && R > 0L && !isTRUE(dynamic_uv) && !isTRUE(.dyn_uv_has_rank) &&
-		!identical(prior[["uv_split_move"]], FALSE)
-	uv_split_dyn_on <- !symmetric && isTRUE(dynamic_uv) && (bip && RA > 0 && RB > 0 || !bip && R > 0) &&
-		!identical(prior[["uv_split_move"]], FALSE)
-	uv_split_symdyn_on <- symmetric && !bip && isTRUE(dynamic_uv) && R > 0L && dynamic_uv_kind %in% c("ar1", "snap") &&
-		!identical(prior[["uv_split_move"]], FALSE)
-	uv_split_stats <- c(visits = 0, moved = 0)
 	# stored draws are kept in the gauge rho_uv >= 0 (R/uv_rho_flip.R): a state at negative rho_uv is
 	# saved as its mirror, which has the same likelihood and path prior, and turned back after the save
 	.lame_uv_store_mirror <- function() {
@@ -5474,16 +3512,23 @@ lame <- function(
 		rho_uv <<- -rho_uv
 		invisible(NULL)
 	}
-	# exact scale draws of the rank-likelihood latent state, whole and per period;
-	# prior$ordinal_scale_move = FALSE switches them off
-	osm_on <- identical(family, "ordinal") && !identical(prior[["ordinal_scale_move"]], FALSE)
-	osm_stats <- c(visits = 0, orbit_moved = 0)
-	# exact scale draw of a binary probit predictor with the latent array integrated out;
-	# controlled by prior$binary_scale_move and prior$binary_scale_every
-	bso_on <- identical(family, "binary") && !isTRUE(dynamic_rho) && !identical(prior[["binary_scale_move"]], FALSE)
-	bso_stats <- c(visits = 0, evals = 0, moved = 0)
-	if (bso_on) bso_every <- max(1L, as.integer(prior[["binary_scale_every"]] %||% 5L))
+	step_out <- .lame_move_switches(
+		prior, bip, symmetric, R, dynamic_uv, .dyn_uv_has_rank, uv_prior_static, RA, RB, dynamic_uv_kind,
+		family, dynamic_rho, .lame_prior_carried, .lame_input_prior, rvar, cvar, dynamic_ab,
+		beta_kind_by_group, per_actor_active, als_start_can
+	)
+	uv_split_on <- step_out$uv_split_on; uv_split_sym_on <- step_out$uv_split_sym_on
+	uv_split_dyn_on <- step_out$uv_split_dyn_on; uv_split_symdyn_on <- step_out$uv_split_symdyn_on
+	uv_split_stats <- step_out$uv_split_stats; osm_on <- step_out$osm_on; osm_stats <- step_out$osm_stats
+	bso_on <- step_out$bso_on; bso_stats <- step_out$bso_stats
+	got <- names(step_out)
+	if ("bso_every" %in% got) bso_every <- step_out$bso_every
+	rm(step_out, got)
 	# restore after all initializers so the saved state enters the first transition exactly
+	# a fit's start values handed to a model of another layout (another rank, another option) start from
+	# their state slots, merged above, and not from its checkpoint (R108); a continuation (lame_resume(),
+	# a chain extension) or a checkpoint alone must match
+	if (!is.null(checkpoint_start) && .start_has_slots && !identical(checkpoint_start$layout, checkpoint_layout)) checkpoint_start <- NULL
 	if (!is.null(checkpoint_start)) {
 		.lame_checkpoint_restore(checkpoint_start, environment(), checkpoint_layout)
 	}
@@ -5495,72 +3540,14 @@ lame <- function(
 		dcor || isTRUE(dynamic_rho),
 		rho
 	)
-	# stationary-variance limits are joint prior support; start inside it, and a resumed state must already satisfy it
-	cap_unit_start <- .lame_cap_unit(family, s2)
-	if (dynamic_ab) {
-		ab_start <- .lame_ar_start_support(
-			rho_ab,
-			sigma_ab,
-			(prior$ab_var_cap %||% Inf) * cap_unit_start,
-			resume = !is.null(checkpoint_start)
-		)
-		rho_ab <- ab_start$rho
-		sigma_ab <- ab_start$sigma
-	}
-	if (.dyn_uv_has_rank && is.null(L_dyn)) {
-		uv_start <- .lame_ar_start_support(
-			rho_uv,
-			sigma_uv,
-			(prior$uv_var_cap %||% Inf) * cap_unit_start,
-			sigma_max = prior$sigma_uv_max %||% Inf,
-			resume = !is.null(checkpoint_start)
-		)
-		rho_uv <- uv_start$rho
-		sigma_uv <- uv_start$sigma
-	}
-	if (.dyn_uv_has_rank && !is.null(L_dyn) &&
-			is.finite(prior$uv_var_cap %||% Inf) && prior$uv_var_cap * cap_unit_start < 1) {
-		cli::cli_abort(
-			"The stationary-variance cap excludes the symmetric unit-variance position model at its starting residual scale.", call = NULL
-		)
-	}
-	# symmetric: prior$sigma_uv_max caps the innovation sd sqrt(1 - rho_uv^2), bounding |rho_uv| below;
-	# a fresh chain starts inside that bound, a resumed one must already lie inside it
-	if (.dyn_uv_has_rank && !is.null(L_dyn) && is.finite(prior$sigma_uv_max %||% Inf)) {
-		rho_min <- sqrt(max(0, 1 - prior$sigma_uv_max^2))
-		if (rho_min >= 0.99) cli::cli_abort(
-			c(
-				"{.code prior$sigma_uv_max = {prior$sigma_uv_max}} leaves no persistence for a symmetric fit.",
-				"i" = "Its paths have unit variance, so their innovation sd is {.code sqrt(1 - rho_uv^2)}, at least 0.141 with {.code |rho_uv| <= 0.99}."
-			),
-			call = NULL
-		)
-		if (abs(rho_uv) < rho_min) {
-			if (!is.null(checkpoint_start)) cli::cli_abort(
-				"Checkpoint AR hyperparameters lie outside the configured joint prior support; start a new chain.", call = NULL
-			)
-			rho_uv <- (if (rho_uv < 0) -1 else 1) * (rho_min + 0.99) / 2
-			sigma_uv <- .lame_sym_uv_innov_sd(rho_uv)
-		}
-	}
-	if (.dyn_uv_has_rank) {
-		uv_start_bound <- as.numeric(prior$uv_max_abs %||% Inf)
-		if (is.finite(uv_start_bound) && uv_start_bound > 0) {
-			free_max <- if (symmetric) max(abs(U_cube)) else max(abs(U_cube), abs(V_cube))
-			if (free_max > uv_start_bound) {
-				if (!is.null(checkpoint_start)) cli::cli_abort(
-					"The checkpoint coordinates exceed prior$uv_max_abs.", call = NULL
-				)
-				# initial values are arbitrary; put them strictly inside support
-				U_cube <- U_cube * (0.5 * uv_start_bound / free_max)
-				if (symmetric && !is.null(L_dyn)) {
-					for (t in seq_len(N)) V_cube[, , t] <- matrix(U_cube[, , t], n, R) %*% diag(L_dyn, R)
-				} else V_cube <- V_cube * (0.5 * uv_start_bound / free_max)
-				U <- apply(U_cube, c(1, 2), mean)
-				V <- apply(V_cube, c(1, 2), mean)
-			}
-		}
-	}
+	step_out <- .lame_start_support(
+		prior, family, s2, dynamic_ab, rho_ab, sigma_ab, checkpoint_start, .dyn_uv_has_rank, L_dyn,
+		rho_uv, sigma_uv, symmetric, U_cube, V_cube, N, n, R, U, V
+	)
+	rho_ab <- step_out$rho_ab; sigma_ab <- step_out$sigma_ab; rho_uv <- step_out$rho_uv
+	sigma_uv <- step_out$sigma_uv; U_cube <- step_out$U_cube; V_cube <- step_out$V_cube; U <- step_out$U
+	V <- step_out$V
+	rm(step_out)
 	# pointwise log-likelihood of a stored draw per observed dyad, from its predictor EZ
 	.lame_ll_row <- function(EZ) {
 		n_obs_iter <- if (!is.null(LOG_LIK)) ncol(LOG_LIK) else LOG_LIK_META$n_obs_total
@@ -5610,8 +3597,9 @@ lame <- function(
 			)
 		}
 	}
-	# saves the fit so far to out_file: the stored draws and the state for start_vals of a later run
-	.lame_periodic_save <- function() {
+	# the fit so far, for the periodic save to out_file: the stored draws and the state for start_vals
+	# of a later run
+	.lame_periodic_fit <- function() {
 		# start_vals for future runs
 		start_vals <- .lame_snapshot_state()
 		rho_now <- .lame_rho_mask_empty(
@@ -5628,7 +3616,7 @@ lame <- function(
 			BETA = BETA,
 			VC = rho_now$VC,
 			GOF = GOF,
-			Xlist = Xlist,
+			Xlist = if (is.null(Xlist_given)) Xlist else Xlist_given,
 			actorByYr = actorByYr,
 			colActorByYr = if (bip) colActorByYr else NULL,
 			start_vals = start_vals,
@@ -5656,8 +3644,7 @@ lame <- function(
 			period_exposure = period_exposure
 		)
 		if (!is.null(UV_MEAN)) fit$UV_MEAN <- UV_MEAN
-		save(fit, file = out_file)
-		invisible(NULL)
+		fit
 	}
 	# the compiled core runs the calls it covers (R/lame_core.R); the stored output is built below
 	# from the state of every stored draw
@@ -5797,14 +3784,54 @@ lame <- function(
 			seed = seed,
 			start_vals = .lame_snapshot_state(),
 			call_args = mc,
+			data_print = .lame_input_print,
 			resolved_prior = prior,
 			requested_prior = .lame_input_prior,
+			log_lik_path = log_lik_path,
 			timestamp = Sys.time()
 		)
 		.ckpt_warned <<- .lame_write_checkpoint(.ckpt, checkpoint_path, .ckpt_warned)
 	}
-	core_out_of_time <- function() {
-		is.finite(max_seconds) && .lame_monotonic_seconds() - .lame_start_time > max_seconds
+	# the pointwise log-likelihood (save_log_lik, not augmented) is scored from the stored draws after the
+	# sampling stops; the time limit keeps room for it: seconds to score one draw, measured on the chain's
+	# state whenever the stored draws have grown by a quarter (a state it cannot score leaves the measure as
+	# it is: it guides the limit only); the start state's measure sizes the core's blocks. One measure runs
+	# from 14 to 90 ms on a 25-actor count panel with wide noise (a pause of the memory manager falls on one
+	# measure in six), so the limit reserves the median of the measures, not the last one, times
+	# .lame_score_replay: a draw scored while the stores are filled costs a third to a half more than the same
+	# scoring between two blocks of sweeps (measured 21 to 24 ms against a median of 18)
+	core_score_after <- is.finite(max_seconds) && (!is.null(LOG_LIK) || !is.null(LOG_LIK_CONNS)) &&
+		!identical(log_lik_method, "augmented")
+	core_score_cost <- 0
+	core_score_seen <- numeric(0)
+	core_score_next <- 1L
+	core_stored <- function(s) max(0L, min((s - burn) %/% odens, nscan %/% odens))
+	core_score_time <- function(state = NULL) tryCatch({
+		if (!is.null(state)) core_set_state(state)
+		t0 <- .lame_monotonic_seconds()
+		beta_path <- if (beta_dyn$any) {
+			t(vapply(seq_len(N), function(t) assemble_beta_path(
+				beta_dyn_path[t, ], beta_static, beta_dyn$dynamic_idx, beta_dyn$static_idx, length(beta)
+			), numeric(length(beta))))
+		} else matrix(rep(beta, each = N), N, length(beta))
+		EZ <- .lame_saved_predictor(
+			Xlist,
+			beta_path,
+			if (dynamic_ab) a_mat else matrix(a, dim(Y)[1L], N),
+			if (dynamic_ab) b_mat else matrix(b, dim(Y)[2L], N),
+			if (.dyn_uv_has_rank) U_cube else U,
+			if (.dyn_uv_has_rank) V_cube else V,
+			G = if (bip) G else NULL,
+			rank_active = R_eff > 0,
+			offset = if (per_actor_active) .lame_per_actor_offset(theta_actor, per_actor_X, dynamic_beta_per_actor)
+		)
+		.lame_ll_row(EZ)
+		core_score_seen <<- c(core_score_seen, .lame_monotonic_seconds() - t0)
+		core_score_cost <<- .lame_score_replay * stats::median(core_score_seen)
+	}, error = function(e) NULL)
+	core_out_of_time <- function(s = 0L) {
+		is.finite(max_seconds) &&
+			.lame_monotonic_seconds() - .lame_start_time + core_score_cost * core_stored(s) > max_seconds
 	}
 	core_watch <- is.finite(max_seconds) || !is.null(checkpoint_path)
 	core_progress <- if (core_watch) function(s, state) {
@@ -5814,7 +3841,11 @@ lame <- function(
 			core_write_ckpt(s)
 			core_ckpt_at <<- s
 		}
-		!core_out_of_time()
+		if (core_score_after && core_stored(s) >= core_score_next) {
+			core_score_time(state)
+			core_score_next <<- ceiling(1.25 * core_stored(s))
+		}
+		!core_out_of_time(s)
 	} else core_bar
 	# builds lame()'s stored output from the core's draws: once the chain is done, and at every
 	# periodic save on a copy of this frame, leaving the running call as it is
@@ -5900,6 +3931,9 @@ lame <- function(
 			uv_w <- lengths(uv_rows) * lengths(uv_cols)
 			uv_w <- uv_w / sum(uv_w)
 		}
+		# the slopes by actor are drawn per unit of the slice the sampler holds (its root mean square) and
+		# stored per unit of the covariate as given
+		pa_unit <- if (per_actor_active && length(x_unit$scale) >= per_actor_design_idx) x_unit$scale[per_actor_design_idx] else 1
 		for (iter in seq_len(core_n)) {
 			core_state(iter)
 			uv_store_mirror <- .dyn_uv_has_rank && length(rho_uv) == 1L && is.finite(rho_uv) && rho_uv < 0
@@ -5909,17 +3943,17 @@ lame <- function(
 				per_actor_offset <- .lame_per_actor_offset(theta_actor, per_actor_X, dynamic_beta_per_actor)
 				per_actor_offset_sum <- per_actor_offset_sum + per_actor_offset
 				if (keep_per_actor %in% c("draws", "auto") && exists("THETA_ACTOR", inherits = FALSE)) {
-					THETA_ACTOR[iter, , ] <- theta_actor
+					THETA_ACTOR[iter, , ] <- theta_actor / pa_unit
 				}
 				if (keep_per_actor == "summary") {
 					theta_actor_n_obs <- theta_actor_n_obs + 1L
-					delta_run <- theta_actor - theta_actor_mean
+					delta_run <- theta_actor / pa_unit - theta_actor_mean
 					theta_actor_mean <- theta_actor_mean + delta_run / theta_actor_n_obs
-					theta_actor_m2 <- theta_actor_m2 + delta_run * (theta_actor - theta_actor_mean)
+					theta_actor_m2 <- theta_actor_m2 + delta_run * (theta_actor / pa_unit - theta_actor_mean)
 				}
 				RHO_ACTOR[iter] <- rho_actor
-				SIGMA_ACTOR[iter] <- sqrt(sigma_actor_sq)
-				FC_STATE$theta[, iter] <- theta_actor[, N]
+				SIGMA_ACTOR[iter] <- sqrt(sigma_actor_sq) / pa_unit
+				FC_STATE$theta[, iter] <- theta_actor[, N] / pa_unit
 			}
 
 			# per-period full beta path when dynamic_beta is on, for 3-d BETA storage and summaries
@@ -5960,6 +3994,9 @@ lame <- function(
 			# intercept, leaving the predictor unchanged. dynamic positions and the sampler state are left as they are
 			beta_rep <- beta
 			beta_path_rep <- beta_path_now_store
+			# the coefficients are written for the covariates as given (R/design_centre.R)
+			beta_rep <- .lame_coef_as_given(beta_rep, x_unit)
+			if (!is.null(beta_path_rep)) beta_path_rep <- .lame_coef_as_given(beta_path_rep, x_unit)
 			a_rep <- a
 			b_rep <- b
 			a_mat_rep <- if (dynamic_ab) a_mat else NULL
@@ -6080,25 +4117,13 @@ lame <- function(
 				}
 			}
 			if (symmetric) {
-				br <- beta_rep[rb] ; bc <- beta_rep[cb] ; bn <- (br + bc) / 2
-				# build the exclude index explicitly, since beta[-integer(0)] would be empty when there are no nodal covariates
-				excl_idx <- c(if (intercept) 1L else integer(0), rb, cb)
-				bint <- if (intercept) beta_rep[1L] else numeric(0)
-				bdyad <- if (length(excl_idx) > 0L) beta_rep[-excl_idx] else beta_rep
-				sbeta <- c(bint, bn, bdyad)
 				if (beta_dyn$any) {
 					# 3-d BETA storage: the same rb/cb merge applied to each period's beta
 					for (t in seq_len(N)) {
-						b_t <- beta_path_rep[t, ]
-						brt <- b_t[rb]; bct <- b_t[cb]; bnt <- (brt + bct) / 2
-						excl_t <- c(if (intercept) 1L else integer(0), rb, cb)
-						bint_t <- if (intercept) b_t[1L] else numeric(0)
-						bdyad_t <- if (length(excl_t) > 0L) b_t[-excl_t] else b_t
-						st <- c(bint_t, bnt, bdyad_t)
-						BETA[iter, , t] <- st
+						BETA[iter, , t] <- .core_sym_node_beta(beta_path_rep[t, ], rb, cb, intercept)
 					}
 				} else {
-					BETA[iter, ] <- sbeta
+					BETA[iter, ] <- .core_sym_node_beta(beta_rep, rb, cb, intercept)
 				}
 				VC[iter, ] <- c(Sab[1, 1], s2)
 			}
@@ -6157,13 +4182,18 @@ lame <- function(
 				RHO_BETA[iter, ] <- rho_beta_by_group
 				SIGMA_BETA[iter, ] <- sigma_beta_by_group
 				if (beta_centred) {
-					MU_BETA[iter, ] <- .lame_beta_mean_store(
+					mu_row <- .lame_beta_mean_store(
 						beta_mu,
 						beta_ar1,
 						beta_dyn$dynamic_idx,
 						beta_to_store,
 						mu_store_cols
 					)
+					# the long-run mean of a moving intercept, for the covariates as given
+					if (any(x_unit$center != 0) && length(mu_store_cols) && mu_store_cols[1L] == 1L) {
+						mu_row[1L] <- mu_row[1L] - sum(x_unit$center * beta_path_now_store[1L, ] / x_unit$scale)
+					}
+					MU_BETA[iter, ] <- mu_row
 				}
 			}
 			# store explicit ordinal cutpoints alpha_2..alpha_{K-1} (none for K = 2)
@@ -6179,8 +4209,8 @@ lame <- function(
 				}
 				U_SUM <- U_SUM + U_cube
 				V_SUM <- V_SUM + V_cube
-				if (exists("U_SUM_SQ")) { U_SUM_SQ <- U_SUM_SQ + U_cube^2 }
-				if (exists("V_SUM_SQ")) { V_SUM_SQ <- V_SUM_SQ + V_cube^2 }
+				U_SUM_SQ <- U_SUM_SQ + U_cube^2
+				V_SUM_SQ <- V_SUM_SQ + V_cube^2
 				if (exists("L_dyn", inherits = FALSE) && !is.null(L_dyn)) {
 					L_SUM <- if (is.null(L_SUM)) L_dyn else L_SUM + L_dyn
 					L_N <- L_N + 1L
@@ -6271,6 +4301,8 @@ lame <- function(
 		if (!is.null(core_out)) {
 			YPS[] <- core_pn$YPS
 			if (gof && core_n > 0L) GOF[, , 1L + seq_len(core_n)] <- aperm(core_pn$GOF, c(2L, 3L, 1L))
+			# a period without an observed cell has no statistic, in the data or in a replicate of it
+			if (gof) GOF[, which(apply(is.na(Y), 3L, all)), ] <- NA_real_
 			core_set_state(core_out$final)
 			# records of the family moves the core carries
 			core_mv <- core_out$moves
@@ -6292,18 +4324,21 @@ lame <- function(
 		}
 	})
 	core_frame <- environment()
+	core_save_warned <- FALSE
 	core_save <- if (isTRUE(periodic_save) && !is.null(out_file)) function(part) {
 		e2 <- .lame_frame_copy(core_frame)
 		e2$core_out <- part
 		# the log-likelihood files belong to the run itself
 		e2$LOG_LIK_CONNS <- NULL
 		eval(core_replay, e2)
-		e2$.lame_periodic_save()
+		core_save_warned <<- .lame_save_fit(e2$.lame_periodic_fit(), out_file, core_save_warned)
 		invisible(NULL)
 	}
+	# the core ends a block of sweeps early enough to leave room for scoring the draws it stored
+	if (core_score_after) core_score_time()
 	core_extra <- c(
 		if (!is.null(core_save)) list(save_at = as.integer(save_points), save = core_save),
-		list(lean = .lame_lean)
+		list(lean = .lame_lean, store_seconds = core_score_cost)
 	)
 	if (core_out_of_time()) {
 		# the budget ran out before the first sweep: no draws, and a checkpoint of the starting state
@@ -6332,7 +4367,8 @@ lame <- function(
 	# still returned so its checkpoint can be resumed
 	no_draws_stored <- isTRUE(.lame_terminated_early) &&
 		(!exists("iter", inherits = FALSE) || !is.numeric(iter) || iter < 2L)
-	if (no_draws_stored) {
+	# an extension block cut short is dropped for the last complete block, so it does not warn
+	if (no_draws_stored && !(isTRUE(.chain_ctx$block) && isTRUE(.chain_ctx$k > 0L))) {
 		cli::cli_warn(
 			c(
 				"{.arg max_seconds} elapsed before any draw was stored; the returned fit carries no posterior draws.",
@@ -6415,11 +4451,11 @@ lame <- function(
 		tryErrorChecks$UV <- tryErrorChecks$UV + 1L
 	}
 	if (dynamic_ab) {
-		if (exists("a_mat") && any(!is.finite(a_mat))) {
+		if (any(!is.finite(a_mat))) {
 			a_mat[!is.finite(a_mat)] <- 0
 			tryErrorChecks$ab <- tryErrorChecks$ab + 1L
 		}
-		if (exists("b_mat") && any(!is.finite(b_mat))) {
+		if (any(!is.finite(b_mat))) {
 			b_mat[!is.finite(b_mat)] <- 0
 			tryErrorChecks$ab <- tryErrorChecks$ab + 1L
 		}
@@ -6428,561 +4464,61 @@ lame <- function(
 	.lame_report_sampler_health(sampler_health, total_iters)
 	# start_vals for future runs
 	start_vals <- .lame_snapshot_state()
+	# the fit stores the design as given, which its reported coefficients are written for
+	if (!is.null(Xlist_given)) Xlist <- Xlist_given
+	# the prior scale of a bipartite coefficient, per unit of its covariate as given (prior_summary())
+	if (bip && length(g) == length(x_unit$scale)) g <- g / x_unit$scale^2
 
-	# output
-	if (.dyn_uv_has_rank) {
-		# 3d arrays for dynamic UV
-		n_draws_uv <- n_stored_draws
-		U_final <- U_SUM / n_draws_uv
-		V_final <- V_SUM / n_draws_uv
-		UVPS_final <- UVPS / n_draws_uv
-		# posterior sd of latent positions from the running sum of squares
-		if (exists("U_SUM_SQ")) {
-			U_var <- U_SUM_SQ / n_draws_uv - U_final^2
-			U_var[U_var < 0] <- 0
-			U_SD <- sqrt(U_var)
-		} else { U_SD <- NULL }
-		if (exists("V_SUM_SQ")) {
-			V_var <- V_SUM_SQ / n_draws_uv - V_final^2
-			V_var[V_var < 0] <- 0
-			V_SD <- sqrt(V_var)
-		} else { V_SD <- NULL }
-	} else {
-		# the sampler's state gives the ranks; the reported positions are the factors of UVPM
-		U_final <- U
-		V_final <- V
-		UVPS_final <- UVPS / n_stored_draws
-	}
-
-	# dynamic additive effects output
-	if (dynamic_ab && exists("APS_dyn", inherits = FALSE)) {
-		APS_final <- APS_dyn / n_stored_draws
-		BPS_final <- BPS_dyn / n_stored_draws
-	} else if (dynamic_ab) {
-		# no draw was stored: the accumulators were never created
-		APS_final <- matrix(0, nrow(a_mat), ncol(a_mat))
-		BPS_final <- matrix(0, nrow(b_mat), ncol(b_mat))
-	} else {
-		# raw sums; get_fit_object divides by nrow(VC)
-		APS_final <- APS
-		BPS_final <- BPS
-	}
-	if (isTRUE(dynamic_rho)) {
-		rho_now <- .lame_rho_mask_empty(RHO, VE, VC, .lame_rho_empty_periods(Y))
-		RHO <- rho_now$RHO
-		VE <- rho_now$VE
-		VC <- rho_now$VC
-	}
-
-	fit <- get_fit_object(
-		APS = APS_final,
-		BPS = BPS_final,
-		UVPS = UVPS_final,
-		YPS = YPS,
-		BETA = BETA,
-		VC = VC,
-		GOF = GOF,
-		Xlist = Xlist,
-		actorByYr = actorByYr,
-		colActorByYr = if (bip) colActorByYr else NULL,
-		start_vals = start_vals,
-		symmetric = symmetric,
-		tryErrorChecks = tryErrorChecks,
-		model.name = model.name,
-		U = U_final,
-		V = V_final,
-		dynamic_uv = dynamic_uv,
-		dynamic_ab = dynamic_ab,
-		bip = bip,
-		rho_ab = RHO_AB,
-		rho_uv = RHO_UV,
-		family = family,
-		nA = if (bip) nA else NULL,
-		nB = if (bip) nB else NULL,
-		n_time = N,
-		Y_obs = Y,
-		G = if (bip) G else NULL,
-		L_dyn = if (exists("L_SUM", inherits = FALSE) && !is.null(L_SUM)) L_SUM / max(L_N, 1L) else NULL,
-		dynamic_beta = beta_dyn$any,
-		beta_dynamic_mask = beta_dyn_fit$mask,
-		beta_dynamic_groups = beta_dyn_fit$groups,
-		rho_beta = rho_beta_by_group,
-		sigma_beta = sigma_beta_by_group,
-		RHO_BETA = RHO_BETA,
-		SIGMA_BETA = SIGMA_BETA,
-		dynamic_rho = dynamic_rho,
-		RHO = RHO,
-		VE = VE,
-		period_exposure = period_exposure
+	step_out <- .lame_fit_object(
+		.dyn_uv_has_rank, n_stored_draws, U_SUM, V_SUM, UVPS, U_SUM_SQ, V_SUM_SQ, U, V, dynamic_ab,
+		APS_dyn, BPS_dyn, a_mat, b_mat, VC, APS, BPS, dynamic_rho, RHO, VE, Y, YPS, BETA, GOF, Xlist,
+		actorByYr, colActorByYr, bip, start_vals, symmetric, tryErrorChecks, model.name, dynamic_uv,
+		RHO_AB, RHO_UV, family, nA, nB, N, G, L_SUM, L_N, beta_dyn, beta_dyn_fit, rho_beta_by_group,
+		sigma_beta_by_group, RHO_BETA, SIGMA_BETA, period_exposure,
+		c(APS_dyn = exists("APS_dyn", inherits = FALSE), L_SUM = exists("L_SUM", inherits = FALSE))
 	)
-	# record whether the dynamic_ab rule made the intercept dynamic
-	fit$dynamic_intercept_from_ab <- isTRUE(dynamic_intercept_from_ab) && isTRUE(beta_dyn$any)
-	# the average of the position term each draw's intercept carries
-	if (!is.null(UV_MEAN)) {
-		dimnames(UV_MEAN) <- list(NULL, dimnames(YPS)[[3L]])
-		fit$UV_MEAN <- UV_MEAN
-	}
-	# long-run means of the ar1 coefficient paths: draws and posterior means
-	if (!is.null(MU_BETA)) {
-		fit$MU_BETA <- MU_BETA
-		fit$mu_beta <- if (nrow(MU_BETA) > 0L) colMeans(MU_BETA) else stats::setNames(
-			rep(NA_real_, ncol(MU_BETA)),
-			colnames(MU_BETA)
-		)
-	}
-	if (!is.null(A_SAMPLES)) {
-		actual_ab <- ab_draw_index <= if (no_draws_stored) 0L else n_stored_draws
-		ab_names <- if (any(actual_ab)) paste0("draw", ab_draw_index[actual_ab]) else character(0)
-		if (dynamic_ab) {
-			fit$a_draws <- A_SAMPLES[, , actual_ab, drop = FALSE]
-			fit$b_draws <- B_SAMPLES[, , actual_ab, drop = FALSE]
-			dimnames(fit$a_draws) <- c(dimnames(fit$a_dynamic), list(ab_names))
-			b_names <- dimnames(fit[["b_dynamic"]] %||% fit[["a_dynamic"]])
-			dimnames(fit$b_draws) <- c(b_names, list(ab_names))
-			fit$a_level_samples <- A_LEVEL_SAMPLES[, actual_ab, drop = FALSE]
-			fit$b_level_samples <- B_LEVEL_SAMPLES[, actual_ab, drop = FALSE]
-			dimnames(fit$a_level_samples) <- list(rownames(fit$a_dynamic), ab_names)
-			dimnames(fit$b_level_samples) <- list(b_names[[1L]], ab_names)
-		} else {
-			fit$a_samples <- A_SAMPLES[, actual_ab, drop = FALSE]
-			fit$b_samples <- B_SAMPLES[, actual_ab, drop = FALSE]
-			dimnames(fit$a_samples) <- list(names(fit$APM), ab_names)
-			dimnames(fit$b_samples) <- list(names(fit[["BPM"]] %||% fit[["APM"]]), ab_names)
-		}
-		fit$ab_draw_index <- ab_draw_index[actual_ab]
-	}
-	fit$forecast_state <- .lame_forecast_trim(
-		FC_STATE,
-		if (no_draws_stored) 0L else n_stored_draws
+	VC <- step_out$VC; fit <- step_out$fit; RHO <- step_out$RHO; VE <- step_out$VE
+	got <- names(step_out)
+	if ("U_SD" %in% got) U_SD <- step_out$U_SD; if ("V_SD" %in% got) V_SD <- step_out$V_SD
+	rm(step_out, got)
+	fit <- .lame_fit_draws(
+		dynamic_ab, fit, dynamic_intercept_from_ab, beta_dyn, UV_MEAN, YPS, MU_BETA, A_SAMPLES,
+		ab_draw_index, no_draws_stored, n_stored_draws, B_SAMPLES, A_LEVEL_SAMPLES, B_LEVEL_SAMPLES,
+		FC_STATE, LOG_LIK, obs_idx, mode, LOG_LIK_CONNS, LOG_LIK_META, symmetric, a_dyn_m2, ab_dyn_n,
+		b_dyn_m2, dynamic_beta_pool, log_lik_method, dynamic_uv, dynamic_uv_kind, dynamic_beta_kind,
+		beta_kind_by_group, .dyn_uv_has_rank, SIGMA_AB, A_LEV_SUM, B_LEV_SUM, SIGMA_UV, U_SD, V_SD,
+		U_DRAWS, V_DRAWS, pd_labs, U_SAMPLES, V_SAMPLES, G_SAMPLES,
+		c(a_dyn_m2 = exists("a_dyn_m2", inherits = FALSE), A_LEV_SUM = exists("A_LEV_SUM", inherits = FALSE))
 	)
-	# attach the log-likelihood matrix so loo.lame() can find it
-	if (!is.null(LOG_LIK)) {
-		fit$log_lik <- LOG_LIK
-		fit$log_lik_index <- obs_idx
-	}
-	# chunked mode: close all connections and attach metadata
-	if (!is.null(LOG_LIK_CONNS)) {
-		for (cc in LOG_LIK_CONNS) close(cc)
-		# after an early exit the files hold the draws that were stored
-		LOG_LIK_META$n_stored <- if (no_draws_stored) 0L else n_stored_draws
-		fit$log_lik_index <- obs_idx
-		fit$log_lik_chunks <- LOG_LIK_META
-	}
-	# per-period posterior sd of the dynamic additive effects from the streaming second moment;
-	# symmetric fits carry only a_dynamic_sd
-	if (dynamic_ab && exists("a_dyn_m2", inherits = FALSE) && ab_dyn_n > 1L) {
-		.ab_denom <- ab_dyn_n - 1L
-		if (!is.null(fit$a_dynamic)) {
-			.a_sd <- sqrt(a_dyn_m2 / .ab_denom)
-			if (identical(dim(.a_sd), dim(fit$a_dynamic)))
-				dimnames(.a_sd) <- dimnames(fit$a_dynamic)
-			fit$a_dynamic_sd <- .a_sd
-		}
-		if (!is.null(fit$b_dynamic)) {
-			.b_sd <- sqrt(b_dyn_m2 / .ab_denom)
-			if (identical(dim(.b_sd), dim(fit$b_dynamic)))
-				dimnames(.b_sd) <- dimnames(fit$b_dynamic)
-			fit$b_dynamic_sd <- .b_sd
-		}
-	}
-	# record dynamic argument values on the fit for downstream tools
-	fit$dynamic_beta_pool <- dynamic_beta_pool
-	fit$log_lik_method <- log_lik_method
-	fit$dynamic <- list(
-		uv = isTRUE(dynamic_uv),
-		uv_kind = if (isTRUE(dynamic_uv)) dynamic_uv_kind else NULL,
-		ab = isTRUE(dynamic_ab),
-		beta = isTRUE(beta_dyn$any),
-		beta_kind = if (isTRUE(beta_dyn$any)) dynamic_beta_kind else NULL,
-		beta_kind_by_block = if (isTRUE(beta_dyn$any)) beta_kind_by_group else NULL,
-		snap_model_estimated = isTRUE(dynamic_uv) && identical(dynamic_uv_kind, "snap") &&
-			isTRUE(.dyn_uv_has_rank),
-		t_model_estimated = isTRUE(dynamic_uv) && identical(dynamic_uv_kind, "t") &&
-			isTRUE(.dyn_uv_has_rank),
-		mode = mode
+	fit <- .lame_fit_snap(
+		fit, PI_SNAP, DELTA_SUM, DELTA_COUNT, symmetric, DELTA_SUM_V, DELTA_COUNT_V, SNAP_DRAWS_MODE,
+		SNAP_DRAWS, SNAP_DRAWS_V
 	)
-	# innovation-sd chains of the dynamic blocks (fit$sigma_ab, fit$sigma_uv), which get_fit_object() does not take
-	if (dynamic_ab && !is.null(SIGMA_AB)) fit$sigma_ab <- SIGMA_AB
-	# posterior means of the actor levels; forecasts and simulations put the AR(1) on the deviations around them
-	if (dynamic_ab && exists("A_LEV_SUM", inherits = FALSE)) {
-		fit$a_level <- as.numeric(A_LEV_SUM / n_stored_draws)
-		fit$b_level <- as.numeric(B_LEV_SUM / n_stored_draws)
-		nm_a <- if (is.matrix(fit$a_dynamic)) rownames(fit$a_dynamic) else names(fit$APM)
-		nm_b <- if (is.matrix(fit$b_dynamic)) rownames(fit$b_dynamic) else names(fit$BPM)
-		if (!is.null(nm_a) && length(nm_a) == length(fit$a_level)) names(fit$a_level) <- nm_a
-		if (!is.null(nm_b) && length(nm_b) == length(fit$b_level)) names(fit$b_level) <- nm_b
-	}
-	if (dynamic_uv && !is.null(SIGMA_UV)) fit$sigma_uv <- SIGMA_UV
-	# posterior sd of the dynamic latent positions (same dims as fit$U)
-	if (.dyn_uv_has_rank && exists("U_SD") && !is.null(U_SD)) {
-		dimnames(U_SD) <- dimnames(fit$U)
-		fit$U_sd <- U_SD
-	}
-	# same for the receiver positions, so latent_positions() reports an sd for the V rows too
-	if (.dyn_uv_has_rank && exists("V_SD") && !is.null(V_SD) &&
-			!is.null(fit[["V"]]) && identical(dim(V_SD), dim(fit[["V"]]))) {
-		dimnames(V_SD) <- dimnames(fit[["V"]])
-		fit$V_sd <- V_SD
-	}
-	# optional draw-level latent trajectories: [actor, dim, period, draw] arrays matching fit$U / fit$V
-	if (!is.null(U_DRAWS) && !is.null(V_DRAWS)) {
-		.uv_draw_dimnames <- function(mean_cube, draws) {
-			dn <- if (!is.null(mean_cube) &&
-					identical(dim(mean_cube), dim(draws)[1:3]) &&
-					!is.null(dimnames(mean_cube))) {
-				dimnames(mean_cube)
-			} else {
-				list(NULL, NULL, NULL)
-			}
-			# generic labels where the mean cube carries none
-			if (is.null(dn[[2L]])) dn[[2L]] <- paste0("dim", seq_len(dim(draws)[2L]))
-			if (is.null(dn[[3L]])) {
-				dn[[3L]] <- pd_labs %||% paste0("t", seq_len(dim(draws)[3L]))
-			}
-			c(dn, list(sprintf("draw%d", seq_len(dim(draws)[4L]))))
-		}
-		dimnames(U_DRAWS) <- .uv_draw_dimnames(fit$U, U_DRAWS)
-		# symmetric signed receiver draws share the sender actor grid
-		v_names_src <- if (symmetric) fit[["U"]] else fit[["V"]]
-		dimnames(V_DRAWS) <- .uv_draw_dimnames(v_names_src, V_DRAWS)
-		fit$U_draws <- U_DRAWS
-		fit$V_draws <- V_DRAWS
-	}
-	# static-fit latent-position draws as [actor, dim, draw] arrays under ame()'s names, fit$U_samples / fit$V_samples
-	if (!is.null(U_SAMPLES)) {
-		# fit$U is a cube of identical slices on bipartite static fits, so match on the first two margins only
-		.uv_sample_dimnames <- function(mean_arr, draws) {
-			dn <- list(NULL, NULL)
-			if (!is.null(mean_arr) && length(dim(mean_arr)) >= 2L &&
-					identical(dim(mean_arr)[1:2], dim(draws)[1:2]) &&
-					!is.null(dimnames(mean_arr))) {
-				dn <- dimnames(mean_arr)[1:2]
-			}
-			if (is.null(dn[[2L]])) dn[[2L]] <- paste0("dim", seq_len(dim(draws)[2L]))
-			c(dn, list(sprintf("draw%d", seq_len(dim(draws)[3L]))))
-		}
-		dimnames(U_SAMPLES) <- .uv_sample_dimnames(fit[["U"]], U_SAMPLES)
-		fit$U_samples <- U_SAMPLES
-		if (!is.null(V_SAMPLES)) {
-			# symmetric fits have no V ($V would partial-match $VC): use exact indexing and fall back to U
-			v_exact <- fit[["V"]]
-			v_names_src <- if (!is.null(v_exact) && length(dim(v_exact)) >= 2L &&
-					identical(dim(v_exact)[1:2], dim(V_SAMPLES)[1:2]) &&
-					!is.null(dimnames(v_exact))) v_exact else fit[["U"]]
-			dimnames(V_SAMPLES) <- .uv_sample_dimnames(v_names_src, V_SAMPLES)
-			fit$V_samples <- V_SAMPLES
-		}
-	}
-	# bipartite interaction-matrix draws (as fit$G_samples in ame())
-	if (!is.null(G_SAMPLES)) {
-		dimnames(G_SAMPLES) <- list(
-			NULL,
-			NULL,
-			sprintf("draw%d", seq_len(dim(G_SAMPLES)[3L]))
-		)
-		fit$G_samples <- G_SAMPLES
-	}
-	# snap outputs: posterior snap probabilities, optional indicator draws and the snap-rate chain
-	if (isTRUE(fit$dynamic$snap_model_estimated)) {
-		fit$pi_snap <- PI_SNAP
-		if (!is.null(DELTA_SUM)) {
-			.snap_prob_from_counts <- function(sum_mat, count_mat) {
-				out <- sum_mat / count_mat
-				out[!is.finite(out) | count_mat <= 0L] <- NA_real_
-				out
-			}
-			fit$snap_prob <- .snap_prob_from_counts(DELTA_SUM, DELTA_COUNT)
-			if (!is.null(fit$U) && length(dim(fit$U)) == 3) {
-				dimnames(fit$snap_prob) <- list(dimnames(fit$U)[[1]], dimnames(fit$U)[[3]])
-				names(dimnames(fit$snap_prob)) <- c("actor", "time")
-				dimnames(DELTA_COUNT) <- dimnames(fit$snap_prob)
-			}
-			if (!symmetric) {
-				fit$snap_prob_v <- .snap_prob_from_counts(DELTA_SUM_V, DELTA_COUNT_V)
-				if (!is.null(fit[["V"]]) && length(dim(fit[["V"]])) == 3) {
-					dimnames(fit$snap_prob_v) <- list(dimnames(fit[["V"]])[[1]], dimnames(fit[["V"]])[[3]])
-					names(dimnames(fit$snap_prob_v)) <- c("actor", "time")
-					dimnames(DELTA_COUNT_V) <- dimnames(fit$snap_prob_v)
-				}
-			}
-			.snap_summary_from_prob <- function(prob, count_mat) {
-				n_mat <- count_mat
-				dimnames(n_mat) <- dimnames(prob)
-				n_mat[!is.finite(prob)] <- 0
-				var_mat <- matrix(NA_real_, nrow(prob), ncol(prob), dimnames = dimnames(prob))
-				ok <- is.finite(prob) & n_mat > 1L
-				var_mat[ok] <- prob[ok] * (1 - prob[ok]) * n_mat[ok] / (n_mat[ok] - 1L)
-				list(n = n_mat, mean = prob, variance = var_mat)
-			}
-			if (SNAP_DRAWS_MODE %in% c("summary", "draws")) {
-				fit$snap_draws_summary <- .snap_summary_from_prob(fit$snap_prob, DELTA_COUNT)
-				if (!symmetric && !is.null(fit$snap_prob_v)) {
-					fit$snap_draws_summary_v <- .snap_summary_from_prob(fit$snap_prob_v, DELTA_COUNT_V)
-				}
-			}
-			if (!is.null(SNAP_DRAWS)) {
-				dimnames(SNAP_DRAWS) <- list(
-					draw = paste0("draw", seq_len(dim(SNAP_DRAWS)[1L])),
-					actor = rownames(fit$snap_prob),
-					time = colnames(fit$snap_prob)
-				)
-				fit$snap_draws <- SNAP_DRAWS
-				if (!symmetric && !is.null(SNAP_DRAWS_V) && !is.null(fit$snap_prob_v)) {
-					dimnames(SNAP_DRAWS_V) <- list(
-						draw = paste0("draw", seq_len(dim(SNAP_DRAWS_V)[1L])),
-						actor = rownames(fit$snap_prob_v),
-						time = colnames(fit$snap_prob_v)
-					)
-					fit$snap_draws_v <- SNAP_DRAWS_V
-				}
-				fit$snap_draws_meta <- list(
-					mode = SNAP_DRAWS_MODE,
-					storage = "in_memory_array",
-					dim_order = c("draw", "actor", "time"),
-					n_draws = dim(SNAP_DRAWS)[1L],
-					first_period = "ineligible_na",
-					transition_eligibility = "actor must be present in both adjacent periods"
-				)
-			}
-		}
-	}
-	# explicit ordinal cutpoint posterior on alpha, alpha_1 = 0 not stored; `ordinal_levels` maps
-	# categories 1..K back to the observed levels
-	fit$ordinal_cutpoints <- ordinal_cutpoints
-	if (use_explicit_cutpoints) fit$ordinal_cutpoint_update <-
-		if (!symmetric && dcor) "conditional_gibbs" else "marginal_cowles"
-	if (use_explicit_cutpoints) {
-		fit$ordinal_levels <- ord_lvls
-		if (!is.null(ALPHA)) {
-			fit$ALPHA <- ALPHA
-			fit$alpha_post_mean <- c(0, colMeans(ALPHA, na.rm = TRUE))
-		} else {
-			# for K = 2 the posterior is a point mass at alpha_1 = 0
-			fit$alpha_post_mean <- 0
-		}
-	}
-	# per-actor slopes (draws or streaming summary)
-	if (isTRUE(per_actor_active)) {
-		fit$dynamic_beta_per_actor <- dynamic_beta_per_actor
-		fit$per_actor_model_version <- 2L
-		fit$per_actor_prior <- list(
-			rho = list(
-				distribution = "scaled_beta",
-				shape1 = prior$rho_actor_shape1,
-				shape2 = prior$rho_actor_shape2,
-				lower = -.99,
-				upper = .99
-			),
-			innovation_variance = list(
-				distribution = "inverse_gamma",
-				shape = prior$sigma_actor_shape,
-				scale = prior$sigma_actor_scale
-			),
-			initial_state = "stationary",
-			centered_dimensions = nrow(theta_actor) - 1L
-		)
-		fit$per_actor_design_idx <- per_actor_design_idx
-		fit$per_actor_covariate_idx <- per_actor_covariate_idx
-		fit$per_actor_identifiability <- per_actor_identifiability
-		fit$RHO_ACTOR <- RHO_ACTOR
-		fit$SIGMA_ACTOR <- SIGMA_ACTOR
-		if (keep_per_actor %in% c("draws", "auto") &&
-				exists("THETA_ACTOR", inherits = FALSE)) {
-			fit$THETA_ACTOR <- THETA_ACTOR
-			# posterior-mean summary
-			fit$theta_actor_mean <- apply(THETA_ACTOR, c(2, 3), mean)
-			fit$theta_actor_sd <- apply(THETA_ACTOR, c(2, 3), stats::sd)
-		} else if (keep_per_actor == "summary") {
-			fit$theta_actor_mean <- theta_actor_mean
-			fit$theta_actor_sd <- sqrt(
-				theta_actor_m2 /
-					max(1L, theta_actor_n_obs - 1L)
-			)
-		}
-		# actor / period labels for the per-actor summaries
-		.pa_margin <- if (identical(dynamic_beta_per_actor, "col")) 2L else 1L
-		.pa_names <- dimnames(Y)[[.pa_margin]]
-		if (is.null(.pa_names)) .pa_names <- tryCatch({
-			if (.pa_margin == 2L) colnames(fit$YPM[[1]]) else rownames(fit$YPM[[1]])
-		}, error = function(e) NULL)
-		.pa_periods <- tryCatch(names(fit$YPM), error = function(e) NULL)
-		if (!is.null(fit$THETA_ACTOR) && length(.pa_names) == dim(fit$THETA_ACTOR)[2L])
-			dimnames(fit$THETA_ACTOR) <- list(NULL, .pa_names, .pa_periods)
-		for (.fld in c("theta_actor_mean", "theta_actor_sd")) {
-			.m <- fit[[.fld]]
-			if (is.matrix(.m) && !is.null(.pa_names) &&
-					length(.pa_names) == nrow(.m)) {
-				dimnames(.m) <- list(
-					.pa_names,
-					if (!is.null(.pa_periods) && length(.pa_periods) == ncol(.m))
-						.pa_periods else NULL
-				)
-				fit[[.fld]] <- .m
-			}
-		}
-	}
-	if (!is.null(time_index)) fit$time_index <- time_index
-	if (!is.null(period_exposure)) fit$period_exposure <- period_exposure
-	if (is.finite(max_seconds)) fit$max_seconds <- max_seconds
-	fit$terminated_early <- isTRUE(.lame_terminated_early)
-	fit$var_cap_hits <- var_cap_hits
-	fit$var_cap_draws <- var_cap_draws
-	# events per actor-period and per actor, the rates the reporting methods read (.lame_ab_sparse)
-	if (is.finite(.per_actor_period)) fit$events_per_actor_period <- .per_actor_period
-	if (is.finite(.per_actor_total)) fit$events_per_actor <- .per_actor_total
-	# whether the effects prior was supplied (.lame_ab_var_unident_reason)
-	fit$prior_supplied <- .ab_prior_supplied
-	# whether the dynamic positions started from a dynamic ALS fit
-	if (isTRUE(dynamic_uv)) fit$als_start <- als_start_used
-	# ordinal scale move: visits and the visits at which the scale of the whole state moved
-	if (osm_on && osm_stats[["visits"]] > 0) fit$ordinal_scale_move <- osm_stats
-	if ((uv_split_on || uv_split_sym_on || uv_split_dyn_on || uv_split_symdyn_on) && uv_split_stats[["visits"]] > 0) fit$uv_split_move <- uv_split_stats
-	if (bso_on && bso_stats[["visits"]] > 0) fit$binary_scale_move <- bso_stats
-	# the fixed inverse-gamma scale of the deviation innovation variance
-	if (isTRUE(dynamic_ab) && !is.null(prior$sigma_ab_scale)) {
-		fit$sigma_ab_prior_scale <- as.numeric(prior$sigma_ab_scale)
-	}
-	# the same, for the dynamic-coefficient innovation variance
-	if (isTRUE(beta_dyn$any) && !is.null(prior$sigma_beta_scale)) {
-		fit$sigma_beta_prior_scale <- as.numeric(prior$sigma_beta_scale)
-	}
-	if (!is.null(checkpoint_path)) fit$checkpoint_path <- checkpoint_path
-	# scalar typing
-	if (!is.null(fit$s2)) fit$s2 <- as.numeric(fit$s2)
-	# normalize EZ to a list of matrices
-	.as_ez_list <- function(EZ) {
-		if (is.null(EZ)) return(NULL)
-		if (is.list(EZ)) return(EZ)
-		if (length(dim(EZ)) == 3L) {
-			Tn <- dim(EZ)[3]
-			out <- vector("list", Tn)
-			for (t in seq_len(Tn)) out[[t]] <- EZ[, , t]
-			return(out)
-		}
-		list(EZ)
-	}
-	fit$EZ <- .as_ez_list(fit$EZ)
-	if (per_actor_active && !no_draws_stored) {
-		for (tt in seq_len(N)) {
-			offset <- matrix(
-				per_actor_offset_sum[, , tt] / n_stored_draws,
-				dim(Y)[1L],
-				dim(Y)[2L],
-				dimnames = dimnames(Y)[1:2]
-			)
-			rn <- rownames(fit$EZ[[tt]]); cn <- colnames(fit$EZ[[tt]])
-			if (!is.null(rn) && !is.null(rownames(offset))) offset <- offset[rn, , drop = FALSE]
-			if (!is.null(cn) && !is.null(colnames(offset))) offset <- offset[, cn, drop = FALSE]
-			fit$EZ[[tt]] <- fit$EZ[[tt]] + offset
-		}
-	}
-	# latent positions from the posterior mean products, aligned over time when dynamic
-	if (isTRUE(dynamic_uv)) {
-		fit <- .lame_dynamic_positions(fit)
-		rho_hat <- estimate_rho_from_U(fit$U)
-		if (is.finite(rho_hat)) fit$rho_uv_aligned <- as.numeric(rho_hat)
-	} else {
-		fit <- .lame_static_positions(fit)
-	}
-	# posterior sd of the static additive effects, for simulate(); dynamic effects carry a_dynamic_sd / b_dynamic_sd
-	if (!dynamic_ab && exists("APS2", inherits = FALSE) && length(APS2) == length(fit$APM)) {
-		fit$APM_sd <- stats::setNames(sqrt(pmax(APS2 / nrow(fit$VC) - fit$APM^2, 0)), names(fit$APM))
-		if (!is.null(fit$BPM) && length(BPS2) == length(fit$BPM)) {
-			fit$BPM_sd <- stats::setNames(sqrt(pmax(BPS2 / nrow(fit$VC) - fit$BPM^2, 0)), names(fit$BPM))
-		}
-	}
-	fit$call <- mc
-	fit$refit_options <- .lame_refit_options
-	fit$refit_data <- .lame_refit_data
-	if (!is.null(dropped_actors)) fit$dropped_actors <- dropped_actors
-	# record the dynamic_beta_kind used, and the one requested, for summaries and forecasting
-	if (isTRUE(beta_dyn$any)) {
-		fit$dynamic_beta_kind <- dynamic_beta_kind
-		# the kind of each coefficient block (columns of RHO_BETA / SIGMA_BETA)
-		fit$dynamic_beta_kind_by_block <- beta_kind_by_group
-		if (!identical(dynamic_beta_kind, dynamic_beta_kind_requested)) {
-			fit$dynamic_beta_kind_requested <- dynamic_beta_kind_requested
-		}
-	}
-	if (isTRUE(dynamic_uv)) {
-		fit$dynamic_uv_kind <- dynamic_uv_kind
-		if (!identical(dynamic_uv_kind, dynamic_uv_kind_requested)) {
-			fit$dynamic_uv_kind_requested <- dynamic_uv_kind_requested
-		}
-	}
-	# the pre-conversion data snapshot, so update(fit, ...) can refit the original input
-	if (isTRUE(freeze_call)) {
-		fit$data_snapshot <- .lame_freeze_snapshot
-		fit$freeze_call <- TRUE
-	}
-	# the resolved g and the prior list with sampler defaults filled in, for prior_summary()
-	fit$g <- g
-	fit$prior <- prior
-	# the coefficient kernel this fit used
-	fit$coefficient_prior <- if (!is.null(dynamic_beta_per_actor)) {
-		list(
-			kind = "actor_dynamic", description = "Actor-specific coefficient paths use the fitted initialization and transition priors."
-		)
-	} else if (isTRUE(beta_dyn$any) && bip) {
-		list(
-			kind = "dynamic", description = "Dynamic coefficients use the fitted initialization and transition priors; an AR(1) path reverts to its long-run mean and an rw2 or matern32 path starts from its first-period level, each with the N(0, g_j * s2) prior of a static coefficient; static coefficients have independent N(0, g_j * s2) priors."
-		)
-	} else if (isTRUE(beta_dyn$any)) {
-		list(
-			kind = "dynamic", description = "Dynamic coefficients use the fitted initialization and transition priors; static coefficients keep the panel design prior of a fit without paths, its marginal with precision from sum_t(X_t'X_t) / (T * g[1]), independent of residual s2; the long-run mean of an AR(1) path and the first-period level of an rw2 or matern32 path take the marginal of that prior on their column."
-		)
-	} else if (bip) {
-		list(
-			kind = "independent_scaled", description = "Regression coefficients have independent N(0, g_j * s2) priors."
-		)
-	} else {
-		list(
-			kind = "panel_design", description = "Regression coefficients have zero-mean Gaussian prior precision sum_t(X_t'X_t) / (T * g[1]), independent of residual s2."
-		)
-	}
-	if (!bip && !symmetric && R > 0L && !isTRUE(.dyn_uv_has_rank)) {
-		fit$static_uv_prior <- list(
-			distribution = "inverse_wishart",
-			df = uv_prior_static$df,
-			scale = uv_prior_static$df * uv_prior_static$Suv0,
-			dimension = 2L * R,
-			data_scale = uv_prior_static$scale,
-			df_multiplier = uv_prior_static$df_multiplier
-		)
-	}
-	if (!is.null(s2_prior_scale)) fit$s2_prior_scale <- s2_prior_scale
-	# raw sampling-failure counts for auditing; `fit$mh_counters` is an alias
-	fit$tryErrorChecks <- tryErrorChecks
-	fit$sampler_health <- sampler_health
-	fit$sampler_health_iterations <- total_iters
-	# fraction of sweeps with a rejected conditional or a numerical failure
-	fit$refusal_share <- c(
-		UV = (tryErrorChecks$UV %||% 0L) / max(total_iters, 1L),
-		G = (tryErrorChecks$G %||% 0L) / max(total_iters, 1L)
+	fit <- .lame_fit_per_actor(
+		fit, ordinal_cutpoints, use_explicit_cutpoints, symmetric, dcor, ord_lvls, ALPHA,
+		per_actor_active, dynamic_beta_per_actor, prior, theta_actor, per_actor_design_idx,
+		per_actor_covariate_idx, per_actor_identifiability, RHO_ACTOR, SIGMA_ACTOR, keep_per_actor,
+		THETA_ACTOR, theta_actor_mean, theta_actor_m2, theta_actor_n_obs, Y,
+		c(THETA_ACTOR = exists("THETA_ACTOR", inherits = FALSE))
 	)
-	fit$mh_counters <- tryErrorChecks
-	# structural flags and latent dims so format_ame_call() can render the model formula
-	fit$intercept <- isTRUE(intercept)
-	fit$rvar <- isTRUE(rvar)
-	fit$cvar <- isTRUE(cvar)
-	fit$dcor <- isTRUE(dcor)
-	if (!is.null(LOG_LIK) || !is.null(LOG_LIK_CONNS)) {
-		fit$log_lik_contract <- .lame_score_contract(
-			family,
-			fit$log_lik_method,
-			ordinal_cutpoints,
-			bip,
-			symmetric,
-			dcor || isTRUE(dynamic_rho),
-			obs_idx,
-			if (bip || symmetric) NULL else rho
-		)
-	}
-	fit$R <- if (bip) max(RA, RB) else R
-	if (bip) {
-		fit$R_row <- RA
-		fit$R_col <- RB
-	}
+	fit <- .lame_fit_records(
+		time_index, fit, period_exposure, max_seconds, .lame_terminated_early, var_cap_hits,
+		var_cap_draws, .per_actor_period, .per_actor_total, prior, .ab_prior_supplied, dynamic_uv,
+		als_start_used, osm_on, osm_stats, uv_split_on, uv_split_sym_on, uv_split_dyn_on,
+		uv_split_symdyn_on, uv_split_stats, bso_on, bso_stats, dynamic_ab, beta_dyn, checkpoint_path,
+		per_actor_active, no_draws_stored, N, per_actor_offset_sum, n_stored_draws, Y, APS2, BPS2,
+		c(APS2 = exists("APS2", inherits = FALSE))
+	)
+	fit <- .lame_fit_settings(
+		fit, mc, .lame_input_print, .lame_call_values, .lame_refit_options, .lame_refit_data,
+		dropped_actors, constant_covariates, dropped_covariates, dynamic_beta_kind, beta_dyn,
+		beta_kind_by_group, dynamic_beta_kind_requested, dynamic_uv, dynamic_uv_kind,
+		dynamic_uv_kind_requested, freeze_call, .lame_freeze_snapshot, g, prior, dynamic_beta_per_actor,
+		bip, symmetric, R, .dyn_uv_has_rank, uv_prior_static, s2_prior_scale, tryErrorChecks,
+		sampler_health, total_iters, intercept, rvar, cvar, dcor, .rho_no_pairs, LOG_LIK, LOG_LIK_CONNS,
+		family, ordinal_cutpoints, dynamic_rho, obs_idx, rho, RA, RB,
+		c(dropped_covariates = exists("dropped_covariates", inherits = FALSE))
+	)
 	if (isTRUE(.chain_ctx$record)) fit$chain_summary <- .lame_chain_acc_finish(.chain_acc)
 	# a block run on the lean schedule is flagged for the chains' policy
 	if (isTRUE(.chain_ctx$block) && isTRUE(core_out$lean)) fit$lean_block <- TRUE
@@ -6990,17 +4526,50 @@ lame <- function(
 	if (no_draws_stored) fit <- .lame_empty_draws(fit)
 	# a refused fit carries the class too, so lame_resume() and the methods accept it
 	class(fit) <- c("lame", "ame")
+	fit$intercept_level <- "observed"
+	# the record of the fit (R/fit_record.R): the model as resolved, the data, the chain and the files
+	fit <- .lame_record_write(
+		fit, "lame", "mcmc",
+		extra = list(
+			nvar = nvar, R_row = R_row, R_col = R_col, dynamic_beta_per_actor = dynamic_beta_per_actor,
+			per_actor_covariate_idx = per_actor_covariate_idx,
+			per_actor_identifiability = per_actor_identifiability, sampler = sampler
+		),
+		run = list(seed = if (is.numeric(seed)) seed else fit$call[["seed"]], burn = burn, nscan = nscan, odens = odens),
+		files = list(log_lik_path = log_lik_path, checkpoint_path = checkpoint_path, out_file = out_file)
+	)
+	# plot = TRUE: the fit is plotted when the run ends (as the pooled fit of several chains); read
+	# before the chain policy, which frees this frame when it extends the chain
+	core_plot <- isTRUE(plot) && !isTRUE(.chain_ctx$block)
 	# the chain policy: extend a chain that is still moving, or refuse it
 	.chain_out <- .lame_chain_policy(fit, .chain_ctx, environment())
-	# plot = TRUE: the fit is plotted when the run ends (as the pooled fit of several chains)
-	core_plot <- isTRUE(plot) && !isTRUE(.chain_ctx$block)
 	if (isTRUE(.chain_out$done)) {
-		if (core_plot) try(plot(.chain_out$fit), silent = TRUE)
-		return(.chain_out$fit)
+		.chain_fit <- .lame_record_refresh(.chain_out$fit)
+		if (core_plot) tryCatch(plot(.chain_fit), error = .lame_halt_through(function(e) NULL))
+		return(.chain_fit)
 	}
 	fit$auto_extend <- .chain_out$record
+	fit <- .lame_record_refresh(fit)
 	.lame_separation_check(fit)
-	if (core_plot) try(plot(fit), silent = TRUE)
+	if (core_plot) tryCatch(plot(fit), error = .lame_halt_through(function(e) NULL))
 	return(fit)
 
 }
+
+# the coefficient-path hyperparameter fields of a sampler fit are the posterior means of the draws
+# stored beside them: rho_beta and sigma_beta (one per block) of RHO_BETA and SIGMA_BETA, mu_beta (one
+# per ar1 coefficient) of MU_BETA; NA when no draw is stored. The chain's last state is kept in
+# fit$start_vals, which lame_resume() continues from; no method reads it from these fields
+.lame_hyper_draw_means <- function(fit) {
+	fld <- c(rho_beta = "RHO_BETA", sigma_beta = "SIGMA_BETA", mu_beta = "MU_BETA")
+	for (f in names(fld)) {
+		D <- fit[[fld[[f]]]]
+		if (!is.matrix(D) || !ncol(D)) next
+		fit[[f]] <- if (nrow(D) > 0L) colMeans(D) else stats::setNames(rep(NA_real_, ncol(D)), colnames(D))
+	}
+	fit
+}
+
+# time to score a stored draw while the stores are filled, over the same scoring between two blocks of sweeps
+# (lame(): the room a time limit keeps for the pointwise log-likelihood)
+.lame_score_replay <- 1.45

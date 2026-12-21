@@ -26,8 +26,7 @@
 #' @author Shahryar Minhas
 #'
 #' @keywords internal
-#' @export get_design_rep
-
+#' @noRd
 get_design_rep <- function(
 	Y = Y,
 	Xdyad,
@@ -47,14 +46,8 @@ get_design_rep <- function(
 	Xt_list <- vector("list", N)
 	for (t in 1:N) {
 		# keep the covariate-name dimension when there is a single covariate
-		xr <- if (is.null(Xrow)) NULL else Xrow[, , t]
-		if (!is.null(xr) && is.null(dim(xr))) {
-			xr <- matrix(xr, n, 1, dimnames = list(NULL, dimnames(Xrow)[[2]]))
-		}
-		xc <- if (is.null(Xcol)) NULL else Xcol[, , t]
-		if (!is.null(xc) && is.null(dim(xc))) {
-			xc <- matrix(xc, n, 1, dimnames = list(NULL, dimnames(Xcol)[[2]]))
-		}
+		xr <- .lame_node_slice(Xrow, t, n)
+		xc <- .lame_node_slice(Xcol, t, n)
 		xd <- if (is.null(Xdyad)) NULL else Xdyad[, , , t]
 		if (!is.null(xd) && length(dim(xd)) == 2L) {
 			xd <- array(
@@ -63,17 +56,17 @@ get_design_rep <- function(
 				dimnames = list(NULL, NULL, dimnames(Xdyad)[[3]])
 			)
 		}
-		Xt_list[[t]] <- design_array_listwisedel(xr, xc, xd, FALSE, n)
+		Xt_list[[t]] <- design_array_listwisedel(xr, xc, xd, n)
 	}
 
 	# the intercept is redundant only if the whole panel design spans it
 	keep_int <- isTRUE(as.logical(intercept)) &&
 		!.lame_panel_intercept_redundant(Xt_list, Y)
 	if (isTRUE(as.logical(intercept)) && !keep_int) {
-		cli::cli_warn(c(
-			"The covariates are collinear with the intercept across the observed panel.",
+		cli::cli_inform(c(
+			"i" = "The covariates are collinear with the intercept across the observed panel.",
 			"i" = "The intercept is dropped; the covariates carry the level."
-		))
+		), class = "lame_intercept_collinear")
 	}
 
 	X <- array(dim = c(n, n, pr + pc + pd + keep_int, N))
@@ -115,22 +108,19 @@ get_design_rep <- function(
 		}
 	}
 
-	# NAs in the design array become zero
-	X[is.na(X)] <- 0
+	# a missing value of the design array takes its covariate's average over the observed ties of its
+	# period (.lame_cov_fill)
+	X <- .lame_cov_fill(X, "dyad", seen = !is.na(Y), one_mode = TRUE)
 
 	# design array transformations for the beta update
 	Xlist <- lapply(1:N, function(t) { array(X[, , , t], dim = dim(X)[1:3], dimnames = dimnames(X)[1:3]) })
-	mXLong <- apply(X, c(3, 4), c)
-	if ((pr + pc + pd + keep_int) > 0) {
-		xxLong <- array(apply(mXLong, 3, function(x) { t(x) %*% x }), dim = c(dim(X)[3], dim(X)[3], N))
-	} else xxLong <- NULL
+	xxLong <- if ((pr + pc + pd + keep_int) > 0) .lame_design_cross(X, Y) else NULL
 
 	return(
 		list(
 			Y = Y,
 			X = X,
 			Xlist = Xlist,
-			mXLong = mXLong,
 			xxLong = xxLong,
 			intercept = keep_int
 		)
@@ -139,20 +129,54 @@ get_design_rep <- function(
 
 # whether the covariates span a constant on the observed panel, reducing one
 # period at a time by an orthogonal transformation to bound memory
+# the cross products of the one-mode design of every period (coefficients x coefficients x periods); the
+# coefficient prior reads the cells that hold an outcome (.lame_prior_cross)
+.lame_design_cross <- function(X, Y) {
+	N <- dim(X)[4L]
+	mXLong <- apply(X, c(3, 4), c)
+	xxLong <- array(apply(mXLong, 3, function(x) { t(x) %*% x }), dim = c(dim(X)[3], dim(X)[3], N))
+	for (t in seq_len(N)) {
+		xxLong[, , t] <- .lame_prior_cross(
+			matrix(mXLong[, , t], ncol = dim(X)[3]),
+			.lame_cells_without_outcome(.lame_period_cells(Y, t)),
+			matrix(xxLong[, , t], dim(X)[3])
+		)
+	}
+	xxLong
+}
+
+# TRUE when the covariates of a panel (a list of n_row x n_col x p arrays) span the constant over the
+# observed cells, so that an intercept beside them has no coefficient of its own
 .lame_panel_intercept_redundant <- function(xlist, y) {
 	p <- dim(xlist[[1L]])[3L]
 	if (p == 0L) return(FALSE)
-	blocks <- lapply(seq_along(xlist), function(t) {
-		x <- matrix(xlist[[t]], ncol = p)
-		keep <- !is.na(c(y[, , t])) & rowSums(!is.finite(x)) == 0L
-		if (!any(keep)) return(NULL)
-		q <- qr(cbind(x[keep, , drop = FALSE], 1), LAPACK = TRUE)
-		qr.R(q)[, order(q$pivot), drop = FALSE]
-	})
-	x <- do.call(rbind, blocks)
-	if (is.null(x)) return(FALSE)
-	scale <- sqrt(colSums(x^2))
-	scale[scale == 0] <- 1
-	x <- sweep(x, 2L, scale, "/")
-	qr(x)$rank == qr(x[, seq_len(p), drop = FALSE])$rank
+	seen <- !is.na(y)
+	if (length(dim(seen)) == 2L) seen <- array(seen, c(dim(seen), 1L))
+	mom <- .lame_design_moments(xlist, seen)
+	m <- mom[, "mean"]; s <- mom[, "sd"]
+	if (anyNA(m)) return(FALSE)
+	flat <- !is.finite(s) | s <= 0
+	# a covariate constant over the observed cells, away from zero, is the intercept
+	if (any(flat & m != 0)) return(TRUE)
+	s[flat] <- 1
+	red <- .lame_design_blocks(.lame_design_to_unit(xlist, m, s), y, p)
+	if (is.null(red$r)) return(FALSE)
+	# the covariates span the constant when a combination of their deviations vanishes while the same
+	# combination of their means does not: measured from the means in units of the spreads, so neither
+	# the zero nor the unit of a covariate decides
+	sv <- svd(red$r, nu = 0L)
+	gone <- seq_len(p) > length(sv$d) | c(sv$d, numeric(p))[seq_len(p)] <= 1e-7 * max(sv$d)
+	if (!any(gone)) return(FALSE)
+	w <- m / (s * red$scale)
+	any(abs(crossprod(sv$v[, gone, drop = FALSE], w)) > 1e-7 * sqrt(sum(w^2)))
+}
+
+# the n x p node covariates of period t of a panel (n x p x T), a matrix with its covariate names also
+# when p is one; NULL stays NULL
+.lame_node_slice <- function(X, t, n) {
+	x <- if (is.null(X)) NULL else X[, , t]
+	if (!is.null(x) && is.null(dim(x))) {
+		x <- matrix(x, n, 1, dimnames = list(NULL, dimnames(X)[[2]]))
+	}
+	x
 }

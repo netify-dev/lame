@@ -27,7 +27,10 @@ dimnames.
 }
 \details{
 Plain matrices and data.frames are accepted too; data.frames are coerced
-to a numeric matrix and only the diagonal is rewritten to \code{NA}.
+to a numeric matrix and only the diagonal is rewritten to \code{NA}. A
+square matrix whose rows name the actors of its columns in another order
+(as a file can give it) has its rows put in the order of its columns first,
+so the diagonal holds each actor's tie to itself.
 }
 \examples{
 # plain matrices are returned with the diagonal set to NA

@@ -24,6 +24,17 @@ using namespace lame_ae;
 
 namespace {
 
+// x <- R'^-1 x, R the k x k upper triangle at rr (leading dimension nrr): forward substitution
+inline void tri_solve_t(const double* rr, int nrr, int k, double* x) {
+	for (int i = 0; i < k; ++i) {
+		const double* ri = rr + (std::size_t) i * nrr;
+		double temp = x[i];
+		for (int l = 0; l < i; ++l) temp -= ri[l] * x[l];
+		temp /= ri[i];
+		x[i] = temp;
+	}
+}
+
 // a plain double matrix with finite entries and no dimnames; R's own operation takes the rest
 bool plain_matrix(SEXP x) {
 	if (TYPEOF(x) != REALSXP || !Rf_isMatrix(x)) return false;
@@ -146,13 +157,7 @@ SEXP lde_backsolve_t_cpp(SEXP r, SEXP x, int threads = 1) {
 #endif
 	for (int j = 0; j < ncx; ++j) {
 		double* bj = pz + (std::size_t) j * k;
-		for (int i = 0; i < k; ++i) {
-			const double* ri = rr + (std::size_t) i * nrr;
-			double temp = bj[i];
-			for (int l = 0; l < i; ++l) temp -= ri[l] * bj[l];
-			temp /= ri[i];
-			bj[i] = temp;
-		}
+		tri_solve_t(rr, nrr, k, bj);
 	}
 	return out;
 }
@@ -311,13 +316,7 @@ SEXP lde_post_sums_cpp(SEXP chz, const List& Y, int threads = 1) {
 				double* xt = x.data() + (std::size_t) t * k;
 				// column j of t(Y_t) is row j of Y_t
 				for (int i = 0; i < k; ++i) xt[i] = py[t][(std::size_t) j + (std::size_t) i * qs];
-				for (int i = 0; i < k; ++i) {
-					const double* ri = rr + (std::size_t) i * nrr;
-					double temp = xt[i];
-					for (int l = 0; l < i; ++l) temp -= ri[l] * xt[l];
-					temp /= ri[i];
-					xt[i] = temp;
-				}
+				tri_solve_t(rr, nrr, k, xt);
 				long double s = 0;
 				for (int i = 0; i < k; ++i) {
 					const double sq = xt[i] * xt[i];
@@ -515,13 +514,7 @@ SEXP lde_cond_cpp(SEXP chl, const List& Y, const List& Om, int qx, int nl_fac, i
 		for (int j = 0; j < qx; ++j) {
 			double* xj = px + (std::size_t) j * nl;
 			for (int i = 0; i < nl; ++i) xj[i] = yt[(std::size_t) j + (std::size_t) i * qs];
-			for (int i = 0; i < nl; ++i) {
-				const double* ri = rr + (std::size_t) i * nrr;
-				double temp = xj[i];
-				for (int l = 0; l < i; ++l) temp -= ri[l] * xj[l];
-				temp /= ri[i];
-				xj[i] = temp;
-			}
+			tri_solve_t(rr, nrr, nl, xj);
 		}
 		mm_kernel<true, false>(X.data(), nl, X.data(), nl, P.data(), qx, qx, nl, ntm);
 		const double* ot = REAL(Om[t]);

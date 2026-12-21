@@ -16,18 +16,19 @@
 #' EZ <- Xbeta(X, beta)
 #' dim(EZ)
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
-#' @export Xbeta
+#' @keywords internal
+#' @noRd
 Xbeta <-
 	function(X, beta) {
 		d <- dim(X)
 		if (length(d) != 3L) {
-			cli::cli_abort("{.arg X} must be a 3D array.")
+			.lame_abort("{.arg X} must be a 3D array.")
 		}
 		if (length(beta) == 0) {
 			return(matrix(0, nrow = d[1], ncol = d[2]))
 		}
 		if (length(beta) != d[3L]) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg beta} length must match the third dimension of {.arg X}.",
 				"i" = "Got length(beta) = {length(beta)} and dim(X)[3] = {d[3L]}."
 			))

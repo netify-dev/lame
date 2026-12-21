@@ -112,7 +112,9 @@ test_that("a static intercept carries the cell-weighted panel average and the re
 	for (t in 1:4) {
 		ez = colMeans(f$BETA)[1] * f$Xlist[[t]][, , 1] + colMeans(f$BETA)[2] * f$Xlist[[t]][, , 2] +
 			outer(f$APM, f$BPM, "+") + f$UVPM[, , t]
-		expect_equal(unname(ez), unname(f$EZ[[t]]), tolerance = 1e-10)
+		# the stored predictor holds the period's own actors
+		dimnames(ez) = list(names(f$APM), names(f$BPM))
+		expect_equal(unname(ez[rownames(f$EZ[[t]]), colnames(f$EZ[[t]])]), unname(f$EZ[[t]]), tolerance = 1e-10)
 	}
 	# the positions factor the product as drawn
 	for (t in 1:4) {
@@ -184,10 +186,6 @@ test_that("predictions, forecasts and simulations equal those of the raw labelli
 			tolerance = 1e-10,
 			label = lab
 		) else expect_identical(sa$Y, sb$Y, label = lab)
-		# the term per draw is the reported one
-		uv = suppressMessages(simulate_posterior(f, "UV"))
-		uvr = suppressMessages(simulate_posterior(r, "UV"))
-		expect_equal(uv, sweep(uvr, c(3, 4), t(f$UV_MEAN)), tolerance = 1e-10, label = lab)
 	}
 })
 

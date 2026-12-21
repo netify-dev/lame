@@ -1,4 +1,6 @@
-# a constant covariate takes the place of the intercept; node coefficients labelled as built
+# a constant covariate beside the intercept is dropped before fitting, with a message, and the fit is
+# the fit without it; without an intercept it is the intercept, and the node coefficients are labelled
+# as built
 
 constant_covariate_pair = function(sym) {
 	set.seed(41)
@@ -8,11 +10,11 @@ constant_covariate_pair = function(sym) {
 	if (sym) Y[lower.tri(Y)] = t(Y)[lower.tri(Y)]
 	diag(Y) = NA
 	Xd = array(1, c(n, n, 1), dimnames = list(NULL, NULL, "one"))
-	fit_one = function(intercept) {
+	fit_one = function(intercept, xd = Xd) {
 		suppressWarnings(ame(
 			Y,
 			Xrow = cbind(x = x),
-			Xdyad = Xd,
+			Xdyad = xd,
 			family = "normal",
 			R = 1,
 			symmetric = sym,
@@ -25,24 +27,33 @@ constant_covariate_pair = function(sym) {
 			seed = 5
 		))
 	}
-	list(dropped = fit_one(TRUE), none = fit_one(FALSE))
+	m = NULL
+	dropped = withCallingHandlers(fit_one(TRUE), message = function(c) {
+		if (inherits(c, "lame_constant_covariate")) m <<- c
+		invokeRestart("muffleMessage")
+	})
+	list(dropped = dropped, message = m, without = suppressMessages(fit_one(TRUE, NULL)), none = fit_one(FALSE))
 }
 
-test_that("a constant covariate in place of the intercept gives the no-intercept fit (directed)", {
+test_that("a constant covariate beside the intercept is dropped; without one it fits (directed)", {
 	skip_on_cran()
 	withr::local_options(lame.chains = 1)
 	pr = constant_covariate_pair(FALSE)
-	expect_false("intercept" %in% colnames(pr$dropped$BETA))
-	expect_identical(colnames(pr$dropped$BETA), colnames(pr$none$BETA))
-	expect_identical(pr$dropped$BETA, pr$none$BETA)
-	expect_identical(pr$dropped$APM, pr$none$APM)
+	expect_s3_class(pr$message, "lame_constant_covariate")
+	expect_match(conditionMessage(pr$message), "one (Xdyad)", fixed = TRUE)
+	expect_identical(pr$dropped$BETA, pr$without$BETA)
+	expect_identical(colnames(pr$dropped$BETA), c("intercept", "x_row"))
+	expect_true("one_dyad" %in% colnames(pr$none$BETA))
+	expect_false("intercept" %in% colnames(pr$none$BETA))
+	expect_true(all(is.finite(pr$none$BETA)))
 })
 
-test_that("a constant covariate in place of the intercept gives the no-intercept fit (symmetric)", {
+test_that("a constant covariate beside the intercept is dropped; without one it fits (symmetric)", {
 	skip_on_cran()
 	withr::local_options(lame.chains = 1)
 	pr = constant_covariate_pair(TRUE)
-	expect_identical(colnames(pr$dropped$BETA), c("x_node", "one_dyad"))
-	expect_identical(colnames(pr$dropped$BETA), colnames(pr$none$BETA))
-	expect_identical(pr$dropped$BETA, pr$none$BETA)
+	expect_s3_class(pr$message, "lame_constant_covariate")
+	expect_identical(pr$dropped$BETA, pr$without$BETA)
+	expect_identical(colnames(pr$none$BETA), c("x_node", "one_dyad"))
+	expect_true(all(is.finite(pr$none$BETA)))
 })

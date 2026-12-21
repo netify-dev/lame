@@ -122,7 +122,8 @@ test_that("a symmetric fit, a fit without a dyadic correlation and a missing est
 	vc = po_section(po_text(g), "Variance components", "va/vb")
 	expect_false(grepl("NA", vc))
 	expect_false(grepl("\nrho +[-0-9]", vc))
-	expect_match(gsub("[[:space:]]+", " ", po_text(g)), "rho = .* is the post hoc moment estimate of reciprocity")
+	# dcor = FALSE: no dyadic correlation in the model, so no rho and no note about it, as the sampler prints it
+	expect_false(grepl("rho = ", gsub("[[:space:]]+", " ", po_text(g))))
 	# the table helper drops a row without estimate and says so
 	tab = cbind(Estimate = c(va = 1, cab = 0.1, vb = 1, rho = NA, ve = 1), Std.Error = c(0.1, 0.1, 0.1, NA, 0.1))
 	out = .ae_vc_print(list(family = "binary", mode = "unipartite", symmetric = FALSE), tab, "rho is not reported: no reciprocal pairs.")

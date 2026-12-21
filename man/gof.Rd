@@ -18,7 +18,12 @@ If NULL, extracted from the fit object.}
 \item{custom_gof}{Optional custom GOF function(s), each accepting one
 period's matrix. A function can return a named numeric vector; a list
 contains scalar-valued functions. Observed and replicated statistics
-are both averaged across the same fitted periods.}
+are both averaged across the same fitted periods. Each function is called
+on the observed network of every period first; an error there, a value
+that is not numbers, or a function whose statistics differ in length or
+names between periods stops \code{gof()} with an error naming the period.
+Random numbers a function draws come from a stream of its own, so the
+replicates are the same whatever the function draws.}
 
 \item{nsim}{Number of posterior predictive simulations to generate (default 100).
 Posterior rows are sampled with replacement, so this may exceed the
@@ -27,7 +32,8 @@ number of stored rows. If NULL, uses the number of post-initial rows.}
 \item{verbose}{Logical; print progress information}
 }
 \value{
-A \code{(nsim + 1) x n_stat} matrix of GOF statistics: the first
+(A fit without the aligned joint draws is refused, class
+\code{lame_predictive_draws}.) A \code{(nsim + 1) x n_stat} matrix of GOF statistics: the first
 row holds the observed statistics, the remaining rows the posterior
 predictive ones. For an \code{ame} fit this is the format of
 \code{fit$GOF}; a \code{lame} fit stores its own goodness of fit as a

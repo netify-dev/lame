@@ -12,16 +12,18 @@
 \arguments{
 \item{object}{an \code{ame} or \code{lame} fit.}
 
-\item{...}{ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 Integer: number of observed dyads in \code{Y}.
 }
 \description{
-Tempered symmetric binary fits count each observed unordered dyad-period
-once, matching their stored likelihood. Other fits count finite
-(non-missing) cells in \code{Y}, summed over time slices
-for longitudinal fits. Useful as a denominator for sample-size reporting
+The number of observations the likelihood uses: the observed cells of
+\code{Y}, summed over the periods of a longitudinal fit, less the diagonal
+of a one-mode network and less any cell left unobserved by a missing
+covariate. In a symmetric network an undirected dyad counts once. This is
+the number \code{glance()} reports and the number of columns of
+\code{read_log_lik()}. Useful as a denominator for sample-size reporting
 and as the basis for AIC/BIC \emph{if} you also have a log-likelihood
 (which \code{ame()} / \code{lame()} do not directly expose; see
 \code{\link{logLik.ame}}).

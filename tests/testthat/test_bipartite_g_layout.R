@@ -34,8 +34,9 @@ test_that("bipartite scalar g follows the fitted coefficient layout", {
 	withr::local_preserve_seed()
 	args = bipartite_g_layout_fixture()
 	fit = do.call(lame, args)
-	# default g = n^2 divided by the mean square of each slope's design column
-	ms = vapply(2:4, function(k) mean(unlist(lapply(fit$Xlist, function(x) x[, , k]^2))), numeric(1))
+	# default g = n^2 divided by the variance of each slope's design column (the covariates enter measured
+	# from their mean)
+	ms = vapply(2:4, function(k) { v = unlist(lapply(fit$Xlist, function(x) x[, , k])); mean((v - mean(v))^2) }, numeric(1))
 	expect_equal(fit$g, c(25, 25 / ms), tolerance = 1e-12)
 	expect_identical(length(fit$g), dim(fit$Xlist[[1L]])[3L])
 	expect_identical(colnames(fit$BETA), c("intercept", "x_dyad", "z_dyad", "w_dyad"))
@@ -71,6 +72,9 @@ test_that("mixed bipartite coefficients expand scalar g for the final static col
 	expect_identical(call_scalar[names(call_scalar) != "g"], call_vector[names(call_vector) != "g"])
 	fit$call[["g"]] = explicit$call[["g"]]
 	fit$refit_options$g = explicit$refit_options$g
+	# the arguments the fit carries are those given (R49)
+	expect_identical(fit$call_values$g, 7)
+	fit$call_values$g = explicit$call_values$g
 	expect_identical(fit, explicit)
 })
 

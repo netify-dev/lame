@@ -12,6 +12,7 @@ usp_panel = function(n = 24L, Tn = 2L, seed = 3L) {
 	names(Y) = paste0('p', seq_len(Tn))
 	Y
 }
+# the counts cover the block the fit holds, so the chain is decided on its first block
 usp_fit = function(Y, ..., prior = list(), burn = 20, nscan = 60) suppressWarnings(suppressMessages(lame(
 	Y,
 	family = 'normal',
@@ -23,7 +24,7 @@ usp_fit = function(Y, ..., prior = list(), burn = 20, nscan = 60) suppressWarnin
 	verbose = FALSE,
 	gof = FALSE,
 	plot = FALSE,
-	prior = prior,
+	prior = utils::modifyList(list(chain_extensions = 0), prior),
 	posterior_opts = list(save_UV = TRUE),
 	...
 )))

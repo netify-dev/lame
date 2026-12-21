@@ -24,17 +24,19 @@
 \arguments{
 \item{object}{A fitted \code{ame} / \code{lame} object.}
 
-\item{which}{One of \code{"beta"} (default; coefficient plot --
+\item{which}{One of \code{"beta"} (coefficient plot --
 ribbon when dynamic, coefplot when static), \code{"ab"} (sender /
 receiver effects when \code{dynamic_ab}), \code{"uv"} (latent
-positions when \code{dynamic_uv}).}
+positions when \code{dynamic_uv}). Not given, the first of these the fit
+has: \code{"beta"} when it reports a coefficient, else \code{"ab"}, else
+\code{"uv"}; a fit with none of them, the traces \code{plot(fit)} draws.}
 
 \item{probs}{Length-3 vector of quantiles to plot. Default
 \code{c(0.025, 0.5, 0.975)} for 95 percent intervals.}
 
 \item{coefs}{Optional character vector of coefficient names to subset.}
 
-\item{...}{Ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 A \code{ggplot2} object that can be further customised.

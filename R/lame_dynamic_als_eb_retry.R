@@ -23,7 +23,7 @@
 		st1 <- .lde_tail_put(ctx, fit$st, lim)
 		if (is.null(st1)) break
 		k <- k + 1L
-		nxt <- tryCatch(.lde_fit_core_dyn(ctx, st1, max_iter = budget, tol = tol), error = function(e) NULL)
+		nxt <- tryCatch(.lde_fit_core_dyn(ctx, st1, max_iter = budget, tol = tol), error = .lame_halt_through(function(e) NULL))
 		if (is.null(nxt) || !is.finite(nxt$ev$cert$merit)) break
 		tr <- nxt$trace
 		tr$iter <- tr$iter + fit$iterations
@@ -52,7 +52,7 @@
 			pr$su <- sc[seq_len(nu)]
 			pr$sv <- sc[-seq_len(nu)]
 		}
-		pr <- tryCatch(.lde_fac_fix(pr), error = function(e) NULL)
+		pr <- tryCatch(.lde_fac_fix(pr), error = .lame_halt_through(function(e) NULL))
 		if (is.null(pr)) return(NULL)
 		st$hyp$fac <- pr
 	}

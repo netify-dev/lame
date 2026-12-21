@@ -4,15 +4,26 @@
 \alias{plot.ame}
 \title{Simple diagnostic plot for AME model fit}
 \usage{
-\method{plot}{ame}(x, ...)
+\method{plot}{ame}(x, which = "trace", ...)
 }
 \arguments{
 \item{x}{an object of class "ame" from fitting an AME model}
 
-\item{...}{additional arguments passed to trace_plot()}
+\item{which}{the panels to draw, by name or number, as for
+\code{\link{plot.lame}}: 1 or \code{"trace"} and 2 or \code{"density"}
+(\code{trace_plot()}, which draws both), 3 or \code{"gof"}
+(\code{gof_plot()}), 4 or \code{"effects"} (\code{ab_plot()} of the
+sender and receiver effects the fit has, side by side, and, with latent positions, \code{uv_plot()}; a fit
+with neither refuses it with class \code{lame_plot_panel}). Default
+\code{"trace"}; a fit with no coefficient and no variance component to
+trace draws its effects panel (or its fit checks) by default.}
+
+\item{...}{arguments of \code{trace_plot()}, when the trace panel is drawn;
+any other argument is refused (class \code{lame_plot_argument}).}
 }
 \value{
-A ggplot2 object from trace_plot() (invisibly)
+The ggplot2 object drawn (invisibly), or a list of them when
+\code{which} names several panels.
 }
 \description{
 Provides a quick visual summary of an AME model fit, focusing on key

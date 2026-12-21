@@ -24,15 +24,15 @@
 .ae_safe_solve <- function(A, bvec) {
 	if (!length(bvec)) return(numeric(0))
 	A <- (A + t(A)) / 2
-	eg <- tryCatch(eigen(A, symmetric = TRUE), error = function(e) NULL)
+	eg <- tryCatch(eigen(A, symmetric = TRUE), error = .lame_halt_through(function(e) NULL))
 	if (is.null(eg)) {
 		out <- tryCatch(
 			as.numeric(MASS::ginv(A) %*% bvec),
-			error = function(e) cli::cli_abort(
+			error = .lame_halt_through(function(e) .lame_abort(
 				c('A linear system of the ALS fit could not be solved.', 'x' = '{conditionMessage(e)}'),
 				class = 'lame_als_numerical',
 				call = NULL
-			)
+			))
 		)
 		return(as.numeric(out))
 	}
@@ -48,7 +48,7 @@
 # the right-hand side, for a matrix that is fixed across BCD sweeps
 .ae_safe_solver <- function(A) {
 	A <- (A + t(A)) / 2
-	eg <- tryCatch(eigen(A, symmetric = TRUE), error = function(e) NULL)
+	eg <- tryCatch(eigen(A, symmetric = TRUE), error = .lame_halt_through(function(e) NULL))
 	if (is.null(eg)) return(function(bvec) .ae_safe_solve(A, bvec))
 	lam <- eg$values
 	thr <- max(lam, 0) * sqrt(.Machine$double.eps)
@@ -62,29 +62,46 @@
 # families the BCD estimator supports
 .ae_supported_families <- c("normal", "binary", "poisson")
 
-# fewest resampling blocks for a block bootstrap; with fewer, the parametric
-# scheme is used with a warning
+# fewest resampling blocks for a block bootstrap; with fewer the ends of its interval would be the
+# extreme replicates, so a block bootstrap of fewer is refused before anything is fitted, naming the cure
 .ae_min_boot_blocks <- 10L
+
+# a block bootstrap of `Tt` periods in blocks of `blk`: refused when it gives fewer than
+# .ae_min_boot_blocks blocks. `type_arg` and `len_arg` name the arguments of the function called
+.ae_check_boot_blocks <- function(Tt, blk, type_arg = "bootstrap_type", len_arg = "bootstrap_block_length", call = parent.frame()) {
+	min_blocks <- .ae_min_boot_blocks
+	n_blocks <- as.integer(ceiling(Tt / blk))
+	if (n_blocks >= min_blocks) return(invisible(n_blocks))
+	fit_len <- floor(Tt / min_blocks)
+	.lame_abort(
+		c(
+			"A block bootstrap needs at least {.val {min_blocks}} resampling blocks; {Tt} period{?s} in blocks of {blk} give{?s/} {n_blocks}.",
+			"x" = "With fewer blocks the ends of its interval would be the extreme replicates.",
+			"i" = if (fit_len >= 1) {
+				"Use {.code {type_arg} = \"parametric\"} (the default), or {.code {len_arg} = {fit_len}}."
+			} else "Use {.code {type_arg} = \"parametric\"} (the default)."
+		),
+		class = c("lame_als_bootstrap_block_short", "lame_bad_argument"),
+		call = call
+	)
+}
 
 # fn(j) for j in seq_len(n) on `workers` prescheduled forked workers, each piece with the warnings,
 # messages, notes (.ae_notes) and error it raised, for .ae_fork_take() in the order of j
 .ae_fork_map <- function(n, fn, workers) {
+	# after a piece that ends in an interrupt or a time limit (.lame_halts), the worker runs no further
+	# piece: each gives that condition, which .ae_fork_take() raises
+	halt <- NULL
 	one <- function(j) {
+		if (!is.null(halt)) return(list(value = halt, conds = list(), failures = list(), fallbacks = numeric(0)))
 		.ae_notes$failures <- list()
 		.ae_notes$fallbacks <- numeric(0)
-		conds <- list()
-		value <- withCallingHandlers(
-			tryCatch(fn(j), error = function(e) structure(list(.lame_condition_text(e)), class = "ae_fork_error")),
-			warning = function(w) {
-				conds[[length(conds) + 1L]] <<- .lame_condition_text(w)
-				invokeRestart("muffleWarning")
-			},
-			message = function(m) {
-				conds[[length(conds) + 1L]] <<- .lame_condition_text(m)
-				invokeRestart("muffleMessage")
-			}
+		out <- .lame_collect_conditions(
+			fn(j),
+			function(e) structure(list(.lame_condition_text(e)), class = "ae_fork_error")
 		)
-		list(value = value, conds = conds, failures = .ae_notes$failures, fallbacks = .ae_notes$fallbacks)
+		if (inherits(out$value, "ae_fork_error") && .lame_halts(out$value[[1L]])) halt <<- out$value
+		list(value = out$value, conds = out$conds, failures = .ae_notes$failures, fallbacks = .ae_notes$fallbacks)
 	}
 	# a worker forks no workers of its own
 	was <- .ame_core_env$chains_running
@@ -232,6 +249,11 @@
 # wrap a 2-d xdyad as a 1-slice 3-d array carrying `nm` as the slice name
 .ae_name_dyad_slice <- function(x, nm) {
 	if (is.null(x) || is.null(nm) || !is.matrix(x)) return(x)
+	.ae_matrix_slab(x, nm)
+}
+
+# a matrix as an n_row x n_col x 1 array, its third dimension named `nm` (NULL: unnamed)
+.ae_matrix_slab <- function(x, nm) {
 	dn <- dimnames(x)
 	out <- array(x, dim = c(nrow(x), ncol(x), 1L))
 	dimnames(out) <- list(
@@ -246,56 +268,38 @@
 .ae_dyad_to_3d <- function(x) {
 	if (is.null(x)) return(NULL)
 	if (length(dim(x)) == 3L) return(x)
-	if (is.matrix(x)) {
-		dn <- dimnames(x)
-		out <- array(x, dim = c(nrow(x), ncol(x), 1L))
-		dimnames(out) <- list(
-			if (!is.null(dn)) dn[[1L]] else NULL,
-			if (!is.null(dn)) dn[[2L]] else NULL,
-			NULL
-		)
-		return(out)
-	}
-	cli::cli_abort("Each {.arg Xdyad} element must be a matrix or a 3D array.")
+	if (is.matrix(x)) return(.ae_matrix_slab(x, NULL))
+	.lame_abort("Each {.arg Xdyad} element must be a matrix or a 3D array.")
 }
 
 .ae_check_names <- function(nm, arg, slice, margin) {
 	if (is.null(nm)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"Changing actor composition requires named network slices.",
 			"i" = "{.arg {arg}} slice {slice} is missing {margin} names."
 		))
 	}
 	if (anyNA(nm) || any(!nzchar(nm)) || anyDuplicated(nm)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.arg {arg}} slice {slice} has invalid {margin} names.",
 			"i" = "Actor names must be unique, non-missing, and non-empty."
-		))
+		), class = "lame_bad_actor_names")
 	}
 	nm
 }
 
 .ae_union_names <- function(nms, sort_names = FALSE) {
 	out <- unique(unlist(nms, use.names = FALSE))
-	if (sort_names) sort(out) else out
+	if (sort_names) .lame_sort_names(out) else out
 }
 
-# the panel fitters return actors in the samplers' order, sorted by name. lame_als() and lame(method = "als")
-# sort the data they are given once, on entry; a fit made from data a fit already holds leaves the order alone
-.ae_actor_order <- new.env(parent = emptyenv())
-
-.ae_actor_order_kept <- function(expr) {
-	saved <- .ae_actor_order$kept
-	.ae_actor_order$kept <- TRUE
-	on.exit(.ae_actor_order$kept <- saved)
-	expr
-}
+# the panel fitters return actors in the samplers' order, sorted by name: lame_als() and lame(method = "als")
+# sort the data they are given on entry, and data already sorted keep their order
 
 # a panel whose slices share one actor order, sorted by name; a covariate named with the same actors moves by
 # name, any other by position. panels whose actors change are sorted when their slices are aligned
 .ae_sort_panel_actors <- function(Y, Xdyad, Xrow, Xcol, bip) {
 	out <- list(Y = Y, Xdyad = Xdyad, Xrow = Xrow, Xcol = Xcol)
-	if (isTRUE(.ae_actor_order$kept)) return(out)
 	arr <- is.array(Y) && length(dim(Y)) == 3L
 	if (!arr && !(is.list(Y) && !is.data.frame(Y) && length(Y) > 0L)) return(out)
 	rn <- if (arr) dimnames(Y)[[1L]] else rownames(Y[[1L]])
@@ -308,8 +312,8 @@
 		identical(rownames(y), rn) && identical(colnames(y), cn)
 	}, logical(1)))
 	if (!shared || (!bip && !identical(rn, cn))) return(out)
-	row_sorted <- sort(rn)
-	col_sorted <- if (bip) sort(cn) else row_sorted
+	row_sorted <- .lame_sort_names(rn)
+	col_sorted <- if (bip) .lame_sort_names(cn) else row_sorted
 	if (identical(row_sorted, rn) && identical(col_sorted, cn)) return(out)
 	nr <- length(rn)
 	nc <- length(cn)
@@ -326,12 +330,7 @@
 		if (length(d) < 2L || length(d) > 4L || d[1L] != nr || d[2L] != nc) return(x)
 		ri <- index(rownames(x), rn, row_sorted)
 		ci <- index(colnames(x), cn, col_sorted)
-		switch(
-			length(d) - 1L,
-			x[ri, ci, drop = FALSE],
-			x[ri, ci, , drop = FALSE],
-			x[ri, ci, , , drop = FALSE]
-		)
+		.lame_cut_rows_cols(x, ri, ci)
 	}
 	sort_node <- function(x, from, to) {
 		if (is.null(x)) return(x)
@@ -357,26 +356,26 @@
 
 .ae_covariate_names <- function(x, p, prefix) {
 	nm <- colnames(as.matrix(x))
-	if (is.null(nm)) paste0(prefix, seq_len(p)) else nm
+	if (is.null(nm)) .lame_default_cov_names(p, prefix) else nm
 }
 
 .ae_xdyad_list_for_balance <- function(Xdyad, Tt) {
 	if (is.null(Xdyad)) return(NULL)
 	if (is.array(Xdyad) && length(dim(Xdyad)) == 4L) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"Changing actor composition with dyadic covariates requires {.arg Xdyad} as a per-period list.",
 			"i" = "A 4D array has one fixed actor layout, so it cannot be aligned to changing actor sets."
 		))
 	}
 	if (is.array(Xdyad) && length(dim(Xdyad)) == 3L && !is.list(Xdyad)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.arg Xdyad} for changing-composition longitudinal ALS is ambiguous as a 3D array.",
 			"i" = "Supply a list of {Tt} matrices/arrays, one per time slice."
 		))
 	}
 	if (!is.list(Xdyad)) Xdyad <- list(Xdyad)
 	if (length(Xdyad) != Tt) {
-		cli::cli_abort("{.arg Xdyad} must have one entry per time slice ({Tt}).")
+		.lame_abort("{.arg Xdyad} must have one entry per time slice ({Tt}).", class = "lame_bad_argument")
 	}
 	lapply(Xdyad, .ae_dyad_to_3d)
 }
@@ -385,7 +384,7 @@
 	if (is.null(Xn)) return(NULL)
 	if (!is.list(Xn)) Xn <- list(Xn)
 	if (length(Xn) != Tt) {
-		cli::cli_abort("{.arg {arg}} must have one entry per time slice ({Tt}).")
+		.lame_abort("{.arg {arg}} must have one entry per time slice ({Tt}).", class = "lame_bad_argument")
 	}
 	lapply(Xn, as.matrix)
 }
@@ -393,7 +392,7 @@
 .ae_match_cov_names <- function(got, expected, arg, slice, margin) {
 	if (is.null(got)) return(expected)
 	if (!setequal(got, expected)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.arg {arg}} slice {slice} has {margin} names that do not match {.arg Y}.",
 			"i" = "Covariates must be named with the same actors as the corresponding network slice."
 		))
@@ -421,12 +420,10 @@
 		any(vapply(seq_len(Tt), function(t) {
 			!identical(rnames[[t]], cnames[[t]])
 		}, logical(1)))
-	row_sets_same <- all_named && all(vapply(seq_len(Tt), function(t) {
-		setequal(rnames[[t]], rnames[[1L]])
-	}, logical(1)))
-	col_sets_same <- all_named && all(vapply(seq_len(Tt), function(t) {
-		setequal(cnames[[t]], cnames[[1L]])
-	}, logical(1)))
+	# whether every period holds the actors of the first, on one side
+	sets_same <- function(nm) all_named && all(vapply(seq_len(Tt), function(t) setequal(nm[[t]], nm[[1L]]), logical(1)))
+	row_sets_same <- sets_same(rnames)
+	col_sets_same <- sets_same(cnames)
 	actor_sets_change <- !same_dims || (all_named && !(row_sets_same && col_sets_same))
 	needs_balance <- !same_dims || (all_named && !names_same) ||
 		unipartite_margin_mismatch
@@ -467,7 +464,7 @@
 	}
 
 	if (!all_named) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"Changing actor composition requires row and column names on every network slice.",
 			"i" = "Slice dimensions or actor names differ across time, so actors must be matched by name."
 		))
@@ -476,9 +473,10 @@
 		rnames[[t]] <- .ae_check_names(rnames[[t]], "Y", t, "row")
 		cnames[[t]] <- .ae_check_names(cnames[[t]], "Y", t, "column")
 		if (!bip && !setequal(rnames[[t]], cnames[[t]])) {
-			cli::cli_abort(c(
-				"Unipartite changing-composition panels require the same row and column actor set within each slice.",
-				"i" = "Slice {t} has row and column names that do not match."
+			.lame_abort(c(
+				"A unipartite network has the same actors in its rows and its columns.",
+				"x" = if (Tt > 1L) "The row and column names of period {t} do not match." else "The row and column names of {.arg Y} do not match.",
+				"i" = "A network of two sets of actors is fitted with {.code mode = \"bipartite\"}."
 			))
 		}
 	}
@@ -507,25 +505,26 @@
 
 	Xdyad_bal <- NULL
 	if (!is.null(Xdyad)) {
-		Xd <- .ae_xdyad_list_for_balance(Xdyad, Tt)
+		# a slice that names the same covariates in another order is matched by name (.lame_cov_by_name)
+		Xd <- .lame_cov_by_name(.ae_xdyad_list_for_balance(Xdyad, Tt), "Xdyad", TRUE)
 		pd1 <- dim(Xd[[1L]])[3L]
 		dn1 <- dimnames(Xd[[1L]])
 		xn <- if (length(dn1) >= 3L && !is.null(dn1[[3L]])) {
 			dn1[[3L]]
-		} else paste0("dyad", seq_len(pd1))
+		} else .lame_default_cov_names(pd1, "dyad")
 		Xdyad_bal <- vector("list", Tt)
 		names(Xdyad_bal) <- names(Ylist)
 		for (t in seq_len(Tt)) {
 			xt <- Xd[[t]]
 			dd <- dim(xt)
 			if (dd[1L] != nrow(Ylist[[t]]) || dd[2L] != ncol(Ylist[[t]])) {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"{.arg Xdyad} dimensions must match {.arg Y} before actor-set balancing.",
 					"i" = "Y slice {t} is {nrow(Ylist[[t]])}x{ncol(Ylist[[t]])}; Xdyad slice {t} is {dd[1L]}x{dd[2L]}."
 				))
 			}
 			if (dd[3L] != pd1) {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"All {.arg Xdyad} slices must hold the same number of covariates.",
 					"i" = "Slice 1 has {pd1}; slice {t} has {dd[3L]}."
 				))
@@ -533,7 +532,7 @@
 			dn <- dimnames(xt)
 			xdn <- if (length(dn) >= 3L) dn[[3L]] else NULL
 			if (!is.null(xdn) && !identical(xdn, xn)) {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"All {.arg Xdyad} slices must have the same covariate names in the same order.",
 					"i" = "Slice {t} has different covariate names than slice 1."
 				))
@@ -554,7 +553,7 @@
 
 	pad_node <- function(Xn, arg, actor_names_t, actor_union, prefix) {
 		if (is.null(Xn)) return(NULL)
-		Xn <- .ae_node_list_for_balance(Xn, Tt, arg)
+		Xn <- .lame_cov_by_name(.ae_node_list_for_balance(Xn, Tt, arg), arg, FALSE)
 		p1 <- ncol(Xn[[1L]])
 		xn <- .ae_covariate_names(Xn[[1L]], p1, prefix)
 		out_list <- vector("list", Tt)
@@ -562,14 +561,14 @@
 		for (t in seq_len(Tt)) {
 			xt <- as.matrix(Xn[[t]])
 			if (nrow(xt) != length(actor_names_t[[t]]) || ncol(xt) != p1) {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"{.arg {arg}} dimensions must match the corresponding {.arg Y} actor margin before balancing.",
 					"i" = "Slice {t} should be {length(actor_names_t[[t]])} x {p1}; got {nrow(xt)} x {ncol(xt)}."
 				))
 			}
 			got_cols <- colnames(xt)
 			if (!is.null(got_cols) && !identical(got_cols, xn)) {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"All {.arg {arg}} slices must have the same covariate columns.",
 					"i" = "Slice {t} has different column names than slice 1."
 				))
@@ -617,14 +616,14 @@
 		if (!length(bad)) return(invisible(NULL))
 		if (longitudinal) {
 			j <- bad[1L]
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg {nm}} covariate {.val {j}} is entirely NA in every period.",
 				"i" = "An all-NA covariate cannot be identified; drop it or supply values."
 			))
 		}
 		what <- if (length(bad) == 1L) "covariate" else "covariates"
 		verb <- if (length(bad) == 1L) "is" else "are"
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.arg {nm}} {what} {.val {bad}} {verb} entirely NA.",
 			"i" = "An all-NA covariate cannot be identified; drop it or supply values."
 		))
@@ -664,24 +663,31 @@
 	nr,
 	nc,
 	Tt,
-	node_time_policy = c("mean", "dynamic", "quiet"),
+	node_time_policy = c("mean", "quiet"),
 	row_presence = NULL,
 	col_presence = NULL,
-	row_source = NULL
+	row_source = NULL,
+	one_mode = FALSE,
+	seen = NULL,
+	symmetric = FALSE
 ) {
-	node_time_policy <- match.arg(node_time_policy)
+	node_time_policy <- .chk_choice(node_time_policy)
+	# a period that names the same covariates in another order is matched by name; other names are refused
+	if (is.list(Xdyad)) Xdyad <- .lame_cov_by_name(Xdyad, "Xdyad", TRUE)
+	if (is.list(Xrow) && !is.data.frame(Xrow)) Xrow <- .lame_cov_by_name(Xrow, "Xrow", FALSE)
+	if (is.list(Xcol) && !is.data.frame(Xcol)) Xcol <- .lame_cov_by_name(Xcol, "Xcol", FALSE)
 	# dyadic covariates to the design array
 	dcols <- list(); dnms <- character(0)
 	if (!is.null(Xdyad)) {
 		pd <- dim(Xdyad[[1]])[3]
 		dn0 <- dimnames(Xdyad[[1]])
 		dnm <- if (length(dn0) >= 3L) dn0[[3]] else NULL
-		raw_dnm <- .ae_default(dnm, paste0("dyad", seq_len(pd)))
+		raw_dnm <- .ae_default(dnm, .lame_default_cov_names(pd, "dyad"))
 		for (t in seq_len(Tt)) {
 			dnt <- dimnames(Xdyad[[t]])
 			dnmt <- if (length(dnt) >= 3L) dnt[[3]] else NULL
 			if (!is.null(dnmt) && !identical(dnmt, raw_dnm)) {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"All {.arg Xdyad} slices must have the same covariate names in the same order.",
 					"i" = "Slice {t} has different covariate names than slice 1."
 				))
@@ -692,21 +698,34 @@
 			for (t in seq_len(Tt)) arr[, , t] <- Xdyad[[t]][, , k]
 			dcols[[length(dcols) + 1L]] <- arr
 			# dyadic covariate names follow the MCMC suffix convention
-			base_nm <- .ae_default(dnm[k], paste0("dyad", k))
+			base_nm <- .ae_default(dnm[k], .lame_default_cov_names(pd, "dyad")[k])
 			dnms <- c(dnms, .lame_apply_suffix(base_nm, "dyad"))
 		}
 	}
 	pd <- length(dcols)
 	X <- array(0, dim = c(nr, nc, pd, Tt))
 	for (k in seq_len(pd)) X[, , k, ] <- dcols[[k]]
-	# missing covariate cells are unobserved (.ae_cov_na_cells), so this 0 is never used
-	X[is.na(X)] <- 0
+	# missing covariate cells are unobserved (.ae_cov_na_cells), so the value moves no estimate: it is
+	# what the cell's fitted value is computed at, the covariate's average over the observed ties of the
+	# period (.lame_cov_fill)
+	X <- .lame_cov_fill(X, "dyad", seen = seen, one_mode = one_mode)
 	if (pd > 0) dimnames(X) <- list(NULL, NULL, dnms, NULL)
 
-	# node covariates to per-actor means over observed periods, plus period arrays;
-	# an actor missing in every period gets 0
+	# node covariates to per-actor means, plus period arrays. An actor's mean runs over its observed
+	# cells on the side the covariate enters (`cells`, actors by periods: the cells it sends for Xrow,
+	# those it receives for Xcol, both for a symmetric network): a period in which the actor holds no
+	# observed cell does not enter, whether the period leaves the actor out or carries it as NA, and the
+	# part of the covariate the mean leaves out sums to zero over the cells the fit reads. An actor with
+	# no observed cell on that side keeps the plain mean of its values (it moves no estimate);
+	# an actor missing in every period gets the average of the other actors (0 when none has a value)
 	# `source` names the argument each column came from (a symmetric fit merges Xrow and Xcol)
-	node_means <- function(Xn, n, suffix, lbl, presence = NULL, source = NULL) {
+	cells_of <- function(margin) {
+		if (is.null(seen) || length(dim(seen)) != 3L) return(NULL)
+		sent <- apply(seen, c(1L, 3L), sum)
+		got <- apply(seen, c(2L, 3L), sum)
+		if (isTRUE(symmetric)) sent + got else if (identical(margin, "row")) sent else got
+	}
+	node_means <- function(Xn, n, suffix, lbl, presence = NULL, source = NULL, cells = NULL) {
 		if (is.null(Xn)) return(NULL)
 		p <- ncol(as.matrix(Xn[[1]]))
 		nm0 <- colnames(as.matrix(Xn[[1]]))
@@ -725,9 +744,17 @@
 				miss <- miss & presence
 			}
 			W[, k] <- rowMeans(vals, na.rm = TRUE)
+			if (!is.null(cells) && all(dim(cells) == dim(vals))) {
+				# an actor with the same number of cells in each of its periods keeps the plain mean
+				fin <- is.finite(vals)
+				wt <- cells * fin
+				uneven <- apply(ifelse(fin, cells, -Inf), 1L, max) > apply(ifelse(fin, cells, Inf), 1L, min)
+				held <- uneven & rowSums(wt) > 0
+				W[held, k] <- (rowSums(wt * replace(vals, !fin, 0)) / rowSums(wt))[held]
+			}
 			W_arr[, k, ] <- vals
 			if (any(miss)) {
-				W[!is.finite(W[, k]), k] <- 0
+				W[!is.finite(W[, k]), k] <- if (any(is.finite(W[, k]))) mean(W[is.finite(W[, k]), k]) else 0
 				filled <- vals
 				filled[miss] <- matrix(W[, k], n, ncol(vals))[miss]
 				W_arr[, k, ] <- filled
@@ -738,38 +765,32 @@
 					apply(vals, 1, stats::sd, na.rm = TRUE),
 					na.rm = TRUE
 				)
-				if (is.finite(within) && within > 1e-8) {
+				# against the spread of the covariate, whatever its unit
+				if (is.finite(within) && within > 1e-8 * stats::sd(as.vector(vals), na.rm = TRUE)) {
 					varies <- TRUE
 					if (!is.null(source)) lbl <- source[k]
 				}
 			}
 		}
 		if (varies && !identical(node_time_policy, "quiet")) {
-			msg <- if (identical(node_time_policy, "dynamic")) {
-				c(
-					"A {lbl} covariate varies within actor across time slices.",
-					"i" = "Dynamic ALS uses period-specific node values for node coefficients selected by {.arg dynamic_beta}.",
-					"i" = "Static node coefficients still use the per-actor mean."
-				)
-			} else {
-				c(
-					"A {lbl} covariate varies within actor across time slices.",
-					"i" = "ALS summarises each node covariate by its per-actor mean, so within-actor covariate changes are not used.",
-					"i" = "Use {.fn lame} with {.arg method = \"als\"} and a node block in {.arg dynamic_beta} for period-specific node values on the dynamic ALS path."
-				)
-			}
-			cli::cli_warn(msg)
+			msg <- c(
+				"A {lbl} covariate varies within actor across time slices.",
+				"i" = "ALS summarises each node covariate by its per-actor mean, so within-actor covariate changes are not used.",
+				"i" = "Use {.fn lame} with {.arg method = \"als\"} and a node block in {.arg dynamic_beta} for period-specific node values on the dynamic ALS path."
+			)
+			# information on the model fitted, not a doubt about it (stated in ?ame_als)
+			cli::cli_inform(msg, class = "lame_als_node_mean")
 		}
 		W[!is.finite(W)] <- 0
 		W_arr[!is.finite(W_arr)] <- 0
 		# add row/col suffixes without doubling existing ones
-		base_nm <- .ae_default(nm0, paste0(lbl, seq_len(p)))
+		base_nm <- .ae_default(nm0, .lame_default_cov_names(p, lbl))
 		colnames(W) <- .lame_apply_suffix(base_nm, sub("^_", "", suffix))
 		dimnames(W_arr) <- list(NULL, colnames(W), NULL)
 		list(mean = W, arr = W_arr)
 	}
-	row_node <- node_means(Xrow, nr, "_row", "row", row_presence, row_source)
-	col_node <- node_means(Xcol, nc, "_col", "col", col_presence)
+	row_node <- node_means(Xrow, nr, "_row", "row", row_presence, row_source, cells_of("row"))
+	col_node <- node_means(Xcol, nc, "_col", "col", col_presence, cells = cells_of("col"))
 	W_row <- if (is.null(row_node)) NULL else row_node$mean
 	W_col <- if (is.null(col_node)) NULL else col_node$mean
 	W_row_arr <- if (is.null(row_node)) NULL else row_node$arr
@@ -786,23 +807,74 @@
 	)
 }
 
-# normalize raw inputs to the canonical representation:
-#   Yarr : n_row x n_col x t (unipartite diagonal set to NA)
-#   X    : n_row x n_col x p x t
-.ae_prepare <- function(
-	Y,
-	Xdyad,
-	Xrow,
-	Xcol,
-	mode,
-	longitudinal,
-	node_time_policy = c("mean", "dynamic", "quiet"),
-	symmetric = FALSE,
-	sym_node_merge = TRUE
-) {
-	node_time_policy <- match.arg(node_time_policy)
+# the design of a static fast fit as it is fitted (intercept, node covariates at their per-actor
+# means, dyadic covariates) checked for rank before any fitting, by the check of the samplers
+# (R/design_rank.R): a covariate constant over the observed cells, or a collinear set, is refused
+# with the column to drop. A node covariate that changes only over periods is constant at its
+# per-actor means: its cure is to give it where its period values are kept
+.ae_check_design_rank <- function(prep, symmetric = FALSE, x_unit = NULL) {
+	xlist <- .ae_design_xlist(prep, symmetric)
+	if (is.null(xlist) || dim(xlist[[1L]])[3L] < 2L) return(invisible(NULL))
+	# the unit the covariates are fitted in (.ae_prep_unit), by column of this design
+	unit <- if (!is.null(x_unit)) {
+		at <- match(dimnames(xlist[[1L]])[[3L]], names(x_unit$scale))
+		list(center = ifelse(is.na(at), 0, x_unit$lift[at]), scale = ifelse(is.na(at), 1, x_unit$scale[at]))
+	}
+	# a node covariate that changes within actors over periods keeps those values on the dynamic route
+	moving <- function(A) {
+		if (is.null(A) || dim(A)[3L] < 2L) return(character())
+		dimnames(A)[[2L]][vapply(seq_len(dim(A)[2L]), function(k) {
+			ref <- stats::sd(as.vector(A[, k, ]))
+			is.finite(ref) && any(apply(A[, k, , drop = FALSE], 1L, function(v) diff(range(v)) > 1e-8 * ref))
+		}, logical(1L))]
+	}
+	mv <- c(moving(prep$W_row_arr), moving(prep$W_col_arr))
+	cures <- if (length(mv)) stats::setNames(paste0(
+		"`", mv, "` changes over periods, but `method = \"als\"` enters a node covariate by each actor's mean over the periods, where it carries nothing the intercept does not: give it in `Xdyad` (one value per cell and period), or move the node coefficients with `dynamic_beta`, which keeps its period values."
+	), mv)
+	.lame_check_design_rank(xlist, prep$Yarr, tol = .lame_fast_design_tol, cures = cures, unit = unit)
+}
 
-	# Y to a list of matrices
+# the design of a static fast fit, one nr x nc x p array per period: the intercept, the node
+# covariates at their per-actor means (x_i + x_j on a symmetric fit) and the dyadic covariates
+.ae_design_xlist <- function(prep, symmetric = FALSE) {
+	nr <- prep$nr; nc <- prep$nc
+	cols <- list(intercept = matrix(1, nr, nc))
+	node_cols <- function(W, by_row) {
+		if (is.null(W) || !ncol(W)) return(list())
+		stats::setNames(lapply(seq_len(ncol(W)), function(k) {
+			w <- W[, k]
+			if (symmetric && by_row) outer(w, w, "+") else if (by_row) matrix(w, nr, nc) else matrix(w, nr, nc, byrow = TRUE)
+		}), colnames(W))
+	}
+	cols <- c(cols, node_cols(prep$W_row, TRUE), node_cols(prep$W_col, FALSE))
+	p_dyad <- prep$p_dyad %||% 0L
+	nm <- c(names(cols), if (p_dyad > 0L) dimnames(prep$X)[[3L]] %||% paste0("x", seq_len(p_dyad), "_dyad"))
+	p <- length(nm)
+	lapply(seq_len(prep$Tt), function(t) {
+		x <- array(0, c(nr, nc, p), dimnames = list(NULL, NULL, nm))
+		for (k in seq_along(cols)) x[, , k] <- cols[[k]]
+		if (p_dyad > 0L) x[, , length(cols) + seq_len(p_dyad)] <- prep$X[, , , t]
+		x
+	})
+}
+
+# each of the `Tt` slices of a node covariate list `Xn` (the argument `arg`) has `n` rows, one per
+# `side` node, and the columns of the first slice
+.ae_check_node_slices <- function(Xn, Tt, n, arg, side) {
+	p1 <- ncol(Xn[[1]])
+	for (t in seq_len(Tt)) {
+		if (nrow(Xn[[t]]) != n || ncol(Xn[[t]]) != p1) {
+			.lame_abort(c(
+				"All {.arg {arg}} slices must be {n} x {p1} (rows = {side} nodes).",
+				"i" = "Slice {t} is {nrow(Xn[[t]])} x {ncol(Xn[[t]])}."
+			))
+		}
+	}
+}
+# the network `Y` of a fit as a list of period matrices: a cross-section is one matrix, a panel a list of
+# matrices or a 3-d array
+.ae_prep_ylist <- function(Y, longitudinal) {
 	if (longitudinal) {
 		if (is.array(Y) && length(dim(Y)) == 3L) {
 			Ylist <- lapply(seq_len(dim(Y)[3]), function(t) Y[, , t])
@@ -810,32 +882,26 @@
 		} else if (is.list(Y)) {
 			Ylist <- Y
 		} else {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg Y} for {.fn lame_als} must be a list of matrices or a 3D array.",
 				"i" = "Received an object of class {.cls {class(Y)[1]}}."
-			))
+			), class = "lame_bad_argument")
 		}
 	} else {
 		if (!is.matrix(Y)) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg Y} for {.fn ame_als} must be a matrix.",
 				"i" = "For longitudinal data use {.fn lame_als}."
 			))
 		}
 		Ylist <- list(Y)
 	}
-	Tt <- length(Ylist)
-	if (Tt < 1L) cli::cli_abort("{.arg Y} contains no network slices.")
+	Ylist
+}
 
-	bip <- identical(mode, "bipartite")
-	# a panel whose actors change is aligned to their names in the samplers' order, sorted
-	panel <- .ae_balance_longitudinal_inputs(Ylist, Xdyad, Xrow, Xcol, bip, sort_names = longitudinal)
-	Ylist <- panel$Y
-	Xdyad <- panel$Xdyad
-	Xrow <- panel$Xrow
-	Xcol <- panel$Xcol
-
-	nr <- nrow(Ylist[[1]]); nc <- ncol(Ylist[[1]])
+# every period of `Ylist` has the actor names it may have checked, the dimensions nr x nc of the first and,
+# in a panel, the first period's actor order
+.ae_prep_check_slices <- function(Ylist, Tt, nr, nc, longitudinal) {
 	rn1 <- rownames(Ylist[[1]]); cn1 <- colnames(Ylist[[1]])
 	for (t in seq_len(Tt)) {
 		rnt_check <- rownames(Ylist[[t]])
@@ -847,7 +913,7 @@
 			.ae_check_names(cnt_check, "Y", t, "column")
 		}
 		if (nrow(Ylist[[t]]) != nr || ncol(Ylist[[t]]) != nc) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"All network slices must share the same dimensions.",
 				"i" = "Slice 1 is {nr}x{nc} but slice {t} is {nrow(Ylist[[t]])}x{ncol(Ylist[[t]])}."
 			))
@@ -856,32 +922,18 @@
 			rnt <- rownames(Ylist[[t]]); cnt <- colnames(Ylist[[t]])
 			if ((!is.null(rn1) && !is.null(rnt) && !identical(rnt, rn1)) ||
 					(!is.null(cn1) && !is.null(cnt) && !identical(cnt, cn1))) {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"Network slices were not aligned to a common actor order.",
 					"i" = "This is an internal input-preparation error; please report it."
 				))
 			}
 		}
 	}
+}
 
-	row_names <- .ae_default(rownames(Ylist[[1]]), paste0("row", seq_len(nr)))
-	col_names <- .ae_default(colnames(Ylist[[1]]), paste0("col", seq_len(nc)))
-	time_names <- .ae_default(names(Ylist), paste0("t", seq_len(Tt)))
-
-	# a square unipartite network has one node set; rectangular inputs are left
-	# for the later mode and dimension checks
-	if (!bip && nr == nc) col_names <- row_names
-	if (!is.null(panel$row_presence)) {
-		dimnames(panel$row_presence) <- list(row_names, time_names)
-	}
-	if (!is.null(panel$col_presence)) {
-		dimnames(panel$col_presence) <- list(col_names, time_names)
-	}
-	if (!bip && nr == nc && !is.null(panel$actor_presence)) {
-		dimnames(panel$actor_presence) <- list(row_names, time_names)
-	}
-
-	# Y to the canonical array with the unipartite diagonal blanked
+# the periods of `Ylist` as the canonical nr x nc x Tt array, the unipartite diagonal blanked and every
+# dimension named; a period with no observed entry is reported
+.ae_prep_yarr <- function(Ylist, nr, nc, Tt, bip, row_names, col_names, time_names) {
 	Yarr <- array(NA_real_, dim = c(nr, nc, Tt))
 	for (t in seq_len(Tt)) {
 		yt <- as.matrix(Ylist[[t]])
@@ -899,14 +951,21 @@
 			logical(1)
 		))
 		if (length(empty) > 0L) {
-			cli::cli_warn(c(
-				"Time slice{?s} {.val {empty}} {?has/have} no observed entries.",
+			# the period names (text: a numeric vector is not a count for the plural)
+			empty_lab <- dimnames(Yarr)[[3L]][empty] %||% as.character(empty)
+			cli::cli_inform(c(
+				"Time slice{?s} {.val {empty_lab}} {?has/have} no observed entries.",
 				"i" = "Empty slices contribute nothing to the fit; check for an all-missing network."
-			))
+			), class = "lame_als_empty_period")
 		}
 	}
+	Yarr
+}
 
-	# covariates to per-period lists
+# the covariates of a fit as lists of `Tt` periods (dyadic slices nr x nc x p, node slices one row per actor),
+# aligned by name to the actors of `Ylist` where both carry names, with their dimensions checked. returns
+# list(Xdyad, Xrow, Xcol)
+.ae_prep_covariates <- function(Xdyad, Xrow, Xcol, Ylist, longitudinal, Tt, nr, nc, row_names, col_names) {
 	norm_dyad <- function(Xd) {
 		if (is.null(Xd)) return(NULL)
 		if (!longitudinal) {
@@ -915,7 +974,7 @@
 			Xd <- lapply(seq_len(dim(Xd)[4]), function(t) Xd[, , , t])
 		} else if (is.array(Xd) && length(dim(Xd)) == 3L && !is.list(Xd)) {
 			# a 3-d array is ambiguous for a panel (covariates or time?)
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg Xdyad} for {.fn lame_als} is a 3D array, which is ambiguous.",
 				"i" = "Supply a list of {Tt} matrices/arrays (one per time slice),",
 				"i" = "or a 4D array {.code [n_row, n_col, p, T]}."
@@ -924,7 +983,7 @@
 			Xd <- list(Xd)
 		}
 		if (length(Xd) != Tt) {
-			cli::cli_abort("{.arg Xdyad} must have one entry per time slice ({Tt}).")
+			.lame_abort("{.arg Xdyad} must have one entry per time slice ({Tt}).", class = "lame_bad_argument")
 		}
 		lapply(Xd, .ae_dyad_to_3d)
 	}
@@ -932,11 +991,11 @@
 		if (is.null(Xn)) return(NULL)
 		if (!longitudinal || !is.list(Xn)) Xn <- list(Xn)
 		if (length(Xn) != Tt) {
-			cli::cli_abort("{.arg {arg}} must have one entry per time slice ({Tt}).")
+			.lame_abort("{.arg {arg}} must have one entry per time slice ({Tt}).", class = "lame_bad_argument")
 		}
 		lapply(Xn, function(x) {
 			m <- as.matrix(x)
-			if (!is.null(m) && !is.numeric(m) && !is.logical(m)) cli::cli_abort("{.arg {arg}} must be numeric.")
+			if (!is.null(m) && !is.numeric(m) && !is.logical(m)) .lame_abort("{.arg {arg}} must be numeric.", class = "lame_bad_argument")
 			m
 		})
 	}
@@ -954,7 +1013,7 @@
 		if (is.null(xr) && is.null(xc)) return(xt)
 		if (!y_has_row_names || !y_has_col_names) return(xt)
 		if (is.null(xr) || is.null(xc)) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"{.arg Xdyad} slice {t} has incomplete dyad names.",
 				"i" = "Provide both row and column names, or provide neither and use the same order as {.arg Y}."
 			))
@@ -973,71 +1032,179 @@
 	if (!is.null(Xdyad)) {
 		Xdyad <- lapply(seq_len(Tt), function(t) align_dyad_slice(Xdyad[[t]], t))
 	}
-	if (!is.null(Xrow)) {
-		Xrow <- lapply(seq_len(Tt), function(t) {
-			align_node_slice(
-				Xrow[[t]],
-				row_names,
-				"Xrow",
-				t,
-				"row",
-				y_has_row_names
-			)
-		})
+	# every period's node slices of one side, aligned to the side's actors
+	align_node_side <- function(X, side_names, arg, margin, y_has_names) {
+		lapply(seq_len(Tt), function(t) align_node_slice(X[[t]], side_names, arg, t, margin, y_has_names))
 	}
-	if (!is.null(Xcol)) {
-		Xcol <- lapply(seq_len(Tt), function(t) {
-			align_node_slice(
-				Xcol[[t]],
-				col_names,
-				"Xcol",
-				t,
-				"column",
-				y_has_col_names
-			)
-		})
-	}
+	if (!is.null(Xrow)) Xrow <- align_node_side(Xrow, row_names, "Xrow", "row", y_has_row_names)
+	if (!is.null(Xcol)) Xcol <- align_node_side(Xcol, col_names, "Xcol", "column", y_has_col_names)
 
 	if (!is.null(Xdyad)) {
 		pd1 <- dim(Xdyad[[1]])[3]
 		for (t in seq_len(Tt)) {
 			dd <- dim(Xdyad[[t]])
 			if (dd[1] != nr || dd[2] != nc) {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"{.arg Xdyad} dimensions must match {.arg Y}.",
 					"i" = "Y is {nr}x{nc}; Xdyad slice {t} is {dd[1]}x{dd[2]}."
 				))
 			}
 			if (dd[3] != pd1) {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"All {.arg Xdyad} slices must hold the same number of covariates.",
 					"i" = "Slice 1 has {pd1}; slice {t} has {dd[3]}."
 				))
 			}
 		}
 	}
-	if (!is.null(Xrow)) {
-		pr1 <- ncol(Xrow[[1]])
-		for (t in seq_len(Tt)) {
-			if (nrow(Xrow[[t]]) != nr || ncol(Xrow[[t]]) != pr1) {
-				cli::cli_abort(c(
-					"All {.arg Xrow} slices must be {nr} x {pr1} (rows = row/sender nodes).",
-					"i" = "Slice {t} is {nrow(Xrow[[t]])} x {ncol(Xrow[[t]])}."
-				))
-			}
+	if (!is.null(Xrow)) .ae_check_node_slices(Xrow, Tt, nr, "Xrow", "row/sender")
+	if (!is.null(Xcol)) .ae_check_node_slices(Xcol, Tt, nc, "Xcol", "column/receiver")
+	list(Xdyad = Xdyad, Xrow = Xrow, Xcol = Xcol)
+}
+
+# cells of `Yarr` whose covariates are missing are left unobserved: returns list(Yarr, cov_na), cov_na the
+# count of those cells, the cells by actor and period names (so a refit on new data leaves them out as well)
+# and the actors left with no cell. `sym_cells` marks a symmetric unipartite fit
+.ae_prep_cov_na <- function(Xdyad, Xrow, Xcol, Yarr, nr, nc, Tt, sym_cells, row_names, col_names, time_names) {
+	cov_na <- list(n = 0L, row = integer(0), col = integer(0))
+	if (any(vapply(c(Xdyad, Xrow, Xcol), anyNA, logical(1L)))) {
+		miss <- .ae_cov_na_cells(
+			Xdyad,
+			Xrow,
+			Xcol,
+			nr,
+			nc,
+			Tt,
+			symmetric = sym_cells
+		)
+		lost <- miss & !is.na(Yarr)
+		if (any(lost)) {
+			obs0 <- !is.na(Yarr)
+			Yarr[lost] <- NA_real_
+			obs1 <- !is.na(Yarr)
+			cov_na$n <- sum(lost)
+			# the cells, by actor and period names, so a refit on new data leaves them out as well
+			ix <- which(lost, arr.ind = TRUE)
+			cov_na$cells <- cbind(row = row_names[ix[, 1L]], col = col_names[ix[, 2L]], time = time_names[ix[, 3L]])
+			cov_na$row <- unname(which(rowSums(obs0) > 0 & rowSums(obs1) == 0))
+			cov_na$col <- unname(which(
+				rowSums(colSums(obs0)) > 0 &
+					rowSums(colSums(obs1)) == 0
+			))
 		}
 	}
-	if (!is.null(Xcol)) {
-		pc1 <- ncol(Xcol[[1]])
-		for (t in seq_len(Tt)) {
-			if (nrow(Xcol[[t]]) != nc || ncol(Xcol[[t]]) != pc1) {
-				cli::cli_abort(c(
-					"All {.arg Xcol} slices must be {nc} x {pc1} (rows = column/receiver nodes).",
-					"i" = "Slice {t} is {nrow(Xcol[[t]])} x {ncol(Xcol[[t]])}."
-				))
-			}
-		}
+	list(Yarr = Yarr, cov_na = cov_na)
+}
+
+# the design `des` of .ae_build_design() named by the actors and periods; the node coefficients of a
+# symmetric fit (`sym_node`) are named as the samplers name them from `node_stems` (`x_row` becomes `x_node`)
+.ae_prep_name_design <- function(des, sym_node, node_stems, row_names, col_names, time_names) {
+	if (!is.null(des$X) && length(dim(des$X)) == 4L) {
+		dimnames(des$X) <- list(
+			row_names,
+			col_names,
+			dimnames(des$X)[[3L]],
+			time_names
+		)
 	}
+	# symmetric node coefficients are named as the samplers name them (`x_row` becomes `x_node`)
+	if (sym_node && !is.null(des$W_row)) {
+		node_nms <- paste0(node_stems, "_node")
+		colnames(des$W_row) <- node_nms
+		dimnames(des$W_row_arr)[[2L]] <- node_nms
+	}
+	if (!is.null(des$W_row)) rownames(des$W_row) <- row_names
+	if (!is.null(des$W_col)) rownames(des$W_col) <- col_names
+	if (!is.null(des$W_row_arr)) {
+		dimnames(des$W_row_arr) <- list(
+			row_names,
+			dimnames(des$W_row_arr)[[2L]],
+			time_names
+		)
+	}
+	if (!is.null(des$W_col_arr)) {
+		dimnames(des$W_col_arr) <- list(
+			col_names,
+			dimnames(des$W_col_arr)[[2L]],
+			time_names
+		)
+	}
+	des
+}
+
+# normalize raw inputs to the canonical representation:
+#   Yarr : n_row x n_col x t (unipartite diagonal set to NA)
+#   X    : n_row x n_col x p x t
+.ae_prepare <- function(
+	Y,
+	Xdyad,
+	Xrow,
+	Xcol,
+	mode,
+	longitudinal,
+	node_time_policy = c("mean", "quiet"),
+	symmetric = FALSE,
+	sym_node_merge = TRUE
+) {
+	node_time_policy <- .chk_choice(node_time_policy)
+
+	# Y to a list of matrices (.ae_prep_ylist())
+	Ylist <- .ae_prep_ylist(Y, longitudinal)
+	Tt <- length(Ylist)
+	if (Tt < 1L) .lame_abort("{.arg Y} contains no network slices.")
+
+	bip <- identical(mode, "bipartite")
+	# a rectangular one-mode slice without names on both sides cannot be aligned to a square one:
+	# refused here, before the alignment speaks about its names
+	rect <- which(vapply(Ylist, function(y) nrow(y) != ncol(y) && (is.null(rownames(y)) || is.null(colnames(y))), logical(1L)))
+	if (!bip && length(rect)) {
+		d <- dim(Ylist[[rect[1L]]])
+		.lame_abort(c(
+			"Network is rectangular ({d[1L]}x{d[2L]}) but mode = {.val unipartite}.",
+			"i" = "Use mode = {.val bipartite} for rectangular networks."
+		))
+	}
+	# a panel whose actors change is aligned to their names in the samplers' order, sorted
+	panel <- .ae_balance_longitudinal_inputs(Ylist, Xdyad, Xrow, Xcol, bip, sort_names = longitudinal)
+	Ylist <- panel$Y
+	Xdyad <- panel$Xdyad
+	Xrow <- panel$Xrow
+	Xcol <- panel$Xcol
+
+	nr <- nrow(Ylist[[1]]); nc <- ncol(Ylist[[1]])
+	.ae_prep_check_slices(Ylist, Tt, nr, nc, longitudinal)
+
+	row_names <- .ae_default(rownames(Ylist[[1]]), paste0("row", seq_len(nr)))
+	col_names <- .ae_default(colnames(Ylist[[1]]), paste0("col", seq_len(nc)))
+	time_names <- .ae_default(names(Ylist), paste0("t", seq_len(Tt)))
+
+	# a square unipartite network has one node set; rectangular inputs are left
+	# for the later mode and dimension checks
+	if (!bip && nr == nc) col_names <- row_names
+	if (!is.null(panel$row_presence)) {
+		dimnames(panel$row_presence) <- list(row_names, time_names)
+	}
+	if (!is.null(panel$col_presence)) {
+		dimnames(panel$col_presence) <- list(col_names, time_names)
+	}
+	if (!bip && nr == nc && !is.null(panel$actor_presence)) {
+		dimnames(panel$actor_presence) <- list(row_names, time_names)
+	}
+	# an actor is in a period when it has an observed cell there, whether the period leaves it out or
+	# carries it as a row and column of NA; the periods' own actor sets stay for the outputs cut to them
+	row_listed <- panel$row_presence
+	col_listed <- panel$col_presence
+	seen <- .ae_presence_observed(Ylist, !bip && nr == nc, row_listed, col_listed)
+	panel$row_presence <- seen$row
+	panel$col_presence <- seen$col
+	if (!is.null(panel$actor_presence)) panel$actor_presence <- seen$row
+
+	# Y to the canonical array with the unipartite diagonal blanked (.ae_prep_yarr())
+	Yarr <- .ae_prep_yarr(Ylist, nr, nc, Tt, bip, row_names, col_names, time_names)
+
+	# covariates to per-period lists, aligned to the actors of Y and checked (.ae_prep_covariates())
+	cv <- .ae_prep_covariates(Xdyad, Xrow, Xcol, Ylist, longitudinal, Tt, nr, nc, row_names, col_names)
+	Xdyad <- cv$Xdyad; Xrow <- cv$Xrow; Xcol <- cv$Xcol
 
 	# covariate missingness: refuse covariates missing everywhere, otherwise mark
 	# cells with a missing covariate unobserved and record actors left with no cell
@@ -1072,30 +1239,9 @@
 				array(xs, dim(xs)[1:3], dimnames = dimnames(xs)[1:3])
 		)
 	}
-	cov_na <- list(n = 0L, row = integer(0), col = integer(0))
-	if (any(vapply(c(Xdyad, Xrow, Xcol), anyNA, logical(1L)))) {
-		miss <- .ae_cov_na_cells(
-			Xdyad,
-			Xrow,
-			Xcol,
-			nr,
-			nc,
-			Tt,
-			symmetric = isTRUE(symmetric) && !bip
-		)
-		lost <- miss & !is.na(Yarr)
-		if (any(lost)) {
-			obs0 <- !is.na(Yarr)
-			Yarr[lost] <- NA_real_
-			obs1 <- !is.na(Yarr)
-			cov_na$n <- sum(lost)
-			cov_na$row <- unname(which(rowSums(obs0) > 0 & rowSums(obs1) == 0))
-			cov_na$col <- unname(which(
-				rowSums(colSums(obs0)) > 0 &
-					rowSums(colSums(obs1)) == 0
-			))
-		}
-	}
+	# cells with a missing covariate (.ae_prep_cov_na())
+	cn <- .ae_prep_cov_na(Xdyad, Xrow, Xcol, Yarr, nr, nc, Tt, isTRUE(symmetric) && !bip, row_names, col_names, time_names)
+	Yarr <- cn$Yarr; cov_na <- cn$cov_na
 
 	des <- .ae_build_design(
 		Xdyad,
@@ -1107,38 +1253,12 @@
 		node_time_policy = node_time_policy,
 		row_presence = panel$row_presence,
 		col_presence = panel$col_presence,
-		row_source = row_source
+		row_source = row_source,
+		one_mode = !bip && nr == nc,
+		seen = is.finite(Yarr),
+		symmetric = isTRUE(symmetric) && !bip
 	)
-	if (!is.null(des$X) && length(dim(des$X)) == 4L) {
-		dimnames(des$X) <- list(
-			row_names,
-			col_names,
-			dimnames(des$X)[[3L]],
-			time_names
-		)
-	}
-	# symmetric node coefficients are named as the samplers name them (`x_row` becomes `x_node`)
-	if (sym_node && !is.null(des$W_row)) {
-		node_nms <- paste0(sym_cov$stems, "_node")
-		colnames(des$W_row) <- node_nms
-		dimnames(des$W_row_arr)[[2L]] <- node_nms
-	}
-	if (!is.null(des$W_row)) rownames(des$W_row) <- row_names
-	if (!is.null(des$W_col)) rownames(des$W_col) <- col_names
-	if (!is.null(des$W_row_arr)) {
-		dimnames(des$W_row_arr) <- list(
-			row_names,
-			dimnames(des$W_row_arr)[[2L]],
-			time_names
-		)
-	}
-	if (!is.null(des$W_col_arr)) {
-		dimnames(des$W_col_arr) <- list(
-			col_names,
-			dimnames(des$W_col_arr)[[2L]],
-			time_names
-		)
-	}
+	des <- .ae_prep_name_design(des, sym_node, if (sym_node) sym_cov$stems, row_names, col_names, time_names)
 
 	list(
 		Yarr = Yarr,
@@ -1158,10 +1278,28 @@
 		col_names = col_names,
 		time_names = time_names,
 		changing_composition = panel$changing_composition,
+		row_listed = row_listed,
+		col_listed = col_listed,
 		row_presence = panel$row_presence,
 		col_presence = panel$col_presence,
 		actor_presence = panel$actor_presence
 	)
+}
+
+# the actors of each period that have an observed cell in it, among those the period lists: a row
+# or a column for a one-mode network (its diagonal is not a cell), the row or the column of a two-mode one
+.ae_presence_observed <- function(Ylist, one_mode, row_listed, col_listed) {
+	if (is.null(row_listed) || is.null(col_listed)) return(list(row = row_listed, col = col_listed))
+	for (t in seq_along(Ylist)) {
+		seen <- !is.na(as.matrix(Ylist[[t]]))
+		if (one_mode) diag(seen) <- FALSE
+		r <- rowSums(seen) > 0
+		cc <- colSums(seen) > 0
+		if (one_mode) r <- cc <- r | cc
+		row_listed[, t] <- row_listed[, t] & r
+		col_listed[, t] <- col_listed[, t] & cc
+	}
+	list(row = row_listed, col = col_listed)
 }
 
 # core estimator: iterative block coordinate descent
@@ -1180,29 +1318,8 @@
 	cnt_col,
 	symmetric
 ) {
-	psolve <- function(K, rhs) {
-		eg <- eigen((K + t(K)) / 2, symmetric = TRUE)
-		thr <- max(abs(eg$values)) * sqrt(.Machine$double.eps)
-		keep <- abs(eg$values) > thr
-		Qk <- eg$vectors[, keep, drop = FALSE]
-		as.vector(Qk %*% (crossprod(Qk, rhs) / eg$values[keep]))
-	}
-	if (symmetric) {
-		K <- diag(x = cnt_row, nrow = length(cnt_row)) + wsum
-		a <- psolve(K, base_rs)
-		a[cnt_row == 0] <- 0
-		return(list(a = a, b = a))
-	}
-	np <- length(cnt_row); nq <- length(cnt_col)
-	K <- matrix(0, np + nq, np + nq)
-	K[seq_len(np), seq_len(np)] <- diag(x = cnt_row, nrow = np)
-	K[np + seq_len(nq), np + seq_len(nq)] <- diag(x = cnt_col, nrow = nq)
-	K[seq_len(np), np + seq_len(nq)] <- wsum
-	K[np + seq_len(nq), seq_len(np)] <- t(wsum)
-	sol <- psolve(K, c(base_rs, base_cs))
-	a <- sol[seq_len(np)]; b <- sol[np + seq_len(nq)]
-	a[cnt_row == 0] <- 0; b[cnt_col == 0] <- 0
-	list(a = a, b = b)
+	# one solve with the solver below (the same system, decomposed for this right-hand side only)
+	.ae_additive_exact_solver(wsum, cnt_row, cnt_col, symmetric)(base_rs, base_cs)
 }
 
 # Cholesky factor (one column effect pinned) for a direct start of the additive
@@ -1220,9 +1337,9 @@
 ) {
 	rows <- which(cnt_row > 0)
 	factor_ok <- function(K) {
-		ch <- tryCatch(chol(K), error = function(e) NULL)
+		ch <- tryCatch(chol(K), error = .lame_halt_through(function(e) NULL))
 		if (is.null(ch)) return(NULL)
-		rc <- tryCatch(rcond(ch, triangular = TRUE), error = function(e) 0)
+		rc <- tryCatch(rcond(ch, triangular = TRUE), error = .lame_halt_through(function(e) 0))
 		if (!is.finite(rc) || rc < min_rcond) return(NULL)
 		ch
 	}
@@ -1283,6 +1400,145 @@
 		list(a = a, b = b)
 	}
 }
+# max_iter and tol of a BCD fit, checked before they reach the low-level code
+.ae_bcd_check_controls <- function(max_iter, tol) {
+	if (length(max_iter) != 1L || !is.finite(max_iter) || max_iter < 1) {
+		.lame_abort("{.arg max_iter} must be a single positive integer.")
+	}
+	if (length(tol) != 1L || !is.finite(tol) || tol <= 0) {
+		.lame_abort("{.arg tol} must be a single positive number.")
+	}
+}
+
+# observation weights of a BCD fit on the cells `mask` of an array of dimension `d`: unit by default, the
+# family working weights under IRLS, zero where a cell is unobserved or its weight is not finite or negative
+.ae_bcd_weights <- function(weights, mask, d) {
+	Warr <- array(0, dim = d)
+	if (is.null(weights)) {
+		Warr[mask] <- 1
+	} else {
+		ww <- weights
+		ww[!mask | !is.finite(ww)] <- 0
+		ww[ww < 0] <- 0
+		Warr <- ww
+	}
+	Warr
+}
+
+# the starting state of a BCD fit: the warm start `init` where it gives a value of the right length, zero
+# otherwise. returns list(mu, beta, a, b, U, V, L, Omat)
+.ae_bcd_start <- function(init, p, nr, nc, R, symmetric) {
+	mu <- .ae_default(init$mu, 0)
+	beta <- .ae_default(init$beta, rep(0, p))
+	if (length(beta) != p) beta <- rep(0, p)
+	a <- .ae_default(init$a, rep(0, nr))
+	b <- .ae_default(init$b, rep(0, nc))
+	if (length(a) != nr) a <- rep(0, nr)
+	if (length(b) != nc) b <- rep(0, nc)
+	U <- init$U; V <- init[["V"]]; L <- init$L
+	Omat <- .fast_init_product(U, V, L, R, symmetric, nr, nc)
+	list(mu = mu, beta = beta, a = a, b = b, U = U, V = V, L = L, Omat = Omat)
+}
+
+# the refusal of an exactly rank-deficient pooled regression design of a BCD fit, naming the aliased columns:
+# the shared refusal of ame() and lame() (R/design_rank.R), intercept first, or this one when that check
+# passes at its own tolerance
+.ae_bcd_refuse_rank <- function(X, Z, mask, xtx, p, nr, nc, Tt) {
+	cn <- c(
+		"intercept",
+		if (length(dimnames(X)) >= 3L && length(dimnames(X)[[3L]]) == p) dimnames(X)[[3L]] else if (p > 0L) .lame_default_cov_names(p, "dyad")
+	)
+	# the shared refusal of ame() and lame() (R/design_rank.R), intercept first
+	xlist <- lapply(seq_len(Tt), function(t) {
+		xt <- array(1, c(nr, nc, p + 1L), dimnames = list(NULL, NULL, cn))
+		if (p > 0L) xt[, , seq_len(p) + 1L] <- X[, , , t]
+		xt
+	})
+	yobs <- Z; yobs[!mask] <- NA_real_
+	.lame_check_design_rank(xlist, yobs)
+	# fallback refusal when that check passes at its own tolerance
+	qx <- qr(xtx / max(diag(xtx), 1e-300), tol = 1e-10)
+	aliased <- .ae_orient_user_names(cn[qx$pivot[-seq_len(qx$rank)]])
+	# the solver's own count of directions found one fewer than this factorisation: the column it leans on least
+	if (!length(aliased)) aliased <- .ae_orient_user_names(cn[which.min(abs(diag(qr.R(qx)))[order(qx$pivot)])])
+	.lame_abort(
+		c(
+			"The regression design (intercept + dyadic covariates) is exactly rank-deficient.",
+			"x" = "Aliased column{?s}: {.val {aliased}}.",
+			"i" = "Drop a constant covariate (the intercept already covers it) or one covariate of each linearly dependent set; a design that is only nearly collinear is fitted."
+		),
+		class = "lame_design_rank"
+	)
+}
+
+# the factor block of one BCD sweep: the weighted low-rank fit of the mean residual `Rbar` by
+# `lowrank_method` without `uv_prior`, and with it the penalised MAP update (the sender scale held at 1 on
+# the transposed table when uv_prior$fixed_side is "sender"). returns the update with the factor prior
+# scales sig2_u and sig2_v it ends at (unchanged without `uv_prior`)
+.ae_bcd_factor_update <- function(Omat, Rbar, wsum, obs_dyad, off_dyad, R, symmetric, lowrank_method, unit_rules,
+		uv_prior, ab_prior, U, V, sig2_u, sig2_v) {
+	if (is.null(uv_prior)) {
+		# normal least squares measures low-rank tolerances in the response's units
+		lr <- .ae_lowrank_update(
+			Omat,
+			Rbar,
+			wsum,
+			obs_dyad,
+			R,
+			symmetric,
+			lowrank_method,
+			rel = unit_rules
+		)
+	} else if (identical(uv_prior$fixed_side, "sender")) {
+		# the sender scale is held at 1: the update with the receiver scale held, on the
+		# transposed table with the factors exchanged
+		lr <- .ae_lowrank_update_pen(
+			t(Omat),
+			t(Rbar),
+			t(wsum),
+			t(obs_dyad),
+			R,
+			symmetric,
+			V,
+			U,
+			sig2_v,
+			sig2_u,
+			uv_prior$suv0,
+			uv_prior$kappa0,
+			off = which(!t(obs_dyad)),
+			second_moment = !is.null(ab_prior),
+			cfloor = if (!is.null(ab_prior) && identical(ab_prior$family, "normal")) 0 else 1,
+			fixed_receiver = TRUE,
+			unit = uv_prior$unit
+		)
+		lr <- list(U = lr[["V"]], V = lr$U, L = lr$L, Omat = t(lr$Omat), sig2_u = lr$sig2_v, sig2_v = lr$sig2_u)
+		sig2_u <- lr$sig2_u; sig2_v <- lr$sig2_v
+	} else {
+		lr <- .ae_lowrank_update_pen(
+			Omat,
+			Rbar,
+			wsum,
+			obs_dyad,
+			R,
+			symmetric,
+			U,
+			V,
+			sig2_u,
+			sig2_v,
+			uv_prior$suv0,
+			uv_prior$kappa0,
+			off = off_dyad,
+			second_moment = !is.null(ab_prior),
+			cfloor = if (!is.null(ab_prior) && identical(ab_prior$family, "normal")) 0 else 1,
+			fixed_receiver = identical(uv_prior$fixed_side, "receiver"),
+			unit = if (is.null(uv_prior$unit)) 1 else uv_prior$unit
+		)
+		sig2_u <- lr$sig2_u; sig2_v <- lr$sig2_v
+	}
+	lr$sig2_u <- sig2_u
+	lr$sig2_v <- sig2_v
+	lr
+}
 
 # Z        : n_row x n_col x t Gaussian working response (NA = unobserved)
 # X        : n_row x n_col x p x t design array
@@ -1314,12 +1570,7 @@
 ) {
 
 	# validate tol and max_iter before they reach the low-level code
-	if (length(max_iter) != 1L || !is.finite(max_iter) || max_iter < 1) {
-		cli::cli_abort("{.arg max_iter} must be a single positive integer.")
-	}
-	if (length(tol) != 1L || !is.finite(tol) || tol <= 0) {
-		cli::cli_abort("{.arg tol} must be a single positive number.")
-	}
+	.ae_bcd_check_controls(max_iter, tol)
 
 	d <- dim(Z)
 	nr <- d[1]; nc <- d[2]; Tt <- d[3]
@@ -1327,7 +1578,7 @@
 
 	mask <- is.finite(Z)
 	if (!any(mask)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"No observed cells: the working response is entirely missing.",
 			"i" = "Check that {.arg Y} has observed (non-NA, off-diagonal) entries."
 		))
@@ -1335,37 +1586,15 @@
 	Zf <- Z; Zf[!mask] <- 0
 
 	# observation weights: unit by default, family working weights under IRLS
-	Warr <- array(0, dim = d)
-	if (is.null(weights)) {
-		Warr[mask] <- 1
-	} else {
-		ww <- weights
-		ww[!mask | !is.finite(ww)] <- 0
-		ww[ww < 0] <- 0
-		Warr <- ww
-	}
+	Warr <- .ae_bcd_weights(weights, mask, d)
 	# weighted observed-cell total per dyad
 	wsum <- rowSums(Warr, dims = 2L)
 	cnt_row <- rowSums(wsum)
 	cnt_col <- colSums(wsum)
 
 	# initialization, warm started when supplied
-	mu <- .ae_default(init$mu, 0)
-	beta <- .ae_default(init$beta, rep(0, p))
-	if (length(beta) != p) beta <- rep(0, p)
-	a <- .ae_default(init$a, rep(0, nr))
-	b <- .ae_default(init$b, rep(0, nc))
-	if (length(a) != nr) a <- rep(0, nr)
-	if (length(b) != nc) b <- rep(0, nc)
-	U <- init$U; V <- init[["V"]]; L <- init$L
-	Omat <- matrix(0, nr, nc)
-	if (R > 0 && !is.null(U)) {
-		if (symmetric && !is.null(L)) {
-			Omat <- U %*% (L * t(U))
-		} else if (!is.null(V)) {
-			Omat <- tcrossprod(U, V)
-		}
-	}
+	st0 <- .ae_bcd_start(init, p, nr, nc, R, symmetric)
+	mu <- st0$mu; beta <- st0$beta; a <- st0$a; b <- st0$b; U <- st0$U; V <- st0$V; L <- st0$L; Omat <- st0$Omat
 	# EM-updated factor prior scales, carried across IRLS calls
 	sig2_u <- uv_prior$sig2_u
 	sig2_v <- uv_prior$sig2_v
@@ -1386,31 +1615,7 @@
 	# because the design and mask are fixed across sweeps
 	lin <- .ae_linsolver(linear_solver, X, mask, Warr, p, XtX = xtx)
 	# refuse an exactly rank-deficient pooled design, naming the aliased columns
-	if (lin$rank_deficient) {
-		cn <- c(
-			"intercept",
-			if (length(dimnames(X)) >= 3L && length(dimnames(X)[[3L]]) == p) dimnames(X)[[3L]] else if (p > 0L) paste0("x", seq_len(p))
-		)
-		# the shared refusal of ame() and lame() (R/design_rank.R), intercept first
-		xlist <- lapply(seq_len(Tt), function(t) {
-			xt <- array(1, c(nr, nc, p + 1L), dimnames = list(NULL, NULL, cn))
-			if (p > 0L) xt[, , seq_len(p) + 1L] <- X[, , , t]
-			xt
-		})
-		yobs <- Z; yobs[!mask] <- NA_real_
-		.lame_check_design_rank(xlist, yobs)
-		# fallback refusal when that check passes at its own tolerance
-		qx <- qr(xtx / max(diag(xtx), 1e-300), tol = 1e-10)
-		aliased <- cn[qx$pivot[-seq_len(qx$rank)]]
-		cli::cli_abort(
-			c(
-				"The regression design (intercept + dyadic covariates) is exactly rank-deficient.",
-				"x" = "Aliased column{?s}: {.val {aliased}}.",
-				"i" = "Drop a constant covariate (the intercept already covers it) or one covariate of each linearly dependent set; near-collinearity is not refused."
-			),
-			class = "lame_design_rank"
-		)
-	}
+	if (lin$rank_deficient) .ae_bcd_refuse_rank(X, Z, mask, xtx, p, nr, nc, Tt)
 
 	# EB actor-effect prior: normal equations of the stacked linear parameters,
 	# the sums the Laplace correction needs, and the EM state of Sab
@@ -1545,7 +1750,7 @@
 			}
 			# stop when the normal-equation residual stays above tolerance after the exact solve
 			if (!isTRUE(add_resid <= 1e-6 * add_scale)) {
-				cli::cli_abort(
+				.lame_abort(
 					c(
 						"The additive sender and receiver effects could not be solved exactly.",
 						"x" = "The residual of their normal equations after the exact solve was {signif(add_resid, 3)} against a tolerance of {signif(1e-6 * add_scale, 3)}.",
@@ -1574,64 +1779,9 @@
 			Rbar <- ae_bcd_rbar_cpp(a, b, rs$phi, dmu, sz, wsum)
 			# EB: remove the Laplace cell correction from the factor target
 			if (!is.null(eb_kd)) Rbar[obs_dyad] <- Rbar[obs_dyad] - eb_kd[obs_dyad] / wsum[obs_dyad]
-			if (is.null(uv_prior)) {
-				# normal least squares measures low-rank tolerances in the response's units
-				lr <- .ae_lowrank_update(
-					Omat,
-					Rbar,
-					wsum,
-					obs_dyad,
-					R,
-					symmetric,
-					lowrank_method,
-					rel = unit_rules
-				)
-			} else if (identical(uv_prior$fixed_side, "sender")) {
-				# the sender scale is held at 1: the update with the receiver scale held, on the
-				# transposed table with the factors exchanged
-				lr <- .ae_lowrank_update_pen(
-					t(Omat),
-					t(Rbar),
-					t(wsum),
-					t(obs_dyad),
-					R,
-					symmetric,
-					V,
-					U,
-					sig2_v,
-					sig2_u,
-					uv_prior$suv0,
-					uv_prior$kappa0,
-					off = which(!t(obs_dyad)),
-					second_moment = !is.null(ab_prior),
-					cfloor = if (!is.null(ab_prior) && identical(ab_prior$family, "normal")) 0 else 1,
-					fixed_receiver = TRUE,
-					unit = uv_prior$unit
-				)
-				lr <- list(U = lr[["V"]], V = lr$U, L = lr$L, Omat = t(lr$Omat), sig2_u = lr$sig2_v, sig2_v = lr$sig2_u)
-				sig2_u <- lr$sig2_u; sig2_v <- lr$sig2_v
-			} else {
-				lr <- .ae_lowrank_update_pen(
-					Omat,
-					Rbar,
-					wsum,
-					obs_dyad,
-					R,
-					symmetric,
-					U,
-					V,
-					sig2_u,
-					sig2_v,
-					uv_prior$suv0,
-					uv_prior$kappa0,
-					off = off_dyad,
-					second_moment = !is.null(ab_prior),
-					cfloor = if (!is.null(ab_prior) && identical(ab_prior$family, "normal")) 0 else 1,
-					fixed_receiver = identical(uv_prior$fixed_side, "receiver"),
-					unit = if (is.null(uv_prior$unit)) 1 else uv_prior$unit
-				)
-				sig2_u <- lr$sig2_u; sig2_v <- lr$sig2_v
-			}
+			lr <- .ae_bcd_factor_update(Omat, Rbar, wsum, obs_dyad, off_dyad, R, symmetric, lowrank_method, unit_rules,
+				uv_prior, ab_prior, U, V, sig2_u, sig2_v)
+			sig2_u <- lr$sig2_u; sig2_v <- lr$sig2_v
 			U <- lr$U; V <- lr[["V"]]; L <- lr$L; Omat <- lr$Omat
 		}
 
@@ -1694,7 +1844,7 @@
 	# certificate for the unweighted, unpenalized objective only
 	if (isTRUE(certify)) {
 		if (!is.null(weights) || !is.null(uv_prior)) {
-			cli::cli_abort("The Gaussian convergence certificate requires an unweighted, unpenalized fit.")
+			.lame_abort("The Gaussian convergence certificate requires an unweighted, unpenalized fit.")
 		}
 		out <- .ae_gaussian_certify(out, Z, X, R, symmetric, max_iter, tol)
 	}
@@ -1747,7 +1897,7 @@
 	if (!is.null(null_vec)) {
 		Kg <- Kg + (scale / n) * tcrossprod(null_vec)
 	}
-	ch <- tryCatch(chol(Kg), error = function(e) NULL)
+	ch <- tryCatch(chol(Kg), error = .lame_halt_through(function(e) NULL))
 	if (!is.null(ch)) {
 		pivot <- diag(ch)^2
 		if (all(is.finite(pivot)) && min(pivot) > 1e-10 * max(pivot)) {
@@ -1755,11 +1905,11 @@
 		}
 	}
 	# minimum-norm pseudo-inverse, the gauge of the reported a, b
-	eg <- tryCatch(eigen(Kg, symmetric = TRUE), error = function(e) cli::cli_abort(
+	eg <- tryCatch(eigen(Kg, symmetric = TRUE), error = .lame_halt_through(function(e) .lame_abort(
 		c('The additive-effect information of the ALS fit could not be decomposed.', 'x' = '{conditionMessage(e)}'),
 		class = 'lame_als_numerical',
 		call = NULL
-	))
+	)))
 	keep <- eg$values > 1e-10 * max(eg$values)
 	if (!any(keep)) return(NULL)
 	eg$vectors[, keep, drop = FALSE] %*%
@@ -1867,7 +2017,7 @@
 	# G = A^-1 B, A = diag(d1) + c 11'
 	G <- u * B - outer(u, colSums(u * B)) / den
 	S2 <- diag(d2, length(d2)) + cc - crossprod(B, G)
-	L2 <- tryCatch(chol((S2 + t(S2)) / 2), error = function(e) NULL)
+	L2 <- tryCatch(chol((S2 + t(S2)) / 2), error = .lame_halt_through(function(e) NULL))
 	if (is.null(L2)) return(NULL)
 	# the pivots: the rows (diag(rs) + c 11'), then the columns given them
 	p_a <- ae_dlr_pivots_cpp(rs, matrix(1, 1L, na), matrix(cc))
@@ -1958,7 +2108,7 @@
 	WD <- D * w
 	sol <- tryCatch(
 		solve(crossprod(D, WD), crossprod(WD, gk)),
-		error = function(e) NULL
+		error = .lame_halt_through(function(e) NULL)
 	)
 	if (is.null(sol) || anyNA(sol)) {
 		.ae_note_fallback("path_level_var_pooled")
@@ -2051,35 +2201,11 @@
 	# means into b and grand mean into mu, which leaves EZ unchanged and makes
 	# a, b, u, v unique whichever BCD fixed point was reached
 	if (R > 0 && !is.null(Omat) && !eb) {
-		rmn <- rowMeans(Omat); cmn <- colMeans(Omat); gmn <- mean(Omat)
-		Omat <- Omat - outer(rmn, rep(1, nc)) - outer(rep(1, nr), cmn) + gmn
-		a_raw <- a_raw + rmn
-		b_raw <- b_raw + cmn
-		mu <- mu - gmn
-		# re-impose sum-to-zero, folding the grand mean into mu
-		mu <- mu + mean(a_raw) + mean(b_raw)
-		a_raw <- a_raw - mean(a_raw)
-		b_raw <- b_raw - mean(b_raw)
-		# refactor the double-centered o, which keeps rank <= r (o = u v', or u l u' when symmetric)
-		if (symmetric) {
-			eg <- eigen((Omat + t(Omat)) / 2, symmetric = TRUE)
-			idx <- order(abs(eg$values), decreasing = TRUE)[seq_len(R)]
-			U <- eg$vectors[, idx, drop = FALSE]
-			L <- eg$values[idx]
-			V <- U
-		} else {
-			sv <- svd(Omat)
-			dd <- sqrt(pmax(sv$d[seq_len(R)], 0))
-			U <- sweep(sv$u[, seq_len(R), drop = FALSE], 2, dd, "*")
-			V <- sweep(sv$v[, seq_len(R), drop = FALSE], 2, dd, "*")
-			L <- NULL
-		}
-		# keep the product equal to its factors after truncation
-		O_R <- if (symmetric) U %*% (L * t(U)) else tcrossprod(U, V)
-		if (max(abs(Omat - O_R)) > 1e-8 * max(1, max(abs(Omat)))) Omat <- O_R
+		g <- .ae_asm_regauge(Omat, mu, a_raw, b_raw, R, symmetric, nr, nc)
+		Omat <- g$Omat; mu <- g$mu; a_raw <- g$a_raw; b_raw <- g$b_raw; U <- g$U; V <- g$V; L <- g$L
 	}
-	if (!is.null(U)) dimnames(U) <- list(prep$row_names, paste0("dim", seq_len(R)))
-	if (!is.null(V)) dimnames(V) <- list(prep$col_names, paste0("dim", seq_len(R)))
+	U <- .fast_uv_dimnames(U, prep$row_names)
+	V <- .fast_uv_dimnames(V, prep$col_names)
 
 	# active actors (with observed dyads, symmetrized when undirected) and the
 	# per-component additive gauge
@@ -2097,30 +2223,9 @@
 		}
 	}
 
-	# linear predictor on the link scale from the raw additive effects
-	EZ <- vector("list", Tt)
-	ab_raw <- outer(a_raw, b_raw, "+")
-	resid_list <- vector("list", Tt)
-	ve_num <- 0; ve_den <- 0
-	vew_num <- 0 # weighted (IRLS dispersion) numerator
-	for (t in seq_len(Tt)) {
-		xb <- matrix(0, nr, nc)
-		if (prep$p_dyad > 0) for (k in seq_len(prep$p_dyad)) {
-			xb <- xb + beta_dyad[k] * prep$X[, , k, t]
-		}
-		ez <- mu + xb + ab_raw + Omat
-		EZ[[t]] <- ez
-		r <- Z[, , t] - ez
-		resid_list[[t]] <- r
-		mt <- mask[, , t]
-		ve_num <- ve_num + sum(r[mt]^2)
-		ve_den <- ve_den + sum(mt)
-		if (!is.null(Wobs)) {
-			wt <- Wobs[, , t]
-			ok <- mt & is.finite(wt)
-			vew_num <- vew_num + sum(wt[ok] * r[ok]^2)
-		}
-	}
+	# linear predictor on the link scale from the raw additive effects (.ae_asm_predictor())
+	lp <- .ae_asm_predictor(Z, mask, prep, mu, beta_dyad, a_raw, b_raw, Omat, Wobs)
+	EZ <- lp$EZ; resid_list <- lp$resid_list; ve_num <- lp$ve_num; ve_den <- lp$ve_den; vew_num <- lp$vew_num
 	# df-corrected residual variance sse / (n_obs - df_mean), the counterpart of the
 	# MCMC posterior mean s2; symmetric fits count each dyad twice, so df is doubled
 	df_mean <- .ae_df_mean(
@@ -2134,27 +2239,15 @@
 	ve <- if (ve_den > 0) ve_num / max(ve_den - df_mean, 1) else NA_real_
 	# dispersion of the weighted working problem, the scale of the additive-block
 	# sampling covariance; under IRLS the weighted mean square (quasi-likelihood dispersion)
-	ve_noise <- if (!is.null(Wobs) && ve_den > 0) {
-		vew_num / max(ve_den - df_mean, 1)
-	} else {
-		ve
-	}
-	# binary IRLS: the link fixes the latent error variance at 1; the working-scale
-	# dispersion is kept as the diagnostic ve_working
-	ve_working <- NULL
+	ve_noise <- .fast_ve_noise(ve_num, vew_num, ve_den, df_mean, !is.null(Wobs), ve)
+	# the working-scale dispersion of an IRLS fit, a diagnostic (R/fast_assemble.R)
+	ve_working <- if (!is.null(link)) .fast_ve_working(resid_list, Wobs, family)
+	# binary IRLS: the link fixes the latent error variance at 1
 	if (identical(family, "binary") && !is.null(link)) {
-		ve_working <- if (!is.null(Wobs) && ve_den > 0) {
-			vew_num / ve_den
-		} else if (ve_den > 0) {
-			ve_num / ve_den
-		} else {
-			NA_real_
-		}
 		ve <- 1
 	}
 	# a normal EB fit estimates the noise variance as a hyperparameter (ame_als_gauss.R)
 	if (eb && identical(family, "normal") && is.finite(fit$ve)) {
-		ve_working <- ve
 		ve <- fit$ve
 		ve_noise <- ve
 	}
@@ -2163,7 +2256,6 @@
 	# by subtracting ve / 2, so response-scale predictions are unchanged
 	pois_latent_var <- 0
 	if (identical(family, "poisson") && identical(link, "log")) {
-		ve_working <- if (ve_den > 0) ve_num / max(ve_den - df_mean, 1) else NA_real_
 		if (eb && is.finite(fit$ve)) {
 			# an EB fit estimates the lognormal variance in the Poisson-lognormal model
 			# (ame_als_pln.R), with its predictor already on the latent scale
@@ -2182,6 +2274,208 @@
 
 	# node-covariate coefficients by the orthogonality constraint: between-actor
 	# regression slopes, with a and b the residual heterogeneity
+	# (.ae_asm_node_coefs())
+	nc_out <- .ae_asm_node_coefs(fit, prep, eb, symmetric, longitudinal, mu, a_raw, b_raw, beta_dyad, active_row, active_col)
+	a <- nc_out$a; b <- nc_out$b; mu <- nc_out$mu; mu_population <- nc_out$mu_population; beta <- nc_out$beta
+	names(a) <- prep$row_names
+	names(b) <- prep$col_names
+
+	# variance components, with VC columns as in ame() and lame(); va and vb are
+	# variances of the covariate-orthogonal effects over non-isolated actors (R/fast_assemble.R)
+	mom <- .fast_vc_moments(a, b, active_row, active_col, symmetric, prep$bip)
+	va_raw <- mom$va_raw
+	vb_raw <- mom$vb_raw
+	# subtract the first-order sampling variance so va and vb estimate the effect
+	# variances; the empirical values are kept as vc_raw
+	vc_noise <- .ae_effect_noise_var(
+		mask,
+		Wobs,
+		ve_noise,
+		symmetric,
+		active_row,
+		active_col
+	)
+	va <- if (is.finite(va_raw) && is.finite(vc_noise$va)) {
+		max(va_raw - vc_noise$va, 0)
+	} else va_raw
+	vb <- if (is.finite(vb_raw) && is.finite(vc_noise$vb)) {
+		max(vb_raw - vc_noise$vb, 0)
+	} else vb_raw
+	# no sender-receiver covariance for symmetric or bipartite networks
+	cab <- mom$cab
+	if (eb) {
+		# EB: the actor-effect covariance is the variance component itself
+		va <- fit$sab[1L, 1L]
+		vb <- if (symmetric) NA_real_ else fit$sab[2L, 2L]
+		cab <- if (symmetric || prep$bip) NA_real_ else fit$sab[1L, 2L]
+	}
+	# pool (i,j) and (j,i) residual pairs across periods (R/fast_assemble.R)
+	rho <- if (!prep$bip && !symmetric) .fast_resid_rho(resid_list, Tt, prep$time_names)$rho else 0
+	VC <- c(va = va, cab = cab, vb = vb, rho = rho, ve = ve)
+
+	# response-scale fitted values with the unipartite diagonal blanked; IRLS fits
+	# use their link, the transform path its own inverse maps
+	fv <- .ae_asm_fitted(EZ, resid_list, prep, family, link, pois_latent_var)
+	EZ <- fv$EZ; fitted_list <- fv$fitted_list; resid_list <- fv$resid_list
+	# deviance of the reported fit
+	dev_reported <- .ae_fit_deviance(
+		prep$Yarr,
+		fitted_list,
+		resid_list,
+		family,
+		link,
+		eta = EZ,
+		latent_var = pois_latent_var
+	)
+
+	coefficients <- c(intercept = mu, beta)
+
+	approx_note <- .ae_asm_approx_note(family, eb, R, fit, link)
+
+	# point estimate of the double-centered multiplicative surface, named as in the MCMC fits; zero at rank 0
+	uvpm <- if (R > 0 && !is.null(fit$Omat)) {
+		m <- Omat
+		if (!is.null(prep$row_names) && nrow(m) == length(prep$row_names))
+			rownames(m) <- prep$row_names
+		if (!is.null(prep$col_names) && ncol(m) == length(prep$col_names))
+			colnames(m) <- prep$col_names
+		m
+	} else .fast_zero_product(prep$row_names, prep$col_names)
+	out <- c(
+	# the model, the effects, the multiplicative term (the double-centered U L U' when symmetric, U V'
+	# otherwise), the fitted values and the residuals under the samplers' names (R/fast_assemble.R)
+	.fast_fit_shared_fields(call, family, mode, symmetric, R, R, R, longitudinal, prep, a, b, uvpm, fitted_list,
+		resid_list), list(
+		mu = mu,
+		beta = beta,
+		a = a,
+		b = b,
+		U = U,
+		V = V,
+		L = L,
+		G = if (prep$bip && R > 0) diag(R) else NULL,
+		coefficients = coefficients,
+		VC = VC,
+		s2 = ve,
+		ve_working = ve_working,
+		# empirical variances before the noise correction, and the correction
+		vc_raw = c(va = va_raw, vb = vb_raw),
+		vc_noise = c(va = vc_noise$va, vb = vc_noise$vb),
+		pois_latent_var = if (pois_latent_var > 0) pois_latent_var else NULL,
+		# mean-model df of the corrected variances and the Poisson overdispersion test
+		df_mean = df_mean,
+		EZ = EZ,
+		iterations = fit$iterations,
+		converged = fit$converged,
+		deviance = dev_reported,
+		objective = fit$sse,
+		dev_history = fit$dev_history,
+		n_time = Tt,
+		dims = list(n_row = nr, n_col = nc, p = length(coefficients))
+	),
+	# the data fields of every fast fit (R/fast_assemble.R); a panel's node covariates are given per period
+	.fast_fit_data_fields(prep, names(beta), arrays = isTRUE(longitudinal)), list(
+		# the link of the response model ("identity" for a normal fit), set by .ae_run()
+		link = if (identical(family, "normal")) "identity" else link,
+		dynamic_uv = FALSE,
+		dynamic_ab = FALSE,
+		dynamic_beta = FALSE,
+		dynamic = list(
+			uv = FALSE,
+			uv_kind = NULL,
+			ab = FALSE,
+			ab_kind = NULL,
+			beta = FALSE,
+			beta_kind = NULL,
+			snap_model_estimated = FALSE,
+			t_model_estimated = FALSE,
+			mode = mode
+		),
+		meta = list(
+			sampler = "bcd",
+			algorithm = "iterative block coordinate descent (Minhas & Hoff SIR estimator)",
+			uncertainty_available = FALSE,
+			approximation_note = approx_note
+		)
+	))
+	if (eb) out <- .ae_asm_eb(out, fit, prep, family, symmetric, longitudinal, R, mu_population)
+	# longitudinal fits are "lame_als" and both inherit from "ame_als"
+	out$cov_na_cells <- prep$cov_na$cells
+	class(out) <- if (isTRUE(longitudinal)) c("lame_als", "ame_als") else "ame_als"
+	out$intercept_level <- if (isTRUE(longitudinal)) "observed" else "population"
+	if (isTRUE(estimate_rho)) out <- .ae_update_response_rho(out, link)
+	# the identified report of an empirical-bayes fit, last so every step above reads the fitted state
+	if (!eb) return(out)
+	.ae_eb_attach_se(.ae_report_fold(out), fit$eb_vcov$report_se, longitudinal)
+}
+
+# the R eigenpairs of the symmetrised M largest in absolute value: list(vectors, values)
+.ae_top_eigen <- function(M, R) {
+	eg <- eigen((M + t(M)) / 2, symmetric = TRUE)
+	idx <- order(abs(eg$values), decreasing = TRUE)[seq_len(R)]
+	list(vectors = eg$vectors[, idx, drop = FALSE], values = eg$values[idx])
+}
+
+# the gauge of a transform fit (.ae_assemble()): the product `Omat` double-centred, its row means folded into
+# a, its column means into b and its grand mean into mu, which leaves EZ unchanged and makes a, b, u, v unique
+# whichever BCD fixed point was reached. returns list(Omat, mu, a_raw, b_raw, U, V, L)
+.ae_asm_regauge <- function(Omat, mu, a_raw, b_raw, R, symmetric, nr, nc) {
+	rmn <- rowMeans(Omat); cmn <- colMeans(Omat); gmn <- mean(Omat)
+	Omat <- Omat - outer(rmn, rep(1, nc)) - outer(rep(1, nr), cmn) + gmn
+	a_raw <- a_raw + rmn
+	b_raw <- b_raw + cmn
+	mu <- mu - gmn
+	# re-impose sum-to-zero, folding the grand mean into mu
+	mu <- mu + mean(a_raw) + mean(b_raw)
+	a_raw <- a_raw - mean(a_raw)
+	b_raw <- b_raw - mean(b_raw)
+	# refactor the double-centered o, which keeps rank <= r (o = u v', or u l u' when symmetric)
+	if (symmetric) {
+		eg <- .ae_top_eigen(Omat, R)
+		U <- eg$vectors
+		L <- eg$values
+		V <- U
+	} else {
+		uv <- .fast_svd_factors(Omat, R)
+		U <- uv$U
+		V <- uv[["V"]]
+		L <- NULL
+	}
+	# keep the product equal to its factors after truncation
+	O_R <- if (symmetric) U %*% (L * t(U)) else tcrossprod(U, V)
+	if (max(abs(Omat - O_R)) > 1e-8 * max(1, max(abs(Omat)))) Omat <- O_R
+	list(Omat = Omat, mu = mu, a_raw = a_raw, b_raw = b_raw, U = U, V = V, L = L)
+}
+
+# the linear predictor EZ of each period on the link scale from the raw additive effects, the residuals of
+# the working response `Z` and the sums of squares of the observed cells (`mask`), weighted by `Wobs` when
+# given. returns list(EZ, resid_list, ve_num, ve_den, vew_num)
+.ae_asm_predictor <- function(Z, mask, prep, mu, beta_dyad, a_raw, b_raw, Omat, Wobs) {
+	nr <- prep$nr; nc <- prep$nc; Tt <- prep$Tt
+	EZ <- vector("list", Tt)
+	ab_raw <- outer(a_raw, b_raw, "+")
+	resid_list <- vector("list", Tt)
+	# vew_num: the weighted (IRLS dispersion) numerator
+	vs <- list(ve_num = 0, ve_den = 0, vew_num = 0)
+	for (t in seq_len(Tt)) {
+		xb <- matrix(0, nr, nc)
+		if (prep$p_dyad > 0) for (k in seq_len(prep$p_dyad)) {
+			xb <- xb + beta_dyad[k] * prep$X[, , k, t]
+		}
+		ez <- mu + xb + ab_raw + Omat
+		EZ[[t]] <- ez
+		r <- Z[, , t] - ez
+		resid_list[[t]] <- r
+		vs <- .fast_ve_sums(vs, r, mask[, , t], if (!is.null(Wobs)) Wobs[, , t])
+	}
+	c(list(EZ = EZ, resid_list = resid_list), vs)
+}
+
+# the node-covariate coefficients of .ae_assemble(), by the orthogonality constraint for a transform fit
+# (between-actor regression slopes, with a and b the residual heterogeneity) and from the joint solve for an
+# empirical-Bayes fit. returns list(a, b, mu, mu_population, beta); mu_population is NULL for a transform fit
+.ae_asm_node_coefs <- function(fit, prep, eb, symmetric, longitudinal, mu, a_raw, b_raw, beta_dyad, active_row, active_col) {
+	mu_population <- NULL
 	if (eb) {
 		# EB: node coefficients are fixed effects of the joint solve; effects keep
 		# their prior mean and are not re-centered
@@ -2239,108 +2533,32 @@
 		mu <- mu + dec_r$intercept + dec_c$intercept
 		beta <- c(beta_dyad, dec_r$beta, dec_c$beta)
 	}
-	names(a) <- prep$row_names
-	names(b) <- prep$col_names
+	list(a = a, b = b, mu = mu, mu_population = mu_population, beta = beta)
+}
 
-	# variance components, with VC columns as in ame() and lame(); va and vb are
-	# variances of the covariate-orthogonal effects over non-isolated actors
-	va_raw <- if (sum(active_row) > 1) stats::var(a[active_row == 1]) else NA_real_
-	vb_raw <- if (symmetric) {
-		NA_real_
-	} else if (sum(active_col) > 1) {
-		stats::var(b[active_col == 1])
-	} else {
-		NA_real_
-	}
-	# subtract the first-order sampling variance so va and vb estimate the effect
-	# variances; the empirical values are kept as vc_raw
-	vc_noise <- .ae_effect_noise_var(
-		mask,
-		Wobs,
-		ve_noise,
-		symmetric,
-		active_row,
-		active_col
-	)
-	va <- if (is.finite(va_raw) && is.finite(vc_noise$va)) {
-		max(va_raw - vc_noise$va, 0)
-	} else va_raw
-	vb <- if (is.finite(vb_raw) && is.finite(vc_noise$vb)) {
-		max(vb_raw - vc_noise$vb, 0)
-	} else vb_raw
-	# no sender-receiver covariance for symmetric or bipartite networks
-	cab <- if (symmetric || prep$bip) {
-		NA_real_
-	} else {
-		both <- active_row == 1 & active_col == 1
-		if (sum(both) > 2) stats::cov(a[both], b[both]) else NA_real_
-	}
-	if (eb) {
-		# EB: the actor-effect covariance is the variance component itself
-		va <- fit$sab[1L, 1L]
-		vb <- if (symmetric) NA_real_ else fit$sab[2L, 2L]
-		cab <- if (symmetric || prep$bip) NA_real_ else fit$sab[1L, 2L]
-	}
-	rho <- 0
-	if (!prep$bip && !symmetric) {
-		# pool (i,j) and (j,i) residual pairs across periods
-		e_ij <- numeric(0); e_ji <- numeric(0)
-		for (t in seq_len(Tt)) {
-			rt <- resid_list[[t]]
-			ut <- upper.tri(rt)
-			e_ij <- c(e_ij, rt[ut])
-			e_ji <- c(e_ji, t(rt)[ut])
-		}
-		ok <- is.finite(e_ij) & is.finite(e_ji)
-		if (sum(ok) > 2) {
-			rho <- suppressWarnings(stats::cor(e_ij[ok], e_ji[ok]))
-			if (!is.finite(rho)) rho <- 0
-		}
-	}
-	VC <- c(va = va, cab = cab, vb = vb, rho = rho, ve = ve)
-
-	# response-scale fitted values with the unipartite diagonal blanked; IRLS fits
-	# use their link, the transform path its own inverse maps
+# response-scale fitted values of .ae_assemble(), with the unipartite diagonal blanked (also in EZ) and every
+# period named. returns list(EZ, fitted_list, resid_list)
+.ae_asm_fitted <- function(EZ, resid_list, prep, family, link, pois_latent_var) {
+	Tt <- prep$Tt
 	fitted_list <- vector("list", Tt)
 	for (t in seq_len(Tt)) {
-		fitted_list[[t]] <- if (!is.null(link)) {
-			switch(
-				paste(family, link),
-				# EZ is on the latent scale, so the count mean adds ve / 2
-				"poisson log" = exp(EZ[[t]] + pois_latent_var / 2),
-				"binary logit" = stats::plogis(EZ[[t]]),
-				"binary probit" = stats::pnorm(EZ[[t]]),
-				EZ[[t]]
-			)
-		} else switch(
-			family,
-			normal = EZ[[t]],
-			poisson = .poisson_inverse_log1p(EZ[[t]]),
-			binary = stats::pnorm(EZ[[t]])
-		)
-		if (!prep$bip) { # self-ties are undefined
-			diag(EZ[[t]]) <- NA_real_
-			diag(fitted_list[[t]]) <- NA_real_
-		}
-		dimnames(fitted_list[[t]]) <- list(prep$row_names, prep$col_names)
-		dimnames(EZ[[t]]) <- list(prep$row_names, prep$col_names)
+		# EZ is on the latent scale, so the count mean of the log link adds ve / 2
+		fitted_list[[t]] <- .ae_link_inverse(EZ[[t]], family, link, pois_latent_var)
+		# self-ties are undefined
+		pn <- .fast_period_named(EZ[[t]], fitted_list[[t]], !prep$bip, prep)
+		EZ[[t]] <- pn$ez
+		fitted_list[[t]] <- pn$fv
+		dimnames(resid_list[[t]]) <- list(prep$row_names, prep$col_names)
 	}
 	names(EZ) <- prep$time_names
 	names(fitted_list) <- prep$time_names
-	# deviance of the reported fit
-	dev_reported <- .ae_fit_deviance(
-		prep$Yarr,
-		fitted_list,
-		resid_list,
-		family,
-		link,
-		eta = EZ,
-		latent_var = pois_latent_var
-	)
+	names(resid_list) <- prep$time_names
+	list(EZ = EZ, fitted_list = fitted_list, resid_list = resid_list)
+}
 
-	coefficients <- c(intercept = mu, beta)
-
-	approx_note <- if (family == "normal" && eb) {
+# the approximation note of a fast fit (meta$approximation_note): which estimator produced the point estimate
+.ae_asm_approx_note <- function(family, eb, R, fit, link) {
+	if (family == "normal" && eb) {
 		paste0(
 			"Empirical-Bayes estimate (normal family): the posterior means of the actor effects",
 			if (R > 0) " and the latent factors (a Gaussian variational posterior)" else "",
@@ -2402,171 +2620,85 @@
 			" scores). For calibrated family-specific inference use ame()/lame() (MCMC)."
 		)
 	}
+}
 
-	out <- list(
-		call = call,
-		family = family,
-		mode = mode,
-		symmetric = symmetric,
-		R = R,
-		longitudinal = longitudinal,
-		mu = mu,
-		beta = beta,
-		a = a,
-		b = b,
-		U = U,
-		V = V,
-		L = L,
-		G = if (prep$bip && R > 0) diag(R) else NULL,
-		# point estimate of the double-centered multiplicative surface (U L U' when
-		# symmetric, U V' otherwise), named as in the MCMC fits
-		UVPM = if (R > 0 && !is.null(fit$Omat)) {
-			m <- Omat
-			if (!is.null(prep$row_names) && nrow(m) == length(prep$row_names))
-				rownames(m) <- prep$row_names
-			if (!is.null(prep$col_names) && ncol(m) == length(prep$col_names))
-				colnames(m) <- prep$col_names
-			m
-		} else NULL,
-		ULUPM = if (R > 0 && isTRUE(symmetric) && !is.null(fit$Omat)) {
-			m <- Omat
-			if (!is.null(prep$row_names) && nrow(m) == length(prep$row_names))
-				dimnames(m) <- list(prep$row_names, prep$row_names)
-			m
-		} else NULL,
-		coefficients = coefficients,
-		VC = VC,
-		s2 = ve,
-		ve_working = ve_working,
-		# empirical variances before the noise correction, and the correction
-		vc_raw = c(va = va_raw, vb = vb_raw),
-		vc_noise = c(va = vc_noise$va, vb = vc_noise$vb),
-		pois_latent_var = if (pois_latent_var > 0) pois_latent_var else NULL,
-		# mean-model df of the corrected variances and the Poisson overdispersion test
-		df_mean = df_mean,
-		EZ = EZ,
-		fitted = fitted_list,
-		YPM = fitted_list,
-		residuals = resid_list,
-		iterations = fit$iterations,
-		converged = fit$converged,
-		deviance = dev_reported,
-		objective = fit$sse,
-		dev_history = fit$dev_history,
-		n_time = Tt,
-		dims = list(n_row = nr, n_col = nc, p = length(beta)),
-		row_names = prep$row_names,
-		col_names = prep$col_names,
-		x_names = names(beta),
-		time_names = prep$time_names,
-		Y = prep$Yarr,
-		X = prep$X,
-		W_row = prep$W_row,
-		W_col = prep$W_col,
-		changing_composition = isTRUE(prep$changing_composition),
-		row_presence = prep$row_presence,
-		col_presence = prep$col_presence,
-		actor_presence = prep$actor_presence,
-		dynamic_uv = FALSE,
-		dynamic_ab = FALSE,
-		dynamic_beta = FALSE,
-		dynamic = list(
-			uv = FALSE,
-			uv_kind = NULL,
-			ab = FALSE,
-			beta = FALSE,
-			beta_kind = NULL,
-			snap_model_estimated = FALSE,
-			t_model_estimated = FALSE,
-			mode = mode
-		),
-		meta = list(
-			sampler = "bcd",
-			algorithm = "iterative block coordinate descent (Hoff & Minhas SIR estimator)",
-			uncertainty_available = FALSE,
-			approximation_note = approx_note
-		)
-	)
-	if (eb) {
-		ev <- fit$eb_vcov
-		# the intercept of the centred effects for a longitudinal fit (see .ae_eb_vcov)
-		if (isTRUE(longitudinal) && !is.null(ev$vcov_centred)) {
-			ev$vcov <- ev$vcov_centred
-			ev$vcov_cond <- ev$vcov_cond_centred
-		}
-		gam <- fit$gamma
-		if (length(gam) == length(c(colnames(prep$W_row), colnames(prep$W_col)))) {
-			names(gam) <- c(colnames(prep$W_row), colnames(prep$W_col))
-		}
-		out$eb <- list(
-			sab = fit$sab,
-			Sab0 = fit$ab_prior$Sab0,
-			eta0 = fit$ab_prior$eta0,
-			coef_prior = fit$ab_prior$coef,
-			gamma = gam,
-			sab_change = fit$sab_change,
-			sig2_u = fit$sig2_u,
-			sig2_v = fit$sig2_v,
-			mu_int = fit$mu,
-			a_raw = fit$a,
-			b_raw = fit$b,
-			log_marginal = if (!is.null(ev$evidence)) ev$evidence$log_marginal else NA_real_,
-			vcov = ev$vcov,
-			vcov_cond = ev$vcov_cond,
-			se = if (!is.null(ev$vcov)) sqrt(diag(ev$vcov)) else NULL,
-			se_method = if (is.null(fit$eb_mf)) {
-				"laplace (penalised fisher information, factors included)"
-			} else {
-				"laplace (penalised expected information at the variational posterior, factor second moments included)"
-			},
-			# the estimated hyperparameters whose uncertainty vcov carries
-			vcov_includes = ev$vcov_includes,
-			vcov_error = if (is.null(ev$vcov)) attr(ev, "message") else NULL,
-			vcov_singular = ev$singular,
-			estimator = if (is.null(fit$eb_mf)) "laplace" else "variational"
-		)
-		# a binary or count fit records the coefficient combinations its data do not bound (.ae_coef_separation)
-		if (family %in% c("binary", "poisson")) {
-			sep_des <- .ae_sep_design(prep$Yarr, if (prep$p_dyad > 0L) prep$X, prep$W_row, prep$W_col, symmetric,
-				c("intercept", prep$x_names_dyad, colnames(prep$W_row), colnames(prep$W_col)))
-			out$eb$coef_separation <- .ae_coef_separation(sep_des$D, sep_des$y, family)
-		}
-		# the population intercept (the level of a dyad between two actors with zero effects and
-		# positions) and its covariance, beside the reported one
-		out$eb$population <- list(
-			intercept = mu_population,
-			vcov = if (!is.null(fit$eb_vcov$vcov_population)) fit$eb_vcov$vcov_population else fit$eb_vcov$vcov
-		)
-		if (!is.null(out$eb$vcov_error)) {
-			.ae_note_failure("eb_vcov", "the Laplace coefficient covariance", out$eb$vcov_error)
-		}
-		# columns retired for lack of support (R/ame_als_retire.R)
-		if (!is.null(fit$retirement)) out$eb$retirement <- fit$retirement
-		if (!is.null(fit$eb_mf)) {
-			out$eb$variational <- fit$eb_mf$record
-			out$eb$laplace <- ev$evidence
-			if (R > 0L) {
-				out$eb$factor_posterior <- fit$eb_mf$posterior
-				out$eb$suv <- fit$eb_mf$posterior$prior$Suv
-			}
-			# dyadic correlation of a directed network
-			pr <- fit$eb_mf$record$pair
-			if (!is.null(pr)) {
-				out$eb$pair <- c(pr, list(cross = fit$eb_mf$cross))
-			}
-		}
-		out$meta$algorithm <- "iterative block coordinate descent with an empirical-bayes actor-effect prior"
-		# count network: lognormal variance and the Laplace marginal likelihood profile it was chosen on
-		if (!is.null(fit$ve)) out$eb$ve <- fit$ve
-		if (!is.null(fit$ve_search)) out$eb$ve_search <- fit$ve_search
-		if (!is.null(fit$ab_prior$ve_prior)) out$eb$ve_prior <- fit$ab_prior$ve_prior
+# the record `out$eb` of an empirical-Bayes fit (.ae_assemble()): the prior, the hyperparameters, the Laplace
+# covariance and standard errors, the population intercept, the separation of the coefficients, any
+# retirement and the variational posterior. returns `out`
+.ae_asm_eb <- function(out, fit, prep, family, symmetric, longitudinal, R, mu_population) {
+	ev <- fit$eb_vcov
+	# the intercept of the centred effects for a longitudinal fit (see .ae_eb_vcov)
+	if (isTRUE(longitudinal) && !is.null(ev$vcov_centred)) {
+		ev$vcov <- ev$vcov_centred
+		ev$vcov_cond <- ev$vcov_cond_centred
 	}
-	# longitudinal fits are "lame_als" and both inherit from "ame_als"
-	class(out) <- if (isTRUE(longitudinal)) c("lame_als", "ame_als") else "ame_als"
-	if (isTRUE(estimate_rho)) out <- .ae_update_response_rho(out, link)
-	# the identified report of an empirical-bayes fit, last so every step above reads the fitted state
-	if (!eb) return(out)
-	.ae_eb_attach_se(.ae_report_fold(out), fit$eb_vcov$report_se, longitudinal)
+	gam <- fit$gamma
+	if (length(gam) == length(c(colnames(prep$W_row), colnames(prep$W_col)))) {
+		names(gam) <- c(colnames(prep$W_row), colnames(prep$W_col))
+	}
+	out$eb <- list(
+		sab = fit$sab,
+		Sab0 = fit$ab_prior$Sab0,
+		eta0 = fit$ab_prior$eta0,
+		coef_prior = fit$ab_prior$coef,
+		gamma = gam,
+		sab_change = fit$sab_change,
+		sig2_u = fit$sig2_u,
+		sig2_v = fit$sig2_v,
+		mu_int = fit$mu,
+		a_raw = fit$a,
+		b_raw = fit$b,
+		log_marginal = if (!is.null(ev$evidence)) ev$evidence$log_marginal else NA_real_,
+		vcov = ev$vcov,
+		vcov_cond = ev$vcov_cond,
+		se = if (!is.null(ev$vcov)) sqrt(diag(ev$vcov)) else NULL,
+		se_method = if (is.null(fit$eb_mf)) {
+			"laplace (penalised fisher information, factors included)"
+		} else {
+			"laplace (penalised expected information at the variational posterior, factor second moments included)"
+		},
+		# the estimated hyperparameters whose uncertainty vcov carries
+		vcov_includes = ev$vcov_includes,
+		vcov_error = if (is.null(ev$vcov)) attr(ev, "message") else NULL,
+		vcov_singular = ev$singular,
+		estimator = if (is.null(fit$eb_mf)) "laplace" else "variational"
+	)
+	# a binary or count fit records the coefficient combinations its data do not bound (.ae_coef_separation)
+	if (family %in% c("binary", "poisson")) {
+		sep_des <- .ae_sep_design(prep$Yarr, if (prep$p_dyad > 0L) prep$X, prep$W_row, prep$W_col, symmetric,
+			c("intercept", prep$x_names_dyad, colnames(prep$W_row), colnames(prep$W_col)))
+		out$eb$coef_separation <- .ae_coef_separation(sep_des$D, sep_des$y, family)
+	}
+	# the population intercept (the level of a dyad between two actors with zero effects and
+	# positions) and its covariance, beside the reported one
+	out$eb$population <- list(
+		intercept = mu_population,
+		vcov = if (!is.null(fit$eb_vcov$vcov_population)) fit$eb_vcov$vcov_population else fit$eb_vcov$vcov
+	)
+	if (!is.null(out$eb$vcov_error)) {
+		.ae_note_failure("eb_vcov", "the Laplace coefficient covariance", out$eb$vcov_error)
+	}
+	# columns retired for lack of support (R/ame_als_retire.R)
+	if (!is.null(fit$retirement)) out$eb$retirement <- fit$retirement
+	if (!is.null(fit$eb_mf)) {
+		out$eb$variational <- fit$eb_mf$record
+		out$eb$laplace <- ev$evidence
+		if (R > 0L) {
+			out$eb$factor_posterior <- fit$eb_mf$posterior
+			out$eb$suv <- fit$eb_mf$posterior$prior$Suv
+		}
+		# dyadic correlation of a directed network
+		pr <- fit$eb_mf$record$pair
+		if (!is.null(pr)) {
+			out$eb$pair <- c(pr, list(cross = fit$eb_mf$cross))
+		}
+	}
+	out$meta$algorithm <- "iterative block coordinate descent with an empirical-bayes actor-effect prior"
+	# count network: lognormal variance and the Laplace marginal likelihood profile it was chosen on
+	if (!is.null(fit$ve)) out$eb$ve <- fit$ve
+	if (!is.null(fit$ve_search)) out$eb$ve_search <- fit$ve_search
+	if (!is.null(fit$ab_prior$ve_prior)) out$eb$ve_prior <- fit$ab_prior$ve_prior
+	out
 }
 
 # attach a bootstrap result to a fresh fit, for the `bootstrap = n` argument
@@ -2590,13 +2722,15 @@
 			seed = seed,
 			verbose = verbose
 		),
-		error = function(e) e
+		error = .lame_halt_through(function(e) e)
 	)
 	if (inherits(bt, "error")) {
 		.ae_note_boot_not_run(conditionMessage(bt))
 		fit$meta$bootstrap_not_run <- conditionMessage(bt)
 		return(fit)
 	}
+	# made inside the fit, the bootstrap is rerun by updating the fit (update.boot_ame)
+	bt$call <- NULL
 	fit$bootstrap <- bt
 	# record the attached bootstrap for confint, summary and print
 	if (is.null(fit$meta)) fit$meta <- list()
@@ -2605,6 +2739,7 @@
 	fit$meta$bootstrap_R <- R_boot
 	# the scheme that ran, which differs from the request on a panel too short for blocks
 	fit$meta$bootstrap_type <- bt$type
+	fit$meta$bootstrap_seed <- seed
 	fit
 }
 
@@ -2624,7 +2759,7 @@
 # validate the dyadic correlation switch of ame_als() and lame_als()
 .ae_check_dcor <- function(dcor) {
 	if (!is.logical(dcor) || length(dcor) != 1L || is.na(dcor)) {
-		cli::cli_abort("{.arg dcor} must be {.val TRUE} or {.val FALSE}.")
+		.lame_abort("{.arg dcor} must be {.val TRUE} or {.val FALSE}.")
 	}
 	dcor
 }
@@ -2634,7 +2769,7 @@
 .ae_check_prior <- function(prior, family) {
 	if (is.null(prior)) return(NULL)
 	if (!is.list(prior) || (length(prior) > 0L && is.null(names(prior)))) {
-		cli::cli_abort("{.arg prior} must be NULL or a named list.")
+		.lame_abort("{.arg prior} must be NULL or a named list.", class = "lame_bad_argument")
 	}
 	read <- if (family %in% c("poisson", "pois", "normal", "nrm")) "s20" else character(0)
 	.ae_refuse_unused_prior(prior, read, "fast (ALS) estimator of a static fit")
@@ -2665,79 +2800,31 @@
 	link = "probit",
 	linear_solver = "eigen",
 	multistart = "none",
-	node_time_policy = c("mean", "dynamic", "quiet"),
+	node_time_policy = c("mean", "quiet"),
 	report_cov_na = TRUE,
 	dcor = FALSE,
 	dcor_given = FALSE,
 	prior = NULL,
 	bootstrap = FALSE
 ) {
-	node_time_policy <- match.arg(node_time_policy)
-	estimator <- match.arg(estimator)
+	node_time_policy <- .chk_choice(node_time_policy)
+	estimator <- .chk_choice(estimator)
 
-	# amen-era family aliases, as in ame() and lame()
-	amen_aliases <- c(
-		nrm = "normal", bin = "binary", ord = "ordinal",
-		pois = "poisson"
-	)
-	if (length(family) == 1L && is.character(family) &&
-			family %in% names(amen_aliases)) {
-		new_family <- unname(amen_aliases[family])
-		cli::cli_inform(c(
-			"i" = "{.arg family} = {.val {family}} (amen-style) accepted as alias for {.val {new_family}}.",
-			"i" = "Update your script to {.code family = \"{new_family}\"} when convenient."
-		))
-		family <- new_family
-	}
-	# exact family matching with the error message of ame() and lame()
-	valid_families <- c("normal", "binary", "ordinal", "poisson")
-	if (length(family) != 1L || !is.character(family) ||
-			!family %in% valid_families) {
-		cli::cli_abort(c(
-			"{.arg family} = {.val {family}} is not a recognised family.",
-			"i" = "Choose one of: {.val {valid_families}}."
-		))
-	}
+	# amen-era family aliases and exact family matching, as in ame() and lame() (R/core_entry.R)
+	family <- .core_family_alias(family)
 	if (!family %in% .ae_supported_families) {
 		supported <- .ae_supported_families
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"family = {.val {family}} is not supported by the ALS estimator.",
 			"i" = "Supported families: {.val {supported}}.",
 			"i" = "{.val {family}} is a rank likelihood with no well-defined Gaussian working response; use {.fn ame} or {.fn lame} (MCMC) instead."
-		))
+		), class = "lame_als_model_argument")
 	}
-	mode <- match.arg(mode, c("unipartite", "bipartite"))
+	mode <- .chk_choice(mode, c("unipartite", "bipartite"))
 	# BCD is deterministic; `seed` only drives the random starts of `multistart`
 
-	# Y must be numeric with no Inf or NaN
-	y_vals <- if (is.list(Y)) unlist(Y, use.names = FALSE) else Y
-	if (!is.numeric(y_vals) && !is.logical(y_vals)) {
-		cli::cli_abort("{.arg Y} must be numeric.")
-	}
-	if (any(is.infinite(y_vals) | is.nan(y_vals))) {
-		cli::cli_abort(c(
-			"{.arg Y} contains infinite or NaN values.",
-			"i" = "Only finite values and {.val NA} (missing) are allowed."
-		))
-	}
-	# Poisson responses must be non-negative integer counts
-	if (identical(family, "poisson")) .lame_check_poisson_counts(Y)
-	# refuse Inf or NaN in covariates
-	for (cov_nm in c("Xdyad", "Xrow", "Xcol")) {
-		cov_val <- get(cov_nm)
-		if (!is.null(cov_val)) {
-			vals <- if (is.list(cov_val)) {
-				unlist(lapply(cov_val, function(z) as.numeric(z)), use.names = FALSE)
-			} else as.numeric(cov_val)
-			if (any(is.infinite(vals) | is.nan(vals))) {
-				cli::cli_abort(c(
-					"{.arg {cov_nm}} contains infinite or NaN values.",
-					"i" = "Only finite values and {.val NA} (missing) are allowed."
-				))
-			}
-		}
-	}
-	.lame_als_check_covariate_scale(Xdyad, Xrow, Xcol)
+	# the response and covariates (.ae_run_check_data())
+	.ae_run_check_data(Y, Xdyad, Xrow, Xcol, family)
 
 	Y <- .ae_binary_input(Y, family)
 	prep <- .ae_prepare(
@@ -2755,7 +2842,7 @@
 	if (isTRUE(report_cov_na)) .lame_inform_cov_na(prep$cov_na$n)
 
 	if (mode == "unipartite" && prep$nr != prep$nc) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"Network is rectangular ({prep$nr}x{prep$nc}) but mode = {.val unipartite}.",
 			"i" = "Use mode = {.val bipartite} for rectangular networks."
 		))
@@ -2765,100 +2852,39 @@
 		symmetric <- FALSE
 	}
 	if (symmetric && prep$nr != prep$nc) {
-		cli::cli_abort("Symmetric models require a square network.")
+		.lame_abort("Symmetric models require a square network.")
 	}
 	# a symmetric fit needs a symmetric Y
-	if (symmetric && prep$nr == prep$nc) {
-		for (t in seq_len(prep$Tt)) {
-			Yt <- prep$Yarr[, , t]
-			off <- Yt - t(Yt)
-			if (any(is.finite(off)) && max(abs(off), na.rm = TRUE) > 1e-8) {
-				cli::cli_abort(c(
-					"{.arg symmetric} = TRUE, but {.arg Y} is not symmetric.",
-					"i" = "Symmetrize the input or set {.arg symmetric} = FALSE."
-				))
-			}
-		}
-	}
+	if (symmetric && prep$nr == prep$nc) .fast_check_symmetric_y(prep$Yarr, prep$Tt)
 
 	if (length(R) != 1L || anyNA(R) || R < 0 ||
 			!isTRUE(all.equal(R, round(R)))) {
-		cli::cli_abort("{.arg R} must be a single non-negative integer.")
+		.lame_abort("{.arg R} must be a single non-negative integer.")
 	}
 	R <- as.integer(R)
 	rmax <- min(prep$nr, prep$nc)
 	if (R >= rmax) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.arg R} = {R} must be smaller than min(n_row, n_col) = {rmax}."
 		))
 	}
 
 	# symmetrize dyadic covariates so beta' x_ij is symmetric
-	if (symmetric && prep$p_dyad > 0) {
-		for (k in seq_len(prep$p_dyad)) for (t in seq_len(prep$Tt)) {
-			prep$X[, , k, t] <- .ae_symmetrize(prep$X[, , k, t])
-		}
-	}
+	if (symmetric && prep$p_dyad > 0) prep <- .fast_symmetrize_x(prep)
 
 	# EB actor-effect prior (ame_als_eb.R) for binary, Poisson and normal fits; a normal
 	# fit uses the Gaussian cell of ame_als_gauss.R
 	use_eb <- identical(estimator, "eb")
 
-	# warn on a disconnected observed-dyad graph, where each component has its own additive level
-	obs_count <- apply(!is.na(prep$Yarr), c(1, 2), sum)
-	# actors left without a cell by missing covariates are not components of their own
-	if (length(prep$cov_na$row) || length(prep$cov_na$col)) {
-		gone_r <- prep$cov_na$row; gone_c <- prep$cov_na$col
-		if (!prep$bip) gone_r <- gone_c <- intersect(gone_r, gone_c)
-		obs_count <- obs_count[!seq_len(prep$nr) %in% gone_r,
-			!seq_len(prep$nc) %in% gone_c, drop = FALSE]
-	}
-	ncomp <- .ae_n_components(obs_count, prep$bip)
-	if (ncomp > 1L && !use_eb) {
-		cli::cli_warn(c(
-			"The observed-dyad graph has {ncomp} disconnected components.",
-			"i" = "Additive effects are identified only up to a per-component level shift; compare fitted values / predictions rather than raw a, b across components."
-		))
-	}
+	# warn on a disconnected observed-dyad graph (.ae_run_components())
+	.ae_run_components(prep, use_eb)
 
 	obs_y <- prep$Yarr[is.finite(prep$Yarr)]
 	# unit of the size below which a factor column carries no product (.ae_zero_columns): the sd of a normal
 	# response, the unit of its product, as the variational stage measures it (.ae_mf_context); 1 where the link fixes the scale
 	zero_unit <- if (identical(family, "normal")) max(stats::sd(obs_y), .Machine$double.eps) else 1
-	# a binary network whose observed cells are all ties or all non-ties has no finite intercept, which
-	# is unpenalized; any other separation is held finite by the coefficient and actor-effect priors
-	if (use_eb && identical(family, "binary") && length(obs_y) && length(unique(obs_y > 0)) == 1L) {
-		cli::cli_abort(
-			c(
-				"Binary ALS has no finite estimate: every observed cell is {if (obs_y[1L] > 0) 'a tie' else 'a non-tie'}.",
-				"i" = "The intercept of such a network has no maximum (the likelihood rises as it runs to {if (obs_y[1L] > 0) 'plus' else 'minus'} infinity). Use {.fn ame} / {.fn lame} (MCMC), whose priors keep it finite."
-			),
-			class = "lame_als_separation"
-		)
-	}
-	# an all-zero count network has no finite log-rate, since the intercept is unpenalized; any other
-	# separation is held finite by the coefficient and actor-effect priors
-	if (use_eb && identical(family, "poisson") && length(obs_y) && !any(obs_y > 0)) {
-		cli::cli_abort(
-			c(
-				"Poisson ALS has no finite estimate: every observed count is zero.",
-				"i" = "The log-rate of an all-zero network has no maximum (the likelihood rises as the intercept falls). Use {.fn ame} / {.fn lame} (MCMC), whose priors keep it finite."
-			),
-			class = "lame_als_separation"
-		)
-	}
-
-	# a constant normal response has an unbounded noise-variance likelihood
-	if (use_eb && identical(family, "normal") && length(obs_y) && !(diff(range(obs_y)) > 0)) {
-		cli::cli_abort(
-			c(
-				"Normal ALS has no estimate: every observed response is {.val {obs_y[1L]}}.",
-				"i" = "A constant response has no variation for the noise, the actor effects or the latent factors to explain. Check {.arg Y} (a constant network, or a slice of one)."
-			),
-			class = "lame_als_data"
-		)
-	}
-
+	# a constant response cannot be fit under any family, on this route as on the samplers
+	.lame_refuse_constant(obs_y, family)
 	# a normal response whose spread is outside the conditioning of the compiled factor updates is
 	# fitted in units of its standard deviation and returned in its own (R/ame_als_rescale.R)
 	if (use_eb && identical(family, "normal") && length(obs_y) > 1L) {
@@ -2875,34 +2901,23 @@
 		}
 	}
 
-	# warn on a binary period with a single observed value
-	if (family == "binary") {
-		for (t in seq_len(prep$Tt)) {
-			yt <- prep$Yarr[, , t]
-			if (length(unique(yt[is.finite(yt)])) == 1L) {
-				cli::cli_warn(c(
-					"Time slice {t} has a single distinct observed {family} value.",
-					"i" = "A degenerate slice carries no within-slice rank information; its working-response scores are constant."
-				))
-			}
-		}
-	}
+	# a binary period with a single observed value is reported (.ae_inform_constant_periods())
+	.ae_inform_constant_periods(prep, family)
 
-	db <- NULL
+	# the fit runs on the covariates in units of their spread and is returned for the covariates as given
+	# (.ae_prep_unit(), R/ame_als_rescale.R)
+	x_unit <- .ae_prep_unit(prep, symmetric)
+	prep <- x_unit$prep
+	x_unit <- x_unit$unit
+	# a covariate constant over the observed cells, or a collinear set, is refused before fitting
+	.ae_check_design_rank(prep, symmetric, x_unit)
 
 	Z <- .ae_working_response(prep$Yarr, family)
 	if (symmetric) for (t in seq_len(prep$Tt)) {
 		Z[, , t] <- .ae_symmetrize(Z[, , t])
 	}
 
-	p_total <- prep$p_dyad +
-		(if (is.null(prep$W_row)) 0L else ncol(prep$W_row)) +
-		(if (is.null(prep$W_col)) 0L else ncol(prep$W_col))
-	if (verbose) {
-		cli::cli_h3("AME exploration (iterative block coordinate descent)")
-		cli::cli_text("Network: {prep$nr} x {prep$nc} {ifelse(prep$bip, 'bipartite', 'unipartite')}, {prep$Tt} time slice{?s}, R = {R}")
-		cli::cli_text("Family: {.field {family}}{ifelse(symmetric, ' (symmetric)', '')} | Covariates: {p_total}")
-	}
+	if (verbose) .ae_run_header(prep, family, symmetric, R)
 
 	# als and hybrid low-rank solvers are for directed or bipartite networks only
 	if (symmetric && lowrank_method != "mm" && R > 0) {
@@ -2926,444 +2941,20 @@
 	# (ame_als_meanfield.R); the certificate is the mode's, the reported convergence
 	# the refinement's
 	vb_follows <- use_eb
-	# dyadic correlation of a directed binary probit fit: the variational stage
-	# treats the two cells of a dyad as one observation (ame_als_pair.R)
-	pair_cfg <- NULL
-	if (isTRUE(dcor) && family == "binary" && !symmetric && identical(mode, "unipartite")) {
-		if (identical(eff_link, "logit")) {
-			if (dcor_given) {
-				cli::cli_abort(c(
-					"{.code dcor = TRUE} needs the probit link.",
-					"i" = "The dyadic correlation is the correlation of the latent normal errors of the two cells of a dyad, as in {.fn ame} and {.fn lame}; use {.code link = \"probit\"} or {.code dcor = FALSE}."
-				))
-			}
-		} else if (vb_follows) {
-			pair_cfg <- list()
-		}
-	}
-	# directed count network: dyadic correlation at the fitted state (ame_als_pln_pair.R)
-	if (isTRUE(dcor) && family == "poisson" && !symmetric && identical(mode, "unipartite") && vb_follows) {
-		pair_cfg <- list(count = TRUE)
-	}
-	# directed normal network: bivariate normal dyads, correlation estimated with
-	# the other hyperparameters (ame_als_gauss_pair.R)
-	if (isTRUE(dcor) && family == "normal" && !symmetric && identical(mode, "unipartite") && vb_follows) {
-		.ae_gauss_check_reciprocity(prep, R)
-		pair_cfg <- list(gauss = TRUE)
-	}
-	# the fit object of the iteration `ir` at rank R
+	# the dyadic correlation of the variational stage (.ae_run_pair_cfg())
+	pair_cfg <- .ae_run_pair_cfg(dcor, dcor_given, family, symmetric, mode, eff_link, vb_follows, prep, R)
+	# the fit object of the iteration `ir` at rank R (.ae_run_build())
 	build <- function(ir, fit, R) {
-		out <- if (use_irls) {
-			.ae_assemble(
-				fit,
-				prep,
-				family,
-				mode,
-				symmetric,
-				R,
-				longitudinal,
-				call,
-				Zwork = ir$Z,
-				link = eff_link,
-				Wobs = ir$W
-			)
-		} else {
-			.ae_assemble(fit, prep, family, mode, symmetric, R, longitudinal, call)
-		}
-		# final objective: for IRLS the penalized deviance at the stopping iterate
-		if (use_irls) {
-			out$objective <- ir$best_obj
-			out$irls_iterations <- ir$irls_iters
-			out$irls_diagnostics <- ir$stationarity
-			# EB: iterations count the reweighting steps
-			out$iterations <- ir$irls_iters
-		}
-		out$gaussian_diagnostics <- fit$gaussian_diagnostics
-		out$lowrank_method <- lowrank_method
-		out$meta$lowrank_method <- lowrank_method
-		out$non_normal_method <- if (use_irls) "irls" else "transform"
-		out$link <- if (use_irls) eff_link else NULL
-		out$linear_solver <- linear_solver
-		out$multistart <- multistart
-		# final IRLS weights (NULL = unit)
-		out$obs_weights <- if (use_irls) ir$W else NULL
-		if (!is.null(fit$multistart_sse)) {
-			out$multistart_sse <- fit$multistart_sse
-			if (!is.null(fit$multistart_deviance)) {
-				out$multistart_deviance <- fit$multistart_deviance
-				out$multistart_distance <- fit$multistart_distance
-			}
-			out$multistart_coefficients <- fit$multistart_coefficients
-			out$multistart_product_distance <- fit$multistart_product_distance
-			out$multistart_selected <- fit$multistart_selected
-			out$multistart_converged <- fit$multistart_converged
-			out$multistart_criterion <- fit$multistart_criterion
-			out$multistart_gaussian_diagnostics <- fit$multistart_gaussian_diagnostics
-		}
-
-		# the transform fit records its estimator; the empirical-Bayes fit carries no record
-		if (!use_eb) out$bias_correct <- list(method = "none", applied = FALSE, requested = "none")
-		out <- .ae_mark_not_estimated(out, db)
-		out
+		.ae_run_build(ir, fit, R, prep, family, mode, symmetric, longitudinal, call, use_eb, use_irls, eff_link,
+			lowrank_method, linear_solver, multistart)
 	}
 	# requested rank; unsupported columns may be retired (R/ame_als_retire.R)
 	R_requested <- R
 	retirement <- NULL
 	if (use_irls) {
-		# the EB prior keeps every actor, with finite effects for actors without ties
-		ab_prior <- .ae_eb_prior(prep, symmetric, family, s20 = prior$s20)
-		# count network: noise variance maximizes the Laplace marginal likelihood
-		# (.ae_pln_ve_search), found by continuation
-		pln_ve <- identical(family, "poisson")
-		rank0 <- list()
-		# the rank-0 posterior mode of the cold start, computed once: it is the rank-0 fit of a
-		# retirement and the start of every binary rank of a directed one-mode network (.ae_spectral_start)
-		rank0_mode <- NULL
-		mode0 <- function() {
-			if (is.null(rank0_mode)) rank0_mode <<- mode_rank(NULL, 0L)
-			rank0_mode
-		}
-		# the posterior mode at rank Rr from `init`
-		mode_rank <- function(init, Rr) {
-			if (Rr == 0L && is.null(init) && !is.null(rank0_mode)) return(rank0_mode)
-			if (pln_ve) {
-				run <- function(ve, from) {
-					.ae_irls_run(
-						prep,
-						family,
-						eff_link,
-						Rr,
-						symmetric,
-						max_iter,
-						tol,
-						lowrank_method = lowrank_method,
-						init = if (is.null(from)) init else .ae_pln_mode_init(from$fit, ve),
-						linear_solver = linear_solver,
-						warm = !is.null(from),
-						ab_prior = ab_prior,
-						ve_fixed = ve,
-						warm_retry = FALSE,
-						vcov_mode = "coef"
-					)
-				}
-				sr <- .ae_pln_ve_search(run, .ae_pln_ve_lo, ve_prior = ab_prior$ve_prior)
-				ir <- sr$ir
-				ir$fit$ve_search <- sr[c("ve", "objective", "curve", "evaluations")]
-			} else {
-				# normal: the first mode starts the variational stage, and the mode at its
-				# settled noise variance is the one certified (.ae_gauss_evidence)
-				gauss_start <- identical(family, "normal")
-				# a binary rank of a directed one-mode network starts from the rank-0 mode, its factors at the leading singular pairs of that
-				# mode's weighted working residual, or at the factors of a multistart start: the cold start
-				# shrinks a product of moderate strength to zero, a fixed point the iteration does not leave
-				spectral <- identical(family, "binary") && !symmetric && !isTRUE(prep$bip) && Rr > 0L && is.null(init$mu)
-				if (spectral) init <- .ae_spectral_start(mode0(), Rr, init)
-				ir <- .ae_irls_run(
-					prep,
-					family,
-					eff_link,
-					Rr,
-					symmetric,
-					max_iter,
-					tol,
-					lowrank_method = lowrank_method,
-					init = init,
-					linear_solver = linear_solver,
-					warm = spectral,
-					ab_prior = ab_prior,
-					irls_maxit = if (gauss_start) min(max_iter, .ae_gauss_start_iters),
-					vcov_mode = if (gauss_start) "none" else "coef"
-				)
-				if (gauss_start) {
-					ir$stationarity$start_pass <- ir$stationarity$pass
-					ir$stationarity$pass <- TRUE
-					ir$fit$converged <- TRUE
-				}
-			}
-			ir
-		}
-		# the refinement of the mode `ir` at rank Rr
-		refine_rank <- function(ir, Rr, mi = max_iter) {
-			# every rank, settled or not, takes its refinement: retirement compares the lower bounds
-			# of neighbouring ranks (R/ame_als_retire.R); the mode is kept for a longer refinement (settle)
-			mode <- ir
-			ir <- .ae_mf_stage(
-				prep,
-				ir,
-				ab_prior,
-				Rr,
-				symmetric,
-				eff_link,
-				mi,
-				tol,
-				pair = pair_cfg,
-				ve_fixed = pln_ve,
-				defer_uncertainty = TRUE
-			)
-			# normal: evidence of the mode at the settled noise variance
-			if (identical(family, "normal")) {
-				ir <- .ae_gauss_evidence(
-					prep,
-					ir,
-					ab_prior,
-					Rr,
-					symmetric,
-					eff_link,
-					max_iter,
-					tol,
-					lowrank_method,
-					linear_solver
-				)
-			}
-			ir$mode <- mode
-			ir
-		}
-		# the iteration at rank Rr: posterior mode and its refinement; rank-0 iterations are cached
-		# per start and shared
-		irls_once_rank <- function(init, Rr) {
-			if (Rr == 0L) {
-				for (m in rank0) if (identical(m$init, init)) return(m$ir)
-			}
-			ir <- refine_rank(mode_rank(init, Rr), Rr)
-			if (Rr == 0L) rank0[[length(rank0) + 1L]] <<- list(init = init, ir = ir)
-			ir
-		}
-		# the iteration of a start (refinement and retirement) from its computed mode
-		irls_once_from <- function(init, mode) {
-			first <- TRUE
-			run <- function(i0, Rr) {
-				if (first && Rr == R) {
-					first <<- FALSE
-					return(refine_rank(mode, Rr))
-				}
-				irls_once_rank(i0, Rr)
-			}
-			.ae_retire_columns(run, init, R, symmetric, vb_follows, max_iter, formed = formed, unit = zero_unit)
-		}
-		# add the factor-scale uncertainty to the reported iteration only
-		irls_finish <- function(ir) {
-			if (!isTRUE(ir$stationarity$pass) || !isTRUE(ir$fit$eb_mf$record$converged)) {
-				ir$mf_pending <- NULL
-				return(ir)
-			}
-			.ae_mf_finish(ir)
-		}
-		# an unsettled rank kept for its lower bound, with the factor-scale uncertainty added, when
-		# every quantity the fit reports can be formed at its last iterate; NULL otherwise, and
-		# "bootstrap" when the call asks for a bootstrap, which needs a settled fit
-		formed <- function(z, boot_ok = FALSE) {
-			if (isTRUE(bootstrap) && !boot_ok) return("bootstrap")
-			notes <- function() mget(c("failures", "fallbacks"), envir = .ae_notes, ifnotfound = list(NULL, NULL))
-			put <- function(kept) for (k in names(kept)) assign(k, kept[[k]], envir = .ae_notes)
-			# separated cells of the binary iterate, whose uncertainty refits have no optimum (.ae_mf_finish);
-			# the notes of this trial assembly are dropped
-			sep <- 0L
-			if (identical(family, "binary")) {
-				kept <- notes()
-				pre <- tryCatch(build(z, z$fit, .ae_fit_rank(z$fit)), error = function(e) NULL)
-				put(kept)
-				if (!is.null(pre)) sep <- .ae_separated_cells(pre, eff_link)
-			}
-			before <- notes()
-			z <- .ae_mf_finish(z, separated = sep)
-			after <- notes()
-			out <- tryCatch(build(z, z$fit, .ae_fit_rank(z$fit)), error = function(e) NULL)
-			ok <- suppressWarnings(suppressMessages(.ae_fit_formed(out)))
-			put(if (ok) after else before)
-			if (ok) z
-		}
-		# retire the weakest column and refit until the iteration settles (R/ame_als_retire.R)
-		irls_once <- function(init) {
-			.ae_retire_columns(irls_once_rank, init, R, symmetric, vb_follows, max_iter, formed = formed, unit = zero_unit)
-		}
-		# an iteration that neither settled nor was kept by retirement: an unsettled mode is continued with
-		# the reweighting map relaxed (.ae_irls_relax) and refined again, and a refinement stopped at its
-		# iteration limit is run again with .ae_mf_extend times the budget; when that does not settle either,
-		# the last iterate is the fit, with the record `unsettled` (a requested bootstrap then does not run)
-		refine_more <- function(m, Rr, again = TRUE) {
-			z <- if (again) refine_rank(m, Rr)
-			rec <- z$fit$eb_mf$record
-			if (is.null(z) || (!isTRUE(rec$converged) && identical(rec$termination, "iteration limit"))) {
-				z <- refine_rank(m, Rr, mi = .ae_mf_extend * max_iter)
-				z$fit$eb_mf$record$extended <- .ae_mf_extend
-			}
-			z
-		}
-		settle <- function(ir) {
-			if (.ae_ir_settled(ir, vb_follows) || !is.null(ir$unsettled)) return(ir)
-			Rr <- .ae_fit_rank(ir$fit)
-			cand <- ir
-			if (isTRUE(ir$stationarity$pass) && !is.null(ir$mode) &&
-					identical(ir$fit$eb_mf$record$termination, "iteration limit")) {
-				cand <- refine_more(ir$mode, Rr, again = FALSE)
-				cand$retirement <- ir$retirement
-				if (.ae_ir_settled(cand, vb_follows)) return(cand)
-			}
-			if (!isTRUE(ir$stationarity$pass) && !identical(family, "normal")) {
-				# the relaxed loop continues the mode's own last iterate, not its refinement
-				m0 <- if (is.null(ir$mode)) ir else ir$mode
-				m <- .ae_irls_relax(m0, function(from, omega) {
-					.ae_irls_run(
-						prep,
-						family,
-						eff_link,
-						Rr,
-						symmetric,
-						max_iter,
-						tol,
-						lowrank_method = lowrank_method,
-						init = from,
-						linear_solver = linear_solver,
-						warm = TRUE,
-						ab_prior = ab_prior,
-						ve_fixed = if (pln_ve) m0$fit$ve,
-						warm_retry = FALSE,
-						vcov_mode = "coef",
-						omega0 = omega
-					)
-				})
-				if (!is.null(m)) {
-					if (pln_ve) m$fit$ve_search <- m0$fit$ve_search
-					cand <- refine_more(m, Rr)
-					cand$retirement <- ir$retirement
-					if (.ae_ir_settled(cand, vb_follows)) return(cand)
-				}
-			}
-			stop_now <- .ae_ir_stop(cand)
-			done <- formed(cand, boot_ok = TRUE)
-			if (!is.list(done)) return(ir)
-			done$unsettled <- c(
-				list(rank = Rr, iterations = .ae_ir_stop_iterations(cand, stop_now$stage)),
-				stop_now,
-				list(elbo = .ae_ir_elbo(cand), elbo_lower = NA_real_, lower = "none")
-			)
-			done
-		}
-		# the best converged start at a materially different mode, when there is one (.ae_multistart_compare)
-		alternative <- NULL
-		if (multistart != "none" && R > 0) {
-			# multistart on the IRLS path: keep the converged start with the lowest
-			# objective at its own scales (.ae_irls_objective), or the highest Laplace
-			# marginal likelihood for EB; raw deviance would favour the least-shrunk optimum
-			n_starts <- if (multistart == "full") 8L else 4L
-			starts <- .ae_multistart_starts(Z, R, symmetric, n_starts, seed)
-			# a binary or count start is compared at its posterior mode, which is where its criterion is
-			# formed (the Laplace marginal likelihood of the mode, or its objective), and only the kept start
-			# is refined (with its retirement); when its refinement does not settle at the rank asked for,
-			# the next start in the order of the criterion is refined. a normal start's evidence is formed
-			# after its refinement (.ae_gauss_evidence), so every normal start is refined
-			# the starts run on forked workers where cores are free, and are taken in their order
-			ms_workers <- .ame_core_workers(n_starts)
-			each_start <- function(fn) {
-				if (ms_workers <= 1L) return(lapply(seq_len(n_starts), fn))
-				recs <- .ae_fork_map(n_starts, fn, ms_workers)
-				lapply(seq_len(n_starts), function(j) .ae_fork_take(recs[[j]], fn, j))
-			}
-			# the rank-0 mode the binary starts set out from, formed ahead of the starts
-			if (ms_workers > 1L && identical(family, "binary") && !symmetric && !isTRUE(prep$bip) &&
-					any(vapply(starts, function(s) is.null(s$mu), logical(1)))) mode0()
-			modes <- each_start(function(j) mode_rank(starts[[j]], Rr = R))
-			if (identical(family, "normal")) modes <- each_start(function(j) irls_once_from(starts[[j]], modes[[j]]))
-			sel <- .ae_irls_select(modes, ab_prior)
-			obj <- sel$value
-			converged <- sel$converged
-			irs <- modes
-			order_j <- order(!converged, ifelse(is.finite(obj), obj, Inf))
-			best <- order_j[1L]
-			refined <- integer(0)
-			for (j in if (identical(family, "normal")) integer(0) else order_j) {
-				# a converged mode that coincides with one already refined (.ae_mode_same) has the same
-				# refinement, which did not settle, so it is not refined again
-				if (converged[j] && any(vapply(refined, function(i) converged[i] &&
-						.ae_irls_distance(modes[[j]], modes[[i]]) < .ae_mode_same, logical(1)))) next
-				refined <- c(refined, j)
-				irs[[j]] <- irls_once_from(starts[[j]], modes[[j]])
-				if (is.null(irs[[j]]$retirement) && .ae_ir_settled(irs[[j]], vb_follows)) {
-					best <- j
-					break
-				}
-			}
-			if (identical(family, "normal")) best <- sel$best
-			ir <- irls_finish(settle(irs[[best]]))
-			fit <- ir$fit
-			fit$multistart_sse <- obj
-			fit$multistart_deviance <- vapply(modes, function(z) z$data_deviance, numeric(1))
-			fit$multistart_distance <- vapply(modes, .ae_irls_distance, numeric(1), ref = modes[[best]])
-			# the kept start reports the fit's coefficients, every other start those of the mode it was
-			# compared at
-			assemble_start <- function(z) {
-				.ae_assemble(
-					z$fit,
-					prep,
-					family,
-					mode,
-					symmetric,
-					.ae_fit_rank(z$fit),
-					longitudinal,
-					call,
-					Zwork = z$Z,
-					link = eff_link,
-					Wobs = z$W,
-					estimate_rho = FALSE
-				)
-			}
-			# the summary reads the coefficients and the product of each start
-			start_summary <- function(j) {
-				a <- assemble_start(if (j == best) irs[[best]] else modes[[j]])
-				list(coefficients = a$coefficients, UVPM = a$UVPM)
-			}
-			pre <- if (ms_workers > 1L) .ae_fork_map(n_starts, start_summary, ms_workers)
-			summ <- .ae_multistart_summary(function(j) {
-				if (is.null(pre)) start_summary(j) else .ae_fork_take(pre[[j]], start_summary, j)
-			}, n_starts, best)
-			fit$multistart_coefficients <- summ$coefficients
-			fit$multistart_product_distance <- summ$product_distance
-			fit$multistart_selected <- best
-			fit$multistart_converged <- converged
-			fit$multistart_criterion <- sel$criterion
-			# the warning compares the modes with the kept start's
-			different <- converged & is.finite(fit$multistart_distance) & fit$multistart_distance > .ae_multistart_material
-			sel$material <- any(different)
-			sel$different <- different
-			sel$excess <- obj - obj[best]
-			if (verbose) {
-				cli::cli_alert_info("Multi-start IRLS: {n_starts} starts; kept start {best}.")
-			}
-			# a converged start is a different optimum when its fitted predictor differs by more than one
-			# deviance unit from the kept start's; the best of them is refined as the kept start was (a normal
-			# start already is) once the kept fit is final, outside its record, and its reported coefficients
-			# are compared with the kept fit's when that is assembled (.ae_multistart_compare)
-			if (sel$material) {
-				far <- which(sel$different)
-				j_alt <- far[order(ifelse(is.finite(obj[far]), obj[far], Inf))[1L]]
-				z_alt <- if (identical(family, "normal") || j_alt %in% refined) irs[[j_alt]] else
-					tryCatch(.ae_notes_isolated(irls_once_from(starts[[j_alt]], modes[[j_alt]])), error = function(e) NULL)
-				coef_alt <- if (!is.null(z_alt)) tryCatch(.ae_notes_isolated(suppressWarnings(assemble_start(z_alt)$coefficients)), error = function(e) NULL)
-				alternative <- list(
-					start = j_alt,
-					coefficients = coef_alt,
-					distance = fit$multistart_distance[j_alt],
-					excess = sel$excess[j_alt],
-					n_far = sum(sel$different),
-					n_cmp = sum(sel$converged) - 1L,
-					criterion = sel$criterion,
-					gap = max(sel$excess[sel$different]),
-					gap_log = max(sel$log_marginal[sel$best] - sel$log_marginal[sel$different])
-				)
-			}
-		} else {
-			ir <- irls_finish(settle(irls_once(NULL)))
-			fit <- ir$fit
-		}
-		if (verbose) {
-			cli::cli_alert_info("IRLS ({family}, {eff_link} link): {ir$irls_iters} reweighting iteration{?s}.")
-		}
-		# rank of the fit, after any retirement
-		retirement <- ir$retirement
-		if (!is.null(retirement)) {
-			R <- retirement$effective_rank
-			fit$retirement <- retirement
-		}
+		res <- .ae_run_irls(prep, family, eff_link, R, symmetric, max_iter, tol, lowrank_method, linear_solver, prior,
+			pair_cfg, vb_follows, zero_unit, bootstrap, build, multistart, Z, seed, verbose, mode, longitudinal, call)
+		ir <- res$ir; fit <- res$fit; R <- res$R; retirement <- res$retirement; alternative <- res$alternative
 	} else {
 		# the transform fit: one deterministic start, its own certificate in the dynamic fit
 		fit <- .ae_bcd_fit(
@@ -3387,7 +2978,7 @@
 	if (verbose) {
 		if (mode_ok) {
 			n_it <- if (use_irls) ir$irls_iters else fit$iterations
-			cli::cli_alert_success("Converged in {n_it} iteration{?s} (objective = {round(fit$sse, 4)}).")
+			cli::cli_alert_success("Converged in {n_it} iteration{?s}.")
 		} else {
 			cli::cli_alert_warning("Did not converge in {max_iter} iterations.")
 		}
@@ -3408,11 +2999,17 @@
 					R
 				)
 			}
-			cli::cli_abort(
+			# a mode that ran out of steps may only need more; one that found no step to take has no finite
+			# solution on these data (an unsettled fit whose estimates can all be formed is returned with a
+			# warning, .ae_mark_unsettled, so this one's cannot)
+			at_limit <- is.null(stz$termination) || identical(stz$termination, "iteration limit")
+			.lame_abort(
 				c(
 					"The posterior mode did not reach its likelihood and variance convergence criteria within {.arg max_iter} = {max_iter} reweighting steps ({rank_note}).",
 					"x" = "It stopped at {.val {if (is.null(stz$termination)) \"the iteration limit\" else stz$termination}} after {ir$irls_iters} steps; the Laplace marginal likelihood at the mode, which the rank evidence reads, is not defined.",
-					"i" = "Increase {.arg max_iter}, fit a smaller rank, or use {.fn ame} / {.fn lame} (MCMC) at this rank."
+					if (!at_limit) c("x" = "Its estimates, standard errors and fitted values cannot all be formed at the last iterate: the observed cells do not determine a finite fast fit (too few cells for the actor effects and their variance, or outcomes that some effects fit without bound)."),
+					"i" = if (at_limit) "Increase {.arg max_iter}, fit a smaller rank, or use {.fn ame} / {.fn lame} (MCMC) at this rank." else
+						"{.code method = \"mcmc\"} in {.fn ame} / {.fn lame} fits this model under its priors{if (R > 0L) '; a smaller rank may settle on the fast route' else ''}."
 				),
 				class = "lame_als_convergence"
 			)
@@ -3436,11 +3033,8 @@
 		if (!isTRUE(rec$converged) && is.null(unsettled)) .ae_mf_refuse(rec, R, R_requested)
 	}
 
-	# a fit whose settled columns carry no product is assembled at the rank it was fitted at, and those
-	# columns leave the report only (.ae_drop_empty_columns)
-	empty <- if (!is.null(retirement)) retirement$empty_columns
-	out <- build(ir, fit, if (length(empty)) .ae_fit_rank(fit) else R)
-	if (length(empty)) out <- .ae_drop_empty_columns(out, empty)
+	# the fit at the rank it kept (R/ame_als_retire.R)
+	out <- build(ir, fit, R)
 	# requested rank, when fewer columns were supported
 	if (!is.null(retirement)) out$R_requested <- R_requested
 	if (!is.null(unsettled)) out <- .ae_mark_unsettled(out, unsettled, family)
@@ -3448,17 +3042,16 @@
 	# cannot be formed, even on the equilibrated information, is an error
 	if (use_eb && (is.null(out$eb$vcov) || !is.null(out$eb$vcov_singular))) {
 		why <- .ae_default(out$eb$vcov_singular, .ae_default(out$eb$vcov_error, "the information matrix could not be inverted"))
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"The Laplace covariance of this empirical-Bayes fit could not be formed, so it has no standard errors.",
 				"x" = "{why}.",
-				"i" = "A coefficient the data do not inform (a covariate constant over the observed cells, or collinear with the others) is the usual cause: drop it, or use {.fn ame} / {.fn lame} (MCMC)."
+				"i" = "A coefficient the data do not inform (a covariate constant over the observed cells, or collinear with the others) is the usual cause: drop it, and the fit has its standard errors."
 			),
 			class = "lame_als_vcov"
 		)
 	}
 	if (use_irls && !is.null(alternative)) out$multistart_alternative <- .ae_multistart_compare(out, alternative)
-	.ae_inform_not_estimated(out$not_estimated)
 	.ae_inform_retirement(out$eb$retirement, family)
 	if (!is.null(unsettled)) {
 		# a binary fit whose latent factors alone fit some observed cells with certainty is separated there
@@ -3468,7 +3061,575 @@
 		}
 		.ae_warn_unsettled(unsettled, !is.finite(out$eb$log_marginal))
 	}
+	.ae_fit_as_given(out, x_unit)
+}
+
+
+# the response and covariates of .ae_run(): numeric, finite or NA, Poisson counts non-negative integers
+.ae_run_check_data <- function(Y, Xdyad, Xrow, Xcol, family) {
+	# Y must be numeric with no Inf or NaN
+	y_vals <- if (is.list(Y)) unlist(Y, use.names = FALSE) else Y
+	.lame_require_numeric_Y(y_vals)
+	if (any(is.infinite(y_vals) | is.nan(y_vals))) {
+		.lame_abort(c(
+			"{.arg Y} contains infinite or NaN values.",
+			"i" = "Only finite values and {.val NA} (missing) are allowed."
+		), class = "lame_bad_argument")
+	}
+	# Poisson responses must be non-negative integer counts
+	if (identical(family, "poisson")) .lame_check_poisson_counts(Y)
+	# refuse Inf or NaN in covariates
+	for (cov_nm in c("Xdyad", "Xrow", "Xcol")) {
+		cov_val <- get(cov_nm, inherits = FALSE)
+		if (!is.null(cov_val)) {
+			vals <- if (is.list(cov_val)) {
+				unlist(lapply(cov_val, function(z) as.numeric(z)), use.names = FALSE)
+			} else as.numeric(cov_val)
+			if (any(is.infinite(vals) | is.nan(vals))) {
+				.lame_abort(c(
+					"{.arg {cov_nm}} contains infinite or NaN values.",
+					"i" = "Only finite values and {.val NA} (missing) are allowed."
+				), class = "lame_bad_argument")
+			}
+		}
+	}
+	invisible(NULL)
+}
+
+# warn on a disconnected observed-dyad graph, where each component has its own additive level; the
+# empirical-Bayes prior pins each level, so only the transform fit (`use_eb` FALSE) warns
+.ae_run_components <- function(prep, use_eb) {
+	obs_count <- apply(!is.na(prep$Yarr), c(1, 2), sum)
+	# actors left without a cell by missing covariates are not components of their own
+	if (length(prep$cov_na$row) || length(prep$cov_na$col)) {
+		gone_r <- prep$cov_na$row; gone_c <- prep$cov_na$col
+		if (!prep$bip) gone_r <- gone_c <- intersect(gone_r, gone_c)
+		obs_count <- obs_count[!seq_len(prep$nr) %in% gone_r,
+			!seq_len(prep$nc) %in% gone_c, drop = FALSE]
+	}
+	ncomp <- .ae_n_components(obs_count, prep$bip)
+	if (ncomp > 1L && !use_eb) {
+		cli::cli_warn(c(
+			"The observed-dyad graph has {ncomp} disconnected components.",
+			"i" = "Additive effects are identified only up to a per-component level shift; compare fitted values / predictions rather than raw a, b across components."
+		))
+	}
+}
+
+# a binary period with a single observed value carries no within-period rank information: reported
+.ae_inform_constant_periods <- function(prep, family) {
+	if (family == "binary") {
+		for (t in seq_len(prep$Tt)) {
+			yt <- prep$Yarr[, , t]
+			if (length(unique(yt[is.finite(yt)])) == 1L) {
+				cli::cli_inform(c(
+					"Time slice {t} has a single distinct observed {family} value.",
+					"i" = "A degenerate slice carries no within-slice rank information; its working-response scores are constant."
+				), class = "lame_als_constant_period")
+			}
+		}
+	}
+}
+
+# the opening lines of a verbose .ae_run(): the network, the family and the number of covariates
+.ae_run_header <- function(prep, family, symmetric, R) {
+	p_total <- prep$p_dyad +
+		(if (is.null(prep$W_row)) 0L else ncol(prep$W_row)) +
+		(if (is.null(prep$W_col)) 0L else ncol(prep$W_col))
+	cli::cli_h3("AME exploration (iterative block coordinate descent)")
+	shown <- .ae_orient_dims(prep$nr, prep$nc)
+	cli::cli_text("Network: {shown[1]} x {shown[2]} {ifelse(prep$bip, 'bipartite', 'unipartite')}, {prep$Tt} time slice{?s}, R = {R}")
+	cli::cli_text("Family: {.field {family}}{ifelse(symmetric, ' (symmetric)', '')} | Covariates: {p_total}")
+}
+
+# the dyadic correlation of the variational stage of a directed unipartite fit (`dcor`), NULL when it has
+# none: list() for a binary probit fit, whose two cells of a dyad are one observation (ame_als_pair.R),
+# list(count = TRUE) for a count fit (ame_als_pln_pair.R) and list(gauss = TRUE) for a normal fit, its dyads
+# bivariate normal with the correlation estimated with the other hyperparameters (ame_als_gauss_pair.R)
+.ae_run_pair_cfg <- function(dcor, dcor_given, family, symmetric, mode, eff_link, vb_follows, prep, R) {
+	# dyadic correlation of a directed binary probit fit: the variational stage
+	# treats the two cells of a dyad as one observation (ame_als_pair.R)
+	pair_cfg <- NULL
+	if (isTRUE(dcor) && family == "binary" && !symmetric && identical(mode, "unipartite")) {
+		if (identical(eff_link, "logit")) {
+			if (dcor_given) {
+				.lame_abort(c(
+					"{.code dcor = TRUE} needs the probit link.",
+					"i" = "The dyadic correlation is the correlation of the latent normal errors of the two cells of a dyad, as in {.fn ame} and {.fn lame}; use {.code link = \"probit\"} or {.code dcor = FALSE}."
+				))
+			}
+		} else if (vb_follows) {
+			pair_cfg <- list()
+		}
+	}
+	# directed count network: dyadic correlation at the fitted state (ame_als_pln_pair.R)
+	if (isTRUE(dcor) && family == "poisson" && !symmetric && identical(mode, "unipartite") && vb_follows) {
+		pair_cfg <- list(count = TRUE)
+	}
+	# directed normal network: bivariate normal dyads, correlation estimated with
+	# the other hyperparameters (ame_als_gauss_pair.R)
+	if (isTRUE(dcor) && family == "normal" && !symmetric && identical(mode, "unipartite") && vb_follows) {
+		.ae_gauss_check_reciprocity(prep, R)
+		pair_cfg <- list(gauss = TRUE)
+	}
+	pair_cfg
+}
+
+# the fit object of .ae_run() from the iteration `ir` (an empirical-Bayes fit, `use_irls`) and its `fit` at
+# rank R: the assembled fit (.ae_assemble()) with the record of the estimator, the solvers and any multistart
+.ae_run_build <- function(ir, fit, R, prep, family, mode, symmetric, longitudinal, call, use_eb, use_irls, eff_link,
+		lowrank_method, linear_solver, multistart) {
+	out <- if (use_irls) {
+		.ae_assemble(
+			fit,
+			prep,
+			family,
+			mode,
+			symmetric,
+			R,
+			longitudinal,
+			call,
+			Zwork = ir$Z,
+			link = eff_link,
+			Wobs = ir$W
+		)
+	} else {
+		.ae_assemble(fit, prep, family, mode, symmetric, R, longitudinal, call)
+	}
+	# final objective: for IRLS the penalized deviance at the stopping iterate
+	if (use_irls) {
+		out$objective <- ir$best_obj
+		out$irls_iterations <- ir$irls_iters
+		out$irls_diagnostics <- ir$stationarity
+		# EB: iterations count the reweighting steps
+		out$iterations <- ir$irls_iters
+	}
+	out$gaussian_diagnostics <- fit$gaussian_diagnostics
+	out$lowrank_method <- lowrank_method
+	out$meta$lowrank_method <- lowrank_method
+	out$non_normal_method <- if (use_irls) "irls" else "transform"
+	out["link"] <- list(if (use_irls) eff_link else if (identical(family, "normal")) "identity" else NULL)
+	out$linear_solver <- linear_solver
+	out$multistart <- multistart
+	# final IRLS weights (NULL = unit)
+	out$obs_weights <- if (use_irls) ir$W else NULL
+	if (!is.null(fit$multistart_sse)) {
+		out$multistart_sse <- fit$multistart_sse
+		if (!is.null(fit$multistart_deviance)) {
+			out$multistart_deviance <- fit$multistart_deviance
+			out$multistart_distance <- fit$multistart_distance
+		}
+		out$multistart_coefficients <- fit$multistart_coefficients
+		out$multistart_product_distance <- fit$multistart_product_distance
+		out$multistart_selected <- fit$multistart_selected
+		out$multistart_converged <- fit$multistart_converged
+		out$multistart_criterion <- fit$multistart_criterion
+		out$multistart_gaussian_diagnostics <- fit$multistart_gaussian_diagnostics
+	}
+
+	# the transform fit records its estimator; the empirical-Bayes fit carries no record
+	if (!use_eb) out$bias_correct <- list(method = "none", applied = FALSE, requested = "none")
 	out
+}
+
+# the empirical-Bayes fit of .ae_run() at rank R (the requested rank): the posterior mode and its variational
+# refinement (.ae_irls_engine()), from every start of `multistart` (.ae_irls_multistart()) or from the cold
+# start, with columns the data do not support retired. `build` is the assembler of .ae_run(). returns
+# list(ir, fit, R, retirement, alternative): the kept iteration, its fit, the rank after any retirement, the
+# retirement record and the best start at a materially different mode (NULL when there is none)
+.ae_run_irls <- function(prep, family, eff_link, R, symmetric, max_iter, tol, lowrank_method, linear_solver, prior,
+		pair_cfg, vb_follows, zero_unit, bootstrap, build, multistart, Z, seed, verbose, mode, longitudinal, call) {
+	# the EB prior keeps every actor, with finite effects for actors without ties
+	ab_prior <- .ae_eb_prior(prep, symmetric, family, s20 = prior$s20)
+	# count network: noise variance maximizes the Laplace marginal likelihood
+	# (.ae_pln_ve_search), found by continuation
+	pln_ve <- identical(family, "poisson")
+	eng <- .ae_irls_engine(prep, family, eff_link, R, symmetric, max_iter, tol, lowrank_method, linear_solver,
+		ab_prior, pln_ve, pair_cfg, vb_follows, zero_unit, bootstrap, build)
+	# the best converged start at a materially different mode, when there is one (.ae_multistart_compare)
+	alternative <- NULL
+	if (multistart != "none" && R > 0) {
+		ms <- .ae_irls_multistart(eng, ab_prior, prep, family, eff_link, R, symmetric, multistart, Z, seed, verbose,
+			vb_follows, mode, longitudinal, call)
+		ir <- ms$ir; fit <- ms$fit; alternative <- ms$alternative
+	} else {
+		ir <- eng$irls_finish(eng$settle(eng$irls_once(NULL)))
+		fit <- ir$fit
+	}
+	if (verbose) {
+		cli::cli_alert_info("IRLS ({family}, {eff_link} link): {ir$irls_iters} reweighting iteration{?s}.")
+	}
+	# rank of the fit, after any retirement
+	retirement <- ir$retirement
+	if (!is.null(retirement)) {
+		R <- retirement$effective_rank
+		fit$retirement <- retirement
+	}
+	list(ir = ir, fit = fit, R = R, retirement = retirement, alternative = alternative)
+}
+
+# the posterior mode at rank Rr from `init` (the cold start when NULL), where a fit starts its variational
+# stage: of the engine of a fit (.ae_irls_engine, which gives its cached rank-0 mode as `mode0`) and of a
+# bootstrap replicate no refit start settles (.ae_mf_refit)
+.ae_mode_at_rank <- function(prep, family, eff_link, Rr, symmetric, max_iter, tol, lowrank_method, linear_solver,
+		ab_prior, pln_ve, init = NULL, mode0 = NULL) {
+	if (pln_ve) {
+		run <- function(ve, from) {
+			.ae_irls_run(
+				prep,
+				family,
+				eff_link,
+				Rr,
+				symmetric,
+				max_iter,
+				tol,
+				lowrank_method = lowrank_method,
+				init = if (is.null(from)) init else .ae_pln_mode_init(from$fit, ve),
+				linear_solver = linear_solver,
+				warm = !is.null(from),
+				ab_prior = ab_prior,
+				ve_fixed = ve,
+				warm_retry = FALSE,
+				vcov_mode = "coef"
+			)
+		}
+		sr <- .ae_pln_ve_search(run, .ae_pln_ve_lo, ve_prior = ab_prior$ve_prior)
+		ir <- sr$ir
+		ir$fit$ve_search <- sr[c("ve", "objective", "curve", "evaluations")]
+	} else {
+		# normal: the first mode starts the variational stage, and the mode at its
+		# settled noise variance is the one certified (.ae_gauss_evidence)
+		gauss_start <- identical(family, "normal")
+		# a binary rank of a directed one-mode network starts from the rank-0 mode, its factors at the leading singular pairs of that
+		# mode's weighted working residual, or at the factors of a multistart start: the cold start
+		# shrinks a product of moderate strength to zero, a fixed point the iteration does not leave
+		spectral <- identical(family, "binary") && !symmetric && !isTRUE(prep$bip) && Rr > 0L && is.null(init$mu)
+		if (spectral) init <- .ae_spectral_start(if (is.null(mode0)) .ae_mode_at_rank(prep, family, eff_link, 0L, symmetric, max_iter, tol, lowrank_method, linear_solver, ab_prior, pln_ve) else mode0(), Rr, init)
+		ir <- .ae_irls_run(
+			prep,
+			family,
+			eff_link,
+			Rr,
+			symmetric,
+			max_iter,
+			tol,
+			lowrank_method = lowrank_method,
+			init = init,
+			linear_solver = linear_solver,
+			warm = spectral,
+			ab_prior = ab_prior,
+			irls_maxit = if (gauss_start) min(max_iter, .ae_gauss_start_iters),
+			vcov_mode = if (gauss_start) "none" else "coef"
+		)
+		if (gauss_start) {
+			ir$stationarity$start_pass <- ir$stationarity$pass
+			ir$stationarity$pass <- TRUE
+			ir$fit$converged <- TRUE
+		}
+	}
+	ir
+}
+
+# the iterations of an empirical-Bayes fit at the requested rank R, as closures that share the cached rank-0
+# modes: mode0() (the rank-0 mode of the cold start), mode_rank(init, Rr) (the posterior mode at rank Rr),
+# irls_once_from(init, mode) (refinement and retirement from a computed mode), irls_once(init) (the same from
+# a start), settle(ir) (an iteration that did not settle continued) and irls_finish(ir) (the factor-scale
+# uncertainty added)
+.ae_irls_engine <- function(prep, family, eff_link, R, symmetric, max_iter, tol, lowrank_method, linear_solver,
+		ab_prior, pln_ve, pair_cfg, vb_follows, zero_unit, bootstrap, build) {
+	rank0 <- list()
+	# the rank-0 posterior mode of the cold start, computed once: it is the rank-0 fit of a
+	# retirement and the start of every binary rank of a directed one-mode network (.ae_spectral_start)
+	rank0_mode <- NULL
+	mode0 <- function() {
+		if (is.null(rank0_mode)) rank0_mode <<- mode_rank(NULL, 0L)
+		rank0_mode
+	}
+	# the posterior mode at rank Rr from `init`
+	mode_rank <- function(init, Rr) {
+		if (Rr == 0L && is.null(init) && !is.null(rank0_mode)) return(rank0_mode)
+		.ae_mode_at_rank(prep, family, eff_link, Rr, symmetric, max_iter, tol, lowrank_method, linear_solver, ab_prior,
+			pln_ve, init, mode0)
+	}
+	# the refinement of the mode `ir` at rank Rr
+	refine_rank <- function(ir, Rr, mi = max_iter) {
+		# every rank, settled or not, takes its refinement: retirement compares the lower bounds
+		# of neighbouring ranks (R/ame_als_retire.R); the mode is kept for a longer refinement (settle)
+		mode <- ir
+		ir <- .ae_mf_stage(
+			prep,
+			ir,
+			ab_prior,
+			Rr,
+			symmetric,
+			eff_link,
+			mi,
+			tol,
+			pair = pair_cfg,
+			ve_fixed = pln_ve,
+			defer_uncertainty = TRUE
+		)
+		# normal: evidence of the mode at the settled noise variance
+		if (identical(family, "normal")) {
+			ir <- .ae_gauss_evidence(
+				prep,
+				ir,
+				ab_prior,
+				Rr,
+				symmetric,
+				eff_link,
+				max_iter,
+				tol,
+				lowrank_method,
+				linear_solver
+			)
+		}
+		ir$mode <- mode
+		ir
+	}
+	# the iteration at rank Rr: posterior mode and its refinement; rank-0 iterations are cached
+	# per start and shared
+	irls_once_rank <- function(init, Rr) {
+		if (Rr == 0L) {
+			for (m in rank0) if (identical(m$init, init)) return(m$ir)
+		}
+		ir <- refine_rank(mode_rank(init, Rr), Rr)
+		if (Rr == 0L) rank0[[length(rank0) + 1L]] <<- list(init = init, ir = ir)
+		ir
+	}
+	# the iteration of a start (refinement and retirement) from its computed mode
+	irls_once_from <- function(init, mode) {
+		first <- TRUE
+		run <- function(i0, Rr) {
+			if (first && Rr == R) {
+				first <<- FALSE
+				return(refine_rank(mode, Rr))
+			}
+			irls_once_rank(i0, Rr)
+		}
+		.ae_retire_columns(run, init, R, symmetric, vb_follows, max_iter, formed = formed, unit = zero_unit)
+	}
+	# add the factor-scale uncertainty to the reported iteration only
+	irls_finish <- function(ir) {
+		if (!isTRUE(ir$stationarity$pass) || !isTRUE(ir$fit$eb_mf$record$converged)) {
+			ir$mf_pending <- NULL
+			return(ir)
+		}
+		.ae_mf_finish(ir)
+	}
+	# an unsettled rank kept for its lower bound, with the factor-scale uncertainty added, when
+	# every quantity the fit reports can be formed at its last iterate; NULL otherwise, and
+	# "bootstrap" when the call asks for a bootstrap, which needs a settled fit
+	formed <- function(z, boot_ok = FALSE) {
+		if (isTRUE(bootstrap) && !boot_ok) return("bootstrap")
+		notes <- function() mget(c("failures", "fallbacks"), envir = .ae_notes, ifnotfound = list(NULL, NULL))
+		put <- function(kept) for (k in names(kept)) assign(k, kept[[k]], envir = .ae_notes)
+		# separated cells of the binary iterate, whose uncertainty refits have no optimum (.ae_mf_finish);
+		# the notes of this trial assembly are dropped
+		sep <- 0L
+		if (identical(family, "binary")) {
+			kept <- notes()
+			pre <- tryCatch(build(z, z$fit, .ae_fit_rank(z$fit)), error = .lame_halt_through(function(e) NULL))
+			put(kept)
+			if (!is.null(pre)) sep <- .ae_separated_cells(pre, eff_link)
+		}
+		before <- notes()
+		z <- .ae_mf_finish(z, separated = sep)
+		after <- notes()
+		out <- tryCatch(build(z, z$fit, .ae_fit_rank(z$fit)), error = .lame_halt_through(function(e) NULL))
+		ok <- suppressWarnings(suppressMessages(.ae_fit_formed(out)))
+		put(if (ok) after else before)
+		if (ok) z
+	}
+	# retire the weakest column and refit until the iteration settles (R/ame_als_retire.R)
+	irls_once <- function(init) {
+		.ae_retire_columns(irls_once_rank, init, R, symmetric, vb_follows, max_iter, formed = formed, unit = zero_unit)
+	}
+	# an iteration that neither settled nor was kept by retirement: an unsettled mode is continued with
+	# the reweighting map relaxed (.ae_irls_relax) and refined again, and a refinement stopped at its
+	# iteration limit is run again with .ae_mf_extend times the budget; when that does not settle either,
+	# the last iterate is the fit, with the record `unsettled` (a requested bootstrap then does not run)
+	refine_more <- function(m, Rr, again = TRUE) {
+		z <- if (again) refine_rank(m, Rr)
+		rec <- z$fit$eb_mf$record
+		if (is.null(z) || (!isTRUE(rec$converged) && identical(rec$termination, "iteration limit"))) {
+			z <- refine_rank(m, Rr, mi = .ae_mf_extend * max_iter)
+			z$fit$eb_mf$record$extended <- .ae_mf_extend
+		}
+		z
+	}
+	settle <- function(ir) {
+		if (.ae_ir_settled(ir, vb_follows) || !is.null(ir$unsettled)) return(ir)
+		Rr <- .ae_fit_rank(ir$fit)
+		cand <- ir
+		if (isTRUE(ir$stationarity$pass) && !is.null(ir$mode) &&
+				identical(ir$fit$eb_mf$record$termination, "iteration limit")) {
+			cand <- refine_more(ir$mode, Rr, again = FALSE)
+			cand$retirement <- ir$retirement
+			if (.ae_ir_settled(cand, vb_follows)) return(cand)
+		}
+		if (!isTRUE(ir$stationarity$pass) && !identical(family, "normal")) {
+			# the relaxed loop continues the mode's own last iterate, not its refinement
+			m0 <- if (is.null(ir$mode)) ir else ir$mode
+			m <- .ae_irls_relax(m0, function(from, omega) {
+				.ae_irls_run(
+					prep,
+					family,
+					eff_link,
+					Rr,
+					symmetric,
+					max_iter,
+					tol,
+					lowrank_method = lowrank_method,
+					init = from,
+					linear_solver = linear_solver,
+					warm = TRUE,
+					ab_prior = ab_prior,
+					ve_fixed = if (pln_ve) m0$fit$ve,
+					warm_retry = FALSE,
+					vcov_mode = "coef",
+					omega0 = omega
+				)
+			})
+			if (!is.null(m)) {
+				if (pln_ve) m$fit$ve_search <- m0$fit$ve_search
+				cand <- refine_more(m, Rr)
+				cand$retirement <- ir$retirement
+				if (.ae_ir_settled(cand, vb_follows)) return(cand)
+			}
+		}
+		stop_now <- .ae_ir_stop(cand)
+		done <- formed(cand, boot_ok = TRUE)
+		if (!is.list(done)) return(ir)
+		done$unsettled <- c(
+			list(rank = Rr, iterations = .ae_ir_stop_iterations(cand, stop_now$stage)),
+			stop_now,
+			list(elbo = .ae_ir_elbo(cand), elbo_lower = NA_real_, lower = "none")
+		)
+		done
+	}
+	list(mode0 = mode0, mode_rank = mode_rank, irls_once_from = irls_once_from, irls_once = irls_once,
+		settle = settle, irls_finish = irls_finish)
+}
+
+# multistart on the IRLS path (.ae_run_irls()): the starts of .ae_multistart_starts(), compared and refined with
+# the closures of .ae_irls_engine() `eng`. returns list(ir, fit, alternative): the kept iteration, its fit with
+# the multistart record, and the best converged start at a materially different mode (NULL when there is none)
+.ae_irls_multistart <- function(eng, ab_prior, prep, family, eff_link, R, symmetric, multistart, Z, seed, verbose,
+		vb_follows, mode, longitudinal, call) {
+	mode0 <- eng$mode0; mode_rank <- eng$mode_rank; irls_once_from <- eng$irls_once_from
+	irls_finish <- eng$irls_finish; settle <- eng$settle
+	alternative <- NULL
+	# multistart on the IRLS path: keep the converged start with the lowest
+	# objective at its own scales (.ae_irls_objective), or the highest Laplace
+	# marginal likelihood for EB; raw deviance would favour the least-shrunk optimum
+	n_starts <- if (multistart == "full") 8L else 4L
+	starts <- .ae_multistart_starts(Z, R, symmetric, n_starts, seed)
+	# a binary or count start is compared at its posterior mode, which is where its criterion is
+	# formed (the Laplace marginal likelihood of the mode, or its objective), and only the kept start
+	# is refined (with its retirement); when its refinement does not settle at the rank asked for,
+	# the next start in the order of the criterion is refined. a normal start's evidence is formed
+	# after its refinement (.ae_gauss_evidence), so every normal start is refined
+	# the starts run on forked workers where cores are free, and are taken in their order
+	ms_workers <- .ame_core_workers(n_starts)
+	each_start <- function(fn) {
+		if (ms_workers <= 1L) return(lapply(seq_len(n_starts), fn))
+		recs <- .ae_fork_map(n_starts, fn, ms_workers)
+		lapply(seq_len(n_starts), function(j) .ae_fork_take(recs[[j]], fn, j))
+	}
+	# the rank-0 mode the binary starts set out from, formed ahead of the starts
+	if (ms_workers > 1L && identical(family, "binary") && !symmetric && !isTRUE(prep$bip) &&
+			any(vapply(starts, function(s) is.null(s$mu), logical(1)))) mode0()
+	modes <- each_start(function(j) mode_rank(starts[[j]], Rr = R))
+	if (identical(family, "normal")) modes <- each_start(function(j) irls_once_from(starts[[j]], modes[[j]]))
+	sel <- .ae_irls_select(modes, ab_prior)
+	obj <- sel$value
+	converged <- sel$converged
+	irs <- modes
+	order_j <- order(!converged, ifelse(is.finite(obj), obj, Inf))
+	best <- order_j[1L]
+	refined <- integer(0)
+	for (j in if (identical(family, "normal")) integer(0) else order_j) {
+		# a converged mode that coincides with one already refined (.ae_mode_same) has the same
+		# refinement, which did not settle, so it is not refined again
+		if (converged[j] && any(vapply(refined, function(i) converged[i] &&
+				.ae_irls_distance(modes[[j]], modes[[i]]) < .ae_mode_same, logical(1)))) next
+		refined <- c(refined, j)
+		irs[[j]] <- irls_once_from(starts[[j]], modes[[j]])
+		if (is.null(irs[[j]]$retirement) && .ae_ir_settled(irs[[j]], vb_follows)) {
+			best <- j
+			break
+		}
+	}
+	if (identical(family, "normal")) best <- sel$best
+	ir <- irls_finish(settle(irs[[best]]))
+	fit <- ir$fit
+	fit$multistart_sse <- obj
+	fit$multistart_deviance <- vapply(modes, function(z) z$data_deviance, numeric(1))
+	fit$multistart_distance <- vapply(modes, .ae_irls_distance, numeric(1), ref = modes[[best]])
+	# the kept start reports the fit's coefficients, every other start those of the mode it was
+	# compared at
+	assemble_start <- function(z) {
+		.ae_assemble(
+			z$fit,
+			prep,
+			family,
+			mode,
+			symmetric,
+			.ae_fit_rank(z$fit),
+			longitudinal,
+			call,
+			Zwork = z$Z,
+			link = eff_link,
+			Wobs = z$W,
+			estimate_rho = FALSE
+		)
+	}
+	# the summary reads the coefficients and the product of each start
+	start_summary <- function(j) {
+		a <- assemble_start(if (j == best) irs[[best]] else modes[[j]])
+		list(coefficients = a$coefficients, UVPM = a$UVPM)
+	}
+	pre <- if (ms_workers > 1L) .ae_fork_map(n_starts, start_summary, ms_workers)
+	summ <- .ae_multistart_summary(function(j) {
+		if (is.null(pre)) start_summary(j) else .ae_fork_take(pre[[j]], start_summary, j)
+	}, n_starts, best)
+	fit$multistart_coefficients <- summ$coefficients
+	fit$multistart_product_distance <- summ$product_distance
+	fit$multistart_selected <- best
+	fit$multistart_converged <- converged
+	fit$multistart_criterion <- sel$criterion
+	# the warning compares the modes with the kept start's
+	different <- converged & is.finite(fit$multistart_distance) & fit$multistart_distance > .ae_multistart_material
+	sel$material <- any(different)
+	sel$different <- different
+	sel$excess <- obj - obj[best]
+	if (verbose) {
+		cli::cli_alert_info("Multi-start IRLS: {n_starts} starts; kept start {best}.")
+	}
+	# a converged start is a different optimum when its fitted predictor differs by more than one
+	# deviance unit from the kept start's; the best of them is refined as the kept start was (a normal
+	# start already is) once the kept fit is final, outside its record, and its reported coefficients
+	# are compared with the kept fit's when that is assembled (.ae_multistart_compare)
+	if (sel$material) {
+		far <- which(sel$different)
+		j_alt <- far[order(ifelse(is.finite(obj[far]), obj[far], Inf))[1L]]
+		z_alt <- if (identical(family, "normal") || j_alt %in% refined) irs[[j_alt]] else
+			tryCatch(.ae_notes_isolated(irls_once_from(starts[[j_alt]], modes[[j_alt]])), error = .lame_halt_through(function(e) NULL))
+		coef_alt <- if (!is.null(z_alt)) tryCatch(.ae_notes_isolated(suppressWarnings(assemble_start(z_alt)$coefficients)), error = .lame_halt_through(function(e) NULL))
+		alternative <- list(
+			start = j_alt,
+			coefficients = coef_alt,
+			distance = fit$multistart_distance[j_alt],
+			excess = sel$excess[j_alt],
+			n_far = sum(sel$different),
+			n_cmp = sum(sel$converged) - 1L,
+			criterion = sel$criterion,
+			gap = max(sel$excess[sel$different]),
+			gap_log = max(sel$log_marginal[sel$best] - sel$log_marginal[sel$different])
+		)
+	}
+	list(ir = ir, fit = fit, alternative = alternative)
 }
 
 # public estimators
@@ -3487,7 +3648,7 @@
 #' Its iteration, which updates the coefficients and additive effects and the
 #' latent factors in turn, adapts the \emph{iterative block coordinate
 #' descent} estimator of the Social Influence Regression (SIR) model of
-#' Hoff & Minhas (the algorithm implemented in \code{sir::sir_alsfit()} and
+#' Minhas & Hoff (the algorithm implemented in \code{sir::sir_alsfit()} and
 #' nicknamed "ALS" in that package) to the AME model. It is a port and
 #' adaptation, not original \pkg{lame} methodology.
 #'
@@ -3505,8 +3666,10 @@
 #' each factor row solves a ridge regression under the factor prior. The fit
 #' updates the two blocks in turn: the intercept, the coefficients and all the
 #' additive effects, solved jointly and exactly in one system under the prior of
-#' the effects (an exactly rank-deficient design is refused with an error of class
-#' \code{"lame_design_rank"} that names the aliased columns), and the rows of the
+#' the effects (a design whose columns are aliased, or equal to a relative 1e-5, is
+#' refused with an error of class \code{"lame_design_rank"} that names the aliased
+#' columns and the one to drop: the iteration comes to rest only while the cross
+#' products of the covariates keep about six digits), and the rows of the
 #' latent factors. It runs in two stages, the posterior mode and the variational
 #' posterior started from it, described in \strong{Empirical-Bayes estimator} and
 #' \strong{Variational posterior} below. \code{tol} and \code{max_iter} set the stopping rules and the
@@ -3544,10 +3707,17 @@
 #' node-covariate coefficients are fixed effects of the prior mean, as in the
 #' MCMC model); the factor block is the penalised ridge above, whose scales are
 #' updated by EM from the posterior second moments of the factors, an undirected
-#' fit's too, except that a bipartite fit holds its receiver factor at unit scale,
-#' the prior of its variational stage below, and updates only the sender scales
-#' (with both scales free the product can move along \eqn{U c}, \eqn{V / c} at
-#' almost no cost and the mode drifts). At every
+#' fit's too, except that a bipartite fit holds the factor of one mode at unit scale,
+#' the prior of its variational stage below, and updates only the scales of the
+#' other (with both scales free the product can move along \eqn{U c}, \eqn{V / c} at
+#' almost no cost and the mode drifts). The mode held at unit scale is the one
+#' with fewer actors; with as many actors in each, the one whose observed cells
+#' have the larger sorted means by actor (then the larger sorted second
+#' moments). The fit therefore does not depend on which mode the data put in
+#' the rows: the fit of \code{t(Y)}, with the dyadic covariates transposed and
+#' \code{Xrow} and \code{Xcol} exchanged, is the transpose of the fit of
+#' \code{Y}, standard errors, bootstrap and refits included (the fit records a
+#' transposition in \code{fit$orientation}). At every
 #' reweighting step the intercept, the coefficients and all the effects are
 #' solved jointly and exactly from dyad-level sums, in one dense system with no
 #' centring step. (2) \eqn{\Sigma_{ab}}{Sigma_ab} is updated by an EM step from the
@@ -3646,7 +3816,8 @@
 #' sender and receiver position of an actor (the sampler's prior is a full
 #' \eqn{2R \times 2R} matrix: the scale carries one dimension of its
 #' uncertainty, see below); a bipartite fit has the priors of its sampler, the
-#' receiver factor at unit scale and, for the sender columns, the scales of
+#' factor of the mode held at unit scale (above) at unit scale and, for the
+#' columns of the other, the scales of
 #' \eqn{P = U G V'} with standard normal \eqn{G}: the sender rows seen by the
 #' likelihood have covariance \eqn{G'G}, a Wishart matrix with \eqn{R} degrees of
 #' freedom, and the scales of the columns are its ordered eigenvalues, which
@@ -3719,7 +3890,9 @@
 #' one actor: those rates carry the latent product and the count noise, so the scale lies
 #' above the effect variance, and the sampler's weight of \eqn{\mathrm{round}(4 + 3 n / 100)}
 #' actors would pull the estimate towards it;
-#' the factors have the priors of the binary fit. The variance of the noise \eqn{v_e} is a
+#' the factors have the priors of the binary fit. A directed network in which only \eqn{m \le 3}{m <= 3} actors are
+#' observed as senders, or as receivers, takes the weight \eqn{5 - m}{5 - m}: at one actor the update of the covariance
+#' has no fixed point there and the variance of that side would grow without bound. The variance of the noise \eqn{v_e} is a
 #' hyperparameter, estimated as the covariance of the effects is, by type-II maximum
 #' likelihood: it is the value that maximises the Laplace marginal likelihood of the model
 #' (\code{fit$eb$log_marginal}, the mode of the effects and the factors solved at that
@@ -3771,8 +3944,8 @@
 #' plug-in mean, as the samplers report it; the posterior predictive mean of a count is not
 #' finite in this model, and \code{plug_in = FALSE} returns the value the integration over the
 #' predictor gives, \eqn{e^{m + (v + v_e) / 2}}{exp(m + (v + ve) / 2)}).
-#' A network without a count above zero has no finite log rate and is refused (class
-#' \code{"lame_als_separation"}). The coefficients carry the samplers' Zellner prior, as those of
+#' A network whose observed counts are all equal is refused, as on every route (class
+#' \code{"lame_constant_network"}). The coefficients carry the samplers' Zellner prior, as those of
 #' a binary fit do, so a covariate that the counts do not bound (one of one sign that is non-zero
 #' only where every count is zero) gets a finite coefficient and a standard error from the prior,
 #' and the fit warns (class \code{"lame_als_separation"}) and records it in
@@ -3795,9 +3968,10 @@
 #' standard error of a covariate that is the same in the two cells of a dyad is not understated
 #' (\code{fit$eb$pair} records the correlation, its precision, the number of pairs and the
 #' cross weights). The pair stage costs 13 to 22 evaluations of the pair probability of every
-#' dyad; \code{dcor = FALSE} leaves it out and keeps the post hoc moment estimate of the
-#' correlation of the latent errors (\code{fit$rho_working} holds it in either case). Undirected
-#' and bipartite networks have no pair of cells.
+#' dyad; \code{dcor = FALSE} leaves it out: the model has no dyadic correlation and
+#' \code{fit$VC["rho"]} is 0, as in a sampler fit with \code{dcor = FALSE}, while the correlation
+#' of the working residuals of the pairs is kept in \code{fit$rho_working} (which holds it in either
+#' case). Undirected and bipartite networks have no pair of cells.
 #'
 #' \strong{Evidence for counts.} Against the sampler (29 simulated count networks of 30 to
 #' 50 actors, one and four periods; directed, bipartite and undirected, ranks 0 to 3, mean counts
@@ -3866,7 +4040,8 @@
 #' with the scale that \code{ame()} and \code{lame()} give a normal response, the mean variance of the row and the column means
 #' of the centred response. That scale carries the noise and the latent product and lies above the effect variance, so the
 #' prior has the weight of one actor once the shorter side of the network has more actors than the sampler's weight
-#' \eqn{\mathrm{round}(4 + 3 n / 100)}{round(4 + 3 n / 100)} (\eqn{n} the row actors), and the sampler's weight otherwise. The coefficients are flat, and the node
+#' \eqn{\mathrm{round}(4 + 3 n / 100)}{round(4 + 3 n / 100)} (\eqn{n} the actors of the larger mode), and the sampler's weight otherwise (at least \eqn{5 - m}{5 - m} in a directed network
+#' with only \eqn{m \le 3}{m <= 3} actors observed as senders, or as receivers, where the update has no fixed point at a smaller weight). The coefficients are flat, and the node
 #' covariates are fixed effects of the prior mean of the effects. The variance of the noise \eqn{s^2}{s2} is a hyperparameter with the
 #' sampler's inverse-gamma prior of one degree of freedom on the scale \code{prior$s20}, by default the variance of the
 #' observed responses. \eqn{s^2}{s2} and \eqn{\Sigma_{ab}}{Sigma_ab} are the fixed points of the EM images that the samplers draw from
@@ -3890,10 +4065,10 @@
 #' the pair, the cavity weights of the factor scale are those of the pair density integrated over the predictors, and
 #' \eqn{\rho}{rho} takes its posterior mean under the fast route's prior (density proportional to \eqn{1 - \rho^2}{1 - rho^2}), computed on a
 #' fine grid from the sufficient statistics of the pairs and not by a quadratic approximation. The variance of the noise is estimated from
-#' the whitened pairs. The value is \code{fit$rho} (\code{fit$VC["rho"]}), its posterior standard deviation and method are in
+#' the whitened pairs. The value is \code{fit$VC["rho"]}, its posterior standard deviation and method are in
 #' \code{fit$rho_estimation}, and the record of the pair model in \code{fit$eb$pair}. \code{dcor = FALSE} fits independent
-#' cells and reports the correlation of the residuals of the pairs as before; undirected and bipartite networks have no
-#' pairs.
+#' cells with no dyadic correlation (\code{fit$VC["rho"]} is 0) and keeps the correlation of the residuals of the pairs in
+#' \code{fit$rho_working}; undirected and bipartite networks have no pairs.
 #'
 #' \strong{Standard errors of normal fits.} \code{vcov()} is the Laplace covariance of the coefficients jointly with the
 #' effects and the factors, built from the information of the Gaussian cell: the weight \eqn{1 / s^2}{1 / s2} and the cross weight of the
@@ -3906,7 +4081,11 @@
 #' 12 periods at ranks 0 and 2, and 120 actors with 4 periods at rank 2; a dyadic covariate, a row and a column covariate, dyadic
 #' correlation 0.3) the 95 percent Laplace intervals covered the dyadic coefficient in 0.943 of the panels (cells 0.915 to
 #' 0.965), the row and column covariates in 0.959 and 0.956 (0.935 to 0.975) and the intercept in 0.950 (0.935 to 0.955); the Monte Carlo
-#' standard error of a pooled figure is 0.007 and of a cell 0.015 to 0.020.
+#' standard error of a pooled figure is 0.007 and of a cell 0.015 to 0.020. The intervals of the variance of the noise and of
+#' the dyadic correlation were checked the same way on 11,200 simulated networks (200 a cell: 30 and 60 actors, ranks 0 to 2, a
+#' product from far below to far above the signal threshold, dyadic correlation 0, 0.5 and 0.9, and fits without dyadic
+#' correlation): the 95 percent interval of \eqn{\rho}{rho} covered the truth in 0.94 to 0.995 of the networks of a cell, and that of
+#' the variance of the noise in 0.945 to 0.995, but for one cell at 0.895 (30 actors at rank 2 with the product at the threshold).
 #'
 #' \strong{Choosing the rank of a normal fit.} \code{fit$eb$log_marginal} is the Laplace approximation to the log marginal
 #' likelihood of the independent-cell model at the posterior mode, solved from the variational state with the variance of
@@ -3928,11 +4107,9 @@
 #' the centred product in 94 to 98\% of the cells of weak rank-2 products (column scale 0.35; normal, binary and count
 #' networks of 25 to 60 actors, 100 to 200 networks each).
 #' The dynamic estimator of a normal panel (\code{lame(method = "als")} with \code{dynamic_ab}, \code{dynamic_beta} or
-#' \code{dynamic_uv}) records the same statistic in \code{fit$eb$information} and withholds the product: \code{fit$U},
-#' \code{fit$V}, \code{fit$UVPM} and the positions are \code{NA} and \code{fit$eb$product_withheld} records why, with the same
-#' threshold for static factors and 1.3 per loading of a period for moving positions (the products of every period:
-#' \code{fit$UVPM}, \code{fit$Omat}, \code{fit$Oarr} and the positions with their standard deviations); it has no rank
-#' evidence, so its record has none.
+#' \code{dynamic_uv}) records the same statistic in \code{fit$eb$information} and reports a product below the threshold
+#' with its cell errors, noting it in \code{fit$eb$product_weak} (the same threshold for static factors and 1.3 per loading of
+#' a period for moving positions).
 #'
 #' \strong{Scale of a normal response.} The iteration works in the units of the response: its tolerance is relative to the
 #' standard deviation of the response and the floors of the variances are relative to its variance. The priors of the factors
@@ -3944,7 +4121,7 @@
 #' the effects and the product of \code{c * y} are \code{c} (or \code{c^2}) times those of \code{y} to 1e-13 for \code{c} of
 #' 1e-3 and 1e3, an undirected panel without factors to 5e-5 (its stop rule), and the standard errors, which carry two refits
 #' of the scale of the factors, to 1e-3. A response
-#' without variation is refused with the remedy (class \code{"lame_als_data"}); one with a standard deviation outside 1e-6
+#' without variation is refused (class \code{"lame_constant_network"}); one with a standard deviation outside 1e-6
 #' to 1e8, beyond the conditioning of the compiled updates, is fitted in units of its standard deviation and returned in
 #' its own units (\code{fit$meta$response_scale} records the divisor).
 #'
@@ -3995,13 +4172,14 @@
 #' predictors). The kernels split their cells and pairs over OpenMP threads where
 #' the platform has them: by default as many as the cores left free
 #' (\code{getOption("lame.cores")} if set and otherwise all cores but one, at
-#' most 8; while the chains of \code{\link{ame}}
+#' most 8 and at most \code{OMP_NUM_THREADS} when that is a positive whole
+#' number; while the chains of \code{\link{ame}}
 #' or \code{\link{lame}} run, the share of a chain, at most 4), and
 #' \code{options(lame.als_threads = k)} sets \code{k}; the estimates do not
 #' depend on it. Threads and workers together stay within 2 while \code{R CMD check}
 #' runs and within \code{OMP_THREAD_LIMIT} when that is a positive whole number. The starts of \code{multistart} and the replicates of a
 #' bootstrap run on forked workers on Unix, at most one per start or replicate,
-#' as many as the cores left free up to 8 (up to \code{k} with
+#' as many as the cores left free up to 8 and up to \code{OMP_NUM_THREADS} (up to \code{k} with
 #' \code{options(lame.cores = k)}), and one after another on Windows and inside a
 #' forked process; the estimates do not depend on the number of workers. In
 #' a forked worker
@@ -4080,7 +4258,7 @@
 #' message that says the rank did not converge. The fit is the one of the rank it reached: \code{fit$R} is that
 #' rank, \code{fit$R_requested} the rank asked for, \code{fit$eb$retirement} the record, and
 #' the evidence, the standard errors and the factors are those of the effective rank;
-#' the fit says so with a warning of class \code{"lame_als_retirement"} when it is made, and
+#' the fit says so with a message of class \code{"lame_als_retirement"} when it is made, and
 #' \code{print()} and \code{summary()} say what was retired. A fit that still does not settle
 #' with no column left, or that ran out of a \code{max_iter} below the default of 200 (a bound
 #' the caller chose: the iteration may only need more steps, so it is not reduced in rank), is
@@ -4095,18 +4273,18 @@
 #'
 #' A rank that settles with columns that carry no product (every cell of \eqn{u_k v_k'} below
 #' \eqn{10^{-4}} on the scale of the linear predictor, or \eqn{10^{-4}} standard deviations of the
-#' response for a normal fit, whose product is in the units of the response) is not refitted: its estimates, standard
-#' errors and variance components are those of the rank asked for, which carry the uncertainty of
-#' a product at the scale of its prior, as a variance component estimated at zero does. Only the
-#' report changes: the empty columns leave \code{fit$U}, \code{fit$V} and their standard errors
-#' (with no column left, \code{fit$UVPM} too), \code{fit$R} counts the columns kept,
-#' \code{fit$eb$retirement} records them with the reason \code{"no product"}, and the warning of
-#' class \code{"lame_als_retirement"} says so. A column of a two-mode fit that carries no product
-#' for 20 accepted variational iterations is held at zero with its scale fixed, so that its rank
-#' settles.
+#' response for a normal fit, whose product is in the units of the response) is not kept: the next
+#' rank down is fitted, one rank at a time, until a rank holds all its columns. A fit that keeps
+#' \eqn{k} columns is so the rank-\eqn{k} fit (with no column left, the fit of \code{R = 0}) in every
+#' estimate, standard error and variance component, and \eqn{k} is the highest rank up to \code{R}
+#' whose own fit holds all its columns: asking for a higher rank never returns fewer factors.
+#' \code{fit$R} counts the columns kept, \code{fit$eb$retirement} records the
+#' ranks passed with the reason \code{"no product"}, and a message of class
+#' \code{"lame_als_retirement"} says so. A column of a two-mode fit that carries no product
+#' for 20 accepted variational iterations is held at zero, so that its rank settles and the rule applies.
 #'
 #' A fit that keeps fewer multiplicative dimensions than were requested (\code{fit$R} below
-#' \code{fit$R_requested}) says so with a warning of class \code{"lame_als_retirement"}, which
+#' \code{fit$R_requested}) says so with a message of class \code{"lame_als_retirement"}, which
 #' \code{print()} and \code{summary()} repeat: how many dimensions were requested and kept, and why. For a
 #' binary fit it adds that a multiplicative structure too weak for the fast route to resolve may
 #' remain, which the standard errors do not account for, and that \code{method = "mcmc"} resolves
@@ -4172,8 +4350,8 @@
 #' The joint solve is dense, so the cost grows with the cube of the number of
 #' actors.
 #' An actor without a tie (or without a
-#' non-tie) on a side keeps a finite, shrunken effect and stays in the fit, so
-#' there is no \code{fit$not_estimated}. A fit with a latent product reports
+#' non-tie) on a side keeps a finite, shrunken effect and stays in the fit.
+#' A fit with a latent product reports
 #' its intercept, effects and positions in the identified form the samplers
 #' store: \code{U} and \code{V} are centred over the actors, and the row,
 #' column and grand means the product loses go to \code{a}, \code{b} and the
@@ -4218,22 +4396,33 @@
 #' the effects at mean zero over the observed actors, the intercept taking the
 #' means. No constraint ties the effects to the covariates. The coefficients are named after the covariate with the suffix
 #' \code{_row} or \code{_col} (\code{_node} for a symmetric network).
-#' Time-varying node covariates are summarised by their per-actor mean; if a
-#' node covariate varies within actor over time the discarded within-actor
-#' variation triggers a warning.
+#' Time-varying node covariates are summarised by their per-actor mean, taken
+#' over the actor's observed cells (those it sends for \code{Xrow}, those it
+#' receives for \code{Xcol}, both for a symmetric network), so that a period in
+#' which the actor has no observed cell does not enter; a
+#' node covariate that varies within actor over time is stated in a message of
+#' class \code{"lame_als_node_mean"} (\code{lame(method = "als")} with the
+#' covariate's block in \code{dynamic_beta} uses the period values). A period
+#' with no observed cell (class \code{"lame_als_empty_period"}) or, for a binary
+#' panel, with one observed value only (class \code{"lame_als_constant_period"})
+#' is stated in a message too: it adds nothing to the fit, and the fit is that of
+#' the other periods.
 #'
 #' \strong{Missing covariates.} As in \code{\link{ame}} and \code{\link{lame}},
 #' a cell whose dyadic covariate, sender covariate or receiver covariate is
 #' missing in its period is unobserved: it is set to \code{NA} in \code{Y}
 #' before the fit, a message gives the number of cells, and the coefficients
 #' are estimated from the complete cells. A missing value is not modelled as
-#' 0, which biases the coefficient of a covariate that is not centred. A
+#' 0, which biases the coefficient of a covariate that is not centred: the
+#' fitted value of such a cell is computed at the covariate's average over
+#' the observed cells of its period. A
 #' missing value on the diagonal of a square unipartite covariate is not
 #' counted, since the diagonal is unobserved anyway. In an undirected fit
 #' (\code{symmetric = TRUE}) a dyad has one covariate value: a hole in one
 #' triangle of a dyadic covariate is filled from the other triangle, and a
 #' dyad missing in both is unobserved. The per-actor mean of a node covariate
-#' runs over the periods in which it is observed. An actor missing a node
+#' runs over the actor's observed cells, which leaves out the periods in which
+#' the covariate is missing. An actor missing a node
 #' covariate in every period has no
 #' observed cell on that side: the fit leaves its effect there to the prior,
 #' and an actor with no observed cell on either side is left out of the fit
@@ -4268,9 +4457,9 @@
 #' \code{R > 0} the objective is non-convex; use \code{multistart} to guard
 #' against local optima.
 #'
-#' A binary network whose observed cells are all ties or all non-ties has no finite
-#' intercept, which is unpenalized, and is refused (class \code{lame_als_separation}); use
-#' \code{ame()} or \code{lame()} with proper priors for such data. Covariates that separate
+#' A network whose observed cells are all equal (for a binary network, all ties or all
+#' non-ties) has no relational variation to model and is refused, as on every route (class
+#' \code{lame_constant_network}). Covariates that separate
 #' the ties from the non-ties are held finite by the coefficient prior, and the fit warns.
 #'
 #' \strong{Uncertainty.} Every fit reports Laplace standard errors for every coefficient
@@ -4285,6 +4474,22 @@
 #' eigenvalue keep their errors. \code{bootstrap = N} adds bootstrap errors for the
 #' coefficients (see \code{\link{ame_als_bootstrap}}).
 #'
+#' The intervals of the variance components were checked on simulated networks with a known truth
+#' (200 a cell; for normal fits see \strong{Standard errors of normal fits}). Binary networks of 50 and
+#' 100 actors at ranks 0 and 1: the 95 percent intervals held \code{va} in 0.94 to 0.98 of the networks,
+#' \code{cab} and \code{vb} in 0.92 to 0.96 and \code{rho} in 0.90 to 0.96. At rank 2 with a strong
+#' product a small binary network leaves less for the variances, which the fit then reads low: at 50
+#' actors the intervals held \code{va}, \code{cab} and \code{vb} in 0.84 to 0.91 and \code{rho} in 0.94,
+#' 0.90 and 0.70 at a dyadic correlation of 0, 0.5 and 0.8; at 100 actors in 0.92 to 0.94 and (\code{rho})
+#' 0.89 and 0.80. For such a fit the bootstrap is the tighter route (\code{bootstrap = N}; coverage in
+#' \code{\link{ame_als_bootstrap}}). Count networks of 40 actors at ranks 0 to 2: 0.92 to 0.98 for every
+#' row when the counts are little dispersed (a latent variance of 0.3) and 0.90 to 0.98 when they are widely
+#' dispersed (1 and 4), except \code{ve} at rank 2 under wide dispersion: the product is then only partly
+#' recovered and the fit reads \code{ve} high, its interval holding it in 0.87 (latent variance 1) and 0.79
+#' (4) of the networks, where the interval of the sampler (\code{\link{ame}}) held it in 0.96. Panels with moving effects (\code{lame(method = "als")} with \code{dynamic_ab}) of 30 actors and
+#' six periods: \code{rho} of a normal panel in 0.905 to 0.93 and \code{ve} in 0.94 to 0.98, \code{rho} of
+#' a binary panel of 40 actors in 0.94.
+#'
 #' @param Y a square (unipartite) or rectangular (bipartite) relational matrix.
 #'   A cross-sectional \pkg{netify} object is also accepted and converted with
 #'   \code{netify::to_lame()}; when \code{family} or \code{mode} is omitted,
@@ -4293,6 +4498,10 @@
 #'   none as receiver; bipartite: a row or a column with none), counting a cell
 #'   left unobserved by a missing covariate as unobserved, is left out of the fit:
 #'   a message names it and \code{fit$dropped_actors} lists it.
+#'   An actor observed on one side only (unipartite: only as sender or only as
+#'   receiver) stays in the fit, and a message names it. A cell whose
+#'   covariate is missing is treated as unobserved, and a message counts those
+#'   cells.
 #' @param Xdyad an \code{n_row x n_col} matrix or \code{n_row x n_col x pd}
 #'   array of dyadic covariates, or \code{NULL}. A 2-D matrix is wrapped as a
 #'   single slice named after the argument expression, so
@@ -4308,7 +4517,8 @@
 #'   increases. Comparing against an \code{R = 0} fit is a useful check on
 #'   whether the covariate story is being driven by the latent rank.
 #' @param family one of \code{"normal"}, \code{"binary"}, or
-#'   \code{"poisson"}. The ordinal family is MCMC-only.
+#'   \code{"poisson"}. The ordinal family is MCMC-only. Not given, a logical
+#'   \code{Y} is fitted as \code{"binary"} and any other \code{Y} as \code{"normal"}.
 #' @param mode \code{"unipartite"} (square) or \code{"bipartite"} (rectangular).
 #' @param symmetric logical; fit a symmetric (undirected) model. Unipartite only.
 #'   Every dyadic covariate slice must be symmetric: an asymmetric one is an
@@ -4346,20 +4556,21 @@
 #'   coefficients, the additive effects and the observed product cells by less
 #'   than \code{tol} (in standard deviations of a normal response) and the
 #'   hyperparameters by less than \code{10 * tol} (\code{100 * tol} at
-#'   \code{R = 0} or with \code{options(lame.eb_scale = "plugin")}), or, along a
-#'   flat direction, moves them by less than \code{100 * tol} while raising the
-#'   objective by under 1e-8 of its size; that stage uses at least \code{1e-8}.
+#'   \code{R = 0} or with \code{options(lame.eb_scale = "plugin")}); that stage
+#'   uses at least \code{1e-8}.
 #'   The sweeps inside a reweighting step stop on a relative change of the
 #'   penalized residual sum of squares below \code{min(tol, 1e-8)}.
 #' @param link link of a \code{binary} fit: \code{"probit"} (default; matches \code{\link{ame}}/\code{\link{lame}})
 #'   or \code{"logit"}. \code{poisson} always uses the log link;
 #'   ignored otherwise.
-#' @param linear_solver solver for the regression block: \code{"eigen"}
+#' @param linear_solver solver for the least-squares regression block of a
+#'   normal fit: \code{"eigen"}
 #'   (default) eigendecomposes the normal equations; \code{"qr"} uses a QR
 #'   factorisation of the observed design, which is more stable for
 #'   ill-conditioned covariates; \code{"auto"} picks \code{"qr"} when the design
-#'   is ill-conditioned but full rank. All give the same answer for
-#'   well-conditioned designs.
+#'   is ill-conditioned but full rank. All give the same answer, to the
+#'   convergence tolerance, for well-conditioned designs. Binary and count fits
+#'   estimate their coefficients in the variational step, which has one solver.
 #' @param multistart for \code{R > 0} (a non-convex objective), \code{"none"}
 #'   (default) fits from a single deterministic start; \code{"cheap"} (4 starts)
 #'   and \code{"full"} (8 starts) also try random low-rank starts and keep the
@@ -4404,11 +4615,14 @@
 #'   across the starts can be read from the fit. Reproducible given
 #'   \code{seed}; the global RNG stream is left unchanged.
 #' @param verbose logical; print progress (default \code{TRUE}).
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @param seed random seed (default \code{6886}) for the random starts of
 #'   \code{multistart = "cheap"} / \code{"full"}; the caller's random number
 #'   state is restored afterwards. The fit itself is
 #'   deterministic, so with \code{multistart = "none"} the point estimate does
-#'   not depend on it.
+#'   not depend on it. \code{seed = NULL} draws one seed from the session's
+#'   random numbers (so a \code{set.seed()} before the call governs it) and
+#'   records it in the fit's call, so \code{update()} reruns the same starts.
 #' @param dcor logical; whether a directed binary probit, Poisson or normal fit models the
 #'   dyadic correlation of the latent errors of the two cells of a dyad, as
 #'   \code{\link{ame}} and \code{\link{lame}} do with their \code{dcor = TRUE}.
@@ -4418,8 +4632,12 @@
 #'   probit observation, \code{fit$VC["rho"]} is the correlation of that model, and the
 #'   factors, the standard errors and the predictions are those of the model
 #'   (see \strong{Dyadic correlation} in Details). \code{dcor = FALSE} fits
-#'   independent cells and reports the correlation of the pairs of cells at the
-#'   fitted predictor. A
+#'   independent cells on every family and route, as the samplers'
+#'   \code{dcor = FALSE} does: \code{fit$VC["rho"]} is 0, \code{summary()},
+#'   \code{print()} and \code{confint()} show no \code{rho}, \code{simulate()}
+#'   and \code{gof()} draw the two cells of a dyad independently, and the
+#'   residual correlation of the pairs of cells is kept in
+#'   \code{fit$rho_working}. A
 #'   directed count fit takes the pairs at its fitted state (see
 #'   \strong{Dyadic correlation of counts} in Details), and a directed normal
 #'   fit takes the two cells of a dyad as one bivariate normal observation, in
@@ -4450,8 +4668,8 @@
 #'
 #' @return An object of class \code{"ame_als"}: a list with the point
 #'   estimates. When \code{R > 0} the fitted multiplicative surface is
-#'   exposed as \code{UVPM} (\code{U L U'} for symmetric fits, which also
-#'   carry it as \code{ULUPM}; \code{U V'} otherwise), matching the slot
+#'   exposed as \code{UVPM} (\code{U L t(U)} for symmetric fits, which also
+#'   carry it as \code{ULUPM}; \code{U t(V)} otherwise), matching the slot
 #'   names on MCMC fits. \code{fit$YPM} and \code{fit$fitted} hold the plug-in
 #'   fitted values, the response mean at the fitted predictor (for a binary fit
 #'   the plug-in probability), as a list with one matrix per period (a list of
@@ -4460,7 +4678,7 @@
 #'   expectation over the posterior of the predictor), as a single matrix for
 #'   \code{ame_als()}, as \code{\link{fitted.ame_als}} describes.
 #'   estimates \code{mu}, \code{beta}, \code{a}, \code{b}, \code{U}, \code{V}
-#'   (\code{L} for symmetric models), the linear predictor \code{EZ},
+#'   (the vector of eigenvalues \code{L} for symmetric models), the linear predictor \code{EZ},
 #'   response-scale \code{fitted} values, working-scale \code{residuals},
 #'   convergence information, and the variance-component vector \code{VC}.
 #'   Every fit also carries the uncertainty of
@@ -4476,7 +4694,14 @@
 #'   the effect covariance, the inverse-gamma posterior of a normal noise
 #'   variance less the effective number of mean parameters, the
 #'   marginal-likelihood profile of a count noise variance and the pair
-#'   likelihood of rho; intervals on the log scale for variances (centred
+#'   likelihood of rho; in a normal fit the noise variance and rho are
+#'   estimated together, so the sd of each carries the factor
+#'   \eqn{\sqrt{1 + \rho^2}}{sqrt(1 + rho^2)} over its sd with the other held
+#'   fixed, and where the product is below the signal threshold both intervals
+#'   reach as far as the reading with the product's spectral degrees of
+#'   freedom; the interval of rho also reaches the reading with the covariance
+#'   of the two product cells of a dyad, which the fit holds at zero;
+#'   intervals on the log scale for variances (centred
 #'   at the median for the effect variances, whose values are posterior
 #'   means), the Fisher z scale for rho and score-type, inside its bound,
 #'   for cab;
@@ -4572,18 +4797,15 @@
 #'   \code{n_pairs}, the nodes a side of the quadrature \code{quad} (zero for a normal pair, which has none), the rules
 #'   the quadrature was refined to after a stall \code{refined} (empty where it was not) and the
 #'   expected cross weights of the pairs; \code{retirement}, present only when columns were retired: a list
-#'   with the \code{requested_rank}, the \code{effective_rank} (the columns reported), the
-#'   \code{fitted_rank} and its \code{empty_columns} (columns without product dropped from the report,
-#'   whose fitted state is kept in \code{dropped}), whether the fit
+#'   with the \code{requested_rank}, the \code{effective_rank} (the rank of the fit), whether the fit
 #'   of the effective rank \code{settled}, and \code{steps}, one record per
-#'   retired column (the \code{rank} it was retired at, its \code{column},
+#'   step down in rank (the \code{rank} it was taken at, its \code{column},
 #'   its \code{strength} and \code{share} of the strongest column, and the
 #'   \code{stage}, \code{termination} and \code{iterations} of the iteration that did not settle, and
 #'   the \code{reason}: \code{"lower bound"}, the next rank down scored at least as high, or
 #'   \code{"not formed"}, the rank scored higher but its estimates could not be formed, or
 #'   \code{"bootstrap"}, the rank scored higher but the call asks for a bootstrap, which needs a settled fit,
-#'   or \code{"no product"}, the columns of a settled rank carry no product and are dropped from the report
-#'   with no refit, \code{refit = FALSE});
+#'   or \code{"no product"}, columns of a settled rank carry no product, so the next rank down (\code{to}) was fitted);
 #'   \code{unsettled}, present only when the fit is the last iterate of a rank that did not
 #'   settle: its \code{rank}, \code{iterations}, \code{stage}, \code{termination}, and the lower
 #'   bounds of that rank (\code{elbo}) and of the next rank down (\code{elbo_lower}, \code{NA}
@@ -4637,7 +4859,7 @@
 #'       the fitted model (\strong{Dyadic correlation}), and
 #'       \code{rho_estimation} holds its posterior standard deviation and
 #'       \code{method = "variational pair likelihood"}. For a directed binary
-#'       fit with \code{dcor = FALSE}, this is
+#'       logit fit (the logit link has no pair model), this is
 #'       the Gaussian copula correlation estimated from the paired binary
 #'       likelihood at the reported marginal probabilities. With a probit
 #'       link it is the latent error correlation. The working-residual
@@ -4645,14 +4867,16 @@
 #'       records the number of reciprocal pairs, likelihood, and boundary or
 #'       unidentified state. Without informative reciprocal pairs \code{rho}
 #'       is \code{NA} and conditional network simulation is refused. A directed
-#'       count fit with \code{dcor = FALSE} estimates the latent correlation from the weighted count covariance
+#'       count fit without its pair stage (no overdispersion) estimates the latent correlation from the weighted count covariance
 #'       identity \eqn{\mathrm{cov}(Y_{ij}/\mu_{ij}-1,Y_{ji}/\mu_{ji}-1) = e^{\rho v_e}-1}
 #'       (independent Poisson noise contributes to the marginal variances but
 #'       not this covariance); with \code{dcor = TRUE} it estimates the
 #'       correlation from the pairs, see \strong{Dyadic correlation of counts}.
 #'       With zero latent variance, correlation is
-#'       unidentified and independent count simulation remains valid. A normal
-#'       fit with \code{dcor = FALSE} uses the reciprocal residual correlation.}
+#'       unidentified and independent count simulation remains valid. With
+#'       \code{dcor = FALSE} the model has no dyadic correlation on any family:
+#'       \code{rho} is 0, as in the samplers, and the residual correlation of the
+#'       pairs is kept in \code{rho_working}.}
 #'     \item{\code{ve}}{residual variance on the model's own scale, the
 #'       quantity of the MCMC posterior-mean \code{s2}. For a normal fit it is
 #'       the fitted variance of the noise (see \strong{Normal data}). For a
@@ -4683,7 +4907,10 @@
 #'   \code{\link{ame}} for the full MCMC estimator.
 #'
 #' @examples
-#' Y <- matrix(rnorm(400), 20, 20); diag(Y) <- NA
+#' # a network with one multiplicative dimension
+#' set.seed(1)
+#' u <- rnorm(20); v <- rnorm(20)
+#' Y <- outer(u, v) + matrix(rnorm(400), 20, 20); diag(Y) <- NA
 #' fit <- ame_als(Y, R = 1, family = "normal", verbose = FALSE)
 #' coef(fit)
 #'
@@ -4694,8 +4921,9 @@
 #'   \code{\link{confint.ame_als}}, \code{summary}, \code{print}) then report the
 #'   bootstrap standard errors and intervals of the coefficients; a quantity the
 #'   bootstrap gives none for keeps its analytic error, and
-#'   \code{fit$bootstrap$se_source} names it with the reason. At least 30
-#'   replicates are needed: a smaller positive number is an error of class
+#'   \code{fit$bootstrap$se_source} names it with the reason. At least 40
+#'   replicates are needed (the ends of a 95\% interval from fewer than 39 are
+#'   the smallest and largest replicate): a smaller positive number is an error of class
 #'   \code{"lame_als_bootstrap_replicates"} raised before anything is fitted. A
 #'   bootstrap that cannot run on the fitted model (too few valid replicates,
 #'   for example) leaves the fit with its analytic standard errors and a message
@@ -4707,12 +4935,13 @@
 #'   The block scheme gives no replicate standard error for the parameters that
 #'   resampling time slices cannot vary (the node-covariate coefficients and the
 #'   variance components of the actor effects, among others), which keep their
-#'   analytic errors; on a panel too short for ten blocks it runs the parametric
-#'   scheme, with a message. See \code{\link{ame_als_bootstrap}}.
+#'   analytic errors; on a panel too short for ten blocks it is refused before
+#'   anything is fitted. See \code{\link{ame_als_bootstrap}}.
 #' @param bootstrap_block_length integer: block length for the block
 #'   bootstrap; only used when \code{bootstrap_type = "block"}.
-#' @param bootstrap_seed optional integer seed for the bootstrap (the point
-#'   fit uses \code{seed}).
+#' @param bootstrap_seed optional integer seed for the bootstrap; \code{NULL}
+#'   (the default) uses \code{seed}, so the same call gives the same bootstrap.
+#'   The seed used is kept in \code{fit$meta$bootstrap_seed}.
 #'
 #' @section Coverage relative to \code{\link{ame}} / \code{\link{lame}}:
 #' The ALS estimator is a fast empirical-Bayes estimator. It covers most
@@ -4738,7 +4967,7 @@
 #'     \code{\link{lame}}, and their coefficients are prior means of the
 #'     effects, as in \code{\link{lame_als}}; a node coefficient selected by
 #'     \code{dynamic_beta} moves over the periods. A dynamic normal fit whose latent product the
-#'     data do not determine withholds it (\code{fit$eb$product_withheld}; see \strong{Choosing the rank of a
+#'     data barely determine reports it with its cell errors (\code{fit$eb$product_weak}; see \strong{Choosing the rank of a
 #'     normal fit} in \code{\link{ame_als}}). Changing actor
 #'     composition requires row and column names on every slice so actors can
 #'     be aligned; the fit treats an absent actor-period as a free AR state.
@@ -4753,8 +4982,9 @@
 #'     entries of \code{\link{lame}} in their EM. Any other entry of the
 #'     samplers' \code{prior} list is an error of class \code{"lame_prior_unused"},
 #'     on these routes and through \code{ame(..., method = "als")}, which passes
-#'     \code{prior} on; \code{g = ...} is MCMC-only, and that dispatcher warns
-#'     that it ignores it. The
+#'     \code{prior} on; \code{g}, the prior scale of the samplers' coefficients,
+#'     is refused by \code{ame()} and \code{lame()} with \code{method = "als"}
+#'     (class \code{"lame_als_model_argument"}). The
 #'     empirical-Bayes fits apply the default additive-effect prior of
 #'     \code{\link{ame}} / \code{\link{lame}} with its covariance estimated.
 #'     The coefficients of a binary or count fit carry the Zellner prior of the samplers (unit information on the centred design, the intercept flat), so the fast fit and \code{ame()} / \code{lame()} at their default prior apply the same coefficient prior; a normal fit has none, since its likelihood bounds every coefficient of a full-rank design.
@@ -4772,7 +5002,7 @@
 #' bootstrap intervals when present, Wald intervals otherwise), \code{predict},
 #' \code{fitted}, \code{residuals}, \code{summary}, \code{print},
 #' \code{nobs}, \code{\link{simulate.ame_als}},
-#' \code{\link{gof_plot.ame_als}}, \code{\link{ab_plot.ame_als}},
+#' \code{\link{gof_plot}}, \code{\link{ab_plot}},
 #' \code{\link{uv_plot}}, \code{\link{latent_positions}}.
 #'
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
@@ -4798,108 +5028,30 @@ ame_als <- function(
 	verbose = TRUE,
 	seed = 6886,
 	dcor = !symmetric,
-	prior = NULL
+	prior = NULL,
+	...
 ) {
-	family_missing <- missing(family)
-	mode_missing <- missing(mode)
-	symmetric_missing <- missing(symmetric)
-	dcor_given <- !missing(dcor)
-	xdyad_name <- .ae_dyad_expr_name(substitute(Xdyad))
-	netify_input <- .lame_prepare_netify_input(
-		Y = Y,
-		Xdyad = Xdyad,
-		Xrow = Xrow,
-		Xcol = Xcol,
-		mode = mode,
-		family = family,
-		mode_missing = mode_missing,
-		family_missing = family_missing,
-		symmetric = symmetric,
-		symmetric_missing = symmetric_missing,
-		longitudinal = FALSE,
-		caller = "ame_als",
-		fit_method = "als"
-	)
-	if (isTRUE(netify_input$converted)) {
-		Y <- netify_input$Y
-		Xdyad <- netify_input$Xdyad
-		Xrow <- netify_input$Xrow
-		Xcol <- netify_input$Xcol
-		mode <- netify_input$mode
-		family <- netify_input$family
-		symmetric <- netify_input$symmetric
-	}
-
-	mode <- match.arg(mode)
-	# an actor with no observed cell, once covariate missingness is carried into Y, leaves the fit
-	dropped <- .lame_fast_drop(Y, Xdyad, Xrow, Xcol, mode, symmetric, longitudinal = FALSE, R)
-	Y <- dropped$Y
-	Xdyad <- dropped$Xdyad
-	Xrow <- dropped$Xrow
-	Xcol <- dropped$Xcol
-	dropped_actors <- dropped$dropped
-	rm(dropped)
-	# a sparse or dense binary network warns (.lame_fast_binary_warn); a separated coefficient as the fit returns
-	.lame_fast_binary_warn(Y, family, mode, "ame")
-	on.exit(.ae_coef_separation_warn(returnValue()), add = TRUE)
-	link <- match.arg(link)
-	linear_solver <- match.arg(linear_solver)
-	multistart <- match.arg(multistart)
-	bootstrap_type <- match.arg(bootstrap_type)
-	if (!is.numeric(bootstrap) || length(bootstrap) != 1L || bootstrap < 0L ||
-			!isTRUE(all.equal(bootstrap, round(bootstrap)))) {
-		cli::cli_abort("{.arg bootstrap} must be a non-negative integer (0 = no bootstrap).")
-	}
-	bootstrap <- as.integer(bootstrap)
-	.ae_check_bootstrap_n(bootstrap)
-	# name a single 2-d dyadic covariate after the argument, as ame() does
-	if (!is.null(Xdyad) && is.matrix(Xdyad) && !is.null(xdyad_name) &&
-			!isTRUE(netify_input$converted)) {
-		Xdyad <- .ae_name_dyad_slice(Xdyad, xdyad_name)
-		if (verbose) {
-			cli::cli_inform(c(
-				"i" = "{.arg Xdyad} was a 2-D matrix; wrapping as {.code array(., dim = c(n, n, 1))} with slice name {.val {xdyad_name}}."
-			))
-		}
-	}
-	dcor <- .ae_check_dcor(dcor)
-	prior <- .ae_check_prior(prior, family)
-	notes_top <- .ae_notes_open()
-	if (notes_top) on.exit(.ae_notes_close(), add = TRUE)
-	fit <- .ae_run(
-		Y,
-		Xdyad,
-		Xrow,
-		Xcol,
-		R,
-		family,
-		mode,
-		symmetric,
-		max_iter,
-		tol,
-		verbose,
-		seed,
-		longitudinal = FALSE,
-		call = match.call(),
-		link = link,
-		linear_solver = linear_solver,
-		multistart = multistart,
-		dcor = dcor,
-		dcor_given = dcor_given,
-		prior = prior,
-		bootstrap = bootstrap > 0L
-	)
-	if (bootstrap > 0L) {
-		fit <- .ae_attach_bootstrap(
-			fit,
-			bootstrap,
-			bootstrap_type,
-			bootstrap_block_length,
-			bootstrap_seed,
-			verbose
-		)
-	}
-	.lame_with_dropped(.ae_notes_attach(fit, notes_top), dropped_actors)
+	# an argument ame_als() does not take is refused by name, before anything is read
+	.lame_refuse_dots(as.list(match.call(expand.dots = FALSE)$...), "ame_als")
+	# the arguments as given, for update() and lame_resume() (.lame_given_args)
+	.lame_call_values <- .lame_given_args(environment())
+	# a logical network is read as 0/1, as in ame() and lame(), and with `family` not given it is fitted
+	# as binary, as on every route (decision R15)
+	family_logical <- !missing(Y) && missing(family) && .lame_logical_binary(Y)
+	if (family_logical) family <- "binary"
+	if (!missing(Y)) Y <- .lame_logical_numeric(Y)
+	# the data arguments are forced once, here: an argument that fails to evaluate stops with its own
+	# error and is never forced a second time ("restarting interrupted promise evaluation")
+	if (!missing(Y)) force(Y)
+	force(Xdyad); force(Xrow); force(Xcol)
+	# one check per argument the caller gave (R/check_args.R)
+	.chk_fit_args()
+	# the fit itself (R/fast_als_entry.R)
+	.fast_als_entry(Y, Xdyad, Xrow, Xcol, R, family, mode, symmetric, max_iter, tol, link, linear_solver, multistart,
+		bootstrap, bootstrap_type, bootstrap_block_length, bootstrap_seed, verbose, seed, dcor, prior,
+		longitudinal = FALSE, env = environment(), cl = match.call(), family_logical = family_logical,
+		call_values = .lame_call_values, xdyad_name = .ae_dyad_expr_name(substitute(Xdyad)),
+		missing_args = c(family = missing(family), mode = missing(mode), symmetric = missing(symmetric), dcor = missing(dcor)))
 }
 
 
@@ -4918,7 +5070,7 @@ ame_als <- function(
 #' \code{\link{lame}} fit.
 #'
 #' The estimation algorithm adapts the iterative block coordinate descent
-#' estimator of the Social Influence Regression model of Hoff & Minhas
+#' estimator of the Social Influence Regression model of Minhas & Hoff
 #' (\code{sir::sir_alsfit()}) to the AME model; it is a port and adaptation,
 #' not original \pkg{lame} methodology. See \code{\link{ame_als}} for the
 #' algorithm details.
@@ -4934,6 +5086,12 @@ ame_als <- function(
 #'   none as receiver; bipartite: a row or a column with none), counting a cell
 #'   left unobserved by a missing covariate as unobserved, is left out of the fit:
 #'   a message names it and \code{fit$dropped_actors} lists it.
+#'   An actor observed on one side only in every period stays in the fit, and a
+#'   message names it. A cell whose covariate is missing is treated as
+#'   unobserved, and a message counts those cells. A period whose observed
+#'   cells all take one value (a binary period with no tie, say) carries no
+#'   information on the latent factors within it, and a message of class
+#'   \code{"lame_als_constant_period"} names it.
 #' @param Xdyad a list of \code{T} dyadic covariate matrices/arrays, or \code{NULL}.
 #' @param Xrow a list of \code{T} row/sender covariate matrices, or \code{NULL}. In a symmetric model (\code{symmetric = TRUE}) each node covariate enters a dyad through both of its actors.
 #' @param Xcol a list of \code{T} column/receiver covariate matrices, or \code{NULL}. In a symmetric model a node covariate may be given in \code{Xrow}, in \code{Xcol} or in both, and each distinct covariate enters once, as \code{<name>_node}.
@@ -4946,7 +5104,7 @@ ame_als <- function(
 #'
 #' @section Fewer dimensions than requested:
 #' A fit that keeps fewer multiplicative dimensions than were requested (\code{fit$R} below
-#' \code{fit$R_requested}) says so with a warning of class \code{"lame_als_retirement"}, which
+#' \code{fit$R_requested}) says so with a message of class \code{"lame_als_retirement"}, which
 #' \code{print()} and \code{summary()} repeat: how many dimensions were requested and kept, and why. For a
 #' binary fit it adds that a multiplicative structure too weak for the fast route to resolve may
 #' remain, which the standard errors do not account for, and that \code{method = "mcmc"} resolves
@@ -4966,7 +5124,7 @@ ame_als <- function(
 #'   \code{\link{fitted.ame_als}} describes. The fit carries the fields of
 #'   \code{ame_als()}, including the per-start fields (\code{multistart_coefficients},
 #'   \code{multistart_product_distance} and the others) that a fit with
-#'   \code{multistart} records. Named actors are returned sorted by name, as
+#'   \code{multistart} records. Named actors are returned sorted by name (alphabetically without regard to case, the same on every machine), as
 #'   \code{\link{lame}} returns them; covariates named with the same actors
 #'   are matched to them by name.
 #'
@@ -4977,13 +5135,13 @@ ame_als <- function(
 #' (implemented in \code{sir::sir_alsfit()}).
 #'
 #' @seealso \code{\link{ame_als}}, \code{\link{ame_als_bootstrap}},
-#'   \code{\link{lame}} for the full MCMC estimator,
-#'   \code{\link{als_dynamic_beta}} for a regression-only smoother
-#'   that estimates \emph{only} a time-varying \eqn{\beta_t} (no
-#'   \eqn{a, b, U, V}; not a special case of this function).
+#'   \code{\link{lame}} for the full MCMC estimator.
 #'
 #' @examples
-#' Y <- replicate(4, { m <- matrix(rnorm(400), 20, 20); diag(m) <- NA; m },
+#' # four periods of a network with one multiplicative dimension
+#' set.seed(1)
+#' u <- rnorm(20); v <- rnorm(20)
+#' Y <- replicate(4, { m <- outer(u, v) + matrix(rnorm(400), 20, 20); diag(m) <- NA; m },
 #'                simplify = FALSE)
 #' fit <- lame_als(Y, R = 1, family = "normal", verbose = FALSE)
 #' coef(fit)
@@ -5011,103 +5169,30 @@ lame_als <- function(
 	verbose = TRUE,
 	seed = 6886,
 	dcor = !symmetric,
-	prior = NULL
+	prior = NULL,
+	...
 ) {
-	family_missing <- missing(family)
-	mode_missing <- missing(mode)
-	symmetric_missing <- missing(symmetric)
-	dcor_given <- !missing(dcor)
-	netify_input <- .lame_prepare_netify_input(
-		Y = Y,
-		Xdyad = Xdyad,
-		Xrow = Xrow,
-		Xcol = Xcol,
-		mode = mode,
-		family = family,
-		mode_missing = mode_missing,
-		family_missing = family_missing,
-		symmetric = symmetric,
-		symmetric_missing = symmetric_missing,
-		longitudinal = TRUE,
-		caller = "lame_als",
-		fit_method = "als"
-	)
-	if (isTRUE(netify_input$converted)) {
-		Y <- netify_input$Y
-		Xdyad <- netify_input$Xdyad
-		Xrow <- netify_input$Xrow
-		Xcol <- netify_input$Xcol
-		mode <- netify_input$mode
-		family <- netify_input$family
-		symmetric <- netify_input$symmetric
-	}
-
-	mode <- match.arg(mode)
-	# an actor with no observed cell in any period, once covariate missingness is carried into Y,
-	# leaves the fit
-	dropped <- .lame_fast_drop(Y, Xdyad, Xrow, Xcol, mode, symmetric, longitudinal = TRUE, R)
-	Y <- dropped$Y
-	Xdyad <- dropped$Xdyad
-	Xrow <- dropped$Xrow
-	Xcol <- dropped$Xcol
-	dropped_actors <- dropped$dropped
-	rm(dropped)
-	# a sparse or dense binary network warns (.lame_fast_binary_warn); a separated coefficient as the fit returns
-	.lame_fast_binary_warn(Y, family, mode, "lame")
-	on.exit(.ae_coef_separation_warn(returnValue()), add = TRUE)
-	sorted <- .ae_sort_panel_actors(Y, Xdyad, Xrow, Xcol, identical(mode, "bipartite"))
-	Y <- sorted$Y
-	Xdyad <- sorted$Xdyad
-	Xrow <- sorted$Xrow
-	Xcol <- sorted$Xcol
-	link <- match.arg(link)
-	linear_solver <- match.arg(linear_solver)
-	multistart <- match.arg(multistart)
-	bootstrap_type <- match.arg(bootstrap_type)
-	if (!is.numeric(bootstrap) || length(bootstrap) != 1L || bootstrap < 0L ||
-			!isTRUE(all.equal(bootstrap, round(bootstrap)))) {
-		cli::cli_abort("{.arg bootstrap} must be a non-negative integer (0 = no bootstrap).")
-	}
-	bootstrap <- as.integer(bootstrap)
-	.ae_check_bootstrap_n(bootstrap)
-	dcor <- .ae_check_dcor(dcor)
-	prior <- .ae_check_prior(prior, family)
-	notes_top <- .ae_notes_open()
-	if (notes_top) on.exit(.ae_notes_close(), add = TRUE)
-	fit <- .ae_run(
-		Y,
-		Xdyad,
-		Xrow,
-		Xcol,
-		R,
-		family,
-		mode,
-		symmetric,
-		max_iter,
-		tol,
-		verbose,
-		seed,
-		longitudinal = TRUE,
-		call = match.call(),
-		link = link,
-		linear_solver = linear_solver,
-		multistart = multistart,
-		dcor = dcor,
-		dcor_given = dcor_given,
-		prior = prior,
-		bootstrap = bootstrap > 0L
-	)
-	if (bootstrap > 0L) {
-		fit <- .ae_attach_bootstrap(
-			fit,
-			bootstrap,
-			bootstrap_type,
-			bootstrap_block_length,
-			bootstrap_seed,
-			verbose
-		)
-	}
-	.lame_with_dropped(.ae_notes_attach(fit, notes_top), dropped_actors)
+	# an argument lame_als() does not take is refused by name, before anything is read
+	.lame_refuse_dots(as.list(match.call(expand.dots = FALSE)$...), "lame_als")
+	# the arguments as given, for update() and lame_resume() (.lame_given_args)
+	.lame_call_values <- .lame_given_args(environment())
+	# a logical network is read as 0/1, as in ame() and lame(), and with `family` not given it is fitted
+	# as binary, as on every route (decision R15)
+	family_logical <- !missing(Y) && missing(family) && .lame_logical_binary(Y)
+	if (family_logical) family <- "binary"
+	if (!missing(Y)) Y <- .lame_logical_numeric(Y)
+	# the data arguments are forced once, here: an argument that fails to evaluate stops with its own
+	# error and is never forced a second time ("restarting interrupted promise evaluation")
+	if (!missing(Y)) force(Y)
+	force(Xdyad); force(Xrow); force(Xcol)
+	# one check per argument the caller gave (R/check_args.R)
+	.chk_fit_args()
+	# the fit itself (R/fast_als_entry.R)
+	.fast_als_entry(Y, Xdyad, Xrow, Xcol, R, family, mode, symmetric, max_iter, tol, link, linear_solver, multistart,
+		bootstrap, bootstrap_type, bootstrap_block_length, bootstrap_seed, verbose, seed, dcor, prior,
+		longitudinal = TRUE, env = environment(), cl = match.call(), family_logical = family_logical,
+		call_values = .lame_call_values, xdyad_name = .ae_dyad_expr_name(substitute(Xdyad)),
+		missing_args = c(family = missing(family), mode = missing(mode), symmetric = missing(symmetric), dcor = missing(dcor)))
 }
 
 # S3 methods for ame_als objects
@@ -5120,11 +5205,12 @@ lame_als <- function(
 #' \code{\link{ame_als_bootstrap}} for bootstrap ones.
 #'
 #' @param object an \code{ame_als} object.
-#' @param ... ignored.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @return A named numeric vector of coefficients.
 #' @method coef ame_als
 #' @export
 coef.ame_als <- function(object, ...) {
+	.lame_refuse_dots(list(...), "coef")
 	object$coefficients
 }
 
@@ -5167,9 +5253,10 @@ coef.ame_als <- function(object, ...) {
 #' product of the positions, and the coefficients' part at the design asked
 #' for; \code{plug_in = TRUE} returns \eqn{\Phi(m)}, which \code{fit$fitted}
 #' keeps. A fit stored without the variance record is an error of class
-#' \code{"lame_predictive_missing"}. The empirical-Bayes count fit returns the
-#' plug-in mean \eqn{e^{\eta + v_e / 2}}{exp(eta + ve / 2)} and the normal fit the
-#' predictor. The dynamic route
+#' \code{"lame_predictive_missing"}. The empirical-Bayes count fit returns, by
+#' default, the plug-in mean \eqn{e^{\eta + v_e / 2}}{exp(eta + ve / 2)}, and with
+#' \code{plug_in = FALSE} the predictive mean \eqn{e^{m + (v + v_e) / 2}}{exp(m + (v + ve) / 2)},
+#' as on the static route; the normal fit returns the predictor. The dynamic route
 #' has no exposure and no forecasts (\code{predict(h > 0)} is an error).
 #'
 #' @param object an \code{ame_als} object.
@@ -5177,11 +5264,19 @@ coef.ame_als <- function(object, ...) {
 #'   fitted values (\code{TRUE}) or the predictive means that integrate the link
 #'   over the uncertainty of the predictor (\code{FALSE}). The default is
 #'   \code{TRUE} for a Poisson fit and \code{FALSE} for a binary fit.
-#' @param ... ignored.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @return A matrix or list of matrices of fitted values.
 #' @method fitted ame_als
 #' @export
 fitted.ame_als <- function(object, plug_in = NULL, ...) {
+	.lame_refuse_dots(list(...), "fitted")
+	# argument checks (R/check_args.R)
+	.chk_flag(plug_in, null_ok = TRUE)
+	.ae_period_cut(.ae_fitted_full(object, plug_in), object)
+}
+
+# fitted values on the fit's whole actor grid in every period (residuals() takes them against Y)
+.ae_fitted_full <- function(object, plug_in = NULL) {
 	plug_in <- .ae_resolve_plug_in(object, plug_in)
 	if (!isTRUE(plug_in) && .ae_is_eb_fit(object)) {
 		pr <- .ae_eb_predict_response(object, X = NULL, type = "response")
@@ -5190,12 +5285,31 @@ fitted.ame_als <- function(object, plug_in = NULL, ...) {
 	if (isTRUE(object$longitudinal)) object$fitted else object$fitted[[1]]
 }
 
+# each period of a panel whose actors enter and leave, on the actors present in it (by name), as the
+# sampler reports it, one-mode or two-mode; other fits and outputs pass unchanged
+.ae_period_cut <- function(x, object) {
+	if (!isTRUE(object$changing_composition) || !is.list(x) || is.data.frame(x)) return(x)
+	rp <- object$row_listed %||% object$row_presence %||% object$actor_presence
+	cp <- object$col_listed %||% object$col_presence %||% object$actor_presence
+	if (!is.matrix(rp) || !is.matrix(cp) || is.null(rownames(rp)) || is.null(rownames(cp))) return(x)
+	out <- lapply(seq_along(x), function(t) {
+		m <- x[[t]]
+		if (!is.matrix(m) || t > ncol(rp) || is.null(rownames(m)) || is.null(colnames(m))) return(m)
+		r <- rownames(rp)[rp[, t]]
+		cc <- rownames(cp)[cp[, t]]
+		if (!all(r %in% rownames(m)) || !all(cc %in% colnames(m))) return(m)
+		m[r, cc, drop = FALSE]
+	})
+	names(out) <- names(x)
+	out
+}
+
 # default plug_in for fitted(), residuals() and predict(): the plug-in mean for
 # Poisson (its predictive mean is not finite), the predictive probability for binary
 .ae_resolve_plug_in <- function(object, plug_in = NULL) {
 	if (is.null(plug_in)) return(identical(object$family, "poisson"))
 	if (!is.logical(plug_in) || length(plug_in) != 1L || is.na(plug_in)) {
-		cli::cli_abort("{.arg plug_in} must be {.val TRUE}, {.val FALSE} or {.val NULL} (the default of the family).")
+		.lame_abort("{.arg plug_in} must be {.val TRUE}, {.val FALSE} or {.val NULL} (the default of the family).")
 	}
 	plug_in
 }
@@ -5210,7 +5324,12 @@ fitted.ame_als <- function(object, plug_in = NULL, ...) {
 # predictive probabilities (type = "response") or posterior mean predictor
 # (type = "link") of an EB fit, as a matrix or list of matrices
 .ae_eb_predict_response <- function(object, X = NULL, type = "response") {
-	pr <- tryCatch(.ae_eb_predictive(object, X), error = function(e) e)
+	# a two-mode fit transposed to the user's orientation: the predictive distribution of its canonical
+	# orientation, transposed back (R/ame_als_orientation.R)
+	if (!is.null(object$orientation)) {
+		return(.ae_orient_t(.ae_eb_predict_response(.ae_orient_canonical(object), .ae_orient_t(X), type)))
+	}
+	pr <- tryCatch(.ae_eb_predictive(object, X), error = .lame_halt_through(function(e) e))
 	if (inherits(pr, "error")) {
 		cli::cli_warn(c(
 			"The predictive distribution of this empirical-Bayes fit could not be computed: {conditionMessage(pr)}",
@@ -5263,9 +5382,13 @@ fitted.ame_als <- function(object, plug_in = NULL, ...) {
 #' probabilities, or with \code{plug_in = TRUE} the plug-in ones, and for a
 #' Poisson fit the plug-in mean counts, or with \code{plug_in = FALSE} the
 #' predictive means that integrate the predictor.
-#' \code{type = "working"} returns the Gaussian working-scale
-#' residuals the estimator actually minimised (identical to \code{"response"}
-#' for the \code{normal} family).
+#' \code{type = "working"} returns the working residuals of a generalised
+#' linear model, \eqn{(y - \mu) / (d\mu / d\eta)}, at the fitted linear
+#' predictor \eqn{\eta} (\code{predict(type = "link")}) with \eqn{\mu} the
+#' link applied to it (for a count, the plug-in mean of \code{plug_in = TRUE});
+#' for the \code{normal} family they are the \code{"response"} residuals.
+#' \code{plug_in} applies to \code{"response"} only. The periods of a
+#' longitudinal fit carry the data's period names.
 #'
 #' @param object an \code{ame_als} object.
 #' @param type \code{"response"} (default) or \code{"working"}.
@@ -5274,7 +5397,7 @@ fitted.ame_als <- function(object, plug_in = NULL, ...) {
 #'   predictive means (\code{FALSE}); the default is the one of
 #'   \code{\link{fitted.ame_als}}: \code{TRUE} for a Poisson fit, \code{FALSE}
 #'   for a binary fit.
-#' @param ... ignored.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @return A matrix (cross-sectional) or list of matrices (longitudinal).
 #' @method residuals ame_als
 #' @export
@@ -5284,19 +5407,263 @@ residuals.ame_als <- function(
 	plug_in = NULL,
 	...
 ) {
-	type <- match.arg(type)
+	.lame_refuse_dots(list(...), "residuals")
+	# argument checks (R/check_args.R)
+	type <- .chk_choice(type)
+	.chk_flag(plug_in, null_ok = TRUE)
+	type <- .chk_choice(type)
+	EZ <- if (is.list(object$EZ)) object$EZ else list(object$EZ)
 	res <- if (type == "working") {
-		object$residuals
+		lapply(seq_len(object$n_time), function(t) .ae_working_residual(object, object$Y[, , t], EZ[[t]]))
 	} else {
-		fv <- fitted.ame_als(object, plug_in = plug_in)
+		fv <- .ae_fitted_full(object, plug_in = plug_in)
 		if (!isTRUE(object$longitudinal)) fv <- list(fv)
-		lapply(seq_len(object$n_time), function(t) {
-			r <- object$Y[, , t] - fv[[t]]
-			dimnames(r) <- dimnames(fv[[t]])
-			r
-		})
+		.fast_response_resid(object, fv)
 	}
-	if (isTRUE(object$longitudinal)) res else res[[1]]
+	names(res) <- names(EZ)
+	if (isTRUE(object$longitudinal)) .ae_period_cut(res, object) else res[[1]]
+}
+
+# working residual of a glm, (y - mu) / (dmu / deta), at the fitted predictor eta with mu the plug-in
+# mean the fit reports (.ae_link_inverse); a normal fit's is its response residual
+.ae_working_residual <- function(object, y, eta) {
+	family <- object$family
+	link <- .ae_default(object$link, switch(family, binary = "probit", poisson = "log", "identity"))
+	mu <- .ae_link_inverse(eta, family, link, latent_var = .ae_default(object$pois_latent_var, 0))
+	d <- switch(
+		paste(family, link),
+		"binary probit" = stats::dnorm(eta),
+		"binary logit" = mu * (1 - mu),
+		"poisson log" = mu,
+		1
+	)
+	r <- (y - mu) / d
+	dimnames(r) <- dimnames(eta)
+	r
+}
+
+# unnamed actors of a fast fit's data take the default names (R13, .lame_default_actor_names()) before
+# any actor is left out; a covariate takes them where its side has none and the same length. Y is a
+# matrix, a 3-d array [n, m, T] or a list of matrices; data with names on any period are left as given
+.ae_default_names <- function(Y, Xdyad, Xrow, Xcol, mode) {
+	Y <- .lame_one_side_names(Y, identical(mode, "bipartite"))
+	ys <-if (is.list(Y) && !is.data.frame(Y)) Y else if (length(dim(Y)) == 3L) list(Y[, , 1L]) else list(Y)
+	# named data, and unnamed periods of different sizes (whose actors cannot be matched by place), are
+	# left as they are
+	if (!length(ys) || any(vapply(ys, function(y) !is.null(rownames(y)) || !is.null(colnames(y)), logical(1))) ||
+			any(vapply(ys, function(y) !identical(dim(y)[1:2], dim(ys[[1L]])[1:2]), logical(1)))) {
+		return(list(Y = Y, Xdyad = Xdyad, Xrow = Xrow, Xcol = Xcol))
+	}
+	bip <- identical(mode, "bipartite")
+	rn <- .lame_default_actor_names(nrow(ys[[1L]]), if (bip) "row" else "actor")
+	cn <- if (bip) .lame_default_actor_names(ncol(ys[[1L]]), "col") else rn
+	# the first two dimensions of an array, or the rows of a node matrix, where unnamed and of the length
+	put <- function(x, r, c) {
+		if (is.null(x)) return(x)
+		if (is.list(x) && !is.data.frame(x)) return(lapply(x, put, r = r, c = c))
+		d <- dim(x)
+		if (is.null(d)) return(x)
+		dn <- dimnames(x) %||% vector("list", length(d))
+		if (!is.null(r) && d[1L] == length(r) && is.null(dn[[1L]])) dn[[1L]] <- r
+		if (!is.null(c) && length(d) >= 2L && d[2L] == length(c) && is.null(dn[[2L]]) && !is.null(r)) dn[[2L]] <- c
+		dimnames(x) <- dn
+		x
+	}
+	list(
+		Y = put(Y, rn, cn),
+		Xdyad = put(Xdyad, rn, cn),
+		Xrow = put(Xrow, rn, NULL),
+		Xcol = put(Xcol, cn, NULL)
+	)
+}
+
+# the actors of the data in the order given, per period, which unnamed newdata is placed on (R14)
+# a fit with the data's actor grid recorded (R14), and the cells left out for a missing covariate
+# the returned dynamic fast fit (lame_dynamic_als()): its data grid, the cells a missing covariate left
+# out, and its coefficients in the samplers' order (.ae_report_order)
+.ae_with_grid <- function(fit, grid, cov_na_cells = NULL) {
+	fit <- .ae_report_order(fit)
+	fit$input_grid <- grid
+	if (!is.null(cov_na_cells)) fit$cov_na_cells <- cov_na_cells
+	fit
+}
+
+.ae_input_grid <- function(Y) {
+	ys <- .lame_period_slices(Y)
+	list(rows = lapply(ys, rownames), cols = lapply(ys, function(y) colnames(y) %||% rownames(y)))
+}
+
+# unnamed newdata takes the actor names of the data's grid as it was given at fit time (R14): a side of
+# the length of the data's actors their names, a side of the length of the actors the fit kept those,
+# in the data's order; named newdata, and a fit without the record, are left as they are. `t` is the
+# period of a slice (an array covering every period takes the first period's grid)
+.ae_newdata_name_unnamed <- function(newdata, object) {
+	grid <- object[["input_grid", exact = TRUE]]
+	if (is.null(grid) || is.null(newdata)) return(newdata)
+	dr <- object$dropped_actors
+	drop_r <- if (is.list(dr)) dr$row else dr
+	drop_c <- if (is.list(dr)) dr$col else dr
+	pick <- function(n, all, drop) {
+		if (is.null(all)) return(NULL)
+		if (n == length(all)) return(all)
+		kept <- setdiff(all, drop)
+		if (n == length(kept)) kept else NULL
+	}
+	name_one <- function(x, t) {
+		d <- dim(x)
+		if (length(d) < 2L) return(x)
+		t <- min(t, length(grid$rows))
+		dn <- dimnames(x) %||% vector("list", length(d))
+		# an unnamed side is placed by position, so it has the data's actors of the period (or those the fit kept)
+		for (k in 1:2) {
+			if (!is.null(dn[[k]])) next
+			all_k <- if (k == 1L) grid$rows[[t]] else grid$cols[[t]]
+			nm_k <- pick(d[k], all_k, if (k == 1L) drop_r else drop_c)
+			if (is.null(nm_k) && !is.null(all_k)) {
+				.lame_abort(c(
+					"Unnamed {.arg newdata} must have one {if (k == 1L) 'row' else 'column'} per actor of the data ({length(all_k)}) or of the fit.",
+					"x" = "Period {t} has {d[k]}.",
+					"i" = "Give a value for every actor of the period ({.code NA} where it is not known), in the order of the data or named by actor."
+				), class = c("lame_covariate_actors", "lame_bad_argument"))
+			}
+			if (!is.null(nm_k)) dn[[k]] <- nm_k
+		}
+		dimnames(x) <- dn
+		x
+	}
+	if (is.list(newdata) && !is.data.frame(newdata)) {
+		# a list named by the fit's periods takes each period's grid by name
+		tn <- names(newdata)
+		pos <- if (!is.null(tn) && !is.null(object$time_names) && all(tn %in% object$time_names)) match(tn, object$time_names) else seq_along(newdata)
+		out <- Map(name_one, newdata, pos)
+		names(out) <- tn
+		return(out)
+	}
+	name_one(newdata, 1L)
+}
+
+
+# newdata of predict() for a fast fit, aligned to the fitted design object$X [n_row, n_col, p, T]: by
+# actor names, covariate names and period names where it carries them; unnamed newdata on the actors of
+# the data is placed on the data's actor grid as it was given (.ae_newdata_name_unnamed, R14)
+.ae_align_newdata <- function(object, newdata) {
+	X_old <- object[["X"]]
+	p_dyad <- dim(X_old)[3]
+	# a fit whose every dyadic covariate was left out (fit$dropped_covariates) still takes the newdata
+	# of its data: the covariates left out are taken out of it below, as for a fit that kept some
+	if (p_dyad == 0L && !length(object[["dropped_covariates", exact = TRUE]][["dyad_index"]])) {
+		.lame_abort("This fit has no dyadic covariates; {.arg newdata} cannot be applied.")
+	}
+	Xn <- .lame_newdata_kept(.ae_newdata_name_unnamed(newdata, object), object$dropped_actors)
+	row_target <- dimnames(X_old)[[1L]]
+	col_target <- dimnames(X_old)[[2L]]
+	cov_target <- dimnames(X_old)[[3L]]
+	align_covariate_names <- function(xt, got, t) {
+		if (is.null(got) || is.null(cov_target)) return(xt)
+		xt <- xt[, , .lame_dyad_slice_index(got, cov_target, sprintf(" slice %d", t)), drop = FALSE]
+		dimnames(xt)[[3L]] <- cov_target
+		xt
+	}
+	align_newdata_slice <- function(xt, t) {
+		xt <- .ae_dyad_to_3d(xt)
+		dd <- dim(xt)
+		dn <- dimnames(xt)
+		# a slice named with the actors of its period (a panel whose actors enter and leave) is
+		# placed in the fitted grid by name; the cells it does not give keep the fitted design
+		if (dd[3L] == p_dyad && !is.null(row_target) && !is.null(col_target) &&
+				length(dn) >= 2L && !is.null(dn[[1L]]) && !is.null(dn[[2L]]) &&
+				(dd[1L] != dim(X_old)[1L] || dd[2L] != dim(X_old)[2L])) {
+			out_r <- setdiff(dn[[1L]], row_target)
+			out_c <- setdiff(dn[[2L]], col_target)
+			if (length(out_r) || length(out_c) || anyDuplicated(dn[[1L]]) || anyDuplicated(dn[[2L]])) {
+				.lame_abort(c(
+					"{.arg newdata} slice {t} names actors the fit does not have: {.val {unique(c(out_r, out_c))}}.",
+					"i" = "Name the rows and columns of each slice with actors of the fitted network ({.code rownames(fit$Y)})."
+				))
+			}
+			xt <- align_covariate_names(xt, if (length(dn) >= 3L) dn[[3L]] else NULL, t)
+			full <- X_old[, , , t, drop = FALSE]
+			dim(full) <- dim(X_old)[1:3]
+			dimnames(full) <- dimnames(X_old)[1:3]
+			full[dn[[1L]], dn[[2L]], ] <- xt
+			return(full)
+		}
+		if (dd[1L] != dim(X_old)[1L] || dd[2L] != dim(X_old)[2L] ||
+				dd[3L] != p_dyad) {
+			.lame_abort(c(
+				"{.arg newdata} slice {t} must match the fitted dyadic design.",
+				"i" = "Expected [{paste(dim(X_old)[1:3], collapse = ', ')}], got [{paste(dd, collapse = ', ')}]; a slice on fewer actors needs their names as row and column names."
+			))
+		}
+		xr <-if (length(dn) >= 1L) dn[[1L]] else NULL
+		xc <- if (length(dn) >= 2L) dn[[2L]] else NULL
+		xk <- if (length(dn) >= 3L) dn[[3L]] else NULL
+		if (!is.null(xr) && !is.null(row_target)) {
+			.ae_match_cov_names(xr, row_target, "newdata", t, "row")
+			xt <- xt[row_target, , , drop = FALSE]
+		}
+		if (!is.null(xc) && !is.null(col_target)) {
+			.ae_match_cov_names(xc, col_target, "newdata", t, "column")
+			xt <- xt[, col_target, , drop = FALSE]
+		}
+		xt <- align_covariate_names(xt, xk, t)
+		dimnames(xt) <- dimnames(X_old)[1:3]
+		xt
+	}
+	if (is.list(Xn) && !is.data.frame(Xn)) {
+		if (length(Xn) != object$n_time) {
+			.lame_abort("{.arg newdata} must have one dyadic covariate entry per time slice ({object$n_time}).",
+				class = "lame_newdata_periods")
+		}
+		# a list named by the fit's periods is placed by period name, an unnamed one by position
+		tn <- dimnames(X_old)[[4L]] %||% object$time_names
+		if (!is.null(names(Xn)) && !is.null(tn)) {
+			if (!setequal(names(Xn), tn) || anyDuplicated(names(Xn))) {
+				.lame_abort(c(
+					"{.arg newdata} is a list whose names are not the periods of the fit.",
+					"i" = "Name its entries {.val {tn}}, or leave them unnamed to place them in the fit's period order."
+				), class = "lame_newdata_periods")
+			}
+			Xn <- Xn[tn]
+		}
+		Xlist <- lapply(seq_len(object$n_time), function(t) align_newdata_slice(Xn[[t]], t))
+		Xarr <- array(NA_real_, dim = dim(X_old), dimnames = dimnames(X_old))
+		for (t in seq_len(object$n_time)) Xarr[, , , t] <- Xlist[[t]]
+		Xn <- Xarr
+	} else {
+		# a matrix or a 3-d array is one period: the dimensions it lacks are added, its names kept
+		lack <- 4L - length(dim(Xn))
+		if (lack %in% 1:2) {
+			Xn <- array(Xn, c(dim(Xn), rep(1L, lack)),
+				if (!is.null(dimnames(Xn))) c(dimnames(Xn), rep(list(NULL), lack)))
+		}
+	}
+	if (!identical(dim(Xn), dim(X_old))) {
+		.lame_abort(c(
+			"{.arg newdata} must match the fitted dyadic design dimensions.",
+			"i" = "Expected [{paste(dim(X_old), collapse = ', ')}], got [{paste(dim(Xn), collapse = ', ')}]."
+		), class = c(if (!identical(dim(Xn)[1:2], dim(X_old)[1:2])) "lame_covariate_actors" else "lame_newdata_form", "lame_bad_argument"))
+	}
+	dn <- dimnames(Xn)
+	if (!is.null(dn[[1L]]) && !is.null(row_target)) {
+		.ae_match_cov_names(dn[[1L]], row_target, "newdata", "all", "row")
+		Xn <- Xn[row_target, , , , drop = FALSE]
+	}
+	if (!is.null(dn[[2L]]) && !is.null(col_target)) {
+		.ae_match_cov_names(dn[[2L]], col_target, "newdata", "all", "column")
+		Xn <- Xn[, col_target, , , drop = FALSE]
+	}
+	if (!is.null(dn[[3L]]) && !is.null(cov_target)) {
+		Xn <- Xn[, , .lame_dyad_slice_index(dn[[3L]], cov_target), , drop = FALSE]
+		dimnames(Xn)[[3L]] <- cov_target
+	}
+	# periods named as the fit's are put in its order
+	pn <- dimnames(Xn)[[4L]]; pt <- dimnames(X_old)[[4L]]
+	if (!is.null(pn) && !is.null(pt) && !identical(pn, pt) && setequal(pn, pt) && !anyDuplicated(pn)) {
+		Xn <- Xn[, , , pt, drop = FALSE]
+	}
+	dimnames(Xn) <- dimnames(X_old)
+	Xn
 }
 
 #' Predictions from a fast AME fit
@@ -5313,7 +5680,12 @@ residuals.ame_als <- function(
 #' actors and dimensions as the fitted design -- substitutes the dyadic
 #' covariate contribution while holding the intercept, additive effects and
 #' multiplicative term fixed; it predicts counterfactual dyadic covariates for
-#' the same network, not out-of-sample actors.
+#' the same network, not out-of-sample actors. A longitudinal \code{newdata}
+#' may be a list with one slice per period; a slice on fewer actors than the
+#' fitted grid (a panel whose actors enter and leave) is placed in the fitted
+#' design by its row and column names, and the cells it does not give keep the
+#' fitted design. A slice must hold every actor the data hold in its period:
+#' one that lacks such an actor is refused (see \code{newdata}).
 #'
 #' For a binary fit the response-scale
 #' predictions are predictive probabilities: the response integrated over the
@@ -5337,14 +5709,23 @@ residuals.ame_als <- function(
 #'
 #' @param object an \code{ame_als} object.
 #' @param newdata optional dyadic covariate array matching \code{object$X}
-#'   (\code{[n_row, n_col, p, T]}); a matrix or 3D array is coerced.
+#'   (\code{[n_row, n_col, p, T]}); a matrix or 3D array is coerced. Rows,
+#'   columns, covariates and periods that carry names are placed by name (a
+#'   dynamic fit too); unnamed newdata on all the actors of the data loses, by
+#'   position, the actors the fit left out (\code{fit$dropped_actors}).
+#'   A matrix, data frame or \code{Matrix} matrix (and on a panel fit, one covariate given
+#'   once for every period) is read as the fit reads \code{Xdyad}; named actors the data did not
+#'   hold are dropped and an actor of the data they lack is refused (class \code{lame_covariate_actors}).
 #' @param type \code{"response"} (default) or \code{"link"}.
 #' @param plug_in logical; for an empirical-Bayes fit, return the plug-in
 #'   values (\code{TRUE}: the link at the fitted predictor, the posterior mean)
 #'   or the predictive ones that integrate the link over the uncertainty of the
 #'   predictor (\code{FALSE}). The default is \code{TRUE} for a Poisson fit and
 #'   \code{FALSE} for a binary fit.
-#' @param ... ignored.
+#' @param ... \code{h = 0} (a horizon above 0 is refused: a fast fit predicts on its
+#'   fitted periods); the sampler's \code{interval}, \code{by_draw} and
+#'   \code{newexposure} are ignored with a warning; any other argument is
+#'   refused (class \code{lame_unused_argument}).
 #' @return A matrix (cross-sectional) or list of matrices (longitudinal).
 #' @method predict ame_als
 #' @export
@@ -5355,121 +5736,73 @@ predict.ame_als <- function(
 	plug_in = NULL,
 	...
 ) {
-	type <- match.arg(type)
+	# newdata in the forms the fit takes, read by actor name where named (R/entry_data.R)
+	newdata <- .ae_read_newdata(object, newdata)
+	# argument checks (R/check_args.R)
+	type <- .chk_choice(type)
+	.chk_flag(plug_in, null_ok = TRUE)
+	type <- .chk_choice(type)
 	plug_in <- .ae_resolve_plug_in(object, plug_in)
-	newdata <- .lame_newdata_kept(newdata, object$dropped_actors)
-	# refuse MCMC-only predict arguments such as `h`, which an ALS fit cannot use
-	dots <- list(...)
+	.ae_predict_dots(list(...))
+	pred <- .ae_predict_full(object, .ae_newdata_design(object, newdata), type, plug_in)
+	if (isTRUE(object$longitudinal)) .ae_period_cut(pred, object) else pred[[1]]
+}
+
+# newdata of predict() and simulate() of a fast fit, read as the fit's data are read (by actor name
+# where named, R/entry_data.R; the actors the fit left out removed); `call` names the method in a refusal
+.ae_read_newdata <- function(object, newdata, call = parent.frame()) {
+	newdata <- if (inherits(object, "lame_als")) {
+		.lame_newdata_panel(newdata, object, object$n_time %||% length(object$YPM %||% object$EZ), "dyad", strict = TRUE)
+	} else .lame_newdata_one(newdata, object, 1L, "dyad", strict = TRUE)
+	.chk_newdata(newdata, call = call)
+	.lame_newdata_kept(newdata, object$dropped_actors)
+}
+
+# the dyadic design of newdata (as read by .ae_read_newdata()) on the fit's grid, NULL without newdata
+# (.ae_align_newdata(); a dynamic fit's in its fitted state, .ae_product_restore())
+.ae_newdata_design <- function(object, newdata) {
+	if (is.null(newdata)) return(NULL)
+	.ae_align_newdata(if (inherits(object, "lame_dynamic_als")) .ae_product_restore(object) else object, newdata)
+}
+
+# the arguments predict() of a fast fit reads from `...`: `h` (a forecast, refused), the sampler's
+# `interval`, `by_draw` and `newexposure` (ignored with a warning); any other is refused
+.ae_predict_dots <- function(dots) {
 	dot_names <- names(dots)
-	if ("h" %in% dot_names && isTRUE(any(unlist(dots[dot_names == "h"]) > 0))) {
-		cli::cli_abort(c(
-			"{.fn predict.ame_als} does not support h-step forecasting.",
-			"i" = "A static ALS fit has no dynamic state to propagate.",
-			"i" = "Refit with {.code method = \"mcmc\", dynamic_beta = TRUE} (cross-sectional) or {.fn lame} (longitudinal) for forecasts."
-		))
+	if ("h" %in% dot_names && !is.null(dots[["h"]])) {
+		h <- dots[["h"]]
+		if (!is.numeric(h) || length(h) != 1L || !is.finite(h) || h < 0 || h != floor(h)) {
+			.lame_abort("{.arg h} must be a single non-negative integer.", call = NULL)
+		}
+		if (h > 0) {
+			.lame_abort(c(
+				"{.fn predict} of a fast fit does not support h-step forecasting.",
+				"i" = "It predicts on the fitted periods; a fast fit has no dynamic state to propagate beyond them.",
+				"i" = "Refit with {.code method = \"mcmc\"} ({.fn ame} with {.code dynamic_beta = TRUE}, or {.fn lame}) for forecasts."
+			), call = NULL)
+		}
 	}
-	if (any(c("interval", "by_draw", "newexposure") %in% dot_names)) {
+	mcmc_args <- intersect(c("interval", "by_draw", "newexposure"), dot_names)
+	if (length(mcmc_args)) {
 		cli::cli_warn(c(
-			"Argument{?s} {.arg {intersect(c('interval','by_draw','newexposure'), dot_names)}} only apply to MCMC fits and are ignored here.",
-			"i" = "The standard errors of an ALS fit are in {.fn vcov}, {.fn confint} and {.fn summary}; {.fn ame_als_bootstrap} or the {.arg bootstrap} argument of {.fn ame_als} gives bootstrap ones."
+			"Argument{?s} {.arg {mcmc_args}} only apply to MCMC fits and are ignored here.",
+			"i" = "The standard errors of a fast fit are in {.fn vcov}, {.fn confint} and {.fn summary}; {.fn ame_als_bootstrap} or the {.arg bootstrap} argument of {.fn ame_als} gives bootstrap ones."
 		))
 	}
+	.lame_refuse_dots(dots, "predict", c("h", "interval", "by_draw", "newexposure"))
+}
+
+# predictions of a fast fit on its whole actor grid in every period, a list over periods: the linear
+# predictor (type "link") or the response (type "response"; the predictive mean of an empirical-Bayes
+# fit unless plug_in) at the fitted design or at `Xn` (.ae_align_newdata()). predict() cuts the
+# periods to their actors; simulate() draws at these values
+.ae_predict_full <- function(object, Xn = NULL, type = "response", plug_in = NULL) {
+	if (inherits(object, "lame_dynamic_als")) return(.lde_predict_full(object, Xn, type, plug_in))
+	plug_in <- .ae_resolve_plug_in(object, plug_in)
 	EZ <- object$EZ
-	if (!is.null(newdata)) {
+	if (!is.null(Xn)) {
 		X_old <- object[["X"]]
 		p_dyad <- dim(X_old)[3]
-		if (p_dyad == 0L) {
-			cli::cli_abort("This fit has no dyadic covariates; {.arg newdata} cannot be applied.")
-		}
-		Xn <- newdata
-		row_target <- dimnames(X_old)[[1L]]
-		col_target <- dimnames(X_old)[[2L]]
-		cov_target <- dimnames(X_old)[[3L]]
-		align_covariate_names <- function(xt, got, t) {
-			if (is.null(got) || is.null(cov_target)) return(xt)
-			if (setequal(got, cov_target)) {
-				return(xt[, , cov_target, drop = FALSE])
-			}
-			got_suffixed <- .lame_apply_suffix(got, "dyad")
-			if (setequal(got_suffixed, cov_target)) {
-				xt <- xt[, , match(cov_target, got_suffixed), drop = FALSE]
-				dimnames(xt)[[3L]] <- cov_target
-				return(xt)
-			}
-			cli::cli_abort(c(
-				"{.arg newdata} slice {t} has dyadic-covariate names that do not match the fit.",
-				"i" = "Use the same covariate names as the fitted {.arg Xdyad}."
-			))
-		}
-		align_newdata_slice <- function(xt, t) {
-			xt <- .ae_dyad_to_3d(xt)
-			dd <- dim(xt)
-			if (dd[1L] != dim(X_old)[1L] || dd[2L] != dim(X_old)[2L] ||
-					dd[3L] != p_dyad) {
-				cli::cli_abort(c(
-					"{.arg newdata} slice {t} must match the fitted dyadic design.",
-					"i" = "Expected [{paste(dim(X_old)[1:3], collapse = ', ')}], got [{paste(dd, collapse = ', ')}]."
-				))
-			}
-			dn <- dimnames(xt)
-			xr <- if (length(dn) >= 1L) dn[[1L]] else NULL
-			xc <- if (length(dn) >= 2L) dn[[2L]] else NULL
-			xk <- if (length(dn) >= 3L) dn[[3L]] else NULL
-			if (!is.null(xr) && !is.null(row_target)) {
-				.ae_match_cov_names(xr, row_target, "newdata", t, "row")
-				xt <- xt[row_target, , , drop = FALSE]
-			}
-			if (!is.null(xc) && !is.null(col_target)) {
-				.ae_match_cov_names(xc, col_target, "newdata", t, "column")
-				xt <- xt[, col_target, , drop = FALSE]
-			}
-			xt <- align_covariate_names(xt, xk, t)
-			dimnames(xt) <- dimnames(X_old)[1:3]
-			xt
-		}
-		if (is.list(Xn) && !is.data.frame(Xn)) {
-			if (length(Xn) != object$n_time) {
-				cli::cli_abort("{.arg newdata} must have one dyadic covariate entry per time slice ({object$n_time}).")
-			}
-			Xlist <- lapply(seq_len(object$n_time), function(t) align_newdata_slice(Xn[[t]], t))
-			Xarr <- array(NA_real_, dim = dim(X_old), dimnames = dimnames(X_old))
-			for (t in seq_len(object$n_time)) Xarr[, , , t] <- Xlist[[t]]
-			Xn <- Xarr
-		} else {
-			if (is.matrix(Xn)) Xn <- array(Xn, c(dim(Xn), 1L, 1L))
-			if (length(dim(Xn)) == 3L) Xn <- array(Xn, c(dim(Xn), 1L))
-		}
-		if (!identical(dim(Xn), dim(X_old))) {
-			cli::cli_abort(c(
-				"{.arg newdata} must match the fitted dyadic design dimensions.",
-				"i" = "Expected [{paste(dim(X_old), collapse = ', ')}], got [{paste(dim(Xn), collapse = ', ')}]."
-			))
-		}
-		dn <- dimnames(Xn)
-		if (!is.null(dn[[1L]]) && !is.null(row_target)) {
-			.ae_match_cov_names(dn[[1L]], row_target, "newdata", "all", "row")
-			Xn <- Xn[row_target, , , , drop = FALSE]
-		}
-		if (!is.null(dn[[2L]]) && !is.null(col_target)) {
-			.ae_match_cov_names(dn[[2L]], col_target, "newdata", "all", "column")
-			Xn <- Xn[, col_target, , , drop = FALSE]
-		}
-		if (!is.null(dn[[3L]]) && !is.null(cov_target)) {
-			got <- dn[[3L]]
-			if (setequal(got, cov_target)) {
-				Xn <- Xn[, , cov_target, , drop = FALSE]
-			} else {
-				got_suffixed <- .lame_apply_suffix(got, "dyad")
-				if (!setequal(got_suffixed, cov_target)) {
-					cli::cli_abort(c(
-						"{.arg newdata} dyadic-covariate names do not match the fit.",
-						"i" = "Use the same covariate names as the fitted {.arg Xdyad}."
-					))
-				}
-				Xn <- Xn[, , match(cov_target, got_suffixed), , drop = FALSE]
-				dimnames(Xn)[[3L]] <- cov_target
-			}
-		}
 		beta_dyad <- object$beta[seq_len(p_dyad)]
 		EZ <- lapply(seq_len(object$n_time), function(t) {
 			xb_old <- xb_new <- matrix(0, object$dims$n_row, object$dims$n_col)
@@ -5483,23 +5816,16 @@ predict.ame_als <- function(
 		})
 		names(EZ) <- object$time_names %||% names(object$EZ)
 	}
-	pred <- if (type == "link") EZ else {
-		lat <- .ae_default(object$pois_latent_var, 0)
-		lapply(
-			EZ,
-			function(ez) .ae_link_inverse(
-				ez,
-				object$family,
-				object$link,
-				latent_var = lat
-			)
-		)
-	}
 	if (!isTRUE(plug_in) && .ae_is_eb_fit(object)) {
-		eb_pred <- .ae_eb_predict_response(object, X = if (!is.null(newdata)) Xn, type = type)
-		if (!is.null(eb_pred)) return(eb_pred)
+		eb_pred <- .ae_eb_predict_response(object, X = Xn, type = type)
+		if (!is.null(eb_pred)) {
+			if (is.matrix(eb_pred)) eb_pred <- stats::setNames(list(eb_pred), names(object$EZ))
+			return(eb_pred)
+		}
 	}
-	if (isTRUE(object$longitudinal)) pred else pred[[1]]
+	if (type == "link") return(EZ)
+	lat <- .ae_default(object$pois_latent_var, 0)
+	lapply(EZ, function(ez) .ae_link_inverse(ez, object$family, object$link, latent_var = lat))
 }
 
 #' Plot the convergence of a fast AME fit
@@ -5508,34 +5834,55 @@ predict.ame_als <- function(
 #' Plots the convergence history a fast fit stores -- for a fit of
 #' \code{\link{ame_als}} or \code{\link{lame_als}}, the penalized working
 #' residual sum of squares over the sweeps of the last reweighting step of its
-#' posterior mode. A fit that stores fewer than two values, such as a refit,
-#' stops with an error that names the substantive plots. For substantive plots see \code{\link{uv_plot}}, \code{\link{ab_plot}}
+#' posterior mode. A fit stopped by \code{max_iter} after one sweep shows its
+#' single value; a fit that stores no history, such as a refit, draws its
+#' \code{gof_plot()} by default. For substantive plots see \code{\link{uv_plot}}, \code{\link{ab_plot}}
 #' and \code{\link{gof_plot}}.
 #'
 #' @param x an \code{ame_als} object.
-#' @param ... further arguments passed to the underlying plot.
-#' @return \code{x}, invisibly.
+#' @param which the panels to draw, by name or number: 1 or
+#'   \code{"convergence"} (the default, the history above; \code{"gof"} for a
+#'   fit that stores none), 2 or \code{"gof"}
+#'   (\code{gof_plot()}), 3 or \code{"effects"} (\code{ab_plot()}), 4 or
+#'   \code{"positions"} (\code{uv_plot()}). A panel the fit does not have (no
+#'   stored history, no additive effects, rank 0) is refused with class
+#'   \code{lame_plot_panel}.
+#' @param ... not used; any argument is refused (class
+#'   \code{lame_plot_argument}).
+#' @return \code{x}, invisibly, for the convergence panel alone; otherwise the
+#'   ggplot2 object drawn, or a list of them, invisibly.
 #' @method plot ame_als
 #' @export
-plot.ame_als <- function(x, ...) {
+plot.ame_als <- function(x, which = "convergence", ...) {
 	dh <- x$dev_history
-	if (is.null(dh) || length(dh) < 2L) {
-		cli::cli_abort(c(
-			"No convergence history is stored for this fit.",
-			"i" = "Use {.fn uv_plot}, {.fn ab_plot} or {.fn gof_plot} to visualise the fit."
-		))
+	# a fit that stores no history (a refit) draws its goodness of fit by default
+	if (missing(which) && !length(dh)) which <- "gof"
+	panels <- .plot_which(which, c("convergence", "gof", "effects", "positions"))
+	.lame_refuse_dots(list(...), "plot", "which", class = "lame_plot_argument")
+	has <- c(convergence = length(dh) > 0L, gof = TRUE, effects = .fit_has_additive(x), positions = .fit_has_positions(x))
+	if (!all(has[panels])) {
+		.lame_abort(c(
+			"This fit has no {.val {panels[!has[panels]]}} panel{?s}.",
+			"i" = "Its panels are {.val {names(has)[has]}}."
+		), class = "lame_plot_panel", call = NULL)
 	}
-	graphics::plot.default(
-		seq_along(dh),
-		dh,
-		type = "b",
-		pch = 19,
-		xlab = "Iteration",
-		ylab = "Deviance or residual sum of squares",
-		main = "Convergence of the fast estimator",
-		...
-	)
-	invisible(x)
+	out <- list()
+	if ("convergence" %in% panels) {
+		graphics::plot.default(
+			seq_along(dh),
+			dh,
+			type = "b",
+			pch = 19,
+			xlab = "Iteration",
+			ylab = "Deviance or residual sum of squares",
+			main = "Convergence of the fast estimator"
+		)
+		if (length(panels) == 1L) return(invisible(x))
+	}
+	if ("gof" %in% panels) out$gof <- .plot_object_show(gof_plot(x))
+	if ("effects" %in% panels) out <- c(out, .plot_effect_pages(x))
+	if ("positions" %in% panels) out$positions <- .plot_object_show(uv_plot(x))
+	invisible(if (length(out) == 1L) out[[1L]] else out)
 }
 
 #' Log-likelihood is not defined for a fast AME fit
@@ -5551,11 +5898,12 @@ plot.ame_als <- function(x, ...) {
 #' different latent ranks.
 #'
 #' @param object an \code{ame_als} object.
-#' @param ... ignored.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @return Never returns; raises an error.
 #' @method logLik ame_als
 #' @export
 logLik.ame_als <- function(object, ...) {
+	.lame_refuse_dots(list(...), "logLik")
 	bullets <- c(
 		"A log-likelihood is not defined for the fast {.fn ame_als} estimator.",
 		"i" = "Its actor effects and factors are integrated by a Laplace or variational approximation, so {.fn AIC} / {.fn BIC} do not apply."
@@ -5566,7 +5914,7 @@ logLik.ame_als <- function(object, ...) {
 			"i" = "To compare fits of different latent ranks use the Laplace log marginal likelihood (at the posterior mode) in {.code fit$eb$log_marginal}."
 		)
 	}
-	cli::cli_abort(c(
+	.lame_abort(c(
 		bullets,
 		"i" = "For likelihood-based model comparison use the MCMC estimator {.fn ame} / {.fn lame}."
 	))
@@ -5575,12 +5923,17 @@ logLik.ame_als <- function(object, ...) {
 #' Print an ame_als object
 #'
 #' @param x an \code{ame_als} object.
+#' @param compact logical; the print has one form, which both values give.
 #' @param digits number of digits to display.
-#' @param ... ignored.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @return \code{x}, invisibly.
 #' @method print ame_als
 #' @export
-print.ame_als <- function(x, digits = 4, ...) {
+print.ame_als <- function(x, compact = TRUE, digits = 4, ...) {
+	.lame_refuse_dots(list(...), "print")
+	# argument checks (R/check_args.R)
+	.chk_flag(compact)
+	.chk_digits(digits)
 	.lame_cli_stdout({
 		cli::cli_text("{.strong AME fit via iterative block coordinate descent} (fast, MCMC-free)")
 		cli::cli_text("Family: {.field {x$family}} | Mode: {.field {x$mode}}{ifelse(x$symmetric, ' (symmetric)', '')} | R = {x$R}")
@@ -5589,17 +5942,11 @@ print.ame_als <- function(x, digits = 4, ...) {
 		.ae_print_retirement(x$eb$retirement, x$family)
 		.ae_print_unsettled(x$eb$unsettled)
 		.ae_print_estimator(x, x$family, x$eb$estimator)
-		# a fit reporting no factor column (every column without product) has no product to describe
-		.ae_print_information(if (!identical(x$R, 0L)) x$eb$variational$information, x$eb$product_withheld)
+		# a fit without factor columns has no product to describe
+		.ae_print_information(if (!identical(x$R, 0L)) x$eb$variational$information)
 		if (!is.null(drop_line <- .lame_dropped_line(x$dropped_actors))) cli::cli_alert_info("{drop_line}")
 		# note that lame_als() is static even on a panel
-		if (!is.null(x$n_time) && x$n_time > 1L) {
-			cli::cli_alert_info(c(
-				"Static fit: {.code U}, {.code V}, {.code a} and {.code b} are shared across the {x$n_time} periods. ",
-				"{.fn lame} with {.code method = \"als\"} and {.code dynamic_uv = TRUE}, ",
-				"{.code dynamic_ab = TRUE} or {.code dynamic_beta = ...} lets them vary over time."
-			))
-		}
+		.ae_print_static_note(x)
 		cli::cli_text("")
 		cli::cli_text("{.strong Coefficients:}")
 		cli::cli_verbatim(utils::capture.output(print(round(x$coefficients, digits))))
@@ -5607,15 +5954,7 @@ print.ame_als <- function(x, digits = 4, ...) {
 		cli::cli_text("{.strong Variance components:}")
 		vc_tab <- .ae_vc_table(x)
 		vc_print <- .ae_vc_print(x, if (is.null(vc_tab)) x$VC else vc_tab, .ae_rho_not_estimated_text(x))
-		cli::cli_verbatim(utils::capture.output(print(round(vc_print$table, digits))))
-		for (note in vc_print$notes) cli::cli_text("{note}")
-		cli::cli_text("")
-		cli::cli_text(cli::col_grey(vc_print$legend))
-		if (.ae_fit_eb(x)) {
-			cli::cli_text(
-				cli::col_grey(paste(vc_print$eb_line, if (inherits(x, "lame_als")) "The effects a and b have mean zero over the observed actors, and the intercept is their level, as in lame()." else if (!is.null(x$eb$report_fold)) "The intercept, a and b carry the grand, row and column means of the latent product, as ame() reports them; fit$eb$population keeps the population intercept." else "The effects a and b are not re-centred; the intercept is the population intercept, as in ame()."))
-			)
-		}
+		.ae_print_vc_block(x, vc_print, digits, gap = TRUE)
 		if (!is.null(x$eb$se)) {
 			cli::cli_text("")
 			se_txt <- paste(c("penalised Fisher information, empirical-Bayes actor-effect prior", .ae_se_clause(x$eb$vcov_includes)), collapse = ", ")
@@ -5633,14 +5972,33 @@ print.ame_als <- function(x, digits = 4, ...) {
 	})
 	invisible(x)
 }
+# the note of a panel fit that lame_als() is static (print and summary of an ame_als fit)
+.ae_print_static_note <- function(x) {
+	if (!is.null(x$n_time) && x$n_time > 1L) {
+		cli::cli_alert_info(c(
+			"Static fit: {.code U}, {.code V}, {.code a} and {.code b} are shared across the {x$n_time} periods. ",
+			"{.fn lame} with {.code method = \"als\"} and {.code dynamic_uv = TRUE}, ",
+			"{.code dynamic_ab = TRUE} or {.code dynamic_beta = ...} lets them vary over time."
+		))
+	}
+}
+
+# the variance-component table of a print or summary (.ae_vc_print() `vc_print`) with its notes, legend
+# (after an empty line when `gap`) and, for an empirical-Bayes fit, the line on the estimator and intercept
+.ae_print_vc_block <- function(x, vc_print, digits, gap) {
+	cli::cli_verbatim(utils::capture.output(print(round(vc_print$table, digits))))
+	for (note in vc_print$notes) cli::cli_text("{note}")
+	if (gap) cli::cli_text("")
+	cli::cli_text(cli::col_grey(vc_print$legend))
+	if (.ae_fit_eb(x)) {
+		cli::cli_text(
+			cli::col_grey(paste(c(vc_print$eb_line, .lame_intercept_sentence(x)), collapse = " "))
+		)
+	}
+}
 
 # print note on a withheld or weakly determined product
 .ae_print_information <- function(info, withheld = NULL) {
-	# a product the data do not determine is withheld (.ae_withhold_product)
-	if (!is.null(withheld)) {
-		cli::cli_text(.ae_product_withheld_text(withheld))
-		return(invisible(NULL))
-	}
 	# signal of the product per loading: in noise variances for a normal fit (.ae_gauss_information),
 	# weighted by the information of each cell for a binary or count fit (.ae_glm_information)
 	if (is.null(info) || !"signal" %in% names(info)) return(invisible(NULL))
@@ -5664,11 +6022,25 @@ print.ame_als <- function(x, digits = 4, ...) {
 		`CI 97.5%` = object$VC_ci[k, 2L]
 	)
 	rownames(tab) <- k
+	# a fit with a bootstrap shows the bootstrap's errors and intervals, the ones confint(which = "vc") gives;
+	# a row the bootstrap withholds keeps the fit's own. attribute boot_rows names the rows taken from it
+	bs <- object$bootstrap
+	if (!is.null(bs) && isTRUE(object$meta$uncertainty_available)) {
+		ci <- tryCatch(stats::confint(object, which = "vc"), error = .lame_halt_through(function(e) NULL))
+		if (is.matrix(ci)) {
+			r <- intersect(k, rownames(ci)[is.finite(ci[, 1L]) & is.finite(ci[, 2L])])
+			tab[r, 3:4] <- ci[r, 1:2]
+			sb <- bs$vc_se[r]
+			ok <- !is.na(names(sb)) & is.finite(sb)
+			tab[r[ok], "Std.Error"] <- sb[ok]
+			attr(tab, "boot_rows") <- r
+		}
+	}
 	tab
 }
 
 # rows of the variance table that a fast fit prints, with the legend of those rows and a note for
-# each component left out that the fit still reports: a bipartite model has no cab or rho, a symmetric
+# each component left out that the fit still reports: a bipartite model has no cab or rho, a fit with dcor = FALSE no rho, a symmetric
 # one only va and ve, the probit scale fixes ve at 1, and a quantity without an estimate or without a
 # standard error has no row (`x` the fit or its vc_fixed record, `rho_note` the reason rho is not
 # reported)
@@ -5677,7 +6049,7 @@ print.ame_als <- function(x, digits = 4, ...) {
 	rn <- if (vec) names(tab) else rownames(tab)
 	bip <- identical(x$mode, "bipartite")
 	sym <- isTRUE(x$symmetric)
-	drop <- c(if (bip) c("cab", "rho"), if (sym) c("cab", "vb", "rho"), if (identical(x$family, "binary")) "ve")
+	drop <- .lame_vc_absent(x)
 	est <- if (vec) unname(tab) else unname(tab[, 1L])
 	no_est <- is.na(est) & !rn %in% drop
 	no_se <- if (vec || !"Std.Error" %in% colnames(tab)) rep(FALSE, length(rn)) else {
@@ -5777,13 +6149,17 @@ print.ame_als <- function(x, digits = 4, ...) {
 #' Summarize an ame_als object
 #'
 #' @param object an \code{ame_als} object.
-#' @param ... ignored.
+#' @param digits digits of the printed summary, kept in the summary for its print method (whose own \code{digits} overrides it).
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @return A list of class \code{"summary.ame_als"}, printed as a table.
 #' @method summary ame_als
 #' @export
-summary.ame_als <- function(object, ...) {
+summary.ame_als <- function(object, digits = NULL, ...) {
+	.lame_refuse_dots(list(...), "summary")
 	# coefficient table, with bootstrap se and interval columns when attached
 	bs <- object$bootstrap
+	# the normal quantile confint() uses, so the two give the same interval ends
+	zq <- stats::qnorm(0.975)
 	have_bs <- isTRUE(object$meta$uncertainty_available) &&
 		!is.null(bs) && !is.null(bs$param_names) &&
 		!is.null(bs$point_est)
@@ -5792,11 +6168,13 @@ summary.ame_als <- function(object, ...) {
 		tab <- cbind(
 			Estimate = object$coefficients,
 			Std.Error = se,
-			`CI 2.5%` = object$coefficients - 1.96 * se,
-			`CI 97.5%` = object$coefficients + 1.96 * se
+			`CI 2.5%` = object$coefficients - zq * se,
+			`CI 97.5%` = object$coefficients + zq * se
 		)
 		rownames(tab) <- names(object$coefficients)
 	} else if (have_bs) {
+		# its 95% intervals need the replicates that level needs
+		.ae_boot_check_level(bs$n_valid, 0.95, arg = NULL)
 		# align bootstrap columns with the coefficients by name
 		coef_nms <- names(object$coefficients)
 		match_idx <- match(coef_nms, bs$param_names)
@@ -5812,8 +6190,8 @@ summary.ame_als <- function(object, ...) {
 		miss <- !is.finite(tab[, "Std.Error"]) & is.finite(se_an)
 		if (any(miss)) {
 			tab[miss, "Std.Error"] <- se_an[miss]
-			tab[miss, "CI 2.5%"] <- object$coefficients[miss] - 1.96 * se_an[miss]
-			tab[miss, "CI 97.5%"] <- object$coefficients[miss] + 1.96 * se_an[miss]
+			tab[miss, "CI 2.5%"] <- object$coefficients[miss] - zq * se_an[miss]
+			tab[miss, "CI 97.5%"] <- object$coefficients[miss] + zq * se_an[miss]
 		}
 	} else {
 		tab <- cbind(Estimate = object$coefficients)
@@ -5830,7 +6208,7 @@ summary.ame_als <- function(object, ...) {
 		coefficients = tab,
 		VC = object$VC,
 		VC_table = .ae_vc_table(object),
-		vc_fixed = object[c("family", "symmetric", "mode", "VC", "VC_se", "rho_estimation")],
+		vc_fixed = object[c("family", "symmetric", "mode", "VC", "VC_se", "rho_estimation", "dcor")],
 		effect_sd = object[c("a_sd", "U_sd", "UVPM_sd")],
 		rho_note = .ae_rho_not_estimated_text(object),
 		converged = object$converged,
@@ -5840,7 +6218,6 @@ summary.ame_als <- function(object, ...) {
 		bias_correct = object$bias_correct,
 		estimator = object$eb$estimator,
 		information = if (!identical(object$R, 0L)) object$eb$variational$information,
-		product_withheld = object$eb$product_withheld,
 		report_fold = if (!is.null(object$eb$report_fold)) TRUE,
 		retirement = object$eb$retirement,
 		unsettled = object$eb$unsettled,
@@ -5851,55 +6228,45 @@ summary.ame_als <- function(object, ...) {
 		bootstrap_type = object$meta$bootstrap_type,
 		vcov_includes = object$eb$vcov_includes,
 		bootstrap_withheld = if (have_bs) bs$withheld,
-		bootstrap_se_source = if (have_bs) bs$se_source,
-		dropped_line = .lame_dropped_line(object$dropped_actors)
+		bootstrap_se_source = if (have_bs) bs$se_source
 	)
-	class(out) <- "summary.ame_als"
-	out
+	.lame_summary_digits(.fast_summary_close(out, object, "summary.ame_als"), digits)
 }
 
 #' Print a fast AME summary
 #'
 #' @param x a \code{summary.ame_als} object.
 #' @param digits number of digits to display.
-#' @param ... ignored.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @return \code{x}, invisibly.
 #' @method print summary.ame_als
 #' @export
-print.summary.ame_als <- function(x, digits = 4, ...) {
+print.summary.ame_als <- function(x, digits = attr(x, "digits") %||% 4, ...) {
+	.lame_refuse_dots(list(...), "print")
+	# argument checks (R/check_args.R)
+	.chk_digits(digits)
 	.lame_cli_stdout({
 		cli::cli_h2("AME exploration summary")
-		cli::cli_text("Algorithm: iterative block coordinate descent (Hoff & Minhas SIR estimator)")
+		cli::cli_text("Algorithm: iterative block coordinate descent (Minhas & Hoff SIR estimator)")
 		cli::cli_text("Family: {.field {x$family}} | Mode: {.field {x$mode}}{ifelse(x$symmetric, ' (symmetric)', '')} | R = {x$R}")
-		cli::cli_text("Network: {x$dims$n_row} x {x$dims$n_col}, {x$n_time} time slice{?s}, {x$dims$p} covariate{?s}")
+		if (!is.null(x$model_line)) cli::cli_text("Model: {x$model_line}")
+		# dims$p counts the intercept with the covariates
+		cli::cli_text("Network: {x$dims$n_row} x {x$dims$n_col}, {x$n_time} time slice{?s}, {x$dims$p - 1L} covariate{?s}")
 		cli::cli_text("Converged: {.val {x$converged}} ({x$iterations} iteration{?s}); deviance = {round(x$deviance, digits)}{if (!is.null(x$objective) && is.finite(x$objective) && abs(x$objective - x$deviance) > 1e-8 * max(1, abs(x$deviance))) paste0(' (optimiser objective ', round(x$objective, digits), ')') else ''}")
 		.lame_print_latent_lines(x)
 		.ae_print_retirement(x$retirement, x$family)
 		.ae_print_unsettled(x$unsettled)
 		.ae_print_estimator(x, x$family, x$estimator)
-		.ae_print_information(x$information, x$product_withheld)
+		.ae_print_information(x$information)
 		if (!is.null(x$dropped_line)) cli::cli_alert_info("{x$dropped_line}", wrap = TRUE)
-		if (!is.null(x$n_time) && x$n_time > 1L) {
-			cli::cli_alert_info(c(
-				"Static fit: {.code U}, {.code V}, {.code a} and {.code b} are shared across the {x$n_time} periods. ",
-				"{.fn lame} with {.code method = \"als\"} and {.code dynamic_uv = TRUE}, ",
-				"{.code dynamic_ab = TRUE} or {.code dynamic_beta = ...} lets them vary over time."
-			))
-		}
+		.ae_print_static_note(x)
 		cli::cli_rule()
 		cli::cli_text("{.strong Regression coefficients}")
 		cli::cli_verbatim(utils::capture.output(print(round(x$coefficients, digits))))
 		cli::cli_text("")
 		cli::cli_text("{.strong Variance components}")
 		vc_print <- .ae_vc_print(x$vc_fixed, if (is.null(x$VC_table)) x$VC else x$VC_table, x$rho_note)
-		cli::cli_verbatim(utils::capture.output(print(round(vc_print$table, digits))))
-		for (note in vc_print$notes) cli::cli_text("{note}")
-		cli::cli_text(cli::col_grey(vc_print$legend))
-		if (.ae_fit_eb(x)) {
-			cli::cli_text(
-				cli::col_grey(paste(vc_print$eb_line, if (inherits(x, "lame_als")) "The effects a and b have mean zero over the observed actors, and the intercept is their level, as in lame()." else if (!is.null(x$report_fold)) "The intercept, a and b carry the grand, row and column means of the latent product, as ame() reports them; fit$eb$population keeps the population intercept." else "The effects a and b are not re-centred; the intercept is the population intercept, as in ame()."))
-			)
-		}
+		.ae_print_vc_block(x, vc_print, digits, gap = FALSE)
 		cli::cli_rule()
 		cli::cli_text(cli::col_grey(x$approximation_note))
 		if (isTRUE(x$uncertainty_available)) {
@@ -5914,7 +6281,13 @@ print.summary.ame_als <- function(x, digits = 4, ...) {
 			se_txt <- paste(c("Standard errors: Laplace approximation (penalised Fisher information)", .ae_se_clause(x$vcov_includes)), collapse = ", ")
 			cli::cli_text(cli::col_grey(paste0(se_txt, "; intervals are Wald +/- 1.96 se.")))
 		}
-		if (!is.null(x$VC_table)) {
+		boot_rows <- attr(x$VC_table, "boot_rows")
+		if (length(boot_rows) > 0L) {
+			cli::cli_text(cli::col_grey(
+				"Variance components: bootstrap standard errors and intervals for {boot_rows}, the ones {.code confint(fit, which = \"vc\")} gives."
+			))
+		}
+		if (!is.null(x$VC_table) && length(setdiff(rownames(x$VC_table)[is.finite(x$VC_table[, 3L])], boot_rows)) > 0L) {
 			# a bipartite model has no cab or rho
 			cli::cli_text(cli::col_grey(if (identical(x$mode, "bipartite")) {
 				"Variance components: the inverse Fisher information of the marginal likelihood with the effects integrated out for va and vb, the inverse-gamma posterior less the effective number of mean parameters (normal) or the marginal-likelihood profile (counts) for ve; intervals on the log scale for variances (va and vb centred at the lognormal median of their posterior mean)."

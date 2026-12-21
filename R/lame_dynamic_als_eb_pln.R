@@ -33,6 +33,14 @@
 	out
 }
 
+# the fields of a count working problem from the cell terms of .fast_pln_work_cells() and the
+# deviance (and the marginal deviance of a predictor with variance)
+.lde_pln_wk_fields <- function(wk, dev, dev_marg = NULL) {
+	out <- list(z = wk$z, w = wk$w, score = wk$score, hprime = wk$hprime, hpp = wk$hpp, dev = dev)
+	if (!is.null(dev_marg)) out <- c(out, list(dev_marg = dev_marg))
+	c(out, list(ee = wk$ee))
+}
+
 # working problem of the count cells at `eta` and `ve` (the fields of .lde_work()),
 # with the response increment capped and the weight floored as in the binary problem;
 # `ee` is the plug-in statistic of the EM image of ve
@@ -40,25 +48,8 @@
 	y <- ctx$y
 	obs <- ctx$obs
 	nd <- .lde_pln_terms(y, eta, ve, ctx$lgy, .lde_pln_kin(ve))
-	score <- nd$s
-	w <- pmax(nd$w, wfloor)
-	delta <- score / w
-	big <- abs(delta) > delta_cap
-	if (any(big)) {
-		delta[big] <- sign(delta[big]) * delta_cap
-		w[big] <- abs(score[big]) / delta_cap
-	}
-	z <- eta + delta
-	hprime <- nd$hp
-	hpp <- nd$hpp
-	z[!obs] <- 0
-	w[!obs] <- 0
-	score[!obs] <- 0
-	hprime[!obs | !is.finite(hprime)] <- 0
-	hpp[!obs | !is.finite(hpp)] <- 0
-	ee <- nd$ee
-	ee[!obs] <- 0
-	list(z = z, w = w, score = score, hprime = hprime, hpp = hpp, dev = -2 * sum(nd$l[obs]), ee = ee)
+	wk <- .fast_pln_work_cells(obs, eta, nd$s, nd$w, nd$hp, nd$hpp, nd$ee, delta_cap, wfloor)
+	.lde_pln_wk_fields(wk, -2 * sum(nd$l[obs]))
 }
 
 # deviance of the count cells at `eta`
@@ -101,9 +92,9 @@
 # priors of a count panel
 
 # additive-effects hyperprior for counts: variance of the centred log row and column
-# rates, with round(4 + 3 n / 100) degrees of freedom
+# rates, with round(4 + 3 n / 100) degrees of freedom (.lame_ab_prior_df)
 .lde_hyperprior_pois <- function(Yarr) {
-	list(Sab0 = diag(2) * .ame_pois_effect_scale(Yarr), eta0 = round(4 + 3 * dim(Yarr)[1L] / 100))
+	list(Sab0 = diag(2) * .ame_pois_effect_scale(Yarr), eta0 = .lame_ab_prior_df(dim(Yarr)[1L], dim(Yarr)[2L]))
 }
 
 # starting intercept: log mean count less a quarter of the starting noise variance
@@ -157,34 +148,8 @@
 .lde_work_gh_pln <- function(ctx, eta, vnoise, ve, delta_cap = 30, wfloor = 1e-8) {
 	obs <- ctx$obs
 	cl <- .lde_pln_expect(ctx$y, eta, vnoise, ve, ctx$lgy)
-	score <- cl$es
-	w <- pmax(cl$ew, wfloor)
-	delta <- score / w
-	big <- abs(delta) > delta_cap
-	if (any(big)) {
-		delta[big] <- sign(delta[big]) * delta_cap
-		w[big] <- abs(score[big]) / delta_cap
-	}
-	z <- eta + delta
-	hprime <- cl$eh
-	hpp <- cl$ehh
-	z[!obs] <- 0
-	w[!obs] <- 0
-	score[!obs] <- 0
-	hprime[!obs | !is.finite(hprime)] <- 0
-	hpp[!obs | !is.finite(hpp)] <- 0
-	ee <- cl$ee
-	ee[!obs] <- 0
-	list(
-		z = z,
-		w = w,
-		score = score,
-		hprime = hprime,
-		hpp = hpp,
-		dev = -2 * sum(cl$el[obs]),
-		dev_marg = -2 * sum(cl$lm[obs]),
-		ee = ee
-	)
+	wk <- .fast_pln_work_cells(obs, eta, cl$es, cl$ew, cl$eh, cl$ehh, cl$ee, delta_cap, wfloor)
+	.lde_pln_wk_fields(wk, -2 * sum(cl$el[obs]), -2 * sum(cl$lm[obs]))
 }
 
 # cavity weights of the count cells (.ae_pln_info_w())
@@ -201,11 +166,34 @@
 
 # first-order shift of the posterior mean of the additive paths and levels from their
 # mode, E[x] - mode = -u / 2 with u = H^-1 E'(h' v) (the vector .lde_laplace() forms);
-# the sampler reports posterior means, and a skewed posterior's mean is not its mode
-.lde_pln_mean_shift <- function(ctx, ev) {
-	vq <- lapply(seq_len(ctx$Tt), function(t) .lde_stack_sums(ev$lap$Tcell[, , t], ctx))
+# the sampler reports posterior means, and a skewed posterior's mean is not its mode.
+# `vp`, when given, is the posterior variance of the factor product in each cell
+# (.lde_prod_cell_var()), which the cell's predictor carries beside that of the paths
+.lde_pln_mean_shift <- function(ctx, ev, vp = NULL) {
+	Tc <- ev$lap$Tcell
+	if (!is.null(vp)) {
+		for (t in seq_len(ctx$Tt)) {
+			vt <- vp[, , t]
+			vt[!ctx$obs[, , t]] <- 0
+			Tc[, , t] <- Tc[, , t] + .lde_cell_hv(ev$wk, t, vt, numeric(length(ev$wk$pair$t)))
+		}
+	}
+	vq <- lapply(seq_len(ctx$Tt), function(t) .lde_stack_sums(Tc[, , t], ctx))
 	sol <- .lde_solve_cond(ev$fac, vq)
 	list(x = do.call(cbind, sol$s), lev = sol$lev)
+}
+
+# posterior variance of the factor product in each cell, NULL without factors: the joint
+# Laplace of static factors (.lde_product_sd_fac()), the moments of moving positions
+# (.lde_product_sd_dyn()), as the reported product sds
+.lde_prod_cell_var <- function(ctx, st, jt) {
+	vp <- if (identical(ctx$fmode, "fac") && !is.null(jt)) {
+		array(.lde_product_sd_fac(ctx, jt)^2, c(ctx$na, ctx$nb, ctx$Tt))
+	} else if (identical(ctx$fmode, "dynamic") && !is.null(st$pos)) {
+		.lde_product_sd_dyn(ctx, st$pos)^2
+	}
+	if (is.null(vp) || !identical(dim(vp), c(ctx$na, ctx$nb, ctx$Tt)) || !all(is.finite(vp))) return(NULL)
+	vp
 }
 
 # shift of the cells' predictors from the mode to the first-order posterior mean; the
@@ -266,10 +254,53 @@
 	all(vapply(seq_len(ncol(H)), function(j) .lde_tail_done(.lde_tail(H[, j]), thr), TRUE))
 }
 
+# the scalar hyperparameters of a fit with moving effects or coefficients, whose tails its loop watches
+# (.lde_fit_core): the EM image of a scale or of a persistence moves by a fraction of its distance to the limit,
+# so a small move is not a small distance, and a loop that stopped on the size of the move left the
+# persistence in its second decimal
+.lde_hyper_scalars <- function(ctx, st) {
+	h <- st$hyp
+	v <- c(log(diag(h$sab)), log(h$s2), h$rho)
+	if (identical(ctx$kind, "directed")) v <- c(v, h$sab[1L, 2L] / sqrt(prod(diag(h$sab))))
+	if (!is.null(h$rho_d)) v <- c(v, h$rho_d)
+	if (!is.null(h$ve)) v <- c(v, log(h$ve))
+	if (!is.null(h$beta)) {
+		v <- c(v, log(h$beta$s2), h$beta$rho)
+		if (!is.null(h$beta$share)) v <- c(v, log(h$beta$share))
+		if (!is.null(h$beta$mu)) v <- c(v, h$beta$mu, log(h$beta$tau2))
+	}
+	v
+}
+# the share of the certificate's threshold that the distance of a hyperparameter to its limit may be
+.lde_tail_share <- 0.1
+
 # scalar hyperparameters whose tails a count fit with latent factors watches: log ve
 # and the log scales of the factor prior
 .lde_tail_scalars <- function(ctx, st) {
 	v <- log(st$hyp$ve)
 	if (identical(ctx$fmode, "fac") && !is.null(st$hyp$fac)) v <- c(v, log(.lde_fac_scales(st$hyp$fac)))
 	v
+}
+
+# the working response and weights of the cells from their score and information (counts and, without
+# `ee`, binary cells): the response increment capped at delta_cap and the weight floored at wfloor, every
+# field 0 off the observed cells `obs`
+#' @keywords internal
+#' @noRd
+.fast_pln_work_cells <- function(obs, eta, score, w, hprime, hpp, ee, delta_cap, wfloor) {
+	w <- pmax(w, wfloor)
+	delta <- score / w
+	big <- abs(delta) > delta_cap
+	if (any(big)) {
+		delta[big] <- sign(delta[big]) * delta_cap
+		w[big] <- abs(score[big]) / delta_cap
+	}
+	z <- eta + delta
+	z[!obs] <- 0
+	w[!obs] <- 0
+	score[!obs] <- 0
+	hprime[!obs | !is.finite(hprime)] <- 0
+	hpp[!obs | !is.finite(hpp)] <- 0
+	if (!is.null(ee)) ee[!obs] <- 0
+	list(z = z, w = w, score = score, hprime = hprime, hpp = hpp, ee = ee)
 }

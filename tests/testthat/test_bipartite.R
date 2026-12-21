@@ -631,31 +631,20 @@ test_that("in-sample predictions with newdata carry the bipartite multiplicative
 	pred = predict(fit, newdata = X, type = "link")
 	expect_length(pred, Tn)
 	expect_gt(cor(unlist(pred), unlist(fit$EZ)), 0.98)
-	pdl = prediction_draws_long(fit, newdata = X, n_draws = 5L, type = "link", seed = 42)
-	expect_true(all(is.finite(pdl$.value)))
-	# every drawn cell matches its coefficient iteration and the stored product
-	expected = vapply(seq_len(nrow(pdl)), function(k) {
-		i = pdl$i[k]; j = pdl$j[k]; tt = pdl$period[k]
-		beta = fit$BETA[pdl$.iteration[k], ]
-		x = X[[tt]][pdl$actor_i[k], pdl$actor_j[k], 1]
-		uv = if (length(dim(fit$UVPM)) == 3L) fit$UVPM[i, j, tt] else fit$UVPM[i, j]
-		beta["intercept"] + beta["x1_dyad"] * x + fit$APM[i] + fit$BPM[j] + uv
-	}, numeric(1))
-	expect_equal(pdl$.value, unname(expected), tolerance = 1e-12)
+	# every cell is the posterior-mean coefficients on the new design plus the effects and the stored product
+	b = colMeans(fit$BETA)
+	for (tt in seq_len(Tn)) {
+		r = rownames(pred[[tt]]); cc = colnames(pred[[tt]])
+		uv = if (length(dim(fit$UVPM)) == 3L) fit$UVPM[, , tt] else fit$UVPM
+		e = b["intercept"] + b["x1_dyad"] * X[[tt]][r, cc, 1] + outer(fit$APM[r], fit$BPM[cc], "+") + uv
+		expect_equal(unname(pred[[tt]]), unname(e), tolerance = 1e-8)
+	}
+	# the newdata is placed by actor name
 	permuted = lapply(X, function(x) x[rev(seq_len(nA)), rev(seq_len(nB)), , drop = FALSE])
-	expect_identical(
-		prediction_draws_long(
-			fit,
-			newdata = permuted,
-			n_draws = 5L,
-			type = "link",
-			seed = 42
-		),
-		pdl
-	)
+	expect_equal(predict(fit, newdata = permuted, type = "link"), pred, tolerance = 1e-12)
 })
 
-test_that("lame() bipartite takes start_vals and reports mismatched slots", {
+test_that("lame() bipartite takes start_vals and refuses mismatched slots", {
 	set.seed(6886)
 	nA = 10
 	nB = 8
@@ -699,8 +688,8 @@ test_that("lame() bipartite takes start_vals and reports mismatched slots", {
 	)
 	expect_false(any(grepl("start_vals", w)))
 	expect_s3_class(fit1, "lame")
-	# a slot of the wrong shape is named and skipped; the rest is used
-	expect_warning(
+	# a slot of the wrong shape is refused, by name (R108)
+	expect_error(
 		lame(
 			Y,
 			family = "normal",
@@ -715,7 +704,8 @@ test_that("lame() bipartite takes start_vals and reports mismatched slots", {
 			plot = FALSE,
 			gof = FALSE
 		),
-		"beta"
+		"start_vals\\$beta",
+		class = "lame_start_vals_invalid"
 	)
 })
 
@@ -1050,17 +1040,14 @@ test_that("bipartite alignment keeps every period's U G V' and the interaction m
 	expect_equal(al$G, G)
 })
 
-test_that("a NULL Xdyad period keeps its slot in the bipartite helper and is refused by lame()", {
+test_that("a NULL Xdyad period is refused by the bipartite helper and by lame() (R56, R57)", {
 	set.seed(42)
 	rn = paste0("r", 1:6)
 	cn = paste0("c", 1:4)
 	Y = lapply(1:3, function(t) matrix(rnorm(24), 6, 4, dimnames = list(rn, cn)))
 	X = lapply(1:3, function(t) array(rnorm(24), c(6, 4, 1), dimnames = list(rn, cn, "x")))
 	X[3] = list(NULL)
-	out = lame:::list_to_array_bipartite(rn, cn, Y, X, NULL, NULL)
-	expect_length(out$Xdyad, 3L)
-	expect_null(out$Xdyad[[3]])
-	expect_equal(unname(out$Xdyad[[2]][, , 1]), unname(X[[2]][, , 1]))
+	expect_error(lame:::list_to_array_bipartite(rn, cn, Y, X, NULL, NULL), class = "lame_covariate_periods")
 	expect_error(
 		lame(
 			Y,
@@ -1076,7 +1063,7 @@ test_that("a NULL Xdyad period keeps its slot in the bipartite helper and is ref
 			gof = FALSE,
 			chains = 1
 		),
-		"Xdyad\\[\\[3\\]\\] is NULL"
+		class = "lame_covariate_periods"
 	)
 })
 

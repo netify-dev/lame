@@ -34,27 +34,21 @@
 }
 
 # the pairs of a directed panel: the dyads (i < j) of every period with both cells observed
+# (.lde_pair_context), with their two outcomes
 .ae_pair_context <- function(y) {
-	n <- dim(y)[1L]; Tt <- dim(y)[3L]
-	ut <- which(upper.tri(matrix(0, n, n)), arr.ind = TRUE)
-	i <- ut[, 1L]; j <- ut[, 2L]
-	off <- (seq_len(Tt) - 1L) * n * n
-	one <- as.vector(outer(i + (j - 1L) * n, off, "+"))
-	two <- as.vector(outer(j + (i - 1L) * n, off, "+"))
-	ii <- rep(i, Tt); jj <- rep(j, Tt)
-	keep <- is.finite(y[one]) & is.finite(y[two])
+	pc <- .lde_pair_context(y)
 	list(
-		one = one[keep],
-		two = two[keep],
-		i = ii[keep],
-		j = jj[keep],
-		s1 = 2 * y[one[keep]] - 1,
-		s2 = 2 * y[two[keep]] - 1,
-		y1 = y[one[keep]],
-		y2 = y[two[keep]],
-		n = n,
-		Tt = Tt,
-		n_pairs = sum(keep)
+		one = pc$one,
+		two = pc$two,
+		i = pc$i,
+		j = pc$j,
+		s1 = pc$s1,
+		s2 = pc$s2,
+		y1 = y[pc$one],
+		y2 = y[pc$two],
+		n = pc$n,
+		Tt = pc$Tt,
+		n_pairs = pc$n_pairs
 	)
 }
 
@@ -186,6 +180,11 @@
 	th <- (seq_len(ngrid) - 0.5) / ngrid * pi - pi / 2
 	r <- sin(th)
 	lw <- -0.5 * prec * (r - rho_c)^2 + .lame_rho_prior_log(r, power) + log(cos(th))
+	.ae_rho_grid_moments(r, lw)
+}
+
+# the mean and standard deviation of a correlation on the grid `r` with log weights `lw`
+.ae_rho_grid_moments <- function(r, lw) {
 	w <- exp(lw - max(lw))
 	m <- sum(w * r) / sum(w)
 	list(mean = m, sd = sqrt(sum(w * (r - m)^2) / sum(w)))
@@ -214,7 +213,7 @@
 # start of rho: the pairs' maximum likelihood estimate at the marginal predictors, kept within (-0.9, 0.9)
 .ae_pair_rho_start <- function(cx, S) {
 	if (!is.null(cx$pair_rho0) && is.finite(cx$pair_rho0)) return(max(min(cx$pair_rho0, 0.9), -0.9))
-	est <- tryCatch(.ae_binary_pair_rho(cx$y, .ae_mf_predictor(cx, S)$eta, "probit"), error = function(e) NULL)
+	est <- tryCatch(.ae_binary_pair_rho(cx$y, .ae_mf_predictor(cx, S)$eta, "probit"), error = .lame_halt_through(function(e) NULL))
 	if (is.null(est) || !is.finite(est$rho)) {
 		.ae_note_fallback("pair_rho_start")
 		return(0)

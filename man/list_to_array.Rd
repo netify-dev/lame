@@ -7,18 +7,31 @@
 list_to_array(actors, Y, Xdyad, Xrow, Xcol)
 }
 \arguments{
-\item{actors}{vector of actors}
+\item{actors}{vector of actors. Names are matched as they are written: a
+name in two Unicode forms (a composed accented letter, or the letter and a
+combining accent) is two actors. A message (class
+\code{lame_unicode_forms}) says so when the actor set holds both forms, and
+the refusal of a network name not in the set shows the code points of a
+set name it differs from only in Unicode form.}
 
 \item{Y}{dv in list format}
 
-\item{Xdyad}{dyadic covariates in list format}
+\item{Xdyad}{dyadic covariates in list format, or \code{NULL} (the default) for none.
+The covariates of \code{Xdyad}, \code{Xrow} and \code{Xcol} take their names and their order from
+the first period. A period that names the same covariates in another order is matched by name; a
+period without covariate names is read by position; a period with names of its own is read by
+position with a warning (class \code{lame_covariate_renamed}), unless a name it shares with the
+first period sits at another place, which is refused (class \code{lame_covariate_names}). A
+covariate list named by period is matched to the periods of \code{Y} by name (names that are
+not its periods are refused, class \code{lame_covariate_periods}); an unnamed list is read by
+position}
 
-\item{Xrow}{sender covariates in list format}
+\item{Xrow}{sender covariates in list format, or \code{NULL} (the default) for none}
 
-\item{Xcol}{receiver covariates in list format}
+\item{Xcol}{receiver covariates in list format, or \code{NULL} (the default) for none}
 }
 \value{
-transforms Y, Xdyad, Xrow, and Xcol to arrays
+transforms Y, Xdyad, Xrow, and Xcol to arrays, returned as a list (class \code{c("lame_panel_arrays", "lame_list")}, whose \code{$} matches names exactly)
 }
 \description{
 Convert list to array

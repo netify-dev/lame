@@ -20,7 +20,9 @@ nodefactor(x, na_diag = TRUE)
 }
 \value{
 An \code{n x n} numeric matrix (or, for a factor \code{x} passed
-to \code{nodefactor}, a named list of such matrices).
+to \code{nodefactor}, a named list of such matrices). The names of a
+named \code{x} are the row and column names, so the fit matches the
+covariate to its actors by name.
 }
 \description{
 \code{nodematch(x)} returns an \code{n x n} matrix with \code{1} where

@@ -40,14 +40,15 @@
 #'   summary. Default \code{1}.
 #' @param seed Optional integer seed for reproducibility.
 #'
-#' @return A list with components:
+#' @return A list (class \code{c("lame_dynamic_beta_prior_summary", "lame_list")}, whose \code{$} matches names exactly) with components:
 #' \describe{
 #'   \item{\code{summary}}{Data frame with quantile rows for max-first-diff,
 #'         roughness, path range, trend correlation.}
 #'   \item{\code{prob_max_diff_gt_threshold}}{Empirical probability that the
 #'         maximum absolute first difference exceeds \code{threshold}.}
 #'   \item{\code{rho}}{Length \code{ndraws} vector of sampled rho values
-#'         (\code{NA} for kinds with fixed rho).}
+#'         (1 for \code{kind = "rw1"}, a random walk; \code{NA} for \code{"rw2"} and
+#'         \code{"matern32"}, which have no such coefficient).}
 #'   \item{\code{sigma}}{Length \code{ndraws} vector of sampled sigma values.}
 #'   \item{\code{paths}}{\code{ndraws x n_periods} matrix of sample paths.}
 #' }
@@ -80,12 +81,24 @@ dynamic_beta_prior_summary <- function(
 	threshold = 1,
 	seed = NULL
 ) {
-	kind <- match.arg(kind)
+	# argument checks (R/check_args.R)
+	.chk_count(ndraws, min = 1)
+	kind <- .chk_choice(kind)
+	.chk_number(rho_mean)
+	.chk_number(rho_sd, lower = 0, lower_open = TRUE)
+	.chk_number(rho_lower)
+	.chk_number(rho_upper)
+	.chk_number(sigma_shape, lower = 0, lower_open = TRUE)
+	.chk_number(sigma_scale, lower = 0, lower_open = TRUE)
+	.chk_number(matern32_length_scale, lower = 0, lower_open = TRUE)
+	.chk_number(threshold, lower = 0, lower_open = TRUE)
+	.chk_seed(seed, null_ok = TRUE)
+	kind <- .chk_choice(kind)
 	if (!is.numeric(n_periods) || length(n_periods) != 1L || !is.finite(n_periods)) {
-		cli::cli_abort("{.arg n_periods} must be a single number of periods, not {.cls {class(n_periods)}}.")
+		.lame_abort("{.arg n_periods} must be a single number of periods, not {.cls {class(n_periods)}}.")
 	}
 	if (n_periods < 2L) {
-		cli::cli_abort("`n_periods` must be at least 2.")
+		.lame_abort("`n_periods` must be at least 2.")
 	}
 	if (!is.null(seed)) set.seed(seed)
 
@@ -96,11 +109,11 @@ dynamic_beta_prior_summary <- function(
 		m_z <- (rho_mean - rho_lower) / (rho_upper - rho_lower)
 		s_z <- rho_sd / (rho_upper - rho_lower)
 		if (m_z <= 0 || m_z >= 1) {
-			cli::cli_abort("`rho_mean` must be strictly between `rho_lower` and `rho_upper`.")
+			.lame_abort("`rho_mean` must be strictly between `rho_lower` and `rho_upper`.")
 		}
 		kappa <- m_z * (1 - m_z) / (s_z^2) - 1
 		if (kappa <= 0) {
-			cli::cli_abort("`rho_mean`/`rho_sd` imply invalid Beta prior (variance too large).")
+			.lame_abort("`rho_mean`/`rho_sd` imply invalid Beta prior (variance too large).")
 		}
 		ab <- c(a = m_z * kappa, b = (1 - m_z) * kappa)
 	}
@@ -151,12 +164,12 @@ dynamic_beta_prior_summary <- function(
 			K <- sigma[m]^2 * (1 + r3) * exp(-r3)
 			# jitter for numerical stability
 			K <- K + diag(1e-8, n_periods)
-			L <- tryCatch(chol(K), error = function(e) {
+			L <- tryCatch(chol(K), error = .lame_halt_through(function(e) {
 				# a nearly singular kernel takes its eigen root, the same covariance; its eigenvalues are at
 				# least the jitter, so a negative one is rounding error
 				ek <- eigen(K, symmetric = TRUE)
 				t(ek$vectors %*% diag(sqrt(pmax(ek$values, 0)), n_periods, n_periods))
-			})
+			}))
 			paths[m, ] <- as.numeric(crossprod(L, stats::rnorm(n_periods)))
 		}
 	}
@@ -185,12 +198,12 @@ dynamic_beta_prior_summary <- function(
 		row.names = NULL
 	)
 
-	list(
+	.lame_list_class(list(
 		summary = summary_df,
 		prob_max_diff_gt_threshold = mean(max_abs_d1 > threshold, na.rm = TRUE),
 		rho = rho,
 		sigma = sigma,
 		paths = paths,
 		kind = kind
-	)
+	), "lame_dynamic_beta_prior_summary")
 }

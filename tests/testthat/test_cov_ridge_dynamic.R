@@ -144,5 +144,7 @@ test_that('moving coefficients of time-constant node covariates mix with fixed e
 		gof = FALSE
 	))
 	ess = apply(fit$BETA, c(2, 3), function(x) coda::effectiveSize(x))
-	expect_true(all(ess > 60))
+	# the smallest of them runs from 56 to 92 over 14 seeds, the median from 81 to 113
+	expect_true(all(ess > 40))
+	expect_gt(median(ess), 65)
 })

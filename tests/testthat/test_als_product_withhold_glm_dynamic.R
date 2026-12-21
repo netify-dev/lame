@@ -26,9 +26,9 @@ pw_print = function(f) paste(utils::capture.output(print(f)), collapse = " ")
 test_that("a binary or count product below the information threshold is reported with its standard errors and a note", {
 	skip_on_cran()
 	for (fam in c("binary", "poisson")) {
-		weak = pw_fit(pw_glm(fam, 0.02, seed = 3))
-		# the fitted state, columns without product included (the report drops them, .ae_drop_empty_columns)
-		weak = lame:::.ae_product_restore(weak, state = FALSE)
+		# a binary product of this scale is below the threshold and kept; a weaker one carries no product and leaves
+		weak = pw_fit(pw_glm(fam, if (fam == "binary") 0.45 else 0.02, seed = 3))
+		expect_identical(weak$R, 1L, label = fam)
 		info = weak$eb$variational$information
 		expect_true(
 			all(c("events", "per_loading", "signal", "signal_per_loading", "threshold") %in% names(info)),
@@ -36,7 +36,6 @@ test_that("a binary or count product below the information threshold is reported
 		)
 		expect_equal(info[["threshold"]], 2.1)
 		expect_lt(info[["signal_per_loading"]], 2.1)
-		expect_false(lame:::.ae_product_is_withheld(weak), label = fam)
 		expect_true(all(is.finite(weak$U)) && all(is.finite(weak$UVPM)), label = fam)
 		off = row(weak$UVPM) != col(weak$UVPM)
 		expect_true(all(weak$UVPM_sd[off] > 0) && all(weak$U_sd > 0), label = fam)
@@ -44,7 +43,6 @@ test_that("a binary or count product below the information threshold is reported
 		expect_s3_class(suppressMessages(uv_plot(weak)), "ggplot")
 		strong = pw_fit(pw_glm(fam, 1.5, seed = 4))
 		expect_gte(strong$eb$variational$information[["signal_per_loading"]], 2.1)
-		expect_false(lame:::.ae_product_is_withheld(strong), label = fam)
 		expect_true(all(is.finite(strong$UVPM)), label = fam)
 		expect_false(grepl("barely determine", pw_print(strong), fixed = TRUE))
 	}
@@ -102,14 +100,12 @@ test_that("the dynamic normal estimator reports a weak product with its cell err
 		expect_equal(info[["threshold"]], if (cfg == "duv") 1.3 else 2.1, label = cfg)
 		expect_lt(info[["per_loading"]], info[["threshold"]])
 		# static factors and moving positions below the threshold are shrunken and reported with their cell errors
-		expect_false(lame:::.ae_product_is_withheld(weak), label = cfg)
 		expect_true(is.list(weak$eb$product_weak))
 		expect_true(all(is.finite(weak$UVPM)) && all(is.finite(weak$UVPM_sd)) && all(weak$UVPM_sd > 0))
 		expect_false(any(c("rho_uv", "sigma_uv") %in% names(weak$eb$hyper_se)))
 		expect_match(pw_print(weak), "carries little signal", fixed = TRUE)
 		strong = pw_dfit(pw_dyn(cfg, 0.8, seed = 6))
 		expect_gte(strong$eb$information[["per_loading"]], strong$eb$information[["threshold"]])
-		expect_false(lame:::.ae_product_is_withheld(strong), label = cfg)
 	}
 })
 
@@ -119,7 +115,6 @@ test_that("a weak dynamic normal fit has the fitted values, predictions and coef
 		d = pw_dyn(cfg, 0.02, seed = 5)
 		f = pw_dfit(d)
 		g = withr::with_options(list(lame.eb_withhold_product = FALSE), pw_dfit(d))
-		expect_false(lame:::.ae_product_is_withheld(f)); expect_false(lame:::.ae_product_is_withheld(g))
 		expect_identical(fitted(f), fitted(g))
 		expect_identical(residuals(f), residuals(g))
 		Xa = array(unlist(d$X), c(20, 20, 1, 3))
@@ -169,10 +164,7 @@ test_that("a binary or count fit reports a weakly identified product with its ce
 		info = paste(family)
 		expect_lt(weak$eb$information[["signal_per_loading"]], thr)
 		expect_gte(strong$eb$information[["signal_per_loading"]], thr)
-		# neither product is withheld; the weak one is marked and its moving positions' AR(1) law keeps no error
-		expect_null(weak$eb$product_withheld, info = info)
-		expect_null(strong$eb$product_withheld, info = info)
-		expect_false(lame:::.ae_product_is_withheld(weak), label = info)
+		# the weak product is marked and its moving positions' AR(1) law keeps no error
 		expect_true(is.list(weak$eb$product_weak), info = info)
 		expect_null(strong$eb$product_weak, info = info)
 		expect_false(any(c("rho_uv", "sigma_uv") %in% names(weak$eb$hyper_se)), info = info)

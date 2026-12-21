@@ -6,7 +6,7 @@
 	mask <- object$beta_dynamic_mask
 	if (length(dim(B)) != 3L || is.null(names_beta) || anyDuplicated(names_beta) ||
 			!is.logical(mask) || length(mask) != length(names_beta) || anyNA(mask)) {
-		cli::cli_abort(
+		.lame_abort(
 			"Coefficient transitions require named paths and their dynamic mask.",
 			class = "lame_beta_transition"
 		)
@@ -17,16 +17,28 @@
 			!is.matrix(R) || !is.matrix(V) || nrow(R) != dim(B)[1L] || nrow(V) != dim(B)[1L] ||
 			!all(groups[mask] %in% colnames(R)) || !all(groups[mask] %in% colnames(V)) ||
 			any(!is.finite(R)) || any(!is.finite(V)) || any(abs(R) > 1) || any(V < 0)) {
-		cli::cli_abort(
+		.lame_abort(
 			"Coefficient paths and transition draws must be finite, nonnegative-scaled and aligned.",
 			class = "lame_beta_transition"
 		)
 	}
 	kinds <- .lame_beta_block_kinds(object)
-	if (!all(c(object$dynamic_beta_kind %||% "ar1", kinds) %in% kinds_ok) ||
-			(!isTRUE(per_actor) && !is.null(object$dynamic_beta_per_actor))) {
-		cli::cli_abort(
-			"This diagnostic or forecast is not implemented for this coefficient transition model.",
+	found <- unique(c(object$dynamic_beta_kind %||% "ar1", kinds))
+	if (!all(found %in% kinds_ok)) {
+		.lame_abort(
+			c(
+				"This diagnostic or forecast works on coefficient paths of kind {.or {.val {kinds_ok}}}; this fit has {.val {setdiff(found, kinds_ok)}}.",
+				"i" = "The fitted paths are read with {.code coef(fit)} and {.fn trace_plot}; for this diagnostic, refit with {.code dynamic_beta_kind = \"ar1\"} or {.val rw1}."
+			),
+			class = "lame_beta_transition"
+		)
+	}
+	if (!isTRUE(per_actor) && !is.null(object$dynamic_beta_per_actor)) {
+		.lame_abort(
+			c(
+				"This diagnostic or forecast works on coefficient paths shared by all actors; this fit has actor-specific slopes.",
+				"i" = "The actor paths are read with {.code fit$theta_actor_mean}; for this diagnostic, refit without {.arg dynamic_beta_per_actor}."
+			),
 			class = "lame_beta_transition"
 		)
 	}
@@ -34,14 +46,14 @@
 	ti <- object$time_index
 	if (!is.null(ti) && (!is.numeric(ti) || length(ti) != dim(B)[3L] ||
 			any(!is.finite(ti)) || any(diff(ti) <= 0))) {
-		cli::cli_abort(
+		.lame_abort(
 			"The fit's time_index must be finite and strictly increasing, one value per period.",
 			class = "lame_beta_transition"
 		)
 	}
 	X <- object$Xlist
 	if (!is.list(X) || length(X) != dim(B)[3L] || !length(X)) {
-		cli::cli_abort(
+		.lame_abort(
 			"Saved training designs are required to recover coefficient innovation scales.",
 			class = "lame_beta_transition"
 		)
@@ -55,14 +67,14 @@
 			logical(1)
 		)
 	)) {
-		cli::cli_abort(
+		.lame_abort(
 			"Saved training designs must have consistent named coefficient columns.",
 			class = "lame_beta_transition"
 		)
 	}
 	stored <- if (isTRUE(object$symmetric)) .lame_node_match(xn, names_beta) else match(xn, names_beta)
 	if (anyNA(stored) || !all(seq_along(names_beta) %in% stored)) {
-		cli::cli_abort(
+		.lame_abort(
 			"The saved design cannot be matched to the stored coefficient paths.",
 			class = "lame_beta_transition"
 		)
@@ -70,7 +82,7 @@
 	expanded <- which(mask[stored])
 	counts <- tabulate(stored, length(names_beta))
 	if (any(counts > if (isTRUE(object$symmetric)) 2L else 1L)) {
-		cli::cli_abort("The saved coefficient layout is ambiguous.", class = "lame_beta_transition")
+		.lame_abort("The saved coefficient layout is ambiguous.", class = "lame_beta_transition")
 	}
 	XtX <- lapply(X, function(x) crossprod(matrix(x, prod(dim(x)[1:2]), dim(x)[3L])))
 	ncells <- lapply(X, function(x) prod(dim(x)[1:2]))
@@ -94,7 +106,7 @@
 		variance[stored[expanded]] <- diag(lambda)
 	}
 	if (any(!is.finite(variance)) || any(variance[mask] <= 0)) {
-		cli::cli_abort("The fitted coefficient innovation scales are invalid.", class = "lame_beta_transition")
+		.lame_abort("The fitted coefficient innovation scales are invalid.", class = "lame_beta_transition")
 	}
 	list(sd = stats::setNames(sqrt(variance), names_beta))
 }

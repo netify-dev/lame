@@ -73,7 +73,7 @@ test_that("a one-chain fit reports no R-hat, as before", {
 	expect_null(out)
 })
 
-test_that("compute_mcmc_diagnostics() and rhat_dynamic_beta() use the gate's statistic", {
+test_that("compute_mcmc_diagnostics() uses the gate's statistic", {
 	set.seed(9)
 	ch = lapply(
 		1:2,
@@ -97,23 +97,6 @@ test_that("compute_mcmc_diagnostics() and rhat_dynamic_beta() use the gate's sta
 	ch[[2]]$BETA = rbind(ch[[2]]$BETA, ch[[2]]$BETA[1:10, ])
 	dg2 = quiet_rh(compute_mcmc_diagnostics(lapply(ch, function(z) z["BETA"])))
 	expect_identical(unname(dg2$rhat["b1"]), unname(dg$rhat["b1"]))
-	# the univariate column of rhat_dynamic_beta()
-	mk = function(shift) structure(
-		list(
-			BETA = array(
-				rnorm(60 * 2 * 3) + shift,
-				c(60, 2, 3),
-				dimnames = list(NULL, c("intercept", "x"), c("t1", "t2", "t3"))
-			)
-		),
-		class = c("lame", "ame")
-	)
-	fl = list(mk(0), mk(.3))
-	rd = rhat_dynamic_beta(fl)
-	for (k in 1:2) {
-		per = vapply(1:3, function(t) lame:::.lame_rhat(cbind(fl[[1]]$BETA[, k, t], fl[[2]]$BETA[, k, t])), numeric(1))
-		expect_equal(rd$rhat_max_univariate[k], max(per))
-	}
 })
 
 test_that("a lame() fit stopped before its first stored draw has empty draw arrays and refusing methods", {

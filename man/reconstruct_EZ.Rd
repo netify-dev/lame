@@ -2,27 +2,23 @@
 % Please edit documentation in R/reconstruct_matrices.R
 \name{reconstruct_EZ}
 \alias{reconstruct_EZ}
-\alias{reconstruct_UVPM}
-\title{Reconstruct EZ and UVPM matrices from AME model output}
+\title{Reconstruct the linear predictor EZ from AME model output}
 \usage{
-reconstruct_EZ(fit, X = NULL)
-
-reconstruct_UVPM(fit)
+reconstruct_EZ(fit)
 }
 \arguments{
 \item{fit}{Fitted AME model object}
-
-\item{X}{Covariate array (optional, will use \code{fit$X} if available)}
 }
 \value{
-Reconstructed matrix
+Reconstructed matrix. For a fit of one network, \code{reconstruct_EZ()}
+carries the actor names of \code{fitted()} and, as \code{fitted()} does,
+holds \code{NA} on the diagonal of a one-mode network.
 }
 \description{
-Helper functions to recover EZ (linear predictor) and UVPM (posterior
-mean of the multiplicative product) matrices. When the fit stores the
-quantity (\code{UVPM} on asymmetric fits, \code{ULUPM} on symmetric
-fits), the stored posterior mean is returned directly; otherwise it is
-reconstructed from the saved factors.
+Recovers EZ, the linear predictor of a fit: the regression term, the
+additive effects and the posterior mean of the multiplicative product
+(the stored \code{UVPM}, or \code{ULUPM} on symmetric fits, when the fit
+carries it; otherwise the product of the posterior-mean factors).
 
 Note: EZ returns the linear predictor (\eqn{\eta}), not the response:
 \itemize{
@@ -32,11 +28,6 @@ Note: EZ returns the linear predictor (\eqn{\eta}), not the response:
 Use YPM for predictions on the response scale.
 }
 }
-\details{
-Fits that carry the stored posterior mean (\code{UVPM} or, for
-symmetric fits, \code{ULUPM}) have it returned as-is; older fit objects
-without one are rebuilt from the posterior factor means.
-}
 \examples{
 set.seed(1)
 n <- 12
@@ -44,7 +35,6 @@ Y <- matrix(rnorm(n * n), n, n); diag(Y) <- NA
 # chains = 1 keeps the example short; the default runs two chains and compares them
 fit <- ame(Y, R = 1, nscan = 20, burn = 5, odens = 1, verbose = FALSE, chains = 1)
 EZ <- reconstruct_EZ(fit)
-UVPM <- reconstruct_UVPM(fit)
 dim(EZ)
 
 }

@@ -14,6 +14,20 @@ NULL
 		eval.env = baseenv(),
 		assign.env = asNamespace(pkgname)
 	)
+	# `+` of a page list and a ggplot component dispatches to the page list's method (R 4.3 and later)
+	if (exists("chooseOpsMethod", envir = baseenv(), inherits = FALSE)) {
+		registerS3method("chooseOpsMethod", "lame_figure_pages", ".lame_pages_ops", envir = asNamespace(pkgname))
+	}
+}
+
+# amen's method of `generic` for class "ame" when `x` is a fit made by amen (no lame metadata: no
+# family, no mode) and amen is loaded with such a method, else NULL. amen and lame both register
+# methods on class "ame" (amen: plot and summary); the package loaded last wins the S3 registry, so
+# lame's methods hand an amen fit back to amen's
+.lame_amen_method <- function(generic, x) {
+	if (!is.list(x) || !is.null(.subset2(x, "family")) || !is.null(.subset2(x, "mode"))) return(NULL)
+	if (!isNamespaceLoaded("amen")) return(NULL)
+	get0(paste0(generic, ".ame"), envir = asNamespace("amen"), mode = "function", inherits = FALSE)
 }
 
 # warn at attach when amen is also loaded: both export ame()

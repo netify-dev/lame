@@ -86,7 +86,7 @@
 		for (it in seq_len(60L)) {
 			if (fz <= 0) break
 			H <- crossprod(Q[u != 0, , drop = FALSE]) + diag(1e-10, r)
-			w <- tryCatch(solve(H, z0), error = function(err) NULL)
+			w <- tryCatch(solve(H, z0), error = .lame_halt_through(function(err) NULL))
 			if (is.null(w) || !(sum(z0 * w) > 0)) break
 			dz <- w / sum(z0 * w) - z
 			step <- 1

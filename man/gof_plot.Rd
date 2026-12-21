@@ -17,10 +17,16 @@ gof_plot(
 )
 }
 \arguments{
-\item{fit}{An object of class "ame" or "lame" containing GOF statistics}
+\item{fit}{An object of class "ame" or "lame" containing GOF statistics.
+A fit made with \code{gof = FALSE} holds no replicated statistics; the
+call stops and points to \code{gof(fit)}.}
 
 \item{type}{Character string: "auto" (default), "static", or "longitudinal".
-If "auto", determined by model class.}
+If "auto", determined by model class. "longitudinal" needs
+goodness-of-fit draws indexed by period (a \code{lame()} fit) and is
+refused for draws without periods, such as those of an \code{ame()} fit
+(class \code{lame_gof_plot_type}). Its x axis is labelled by the
+fit's period names when the periods have them.}
 
 \item{statistics}{Character vector of statistics to plot, or \code{NULL}
 (default) for the standard panels plus any custom GOF columns.
@@ -29,8 +35,10 @@ Unipartite names: "sd.row", "sd.col", "dyad.dep", "triad.dep",
 "four.cycle.dep" for Gaussian outcomes or "four.cycles" otherwise.
 The internal GOF column names reported by \code{names(fit$GOF)}
 ("sd.rowmean", "sd.colmean", "cycle.dep") are accepted as
-equivalents; custom GOF columns may also be named. Unknown names
-are dropped with a warning.}
+equivalents; custom GOF columns may also be named. An unknown name,
+or a statistic the fit does not hold, stops with a message that
+lists the statistics the fit has. A fast-route fit
+(\code{ame_als}) takes the same names.}
 
 \item{credible.level}{Numeric between 0 and 1; credible interval level for
 longitudinal plots (default 0.95)}
@@ -43,15 +51,18 @@ longitudinal plots (default 0.95)}
 
 \item{title}{Optional title for the plot}
 
-\item{...}{Additional arguments forwarded to the ALS-specific
-\code{\link{gof_plot.ame_als}} when \code{fit} inherits from
-\code{ame_als} (\code{nsim}, \code{seed}). Its replicates draw the
+\item{...}{A sampler fit takes no further argument (an extra one is
+refused). For a fast fit (class \code{ame_als}): \code{nsim}, the number of
+replicated networks (default 100), and \code{seed}, an optional RNG seed;
+\code{statistics} selects its panels as for the other fits. Its replicates draw the
 estimates from the fit's approximate posterior and then the noise (see
 \code{\link{simulate.ame_als}}); a fit with moving terms is simulated at
 its estimates.}
 }
 \value{
-A ggplot2 object that can be further customized
+A ggplot2 object that can be further customized. A fit made with
+\code{gof = FALSE} holds no replicated statistics and is refused (class
+\code{lame_gof_plot_no_draws}), pointing to \code{gof(fit)}.
 }
 \description{
 Plots observed network statistics against their posterior predictive
@@ -114,6 +125,8 @@ often the column nodes are connected to by the row nodes.
 Count of 4-cycles (rectangular paths A1-B1-A2-B2-A1). High values indicate
 that pairs of Type A nodes tend to connect to the same Type B nodes.
 Used for families with structural zeros, including binary outcomes.
+A tie is a nonzero cell; for an ordinal response, a cell above the
+lowest category observed in that network (period).
 }
 \item{\code{four.cycle.dep} (Weighted bipartite dependence)}{
 For Gaussian outcomes, averages products of centered, standardized cell

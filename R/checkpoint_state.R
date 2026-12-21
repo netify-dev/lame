@@ -27,18 +27,37 @@
 	)
 }
 
+# the one chain of an earlier release that does not continue (.lame_resume_as_begun): unnamed actors
+# with an empty one left out were numbered after it was left out (a1, ..., a11 of twelve), and here
+# they are numbered as given (a1, ..., a12 less the one left out). nothing but the names differs
+.lame_checkpoint_renumbered <- function(chain, call) {
+	if (!is.list(chain) || !is.list(call)) return(FALSE)
+	rest <- function(l) l[names(l) != "names_y"]
+	if (!identical(rest(chain), rest(call))) return(FALSE)
+	num <- function(x) if (is.character(x) && length(x) && all(grepl("^(a|row|col)[1-9][0-9]*$", x))) as.integer(sub("^[a-z]+", "", x))
+	one <- function(a, b) {
+		na <- num(a); nb <- num(b)
+		!is.null(na) && !is.null(nb) && length(na) == length(nb) && setequal(na, seq_along(na)) && max(nb) > length(nb)
+	}
+	a <- chain[["names_y"]]; b <- call[["names_y"]]
+	is.list(a) && is.list(b) && length(a) >= 2L && length(b) >= 2L && (one(a[[1L]], b[[1L]]) || one(a[[2L]], b[[2L]]))
+}
+
 .lame_checkpoint_restore <- function(state, envir, layout) {
 	if (!is.list(state) || !identical(state$version, 1L) ||
 			!is.list(state$values) || is.null(names(state$values)) ||
 			anyDuplicated(names(state$values))) {
-		cli::cli_abort(
+		.lame_abort(
 			"The checkpoint carries an invalid sampler state.",
 			class = "lame_checkpoint_state"
 		)
 	}
 	if (!identical(state$layout, layout)) {
-		cli::cli_abort(
-			c(
+		.lame_abort(
+			if (.lame_checkpoint_renumbered(state$layout, layout)) c(
+				"The chain was begun by an earlier version on unnamed actors, some of them left out for having no observed cell. That version numbered the actors it kept and this one numbers them as they are given, so the chain cannot continue under its names.",
+				"i" = "Refit the model."
+			) else c(
 				"The checkpoint's model layout differs from this call.",
 				"i" = "Resume with the original actors, periods and model options. For a different model, remove {.code start_vals$checkpoint_state} and supply a new burn-in."
 			),
@@ -51,7 +70,7 @@
 	required <- setdiff(names(.lame_checkpoint_capture(envir, layout)$values), "beta_mu")
 	if (!all(required %in% names(state$values)) ||
 			!all(vapply(state$values, function(x) is.null(x) || is.numeric(x), logical(1)))) {
-		cli::cli_abort(
+		.lame_abort(
 			"The checkpoint carries incomplete or invalid transition variables.",
 			class = "lame_checkpoint_state"
 		)

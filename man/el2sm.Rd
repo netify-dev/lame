@@ -4,14 +4,20 @@
 \alias{el2sm}
 \title{Edgelist to sociomatrix}
 \usage{
-el2sm(el,directed=TRUE,nadiag=all(el[,1]!=el[,2]))
+el2sm(el,directed=TRUE,nadiag=all(el[,1]!=el[,2]),actors=NULL)
 }
 \arguments{
-\item{el}{a matrix in which each row contains the indices of an edge and possibly the weight for the edge}
+\item{el}{a matrix or data frame in which each row holds the two endpoints of an edge and possibly the weight for the edge}
 
-\item{directed}{if FALSE, then a relation is placed in both entry ij and ji of the sociomatrix, for each edge ij (or ji)}
+\item{directed}{if FALSE, then a relation is placed in both entry ij and ji of the sociomatrix, for each edge ij (or ji); a list that holds both ij and ji places the value once in each}
 
 \item{nadiag}{put NAs on the diagonal}
+
+\item{actors}{\code{NULL} (default), or every actor of the network in the
+order of the rows: names or ids as they appear in \code{el} (value labels
+for a labelled column), or positions. Actors with no tie get a row of
+zeros. An actor of \code{el} not in \code{actors}, a missing value or an
+actor given twice is refused (class \code{lame_el2sm_actors}).}
 }
 \value{
 a sociomatrix
@@ -19,14 +25,34 @@ a sociomatrix
 \description{
 Construct a sociomatrix from an edgelist. Each row of \code{el} gives the
 two endpoints of an edge and, optionally, a weight in a third column
-(unweighted edges default to 1).
+(unweighted edges default to 1). Any further column is not read.
+}
+\details{
+Endpoints that are whole numbers are read as positions when at least half of
+the numbers from \code{1} to the largest occur: the sociomatrix has rows
+\code{1} to that number, and a number that does not occur is an actor with no
+tie. Whole numbers of which fewer than half occur (country codes, say) are
+ids: the rows are the ids that occur, in numeric order, and a message (class
+\code{lame_el2sm_ids_as_names}) says how many numbers of that range do
+not occur. Any other endpoints (text, factors, dates, other numbers)
+are names, and the rows are the names that occur, in the package's name
+order. A column read from a Stata or SPSS file by haven (class
+\code{haven_labelled}) names each actor by the value label of its code, and
+by the code where it has no label. To keep actors with no tie, or to set the
+order of the rows, give them all in \code{actors}. A tie listed more than
+once must carry one weight each time; ties that differ are refused (class
+\code{lame_el2sm_repeated}), since a sum, a count or the last value could
+each be meant: add them up first.
 }
 \examples{
 
 Y <- matrix(rpois(10 * 10, .5), 10, 10) ; diag(Y) <- NA
 E <- which(!is.na(Y) & Y != 0, arr.ind = TRUE)
 E <- cbind(E, Y[E])
-el2sm(E) - Y
+el2sm(E, actors = 1:10) - Y
+
+# country codes are ids, not positions
+el2sm(cbind(c(2, 20, 710), c(20, 710, 2)))
 
 }
 \author{

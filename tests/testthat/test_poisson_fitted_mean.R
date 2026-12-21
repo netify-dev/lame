@@ -263,16 +263,6 @@ test_that("pooled chains and per-draw response draws use the same mean count", {
 	l1 = lone(1); l2 = lone(2)
 	lp = suppressWarnings(combine_ame_chains(list(l1, l2), diagnostics = FALSE))
 	for (t in 1:2) expect_equal(lp$YPM[[t]], expected_mean(lp, lp$EZ[[t]], t, c(1, 3)), tolerance = 1e-12)
-	# a draw of the response is the conditional mean of that draw
-	resp = prediction_draws_long(l1, type = "response", n_draws = 4, seed = 9)
-	link = prediction_draws_long(l1, type = "link", n_draws = 4, seed = 9)
-	key = c(".draw", "period", "i", "j")
-	both = merge(resp, link, by = key)
-	expect_equal(
-		both$.value.x,
-		c(1, 3)[both$period] * exp(both$.value.y + l1$VC[both$.iteration.x, "ve"] / 2),
-		tolerance = 1e-12
-	)
 })
 
 test_that("the Poisson fitted value tracks the observed level of the counts it was fitted to", {

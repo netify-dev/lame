@@ -4,12 +4,14 @@
 \alias{print.gof_temporal}
 \title{Print method for gof_temporal output}
 \usage{
-\method{print}{gof_temporal}(x, ...)
+\method{print}{gof_temporal}(x, digits = 3, ...)
 }
 \arguments{
 \item{x}{A \code{gof_temporal} result.}
 
-\item{...}{Ignored.}
+\item{digits}{significant digits of the printed slope and p-value (default 3).}
+
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 \code{x}, invisibly. Called for its side effect of printing a

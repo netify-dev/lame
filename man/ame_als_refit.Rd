@@ -10,7 +10,8 @@ ame_als_refit(
   X_new = NULL,
   max_iter = 30,
   tol = 1e-05,
-  verbose = FALSE
+  verbose = FALSE,
+  ...
 )
 }
 \arguments{
@@ -19,11 +20,20 @@ ame_als_refit(
 model configuration (\code{family}, \code{mode}, \code{symmetric},
 \code{R}).}
 
-\item{Y_new}{optional canonical outcome array \code{[n_row, n_col, T]} to
-refit on. Defaults to \code{object$Y}.}
+\item{Y_new}{optional outcome to refit on: a canonical array
+\code{[n_row, n_col, T]}, a list of \code{T} period matrices as
+\code{\link{lame}} takes them, or one matrix for a fit of one network. A list or an array named by the fit's
+periods is placed by period name, an unnamed one by position; actors are placed by name, and
+unnamed ones on the data's actor grid as given at fit time. Actors the fit
+left out are not used; actors or periods the fit does not hold are refused
+(classes \code{"lame_refit_actors"}, \code{"lame_refit_periods"}).
+Cells the fit left out for a missing covariate stay out when
+\code{X_new} is not given. Defaults to \code{object$Y}.}
 
-\item{X_new}{optional canonical design array \code{[n_row, n_col, p, T]}.
-Defaults to \code{object$X}.}
+\item{X_new}{optional design: a canonical array \code{[n_row, n_col, p, T]},
+or a list of \code{T} arrays \code{[n_row, n_col, p]} (matrices where the
+fit has one covariate; a fit of one network also takes its one array or
+matrix), placed as \code{Y_new} is. Defaults to \code{object$X}.}
 
 \item{max_iter}{iteration budget (default 30), used as
 \code{max(max_iter, 50)} in the budgets of the variational stage that
@@ -35,9 +45,15 @@ unset it keeps the original fit's iteration budget.}
 route, left unset it keeps the original fit's tolerance.}
 
 \item{verbose}{logical; print progress (default \code{FALSE}).}
+
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
-An object of class \code{"ame_als"}; see \code{\link{ame_als}}.
+An object of class \code{"ame_als"}; see \code{\link{ame_als}}. Its \code{call}
+is the call of \code{object} and its arguments are those of \code{object} with
+the new data in their place, so \code{\link{update.ame_als}} of a refit fits
+that call on the refit's data: a fit from the default starting values, where
+the refit starts from the estimates of \code{object}.
 }
 \description{
 Refits the model of an existing \code{ame_als} fit with that fit's own
@@ -55,13 +71,29 @@ rank, without a new posterior mode (a count fit first finds the noise variance
 of the new data by a local search of the Laplace marginal likelihood of its
 mode about the fit's value). Each bootstrap replicate is warm-started from the
 original point estimate.
+A refit that settles with factor columns that carry no product follows the rule
+of a fit (\code{\link{ame_als}}): the next rank down is fitted from the
+posterior mode of the new data until a rank holds all its columns, so the refit's
+\code{R} may be below the fit's, with the record in \code{eb$retirement}.
 
 A fit from one of the dynamic ALS routes (\code{lame(..., method = "als")}
 with \code{dynamic_uv}, \code{dynamic_ab} or \code{dynamic_beta}) stores
 trajectories rather than a single
 value per parameter. Such a fit is refit through the dynamic fitter that
-produced it, seeded from the stored trajectories, and the result is again a
-dynamic fit of the same class.
+produced it, seeded from the stored trajectories on its own data and from the
+default start on new data (as a direct fit of that data), and the result is
+again a dynamic fit of the same class.
+
+On its own data a fit is refit from its estimates. On new data (\code{Y_new}
+or \code{X_new}) the refit is the fit of that data: a static fit starts
+where a fit of that data starts, at the posterior mode of the new data at the
+rank \code{object} was asked for, and starts from its estimates only when
+that start does not settle; a dynamic fit starts from its default start.
+
+A refit that does not settle is returned at its last iterate with the
+warning of an unsettled fit (class \code{"lame_als_unsettled"}, record in
+\code{fit$eb$unsettled}) where the fit itself would be: when \code{object}
+was returned so, or at rank 0; otherwise it stops with the reason.
 
 A fit saved by an earlier release with a fast-route estimator setting that
 this release no longer has stops with an error of class
@@ -69,7 +101,10 @@ this release no longer has stops with an error of class
 \code{\link{lame_als}} or \code{lame(..., method = "als")}.
 }
 \examples{
-Y <- matrix(rnorm(400), 20, 20); diag(Y) <- NA
+# a network with one multiplicative dimension
+set.seed(1)
+u <- rnorm(20); v <- rnorm(20)
+Y <- outer(u, v) + matrix(rnorm(400), 20, 20); diag(Y) <- NA
 fit <- ame_als(Y, R = 1, family = "normal", verbose = FALSE)
 refit <- ame_als_refit(fit, verbose = FALSE)
 coef(refit)

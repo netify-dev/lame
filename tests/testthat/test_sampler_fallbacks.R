@@ -36,7 +36,7 @@ test_that('a failed bipartite coefficient and effect draw is counted and stops t
 	expect_match(msg, 'No fit is returned')
 })
 
-test_that('a failed observed custom GOF statistic is NA, not zero', {
+test_that('a custom GOF statistic that fails on the observed network stops gof() before any draw', {
 	set.seed(15)
 	Y = lapply(1:2, function(t) {
 		y = matrix(rnorm(36), 6, 6, dimnames = list(paste0('a', 1:6), paste0('a', 1:6)))
@@ -44,13 +44,19 @@ test_that('a failed observed custom GOF statistic is NA, not zero', {
 		y
 	})
 	fit = lame(Y, R = 0, family = 'normal', burn = 5, nscan = 10, odens = 1, verbose = FALSE, gof = FALSE, seed = 3)
-	g = suppressWarnings(gof(
-		fit, nsim = 3, verbose = FALSE,
-		custom_gof = list(bad = function(Y) stop('boom'), fine = function(Y) 1)
-	))
+	expect_error(
+		gof(fit, nsim = 3, verbose = FALSE, custom_gof = list(fine = function(Y) 1, bad = function(Y) stop('boom'))),
+		'boom',
+		class = 'lame_bad_argument'
+	)
+	expect_error(
+		gof(fit, nsim = 3, verbose = FALSE, custom_gof = function(Y) Y),
+		'returned',
+		class = 'lame_bad_argument'
+	)
+	g = gof(fit, nsim = 3, verbose = FALSE, custom_gof = list(fine = function(Y) 1))
 	G = if (is.list(g) && !is.null(g$GOF)) g$GOF else g
 	if (is.list(G) && !is.matrix(G)) G = G[[1L]]
-	expect_true(is.na(G['obs', 'bad']))
 	expect_equal(unname(G['obs', 'fine']), 1)
 })
 
@@ -73,9 +79,9 @@ test_that('a checkpoint that cannot be written warns once and the run continues'
 		diag(y) = NA
 		y
 	})
-	# a directory in place of the file: every write fails
-	path = tempfile()
-	dir.create(path)
+	# every write fails
+	local_mocked_bindings(.lame_write_whole = function(path, write) FALSE, .package = 'lame')
+	path = tempfile(fileext = '.rds')
 	n_warn = 0L
 	fit = withCallingHandlers(
 		lame(

@@ -665,7 +665,7 @@
 	wk_add <- wk
 	wk_add$z <- wk$z - O
 	sysm <- .lde_system(ctx, sta, wk_add)
-	fac <- .lde_factor(sysm$A, sysm$b, sysm$C, sysm$Hzz, q, q, sysm$cdiag, unit = .lde_cunit(ctx))
+	fac <- .lde_factor_sys(ctx, sysm, q)
 	# with the additive hyperparameters held (the scale search) their posterior moments are not formed
 	post <- .lde_posterior(fac, cond = TRUE, moments = !freeze_ab)
 	lap <- .lde_laplace(ctx, fac, post$cond, wk)
@@ -759,7 +759,7 @@
 	if (!is.null(rho_new)) cst$hyp$rho_d <- rho_new
 	if (static) cst$hyp$fac <- fs$prior else cst$hyp$uv <- hp_new
 	cst$pos <- pos; cst$O <- O; cst$Vpos <- Vpos
-	if (isTRUE(ctx$vehyp)) { cst$vcell <- lap$vcell; cst$cvpair <- lap$cvpair; cst$dshift <- dshift }
+	cst <- .lde_cand_noise(ctx, cst, lap, dshift)
 	ev$cand <- cst
 	ev
 }
@@ -782,6 +782,20 @@
 	list(qu = qu, qv = if (sym) .lde_pos_mirror(qu, sgn) else mix(pos0$qv, pos1$qv))
 }
 
+# the product of a state's positions and its variance: the static factors' (fmode "fac") or the
+# moving positions'
+.lde_pos_put_product <- function(ctx, st) {
+	if (identical(ctx$fmode, "fac")) {
+		pp <- .lde_fac_product(ctx, .lde_fac_state(ctx, st$pos, st$hyp$fac))
+		st$O <- pp$O
+		st$Vpos <- pp$Vpos
+	} else {
+		st$O <- .lde_pos_product(st$pos, ctx$Tt)
+		st$Vpos <- .lde_pos_prodvar(st$pos, ctx$R, ctx$Tt)
+	}
+	st
+}
+
 # blend two states (a damped step): the additive part and the hyperparameters mix, and the
 # positions mix with `pos0`, the incoming q of the evaluation that produced s1
 .lde_blend_dyn <- function(ctx, s0, s1, a, pos0 = NULL) {
@@ -791,14 +805,7 @@
 	if (static) out$hyp$fac <- .lde_fac_mix(s0$hyp$fac, s1$hyp$fac, a)
 	if (!is.null(pos0) && a < 1) {
 		out$pos <- .lde_pos_mix(pos0, s1$pos, a, isTRUE(ctx$sym), ctx$sgn)
-		if (static) {
-			pp <- .lde_fac_product(ctx, .lde_fac_state(ctx, out$pos, out$hyp$fac))
-			out$O <- pp$O
-			out$Vpos <- pp$Vpos
-		} else {
-			out$O <- .lde_pos_product(out$pos, ctx$Tt)
-			out$Vpos <- .lde_pos_prodvar(out$pos, ctx$R, ctx$Tt)
-		}
+		out <- .lde_pos_put_product(ctx, out)
 	}
 	if (!static) out$hyp$uv <- .lde_pos_hp(s1$hyp$uv$S, (1 - a) * s0$hyp$uv$rho + a * s1$hyp$uv$rho)
 	out
@@ -876,15 +883,7 @@
 		if (!is.null(st$pos[[side]]$lam) && any(!(st$pos[[side]]$lam > 0))) stop("invalid transition weights")
 	}
 	if (isTRUE(ctx$sym)) st$pos$qv <- .lde_pos_mirror(st$pos$qu, ctx$sgn)
-	if (identical(ctx$fmode, "fac")) {
-		pp <- .lde_fac_product(ctx, .lde_fac_state(ctx, st$pos, st$hyp$fac))
-		st$O <- pp$O
-		st$Vpos <- pp$Vpos
-	} else {
-		st$O <- .lde_pos_product(st$pos, ctx$Tt)
-		st$Vpos <- .lde_pos_prodvar(st$pos, ctx$R, ctx$Tt)
-	}
-	st
+	.lde_pos_put_product(ctx, st)
 }
 
 # squared extrapolation of a fixed-point iteration (SQUAREM, Varadhan and Roland 2008) from x0,
@@ -945,24 +944,12 @@
 	# the record each kept evaluation is formed again from (.lde_reeval())
 	rec <- .lde_ev_record(.lde_eval_dyn, list(ctx, st, tol, freeze_ab = freeze_ab, move_ve = !(isTRUE(st$seeded) && !settle)))
 	ev <- .lde_eval_dyn(ctx, st, tol, freeze_ab = freeze_ab, move_ve = !(isTRUE(st$seeded) && !settle))
-	trace <- data.frame(
-		iter = 0L,
-		merit = ev$cert$merit,
-		score = ev$cert$max_score,
-		gap = ev$cert$scale_change,
-		objective = ev$objective,
-		step = NA_real_,
-		jump = FALSE
-	)
+	trace <- .lde_trace_row(0L, ev, NA_real_, jump = FALSE)
 	converged <- !settle && isTRUE(ev$cert$pass)
 	pln_t <- isTRUE(ctx$vehyp)
 	thr_t <- sqrt(tol)
-	if (pln_t && converged) {
-		# a count fit is also certified by its noise variance's distance to the limit of its iteration
-		# (.lde_tail()), from the EM residual and the tail rate the record carries
-		r0 <- if (isTRUE(is.finite(st$ve_rate))) min(st$ve_rate, 0.9999) else NA_real_
-		converged <- isTRUE(is.finite(r0)) && isTRUE(ev$ve_gap * r0 / (1 - r0) <= thr_t / 2)
-	}
+	# a count fit is also certified from the EM residual and the tail rate the record carries
+	if (pln_t && converged) converged <- .lde_ve_certified(st$ve_rate, ev$ve_gap, thr_t)
 	termination <- if (converged) "converged" else "iteration limit"
 	it <- 0L
 	omega <- 1
@@ -976,10 +963,7 @@
 	rem_jump <- Inf
 	# the first extrapolation also waits `gate` plain passes
 	since_jump <- 0L
-	gate_eff <- gate
-	kappa_eff <- kappa
-	jump_ref <- NA_real_
-	n_fail <- 0L
+	jg <- .lde_gate_init(gate, kappa)
 	while (!converged && it < max_iter && .lde_run_left()) {
 		it <- it + 1L
 		g <- ev$cand
@@ -989,30 +973,15 @@
 		# the evaluation being left keeps only what the pass reads
 		ev <- .lde_ev_slim(ev)
 		rec_c <- .lde_ev_record(.lde_eval_dyn, list(ctx, cand, tol, freeze_ab = freeze_ab))
-		evc <- tryCatch(.lde_eval_dyn(ctx, cand, tol, freeze_ab = freeze_ab), error = function(e) if (inherits(e, "lame_lde_diverged")) e else NULL)
-		if (inherits(evc, "lame_lde_diverged")) {
-			termination <- "diverged predictor"
-			break
-		}
-		if (is.null(evc) || !is.finite(evc$cert$merit) || !is.finite(evc$objective)) {
-			termination <- "no improving step"
+		evc <- .lde_try_eval(.lde_eval_dyn(ctx, cand, tol, freeze_ab = freeze_ab))
+		stop_why <- .lde_eval_stop(evc)
+		if (!is.null(stop_why)) {
+			termination <- stop_why
 			break
 		}
 		# squared extrapolation from x0, x1 = F(x0) (cand) and x2 = F(x1) when the plain pass has not
-		# halved the merit. first check that the last extrapolation paid off; if not, later ones are
-		# rarer and must improve the merit, and three failures in a row stop them
-		if (!is.na(jump_ref) && since_jump >= gate_eff) {
-			if (ev$cert$merit < jump_ref) {
-				n_fail <- 0L
-				gate_eff <- gate
-				kappa_eff <- kappa
-			} else {
-				n_fail <- n_fail + 1L
-				gate_eff <- if (n_fail >= 3L) Inf else min(2 * gate_eff, 64L)
-				kappa_eff <- 1
-			}
-			jump_ref <- NA_real_
-		}
+		# halved the merit, once the last extrapolation is judged
+		jg <- .lde_gate_review(jg, since_jump, ev$cert$merit, gate, kappa)
 		if (settle && it < max_iter && evc$cert$merit > 0.5 * ev$cert$merit) {
 			x0 <- .lde_dyn_vec(st)
 			x1 <- .lde_dyn_vec(cand)
@@ -1033,38 +1002,37 @@
 			# growing into its state and an extrapolation would run off
 			grow <- !(is.finite(n1) && is.finite(n2) && n2 < n1)
 			# the gate holds back the extrapolation, not the detection of an oscillating map
-			for (shrink in if (osc || grow || since_jump < gate_eff) numeric(0) else c(0, 0.5)) {
+			for (shrink in if (osc || grow || since_jump < jg$gate_eff) numeric(0) else c(0, 0.5)) {
 				xs <- .lde_squarem(x0, x1, x2, shrink)
 				if (is.null(xs) || any(!is.finite(xs))) break
 				# an extrapolated state with an invalid hyperparameter fails or warns when evaluated and is rejected
-				cx <- tryCatch(.lde_dyn_put(ctx, cand, xs), error = function(e) NULL, warning = function(w) NULL)
+				cx <- tryCatch(.lde_dyn_put(ctx, cand, xs), error = .lame_halt_through(function(e) NULL), warning = function(w) NULL)
 				rec_x <- if (is.null(cx)) NULL else .lde_ev_record(.lde_eval_dyn, list(ctx, cx, tol, freeze_ab = freeze_ab))
+				# a rejected extrapolation is not part of the fit: its notes are dropped with it
+				kept_notes <- mget(c("failures", "fallbacks"), envir = .ae_notes, ifnotfound = list(NULL, NULL))
 				ex <- if (is.null(cx)) NULL else tryCatch(
 					.lde_eval_dyn(ctx, cx, tol, freeze_ab = freeze_ab),
-					error = function(e) NULL,
+					error = .lame_halt_through(function(e) NULL),
 					warning = function(w) NULL
 				)
 				# a state whose objective is far above the plain iterate's is rejected: the room is 10 deviance
 				# units plus the range the objective has covered in this call
 				room <- 10 + diff(range(c(hist_obj, evc$objective)))
-				if (!is.null(ex) && is.finite(ex$objective) && is.finite(ex$cert$merit) && ex$cert$merit < kappa_eff * evc$cert$merit &&
+				if (!is.null(ex) && is.finite(ex$objective) && is.finite(ex$cert$merit) && ex$cert$merit < jg$kappa_eff * evc$cert$merit &&
 						ex$objective <= evc$objective + room) {
 					# objective change from the plain iterate to its extrapolation: what the extrapolation claims is
 					# still to come
 					rem_jump <- if (shrink == 0) abs(ex$objective - evc$objective) else Inf
-					jump_ref <- evc$cert$merit
+					jg$jump_ref <- evc$cert$merit
 					cand <- cx; evc <- ex; rec_c <- rec_x; jumped <- TRUE
 					break
 				}
+				for (k in names(kept_notes)) assign(k, kept_notes[[k]], envir = .ae_notes)
 			}
 		}
 		since_jump <- if (jumped) 0L else since_jump + 1L
 		# the record of failed extrapolations lapses after `lapse` plain passes
-		if (since_jump >= lapse && (n_fail > 0L || kappa_eff < kappa)) {
-			n_fail <- 0L
-			gate_eff <- gate
-			kappa_eff <- kappa
-		}
+		if (since_jump >= lapse) jg <- .lde_gate_lapse(jg, gate, kappa)
 		st <- cand
 		ev <- evc
 		rec <- rec_c
@@ -1076,7 +1044,7 @@
 			.lde_tail_scalars(ctx, ev$st),
 			nrow = 1L
 		) else rbind(hs, .lde_tail_scalars(ctx, ev$st))
-		if (is.null(best) || ev$cert$merit < best$merit) best <- list(st = st, merit = ev$cert$merit, rec = rec)
+		best <- .lde_keep_best(best, st, ev, rec)
 		hist_obj <- c(hist_obj, ev$objective)
 		if (jumped) {
 			v_old <- .lde_hvec(ctx, ev$cand)
@@ -1085,28 +1053,10 @@
 			v_new <- .lde_hvec(ctx, ev$cand)
 			move <- v_new - v_old
 			v_old <- v_new
-			if (!is.null(move_old)) {
-				nn <- sqrt(sum(move^2)) * sqrt(sum(move_old^2))
-				if (is.finite(nn) && nn > 0) {
-					cs <- sum(move * move_old) / nn
-					if (cs < -0.5) omega <- max(omega / 2, 1 / 64)
-					else if (cs > 0.5) omega <- min(1, omega * 1.5)
-				}
-			}
+			if (!is.null(move_old)) omega <- .fast_relax_omega(omega, move, move_old)
 			move_old <- move
 		}
-		trace <- rbind(
-			trace,
-			data.frame(
-				iter = it,
-				merit = ev$cert$merit,
-				score = ev$cert$max_score,
-				gap = ev$cert$scale_change,
-				objective = ev$objective,
-				step = omega,
-				jump = jumped
-			)
-		)
+		trace <- rbind(trace, .lde_trace_row(it, ev, omega, jump = jumped))
 		n_h <- length(hist_obj)
 		# how far the objective may still move: tol / 10 and no less than the relative tolerance of
 		# stats::optim() on its size, or a fraction `excess` of a search point's distance above the best
@@ -1130,14 +1080,10 @@
 		}
 	}
 	if (!converged && termination == "iteration limit" && it < max_iter) termination <- "pass budget"
-	# a loop left after its evaluation was thinned returns that evaluation in full
-	if (isTRUE(ev$slim)) ev <- .lde_reeval(rec)
-	if (pln_t) {
-		ve_rate <- if (nrow(hs) >= 5L) .lde_tail(hs[, 1L])$rate else NA_real_
-		st$ve_rate <- ve_rate
-		ev$st$ve_rate <- ve_rate
-	}
-	if (!converged && !is.null(best) && best$merit < ev$cert$merit) { st <- best$st; ev <- .lde_reeval(best$rec) }
+	ve_rate <- if (pln_t) (if (nrow(hs) >= 5L) .lde_tail(hs[, 1L])$rate else NA_real_)
+	cl <- .lde_loop_close(st, ev, rec, best, converged, pln_t, ve_rate)
+	st <- cl$st
+	ev <- cl$ev
 	# objective at the fixed point: extrapolated from a clean tail (the last three changes of one sign
 	# and shrinking) when the iteration stopped short, else the objective of the last state
 	rem_end <- if (converged) 0 else .lde_dyn_remaining(hist_obj)
@@ -1435,7 +1381,7 @@
 	near <- nr$near
 	if (length(near) >= (if (is.null(quick)) 4L else 3L) && all(is.finite(vals[near]))) {
 		ls <- log(ss[near])
-		cf <- tryCatch(stats::coef(stats::lm(vals[near] ~ ls + I(ls^2))), error = function(e) NULL)
+		cf <- tryCatch(stats::coef(stats::lm(vals[near] ~ ls + I(ls^2))), error = .lame_halt_through(function(e) NULL))
 		if (!is.null(cf) && all(is.finite(cf)) && cf[3L] > 0) {
 			v <- unname(-cf[2L] / (2 * cf[3L]))
 			if (v > min(ls) && v < max(ls)) s_star <- exp(v)
@@ -1570,26 +1516,11 @@
 	# a numerically zero product (collapsed positions) has no principal axes; the gauge stays the identity
 	if (all(is.finite(sv$d[seq_len(R)])) && sv$d[1L] > 1e-10) {
 		Uref <- sweep(sv$u[, seq_len(R), drop = FALSE], 2L, sqrt(pmax(sv$d[seq_len(R)], 0)), "*")
-		sr <- svd(crossprod(Ubar, Uref))
-		Qr <- sr$u %*% t(sr$v)
 		# the sign of a column is a gauge as well: the largest entry of the reference column is positive
-		sg <- sign(Uref[cbind(apply(abs(Uref), 2L, which.max), seq_len(R))])
-		sg[sg == 0] <- 1
-		Qr <- sweep(Qr, 2L, sg, "*")
+		Qr <- .fast_procrustes_signed(Ubar, Uref, R)
 	}
-	rot <- function(qs, n) {
-		m <- array(0, dim = c(n, R, Tt))
-		sd <- array(0, dim = c(n, R, Tt))
-		for (t in seq_len(Tt)) {
-			m[, , t] <- matrix(qs$mean[, , t], n, R) %*% Qr
-			for (i in seq_len(n)) {
-				sd[i, , t] <- sqrt(pmax(diag(crossprod(Qr, qs$sig[, , i, t] %*% Qr)), 0))
-			}
-		}
-		list(m = m, sd = sd)
-	}
-	ru <- rot(pos$qu, na)
-	rv <- rot(pos$qv, nb)
+	ru <- .fast_rotate_positions(pos$qu, na, R, Tt, Qr)
+	rv <- .fast_rotate_positions(pos$qv, nb, R, Tt, Qr)
 	list(U = ru$m, V = rv$m, U_sd = ru$sd, V_sd = rv$sd, rotation = Qr)
 }
 
@@ -1616,22 +1547,41 @@
 		Uref <- sweep(eg$vectors[, take, drop = FALSE], 2L, sqrt(abs(eg$values[take])), "*")
 		# (a numerically zero reference, as above, leaves the gauge of the group at the identity)
 		if (all(is.finite(Uref)) && max(abs(Uref)) > 1e-10) {
-			sr <- svd(crossprod(Fbar[, cc, drop = FALSE], Uref))
-			Q <- sr$u %*% t(sr$v)
-			sgc <- sign(Uref[cbind(apply(abs(Uref), 2L, which.max), seq_along(cc))])
-			sgc[sgc == 0] <- 1
-			Qr[cc, cc] <- sweep(Q, 2L, sgc, "*")
+			Qr[cc, cc] <- .fast_procrustes_signed(Fbar[, cc, drop = FALSE], Uref, length(cc))
 		}
 	}
-	m <- array(0, dim = c(n, R, Tt))
-	sd <- array(0, dim = c(n, R, Tt))
-	for (t in seq_len(Tt)) {
-		m[, , t] <- matrix(pos$qu$mean[, , t], n, R) %*% Qr
-		for (i in seq_len(n)) {
-			sd[i, , t] <- sqrt(pmax(diag(crossprod(Qr, pos$qu$sig[, , i, t] %*% Qr)), 0))
-		}
-	}
+	rq <- .fast_rotate_positions(pos$qu, n, R, Tt, Qr)
+	m <- rq$m
+	sd <- rq$sd
 	V <- m
 	for (k in seq_len(R)) V[, k, ] <- sg[k] * m[, k, ]
 	list(U = m, V = V, U_sd = sd, V_sd = sd, rotation = Qr)
+}
+
+# the rotation of the columns of A onto the reference Uref (k columns, orthogonal Procrustes), each column's
+# sign set so that the largest entry of its reference column is positive
+#' @keywords internal
+#' @noRd
+.fast_procrustes_signed <- function(A, Uref, k) {
+	sr <- svd(crossprod(A, Uref))
+	Q <- sr$u %*% t(sr$v)
+	sg <- sign(Uref[cbind(apply(abs(Uref), 2L, which.max), seq_len(k))])
+	sg[sg == 0] <- 1
+	sweep(Q, 2L, sg, "*")
+}
+
+# the position means and standard deviations of n actors over the Tt periods in the rotated gauge Qr
+# (qs$mean n x R x Tt, qs$sig R x R x n x Tt)
+#' @keywords internal
+#' @noRd
+.fast_rotate_positions <- function(qs, n, R, Tt, Qr) {
+	m <- array(0, dim = c(n, R, Tt))
+	sd <- array(0, dim = c(n, R, Tt))
+	for (t in seq_len(Tt)) {
+		m[, , t] <- matrix(qs$mean[, , t], n, R) %*% Qr
+		for (i in seq_len(n)) {
+			sd[i, , t] <- sqrt(pmax(diag(crossprod(Qr, qs$sig[, , i, t] %*% Qr)), 0))
+		}
+	}
+	list(m = m, sd = sd)
 }

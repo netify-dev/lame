@@ -12,7 +12,9 @@
 \arguments{
 \item{object}{fitted AME / LAME model.}
 
-\item{parm}{character vector of parameter names, or numeric indices. When
+\item{parm}{character vector of parameter names, or numeric indices
+(positions among the regression coefficients; a position the fit does not
+have is refused, class \code{lame_confint_parm}). When
 \code{parm} is character, both BETA names (e.g. \code{"intercept"},
 \code{"x1_dyad"}; on a fit with coefficient paths a name selects that
 coefficient in every period, \code{"x1_dyad[t2]"} one period) and
@@ -33,7 +35,7 @@ Numeric indices select coefficient rows.}
 
 \item{level}{credible level (default 0.95).}
 
-\item{...}{additional arguments (ignored).}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 Matrix with one row per parameter and two columns

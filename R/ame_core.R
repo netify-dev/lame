@@ -12,6 +12,12 @@
 	as.integer(seq(first, to, by = every))
 }
 
+# the sweeps a chain stores, one rule for every core: every odens-th sweep counted from the end of
+# burn-in, so a run of nscan sweeps after burn-in stores floor(nscan / odens) draws
+.ame_store_sweeps <- function(odens, burn, nscan) {
+	.ame_sweeps_every(odens, burn + 1, burn + nscan, burn)
+}
+
 # seconds between returns to r (progress, user interrupt)
 .ame_core_block_seconds <- 0.25
 
@@ -43,11 +49,14 @@
 # kernel threads and forked workers of a fast fit outside the chains: the free cores, at most 8
 .ame_core_fast_max <- 8L
 
-# cores the package may use: options(lame.cores) or all but one, within .ame_core_cores_cap()
+# cores the package may use: options(lame.cores), else all but one and at most OMP_NUM_THREADS when
+# that is a positive whole number; within .ame_core_cores_cap() either way
 .ame_core_cores_free <- function() {
 	cores <- getOption("lame.cores", NULL)
 	if (!is.numeric(cores) || length(cores) != 1L || !is.finite(cores)) {
 		cores <- max(1L, .ame_core_cores() - 1L, na.rm = TRUE)
+		omp_n <- suppressWarnings(as.numeric(Sys.getenv("OMP_NUM_THREADS")))
+		if (is.finite(omp_n) && omp_n >= 1 && omp_n == floor(omp_n)) cores <- min(cores, omp_n)
 	}
 	cores <- min(cores, .ame_core_cores_cap())
 	max(1L, floor(cores))
@@ -97,6 +106,7 @@
 	if (is.null(out_file)) return(NULL)
 	pts <- .ame_sweeps_every(odens, burn, nscan + burn)
 	pts <- pts[round(stats::quantile(seq_along(pts), probs = seq(save_interval, 1, save_interval)))]
+	warned <- FALSE
 	list(save_at = as.integer(pts), save = function(part) {
 		k <- part$n_stored
 		named <- function(M, like, keep = NULL) {
@@ -136,7 +146,7 @@
 			symmetric = symmetric,
 			model.name = model.name
 		)
-		save(fit, file = out_file)
+		warned <<- .lame_save_fit(fit, out_file, warned)
 		invisible(NULL)
 	})
 }
@@ -150,32 +160,32 @@
 		dimnames(Ys) <- dimnames(Y)
 		out <- rep(NA_real_, n)
 		if (is.function(custom_gof)) {
-			tryCatch({
-				v <- custom_gof(Ys)
-				if (length(v) != n) stop("custom_gof returned ", length(v), " values instead of ", n, ".")
-				out[] <- v
-			}, error = function(e) .record_custom_gof_err(tracker, e))
+			tryCatch(out[] <- .custom_gof_value(custom_gof, Ys, n), error = .lame_halt_through(function(e) .record_custom_gof_err(tracker, e)))
 		} else {
 			for (i in seq_along(custom_gof)) if (is.function(custom_gof[[i]])) {
-				tryCatch(out[i] <- custom_gof[[i]](Ys), error = function(e) .record_custom_gof_err(tracker, e))
+				tryCatch(out[i] <- .custom_gof_value(custom_gof[[i]], Ys, 1L), error = .lame_halt_through(function(e) .record_custom_gof_err(tracker, e)))
 			}
 		}
 		out
 	})
 }
 
-# progress between blocks: the caller's burn-in bar, then its sampling bar
+# progress between blocks: the caller's burn-in bar, then its sampling bar. A run without burn-in (burn = 0,
+# every continuation by lame_resume()) has no burn-in bar to close: its sampling bar is opened at the first block
 .ame_core_progress <- function(env, burn, nscan, verbose) {
 	if (!isTRUE(verbose)) return(NULL)
 	in_burn <- burn > 0
+	sampling <- FALSE
 	function(s) {
 		if (in_burn && s > burn) {
 			cli::cli_progress_done(.envir = env)
-			cli::cli_progress_bar("Sampling", total = nscan, clear = TRUE, .envir = env)
 			in_burn <<- FALSE
 		}
-		if (in_burn) cli::cli_progress_update(set = s, .envir = env)
-		else cli::cli_progress_update(set = s - burn, .envir = env)
+		if (!in_burn && !sampling) {
+			cli::cli_progress_bar("Sampling", total = nscan, clear = TRUE, .envir = env)
+			sampling <<- TRUE
+		}
+		cli::cli_progress_update(set = if (in_burn) s else s - burn, .envir = env)
 		TRUE
 	}
 }
@@ -326,9 +336,9 @@
 		ctl_extra
 	)
 	out <- .ame_core_run(dat, prior, init, ctl)
-	if (isTRUE(out$interrupted)) cli::cli_abort("Sampling interrupted by the user.", class = "lame_interrupted")
+	if (isTRUE(out$interrupted)) .lame_abort("Sampling interrupted by the user.", class = "lame_interrupted")
 	if (out$health[["nonfinite_state"]] > 0) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"The sampler state became non-finite in {out$health[['nonfinite_state']]} of {out$sweeps} sweeps.",
 				"i" = "No fit is returned."
@@ -384,33 +394,19 @@
 	des <- .ame_core_design(if (sym) .ame_core_sym_design(X) else X)
 	p <- des$p
 	resp <- .ame_core_response(Y, family)
-	dat <- list(
-		two = 0L,
-		fam = match(family, c("normal", "binary", "ordinal", "poisson")) - 1L,
-		nr = n,
-		nc = n,
-		T = 1L,
-		p = p,
-		R1 = as.integer(R),
-		R2 = as.integer(R),
-		yc = resp$yc,
-		yv = resp$yv,
-		yn = resp$yn,
-		X = des$X,
-		one = des$one,
-		dyn_ab = FALSE,
-		dyn_uv = FALSE,
-		rvar = isTRUE(rvar),
-		cvar = isTRUE(cvar),
-		dcor = isTRUE(dcor),
-		sym = sym,
-		# explicit cutpoints (`explicit`: list(alpha, tau_prop, levels)), coded globally
-		ord_ex = !is.null(explicit)
+	dat <- c(
+		.ame_core_data(0L, family, n, n, p, as.integer(R), as.integer(R), resp, des, rvar, cvar, isTRUE(dcor)),
+		list(
+			sym = sym,
+			# explicit cutpoints (`explicit`: list(alpha, tau_prop, levels)), coded globally
+			ord_ex = !is.null(explicit)
+		)
 	)
 	iV0 <- if (p > 0L) .beta_prior_precision(XX, mX, g) else matrix(0, 0L, 0L)
+	# the level of the response enters no prior (R/residual_variance_prior.R)
+	if (.lame_level_free(family, intercept)) iV0 <- .lame_prior_flat_first(iV0)
 	pr <- list(
 		iV0 = iV0,
-		m0 = rep(0, p),
 		beta_s2 = FALSE,
 		center = FALSE,
 		Sab0 = prior$Sab0 %||% diag(2),
@@ -440,13 +436,15 @@
 	}
 	pr <- .ame_core_family_moves(pr, family, prior)
 	Zi <- if (sym) .ame_core_start_z_sym(Z, family, resp$yc, resp$yv, n) else .ame_core_start_z(Z, family, resp$yv)
-	init <- list(
-		Z = as.numeric(Zi),
-		beta = as.numeric(beta),
-		a = as.numeric(a) * isTRUE(rvar),
-		b = as.numeric(b) * isTRUE(cvar),
-		Sab = Sab,
-		s2 = as.numeric(s2),
+	init <- .ame_core_init(
+		Zi,
+		beta,
+		a,
+		b,
+		Sab,
+		s2,
+		rvar,
+		cvar,
 		rho = if (isTRUE(dcor)) as.numeric(rho) else 0,
 		U = if (R > 0) unname(as.matrix(U)) else matrix(0, n, 0L),
 		V = if (R > 0) unname(as.matrix(V)) else matrix(0, n, 0L),
@@ -461,50 +459,23 @@
 		init$alpha <- as.numeric(explicit$alpha)
 		init$tau_prop <- as.numeric(explicit$tau_prop)
 	}
-	total <- burn + nscan
-	store_at <- .ame_sweeps_every(odens, burn + 1, total)
-	ord <- if (identical(family, "ordinal")) .ame_core_ordinal(Y) else list(levels = 0, cum = 0)
-	store <- list(
-		intercept = isTRUE(intercept) && p > 0L,
-		center_rep = isTRUE(rvar) && isTRUE(cvar) && R > 0,
-		uv_mean = .lame_uv_mean_class(
+	store_at <- .ame_store_sweeps(odens, burn, nscan)
+	store <- c(
+		.ame_core_store(
+			Y,
+			family,
 			isTRUE(intercept) && p > 0L,
 			R > 0,
-			FALSE,
 			rvar,
 			cvar,
-			identical(family, "ordinal") && is.null(explicit)
+			identical(family, "ordinal") && is.null(explicit),
+			gof,
+			posterior_opts
 		),
-		gof = isTRUE(gof),
-		sum_a = TRUE,
-		sum_b = TRUE,
-		chain_a = TRUE,
-		chain_b = TRUE,
-		chain = TRUE,
-		save_a = !is.null(posterior_opts) && isTRUE(posterior_opts$save_ab) && isTRUE(rvar),
-		save_b = !is.null(posterior_opts) && isTRUE(posterior_opts$save_ab) && isTRUE(cvar),
-		save_uv = !is.null(posterior_opts) && isTRUE(posterior_opts$save_UV) && R > 0,
-		thin_ab = as.integer(posterior_opts$thin_ab %||% 1L),
-		thin_uv = as.integer(posterior_opts$thin_UV %||% 1L),
-		n_rep = if (identical(family, "ordinal")) .predictive_replicates else 1L,
-		ord_levels = ord$levels,
-		ord_cum = ord$cum,
-		ord_ex_levels = if (is.null(explicit)) 0 else as.numeric(explicit$levels)
+		list(ord_ex_levels = if (is.null(explicit)) 0 else as.numeric(explicit$levels))
 	)
 	if (sym) store <- c(store, .ame_core_sym_tie(pr_node, intercept))
-	if (!is.null(custom)) store <- c(store, list(custom_gof = custom$fn, n_custom_gof = custom$n))
-	out <- .ame_core_call(
-		dat,
-		pr,
-		init,
-		burn,
-		nscan,
-		store_at,
-		store,
-		.ame_core_progress(env, burn, nscan, verbose),
-		ctl_extra = ctl_extra
-	)
-	out
+	.ame_core_chain_run(dat, pr, init, burn, nscan, store_at, store, custom, env, verbose, ctl_extra)
 }
 
 # ame_bipartite(): the chain from the state and priors the r side set up
@@ -547,29 +518,25 @@
 	uv <- R_row > 0 && R_col > 0
 	des <- .ame_core_design(if (p > 0) X else NULL)
 	resp <- .ame_core_response(Y, family)
-	dat <- list(
-		two = 1L,
-		fam = match(family, c("normal", "binary", "ordinal", "poisson")) - 1L,
-		nr = nA,
-		nc = nB,
-		T = 1L,
-		p = as.integer(p),
-		R1 = if (uv) as.integer(R_row) else 0L,
-		R2 = if (uv) as.integer(R_col) else 0L,
-		yc = resp$yc,
-		yv = resp$yv,
-		yn = resp$yn,
-		X = des$X,
-		one = des$one,
-		dyn_ab = FALSE,
-		dyn_uv = FALSE,
-		rvar = isTRUE(rvar),
-		cvar = isTRUE(cvar),
-		dcor = FALSE
+	dat <- .ame_core_data(
+		1L,
+		family,
+		nA,
+		nB,
+		as.integer(p),
+		if (uv) as.integer(R_row) else 0L,
+		if (uv) as.integer(R_col) else 0L,
+		resp,
+		des,
+		rvar,
+		cvar,
+		FALSE
 	)
+	iV0 <- if (p > 0) diag(1 / (rep_len(g, p) * s20_beta), p) else matrix(0, 0L, 0L)
+	# the level of the response enters no prior (R/residual_variance_prior.R)
+	if (.lame_level_free(family, intercept)) iV0 <- .lame_prior_flat_first(iV0)
 	pr <- list(
-		iV0 = if (p > 0) diag(1 / (rep_len(g, p) * s20_beta), p) else matrix(0, 0L, 0L),
-		m0 = rep(0, p),
+		iV0 = iV0,
 		beta_s2 = FALSE,
 		center = FALSE,
 		Sab0 = Sab0,
@@ -587,25 +554,84 @@
 	)
 	pr <- .ame_core_family_moves(pr, family, prior)
 	Zi <- .ame_core_start_z(Z, family, resp$yv)
-	init <- list(
+	init <- .ame_core_init(
+		Zi,
+		beta,
+		a,
+		b,
+		Sab,
+		s2,
+		rvar,
+		cvar,
+		rho = 0,
+		U = if (uv) unname(as.matrix(U)) else matrix(0, nA, 0L),
+		V = if (uv) unname(as.matrix(V)) else matrix(0, nB, 0L),
+		G = if (uv) unname(as.matrix(G)) else matrix(0, 0L, 0L)
+	)
+	store_at <- .ame_store_sweeps(odens, burn, nscan)
+	store <- .ame_core_store(
+		Y,
+		family,
+		isTRUE(intercept) && p > 0,
+		uv,
+		rvar,
+		cvar,
+		identical(family, "ordinal"),
+		gof,
+		posterior_opts
+	)
+	.ame_core_chain_run(dat, pr, init, burn, nscan, store_at, store, custom, env, verbose, ctl_extra)
+}
+
+# the data block of a cross-sectional chain (two = 0 one-mode, 1 two-mode)
+.ame_core_data <- function(two, family, nr, nc, p, R1, R2, resp, des, rvar, cvar, dcor) {
+	list(
+		two = two,
+		fam = match(family, c("normal", "binary", "ordinal", "poisson")) - 1L,
+		nr = nr,
+		nc = nc,
+		T = 1L,
+		p = p,
+		R1 = R1,
+		R2 = R2,
+		yc = resp$yc,
+		yv = resp$yv,
+		yn = resp$yn,
+		X = des$X,
+		one = des$one,
+		dyn_ab = FALSE,
+		dyn_uv = FALSE,
+		rvar = isTRUE(rvar),
+		cvar = isTRUE(cvar),
+		dcor = dcor
+	)
+}
+
+# the starting state of a cross-sectional chain; effects of a margin that is off start at zero
+.ame_core_init <- function(Zi, beta, a, b, Sab, s2, rvar, cvar, rho, U, V, G) {
+	list(
 		Z = as.numeric(Zi),
 		beta = as.numeric(beta),
 		a = as.numeric(a) * isTRUE(rvar),
 		b = as.numeric(b) * isTRUE(cvar),
 		Sab = Sab,
 		s2 = as.numeric(s2),
-		rho = 0,
-		U = if (uv) unname(as.matrix(U)) else matrix(0, nA, 0L),
-		V = if (uv) unname(as.matrix(V)) else matrix(0, nB, 0L),
-		G = if (uv) unname(as.matrix(G)) else matrix(0, 0L, 0L)
+		rho = rho,
+		U = U,
+		V = V,
+		G = G
 	)
-	total <- burn + nscan
-	store_at <- .ame_sweeps_every(odens, burn + 1, total, burn)
+}
+
+# what a cross-sectional chain stores: `has_intercept` a reported intercept, `uv` a multiplicative term,
+# `ord_data` data-induced ordinal cutpoints; the row and column effect sums and chain summaries run
+# for the margins that are on
+.ame_core_store <- function(Y, family, has_intercept, uv, rvar, cvar, ord_data, gof, posterior_opts) {
 	ord <- if (identical(family, "ordinal")) .ame_core_ordinal(Y) else list(levels = 0, cum = 0)
-	store <- list(
-		intercept = isTRUE(intercept) && p > 0,
+	list(
+		intercept = has_intercept,
 		center_rep = isTRUE(rvar) && isTRUE(cvar) && uv,
-		uv_mean = .lame_uv_mean_class(isTRUE(intercept) && p > 0, uv, FALSE, rvar, cvar, identical(family, "ordinal")),
+		uv_mean = .lame_uv_mean_class(has_intercept, uv, FALSE, rvar, cvar, ord_data),
 		gof = isTRUE(gof),
 		sum_a = isTRUE(rvar),
 		sum_b = isTRUE(cvar),
@@ -621,8 +647,12 @@
 		ord_levels = ord$levels,
 		ord_cum = ord$cum
 	)
+}
+
+# runs a cross-sectional chain with the custom statistics, if any, appended to its store
+.ame_core_chain_run <- function(dat, pr, init, burn, nscan, store_at, store, custom, env, verbose, ctl_extra) {
 	if (!is.null(custom)) store <- c(store, list(custom_gof = custom$fn, n_custom_gof = custom$n))
-	out <- .ame_core_call(
+	.ame_core_call(
 		dat,
 		pr,
 		init,
@@ -633,7 +663,6 @@
 		.ame_core_progress(env, burn, nscan, verbose),
 		ctl_extra = ctl_extra
 	)
-	out
 }
 
 # chain-policy record from the core's summaries (.lame_chain_acc_update / .lame_chain_acc_finish)

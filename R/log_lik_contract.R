@@ -5,7 +5,7 @@
 	if (unsupported) {
 		reason <- "The data-induced ordinal model is a rank likelihood, not an empirical-cutpoint cumulative-probit likelihood."
 		guidance <- "Refit with ordinal_cutpoints = 'explicit' to obtain supported observed marginal scores."
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"Observed exact scoring is unavailable for family {.val {family}}.",
 				"i" = reason,
@@ -35,9 +35,9 @@
 			any(diff(levels) <= 0) || length(alpha) != length(levels) - 1L ||
 			any(!is.finite(alpha)) || alpha[1L] != 0 || any(diff(alpha) <= 0) ||
 			length(y) != length(eta) || any(!is.finite(eta)))
-		cli::cli_abort("Explicit ordinal scoring requires finite matched predictors, sorted levels and anchored ordered cutpoints.")
+		.lame_abort("Explicit ordinal scoring requires finite matched predictors, sorted levels and anchored ordered cutpoints.")
 	code <- match(y, levels)
-	if (anyNA(code)) cli::cli_abort("Observed ordinal categories must match the fitted ordinal_levels.")
+	if (anyNA(code)) .lame_abort("Observed ordinal categories must match the fitted ordinal_levels.")
 	bounds <- c(-Inf, alpha, Inf)
 	log_phi_diff(
 		bounds[code + 1L] - eta,
@@ -76,7 +76,7 @@
 		if (!is.null(offset)) eta <- eta + offset[, , t]
 		out[, , t] <- eta
 	}
-	if (any(!is.finite(out))) cli::cli_abort("The complete saved predictor is not finite.")
+	if (any(!is.finite(out))) .lame_abort("The complete saved predictor is not finite.")
 	out
 }
 
@@ -124,7 +124,7 @@
 .lame_require_loo_contract <- function(x) {
 	contract <- x[["log_lik_contract"]]
 	if (is.null(contract) || !identical(contract$version, 1L))
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"The saved scores have no verified observed likelihood factorization contract.",
 				"i" = "Refit with the current package and save_log_lik = TRUE. Existing scores remain readable with read_log_lik()."
@@ -132,7 +132,7 @@
 			class = "lame_loo_contract_missing"
 		)
 	if (!isTRUE(contract$factorization$valid_for_loo))
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"LOO and WAIC require observed-data likelihood factors.",
 				"i" = contract$factorization$reason,

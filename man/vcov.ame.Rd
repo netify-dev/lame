@@ -12,10 +12,13 @@
 \arguments{
 \item{object}{fitted AME model (class "ame")}
 
-\item{...}{additional arguments (ignored)}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
-p x p covariance matrix of posterior BETA draws
+p x p covariance matrix of posterior BETA draws; the row and
+column of a coefficient that \code{summary()} withholds are \code{NA}
+(its draws stay in \code{object$BETA}). A fit with one stored draw
+gives a matrix of \code{NA} with the same names.
 }
 \description{
 Returns the posterior covariance matrix of regression coefficients.

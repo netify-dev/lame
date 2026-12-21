@@ -33,10 +33,16 @@ else \code{\link{ame}}), \code{"ame"} (force cross-sectional), or
 }
 \value{
 If combine_method = "pool": A single ame object with pooled chains
+(its call recorded as one of \code{ame()} and its evaluated
+arguments kept in \code{fit$call_values}, for \code{update()}),
 If combine_method = "list": A list of ame objects, one per chain.
 A call whose chains are not settled after the extensions returns the
 fit with a warning of class \code{lame_chain_unsettled} and
 \code{fit$auto_extend$settled = FALSE} (see \code{\link{ame}}).
+The pooled fit records the call as the equivalent call of
+\code{ame()} or \code{lame()} (\code{n_chains} as \code{chains}),
+so \code{update()} and \code{lame_resume()} work on it as on a fit
+made by those functions.
 }
 \description{
 \code{ame_parallel(Y, n_chains = k, ...)} is \code{ame(Y, chains = k, ...)}:

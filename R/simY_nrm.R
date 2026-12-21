@@ -12,7 +12,7 @@
 #' @return a matrix with the dimensions of \code{EY}
 #' @author lame authors
 #' @keywords internal
-#' @export simY_nrm
+#' @noRd
 simY_nrm <-
 	function(EY, rho, s2, bipartite = FALSE) {
 		# a normal outcome is its own latent variable, so draw Z about EY

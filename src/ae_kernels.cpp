@@ -26,6 +26,7 @@
 #include <map>
 #include <vector>
 #include "ae_kernels.h"
+#include "ae_kernel_args.h"
 
 using namespace Rcpp;
 using namespace lame_ae;
@@ -49,27 +50,13 @@ const GhRule& gh_rule(int K) {
 	r.z.assign(K, 0.0);
 	r.w.assign(K, 1.0);
 	if (K > 1) {
-		std::vector<double> J((std::size_t) K * K, 0.0), val(K), vec((std::size_t) K * K);
+		std::vector<double> J((std::size_t) K * K, 0.0), val, vec;
 		for (int i = 1; i < K; ++i) {
 			const double e = std::sqrt(i / 2.0);
 			J[(i - 1) + (std::size_t) K * i] = e;
 			J[i + (std::size_t) K * (i - 1)] = e;
 		}
-		char jobv = 'V', range = 'A', uplo = 'L';
-		int n = K, lda = K, il = 0, iu = 0, m = 0, ldz = K, lwork = -1, liwork = -1, info = 0;
-		double vl = 0.0, vu = 0.0, abstol = 0.0, tmp = 0.0;
-		int itmp = 0;
-		std::vector<int> isuppz(2 * (std::size_t) K);
-		F77_CALL(dsyevr)(&jobv, &range, &uplo, &n, J.data(), &lda, &vl, &vu, &il, &iu, &abstol, &m, val.data(),
-                   vec.data(), &ldz, isuppz.data(), &tmp, &lwork, &itmp, &liwork, &info FCONE FCONE FCONE);
-		if (info != 0) stop("The Gauss-Hermite rule could not be computed.");
-		lwork = (int) tmp;
-		liwork = itmp;
-		std::vector<double> work((std::size_t) lwork);
-		std::vector<int> iwork((std::size_t) liwork);
-		F77_CALL(dsyevr)(&jobv, &range, &uplo, &n, J.data(), &lda, &vl, &vu, &il, &iu, &abstol, &m, val.data(),
-                   vec.data(), &ldz, isuppz.data(), work.data(), &lwork, iwork.data(), &liwork, &info FCONE FCONE FCONE);
-		if (info != 0) stop("The Gauss-Hermite rule could not be computed.");
+		if (!small_eigen(K, J, val, vec)) stop("The Gauss-Hermite rule could not be computed.");
 		// ascending in `val`; eigen() reverses them
 		for (int j = 0; j < K; ++j) {
 			const int s = K - 1 - j;
@@ -80,39 +67,6 @@ const GhRule& gh_rule(int K) {
 	}
 	return cache.insert(std::make_pair(K, r)).first->second;
 }
-
-// a vector that is either of full length or a scalar to recycle
-struct Vec {
-	const double* p;
-	std::ptrdiff_t stride;
-	Vec(const NumericVector& x, std::size_t n, const char* name) {
-		if (x.size() == 1 && n != 1) {
-			stride = 0;
-		} else if ((std::size_t) x.size() == n) {
-			stride = 1;
-		} else {
-			stop("Incompatible lengths: '%s' has %d elements, expected %d.", name, (int) x.size(), (int) n);
-		}
-		p = x.begin();
-	}
-	double operator()(std::ptrdiff_t i) const { return p[stride * i]; }
-};
-
-struct IVec {
-	const int* p;
-	std::ptrdiff_t stride;
-	IVec(const IntegerVector& x, std::size_t n, const char* name) {
-		if (x.size() == 1 && n != 1) {
-			stride = 0;
-		} else if ((std::size_t) x.size() == n) {
-			stride = 1;
-		} else {
-			stop("Incompatible lengths: '%s' has %d elements, expected %d.", name, (int) x.size(), (int) n);
-		}
-		p = x.begin();
-	}
-	int operator()(std::ptrdiff_t i) const { return p[stride * i]; }
-};
 
 }  // namespace
 
@@ -127,17 +81,11 @@ List ae_probit_terms_cpp(const NumericVector& eta, int threads = 1) {
 	NumericVector ld(n), lp1(n), lp0(n);
 	const double* e = eta.begin();
 	double *a = ld.begin(), *b = lp1.begin(), *c = lp0.begin();
-	const int nt = resolve_threads(threads);
-	(void) nt;
-	const std::ptrdiff_t nn = (std::ptrdiff_t) n;
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
-#endif
-	for (std::ptrdiff_t i = 0; i < nn; ++i) {
+	for_cells((std::ptrdiff_t) n, threads, [&](std::ptrdiff_t i) {
 		a[i] = dnorm_log(e[i]);
 		b[i] = log_pnorm(e[i]);
 		c[i] = log_pnorm(-e[i]);
-	}
+	});
 	return List::create(Named("ld") = ld, Named("lp1") = lp1, Named("lp0") = lp0);
 }
 
@@ -153,17 +101,11 @@ NumericVector ae_probit_hprime_cpp(const NumericVector& eta, const NumericVector
 	NumericVector out(n);
 	const double *e = eta.begin(), *a = ld.begin(), *b = lp1.begin(), *c = lp0.begin();
 	double* o = out.begin();
-	const int nt = resolve_threads(threads);
-	(void) nt;
-	const std::ptrdiff_t nn = (std::ptrdiff_t) n;
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
-#endif
-	for (std::ptrdiff_t i = 0; i < nn; ++i) {
+	for_cells((std::ptrdiff_t) n, threads, [&](std::ptrdiff_t i) {
 		const double lam1 = std::exp(a[i] - b[i]);
 		const double lam0 = std::exp(a[i] - c[i]);
 		o[i] = lam1 * lam0 * (lam0 - lam1 - 2.0 * e[i]);
-	}
+	});
 	return out;
 }
 
@@ -189,15 +131,9 @@ List ae_cells_cpp(const NumericVector& y, const NumericVector& m, const NumericV
 	double* ep = ell.begin();
 	const double* gz = rule.z.data();
 	const double* gw = rule.w.data();
-	const int nt = resolve_threads(threads);
-	(void) nt;
-	const std::ptrdiff_t nn = (std::ptrdiff_t) n;
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
-#endif
-	for (std::ptrdiff_t i = 0; i < nn; ++i) {
+	for_cells((std::ptrdiff_t) n, threads, [&](std::ptrdiff_t i) {
 		const double yi = yp[i];
-		if (!std::isfinite(yi)) continue;
+		if (!std::isfinite(yi)) return;
 		const double sgn = 2.0 * yi - 1.0;
 		const double mm = mp[i];
 		const double sdv = std::sqrt(std::max(vv(i), 0.0));
@@ -221,15 +157,11 @@ List ae_cells_cpp(const NumericVector& y, const NumericVector& m, const NumericV
 			ew += gw[k] * wc;
 			el += gw[k] * lps;
 		}
-		double delta = es / std::max(ew, 1e-12);
-		if (std::fabs(delta) > 30.0) {
-			delta = delta > 0.0 ? 30.0 : -30.0;
-			ew = std::fabs(es) / 30.0;
-		}
+		const double delta = capped_increment(es, ew);
 		zp[i] = mm + delta;
 		wp[i] = ew;
 		ep[i] = el;
-	}
+	});
 	return List::create(Named("z") = z, Named("w") = w, Named("ell") = ell);
 }
 
@@ -250,15 +182,9 @@ NumericVector ae_info_w_cpp(const NumericVector& y, const NumericVector& m, cons
 	double* op = out.begin();
 	const double* gz = rule.z.data();
 	const double* gw = rule.w.data();
-	const int nt = resolve_threads(threads);
-	(void) nt;
-	const std::ptrdiff_t nn = (std::ptrdiff_t) n;
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
-#endif
-	for (std::ptrdiff_t i = 0; i < nn; ++i) {
+	for_cells((std::ptrdiff_t) n, threads, [&](std::ptrdiff_t i) {
 		const double yi = yp[i];
-		if (!std::isfinite(yi)) continue;
+		if (!std::isfinite(yi)) return;
 		const double sgn = 2.0 * yi - 1.0;
 		const double mm = mp[i];
 		const double vv = std::max(vin(i), 0.0);
@@ -287,7 +213,7 @@ NumericVector ae_info_w_cpp(const NumericVector& y, const NumericVector& m, cons
 		}
 		if (!std::isfinite(w) || w < 0.0) w = 0.0;
 		op[i] = w;
-	}
+	});
 	return out;
 }
 
@@ -553,12 +479,9 @@ List ae_pair_quad_cpp(const NumericVector& m1, const NumericVector& m2, const Nu
 	const std::ptrdiff_t nn = (std::ptrdiff_t) n;
 	// outputs: mode 0 has 8, mode 1 has 6, 12 or 19
 	const int nout = mode == 0 ? 8 : (6 + (deriv ? 6 : 0) + (rho_deriv ? 7 : 0));
-	std::vector<NumericVector> out(nout);
-	std::vector<double*> op(nout);
-	for (int j = 0; j < nout; ++j) {
-		out[j] = NumericVector(n);
-		op[j] = out[j].begin();
-	}
+	std::vector<NumericVector> out;
+	std::vector<double*> op;
+	alloc_columns(nout, (R_xlen_t) n, out, op);
 #ifdef _OPENMP
 #pragma omp parallel num_threads(nt) if (nt > 1)
 #endif
@@ -646,17 +569,7 @@ List ae_pair_quad_cpp(const NumericVector& m1, const NumericVector& m2, const Nu
 		                    Named("w11") = out[3], Named("w22") = out[4], Named("w12") = out[5],
 		                    Named("rs") = out[6], Named("rc") = out[7]);
 	}
-	List res = List::create(Named("ell") = out[0], Named("psi1") = out[1], Named("psi2") = out[2],
-	                        Named("I11") = out[3], Named("I22") = out[4], Named("I12") = out[5]);
-	if (deriv) {
-		res["I11a"] = out[6]; res["I11b"] = out[7]; res["I22a"] = out[8];
-		res["I22b"] = out[9]; res["I12a"] = out[10]; res["I12b"] = out[11];
-	}
-	if (rho_deriv) {
-		res["s0"] = out[12]; res["rc0"] = out[13]; res["psi1r"] = out[14]; res["psi2r"] = out[15];
-		res["I11r"] = out[16]; res["I22r"] = out[17]; res["I12r"] = out[18];
-	}
-	return res;
+	return pair_expect_list(out, deriv, rho_deriv);
 }
 
 // --- the cross terms of the additive block ----------------------------------------------------------------
@@ -835,25 +748,16 @@ List ae_pair_assemble_cpp(const NumericVector& y, const IntegerVector& one, cons
 	double* lp = ell.begin();
 	double* cp = cw.begin();
 	double* gp = G.begin();
-	const int nt = resolve_threads(threads);
-	(void) nt;
-	const std::ptrdiff_t nn = (std::ptrdiff_t) n;
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
-#endif
-	for (std::ptrdiff_t i = 0; i < nn; ++i) {
-		if (mask[i] || !std::isfinite(yp[i])) continue;
+	for_cells((std::ptrdiff_t) n, threads, [&](std::ptrdiff_t i) {
+		if (mask[i] || !std::isfinite(yp[i])) return;
 		zp[i] = wz[i];
 		wp[i] = ww[i];
 		lp[i] = wl[i];
 		gp[i] = ww[i] * wz[i];
-	}
+	});
 	// pmax(w, 1e-12) of one element, NaN kept
 	auto floor12 = [](double v) { return 1e-12 > v ? 1e-12 : v; };
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
-#endif
-	for (R_xlen_t p = 0; p < np; ++p) {
+	for_cells((std::ptrdiff_t) np, threads, [&](std::ptrdiff_t p) {
 		const std::size_t a = (std::size_t) one[p] - 1, b = (std::size_t) two[p] - 1;
 		double v1 = w11[p], v2 = w22[p];
 		if (std::fabs(psi1[p] / floor12(v1)) > 30.0) v1 = std::fabs(psi1[p]) / 30.0;
@@ -867,7 +771,7 @@ List ae_pair_assemble_cpp(const NumericVector& y, const IntegerVector& one, cons
 		cp[b] = w12[p];
 		gp[a] = v1 * m1[p] + w12[p] * m2[p] + psi1[p];
 		gp[b] = v2 * m2[p] + w12[p] * m1[p] + psi2[p];
-	}
+	});
 	return List::create(Named("z") = z, Named("w") = w, Named("ell") = ell, Named("cw") = cw, Named("G") = G);
 }
 

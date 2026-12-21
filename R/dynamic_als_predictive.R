@@ -11,12 +11,6 @@
 	p_dyad <- dim(Xn)[3L]
 	n_row <- object$dims$n_row
 	n_col <- object$dims$n_col
-	dyn_node_names <- character(0)
-	if (!is.null(object$beta_dynamic_mask) && !is.null(object$beta_dynamic_groups)) {
-		bm <- object$beta_dynamic_mask
-		bg <- object$beta_dynamic_groups
-		dyn_node_names <- names(bm)[bm & bg %in% c("row", "col")]
-	}
 	if (isTRUE(object$symmetric) && p_dyad > 0L) {
 		for (k in seq_len(p_dyad)) Xn[, , k, t] <- .ae_symmetrize(Xn[, , k, t])
 	}
@@ -24,41 +18,23 @@
 	for (k in seq_len(p_dyad)) xb <- xb + coef[k + 1L] * Xn[, , k, t]
 	cn <- rownames(object$coef_path)
 	names(coef) <- cn
+	# node covariates enter at their period-t values, moving coefficient or not, as in
+	# the design the fit was estimated on (.lde_design)
 	if (isTRUE(object$symmetric)) {
-		W_node <- .lda_bind_node_matrices(object$W_row, object$W_col)
-		W_node_dyn <- .lda_bind_node_matrices(
+		W_node <- .lda_bind_node_matrices(
 			.lda_node_matrix(object, "row", t, dynamic = TRUE),
 			.lda_node_matrix(object, "col", t, dynamic = TRUE)
 		)
 		if (!is.null(W_node)) {
 			for (nm in intersect(colnames(W_node), cn)) {
-				W_use <- if (nm %in% dyn_node_names && !is.null(W_node_dyn) && nm %in% colnames(W_node_dyn)) W_node_dyn else W_node
-				g <- as.numeric(coef[[nm]] * W_use[, nm])
+				g <- as.numeric(coef[[nm]] * W_node[, nm])
 				xb <- xb + outer(g, g, "+")
 			}
 		}
 	} else {
-		if (!is.null(object$W_row)) {
-			for (nm in intersect(colnames(object$W_row), cn)) {
-				W_row_t <- .lda_node_matrix(object, "row", t, dynamic = nm %in% dyn_node_names)
-				g <- as.numeric(coef[[nm]] * W_row_t[, nm])
-				xb <- xb + matrix(g, n_row, n_col)
-			}
-		}
-		if (!is.null(object$W_col)) {
-			for (nm in intersect(colnames(object$W_col), cn)) {
-				W_col_t <- .lda_node_matrix(object, "col", t, dynamic = nm %in% dyn_node_names)
-				g <- as.numeric(coef[[nm]] * W_col_t[, nm])
-				xb <- xb + matrix(g, n_row, n_col, byrow = TRUE)
-			}
-		}
+		xb <- .lda_add_node_directed(xb, object, t, cn, coef, n_row, n_col, all_dynamic = TRUE)
 	}
 	xb
-}
-
-# empirical-Bayes binary fit, whose fitted values are predictive probabilities
-.lde_is_binary_eb <- function(object) {
-	identical(object$family, "binary") && .ae_fit_eb(object)
 }
 
 # record stored with the fit (R/lame_dynamic_als_eb.R): each cell's predictor variance
@@ -69,7 +45,7 @@
 	na <- length(ctx$ia)
 	nb <- length(ctx$ib)
 	if (is.null(va) || is.null(vd) || !identical(as.integer(dim(va)), c(na, nb, Tt))) {
-		cli::cli_abort(
+		.lame_abort(
 			"The posterior variance of the additive predictor is not available for the predictive probability.",
 			class = "lame_predictive_missing"
 		)
@@ -115,7 +91,7 @@
 .lde_predictive_var <- function(object, Xn) {
 	pr <- object$eb$predictive
 	if (is.null(pr)) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"This fit does not carry the posterior variance of its linear predictor, which the predictive probability needs.",
 				"i" = "Refit it with this version of the package, or use {.code fitted(fit, plug_in = TRUE)}."
@@ -137,30 +113,28 @@
 	})
 }
 
-# predictive probabilities of the cells with predictor `EZ` (a list over periods) at design `Xn`
-.lde_predictive_response <- function(object, EZ, Xn = object[["X"]]) {
-	v <- .lde_predictive_var(object, Xn)
-	out <- lapply(seq_along(EZ), function(t) .ae_eb_integrate(EZ[[t]], v[[t]], .ae_default(object$link, "probit")))
-	names(out) <- names(EZ)
-	out
-}
-
-# fitted values; `plug_in = TRUE` gives the plug-in Phi(m) of an empirical-Bayes binary fit
+# fitted values; `plug_in` as for a static fast fit (?fitted.ame_als): the predictive response of an
+# empirical-Bayes binary fit by default, of a count fit with plug_in = FALSE (R/lame_dynamic_als.R)
 #' @export
-fitted.lame_dynamic_als <- function(object, plug_in = FALSE, ...) {
-	if (!isTRUE(plug_in) && .lde_is_binary_eb(object)) return(.lde_predictive_response(object, object$EZ))
-	object$fitted
+fitted.lame_dynamic_als <- function(object, plug_in = NULL, ...) {
+	.lame_refuse_dots(list(...), "fitted")
+	# argument checks (R/check_args.R)
+	.chk_flag(plug_in, null_ok = TRUE)
+	# each period on the actors present in it, as the sampler reports a panel whose actors enter and leave
+	.ae_period_cut(.lde_fitted_full(object, plug_in), object)
 }
 
 # response less the fitted values above (the working-scale residuals are the engine's)
 #' @export
-residuals.lame_dynamic_als <- function(object, type = c("response", "working"), plug_in = FALSE, ...) {
-	type <- match.arg(type)
-	if (identical(type, "working")) return(object$residuals)
-	fv <- fitted.lame_dynamic_als(object, plug_in = plug_in)
-	lapply(seq_len(object$n_time), function(t) {
-		r <- object$Y[, , t] - fv[[t]]
-		dimnames(r) <- dimnames(fv[[t]])
-		r
-	})
+residuals.lame_dynamic_als <- function(object, type = c("response", "working"), plug_in = NULL, ...) {
+	.lame_refuse_dots(list(...), "residuals")
+	# argument checks (R/check_args.R)
+	type <- .chk_choice(type)
+	.chk_flag(plug_in, null_ok = TRUE)
+	type <- .chk_choice(type)
+	if (identical(type, "working")) return(.ae_period_cut(object$working_residuals, object))
+	fv <- .lde_fitted_full(object, plug_in = plug_in)
+	out <- .fast_response_resid(object, fv)
+	names(out) <- object$time_names
+	.ae_period_cut(out, object)
 }

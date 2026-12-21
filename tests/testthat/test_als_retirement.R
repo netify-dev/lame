@@ -246,16 +246,18 @@ unsettled_fit = function(stage = "variational refinement", drop_vcov = FALSE, bo
 		out
 	}
 	testthat::local_mocked_bindings(.ae_mf_stage = mock, .package = "lame")
+	# a network with a rank-2 product, which the rank-2 fit keeps
 	set.seed(1)
 	n = 25
-	Y = 1 * (matrix(rnorm(n * n), n) > 0.5)
+	P = tcrossprod(matrix(rnorm(n * 2, 0, 1.2), n), matrix(rnorm(n * 2, 0, 1.2), n))
+	Y = 1 * (matrix(rnorm(n * n), n) + P > 0.5)
 	diag(Y) = NA
 	dimnames(Y) = list(paste0("r", 1:n), paste0("r", 1:n))
 	warned = list(); said = list()
 	fit = withCallingHandlers(
 		ame_als(Y, family = "binary", R = 3, verbose = FALSE, bootstrap = bootstrap),
 		lame_als_unsettled = function(w) { warned[[length(warned) + 1L]] <<- w; invokeRestart("muffleWarning") },
-		lame_als_retirement = function(w) { said[[length(said) + 1L]] <<- w; invokeRestart("muffleWarning") },
+		lame_als_retirement = function(w) { said[[length(said) + 1L]] <<- w; invokeRestart("muffleMessage") },
 		warning = function(w) invokeRestart("muffleWarning"),
 		message = function(m) invokeRestart("muffleMessage")
 	)
@@ -311,9 +313,9 @@ test_that("an unsettled posterior mode kept for its lower bound stores its Lapla
 test_that("an unsettled rank whose estimates cannot be formed returns the rank already fitted below it, and says why", {
 	u = unsettled_fit(drop_vcov = TRUE)
 	fit = u$fit
-	# the rank-2 fit, whose columns without product (if any) leave the report only
-	expect_identical(fit$eb$retirement$fitted_rank, 2L); expect_identical(fit$R_requested, 3L)
-	expect_identical(fit$R, 2L - length(fit$eb$retirement$empty_columns))
+	# the rank-2 fit, which keeps its columns
+	expect_identical(fit$R, 2L); expect_identical(fit$R_requested, 3L)
+	expect_null(fit$eb$retirement$fitted_rank)
 	expect_identical(u$ranks, c(3L, 2L))
 	expect_length(u$warned, 0L)
 	expect_null(fit$eb$unsettled)
@@ -324,7 +326,7 @@ test_that("an unsettled rank whose estimates cannot be formed returns the rank a
 	expect_identical(ret$steps[[1L]]$stage, "variational refinement")
 	expect_length(u$said, 1L)
 	msg = conditionMessage(u$said[[1L]])
-	expect_true(inherits(u$said[[1L]], "warning"))
+	expect_true(inherits(u$said[[1L]], "message"))
 	expect_match(msg, "Rank 3 was requested; the fit kept", fixed = TRUE)
 	expect_match(msg, "The fit is the rank-2 fit", fixed = TRUE)
 	expect_match(msg, "Rank 3 did not converge: its variational refinement reached its iteration limit", fixed = TRUE)
@@ -340,17 +342,17 @@ test_that("an unsettled rank whose estimates cannot be formed returns the rank a
 
 test_that("a bootstrap asked for at an unsettled rank above the next rank down bootstraps the rank already fitted below it", {
 	skip_on_cran()
-	u = unsettled_fit(bootstrap = 30L)
+	u = unsettled_fit(bootstrap = 40L)
 	fit = u$fit
-	expect_identical(fit$eb$retirement$fitted_rank, 2L); expect_identical(fit$R_requested, 3L)
-	expect_identical(fit$R, 2L - length(fit$eb$retirement$empty_columns))
+	expect_identical(fit$R, 2L); expect_identical(fit$R_requested, 3L)
+	expect_null(fit$eb$retirement$fitted_rank)
 	expect_identical(u$ranks[1:2], c(3L, 2L))
 	expect_length(u$warned, 0L)
 	expect_null(fit$eb$unsettled)
 	expect_identical(fit$eb$retirement$steps[[1L]]$reason, "bootstrap")
 	expect_false(is.null(fit$bootstrap)); expect_null(fit$meta$bootstrap_not_run)
 	msg = conditionMessage(u$said[[1L]])
-	expect_true(inherits(u$said[[1L]], "warning"))
+	expect_true(inherits(u$said[[1L]], "message"))
 	expect_match(msg, "Rank 3 was requested; the fit kept", fixed = TRUE)
 	expect_match(msg, "The fit is the rank-2 fit", fixed = TRUE)
 	expect_match(msg, "Rank 3 did not converge: its variational refinement reached its iteration limit", fixed = TRUE)

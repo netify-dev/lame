@@ -106,9 +106,25 @@ hidden = function(d) {
 			x[is.na(x)] = flip[is.na(x)]
 			h$Xd[[t]] = x
 		}
-		h$Xd[[t]][is.na(h$Xd[[t]])] = 0
-		h$Xr[[t]][is.na(h$Xr[[t]])] = 0
-		if (!is.null(h$Xc)) h$Xc[[t]][is.na(h$Xc[[t]])] = 0
+		# a missing value takes its covariate's average over the observed ties of the period (an actor
+		# weighs by its observed ties); a one-mode network has no tie from an actor to itself
+		seen = !is.na(y)
+		if (!d$bip) diag(seen) = FALSE
+		avg = function(x, w) { ok = is.finite(x) & w > 0; if (any(ok)) sum(x[ok] * w[ok]) / sum(w[ok]) else 0 }
+		for (k in seq_len(dim(h$Xd[[t]])[3])) {
+			x = h$Xd[[t]][, , k]
+			gone = is.na(x)
+			if (!d$bip) diag(gone) = FALSE
+			x[gone] = avg(as.vector(x), as.vector(seen * 1))
+			h$Xd[[t]][, , k] = x
+		}
+		fill_node = function(x, w) {
+			x = as.matrix(x)
+			for (k in seq_len(ncol(x))) x[is.na(x[, k]), k] = avg(x[, k], w)
+			x
+		}
+		h$Xr[[t]][] = fill_node(h$Xr[[t]], rowSums(seen))
+		if (!is.null(h$Xc)) h$Xc[[t]][] = fill_node(h$Xc[[t]], colSums(seen))
 	}
 	h
 }
@@ -185,8 +201,10 @@ test_that("a panel design hides the whole symmetric dyad", {
 	both = get_design_rep(Y, X, NULL, NULL, nm, TRUE, n, Tt, 0L, 0L, 1L, symmetric = TRUE)
 	expect_true(is.na(both$Y[2, 4, 1]) && is.na(both$Y[4, 2, 1]))
 	expect_equal(sum(is.na(both$Y[, , 2])), n)
-	# the covariate of an unobserved cell is 0
-	expect_equal(both$X[2, 4, 2, 1], 0)
+	# the covariate of an unobserved cell is its average over the observed ties of the period
+	seen = !is.na(both$Y[, , 1]) & is.finite(X[, , 1, 1])
+	expect_equal(both$X[2, 4, 2, 1], mean(X[, , 1, 1][seen]))
+	expect_equal(both$X[4, 2, 2, 1], X[4, 2, 1, 1])
 	expect_false(anyNA(both$X))
 })
 

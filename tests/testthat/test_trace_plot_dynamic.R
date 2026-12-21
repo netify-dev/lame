@@ -3,7 +3,8 @@ skip_on_cran()
 # trace_plot() draws the dynamic hyperparameters, leaves out the quantities a
 # model fixes, and applies burn-in and thinning within each chain
 
-tp_data = function(p) if (inherits(p, "patchwork")) p[[1]]$data else p$data
+# a selection of more than nine parameters is drawn on several pages: their data together
+tp_data = function(p) if (inherits(p, "lame_figure_pages")) do.call(rbind, lapply(p, tp_data)) else if (inherits(p, "patchwork")) p[[1]]$data else p$data
 
 test_that("trace_plot draws the persistence and innovation of dynamic effects and positions", {
 	dat = simulate_test_network(n = 10, n_time = 3, family = "normal", seed = 11)

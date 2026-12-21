@@ -11,6 +11,8 @@
 	.ae_notes$open <- TRUE
 	.ae_notes$failures <- list()
 	.ae_notes$fallbacks <- numeric(0)
+	# the variational iterations left to the call (.ae_mf_budget_left)
+	.ae_notes$mf_left <- NULL
 	TRUE
 }
 
@@ -42,6 +44,8 @@
 
 # attach the record to the fit of the outermost call and warn for each part left out
 .ae_notes_attach <- function(fit, top) {
+	# the fit first: a fit computed in the call records its notes before they are read
+	force(fit)
 	if (!isTRUE(top)) return(fit)
 	failures <- .ae_notes$failures %||% list()
 	fallbacks <- .ae_notes$fallbacks %||% numeric(0)
@@ -88,7 +92,7 @@
 	read_txt <- if (length(read)) {
 		paste0("It reads ", paste(read, collapse = ", "), ".")
 	} else "It reads no prior entry."
-	cli::cli_abort(
+	.lame_abort(
 		c(
 			"{.field {given}} of {.arg prior} {?is/are} not read by the {route}.",
 			"i" = read_txt,

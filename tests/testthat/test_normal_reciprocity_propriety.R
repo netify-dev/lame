@@ -65,8 +65,9 @@ test_that("normal reciprocity refusal uses an exact conservative observed-data c
 	expect_equal(certificate$actor_rank_bound, 2L)
 	# four actors with five of their six pairs: 5 pairs, rank 3, two over: the smallest excess that is refused
 	e = expect_error(do.call(check, graph(clique(1:4)[-6])), class = "lame_improper_normal_reciprocity")
-	expect_match(flat(e), "All 5 observed reciprocal pairs")
-	expect_match(flat(e), "exceed that rank by 2")
+	expect_match(flat(e), "all 5 reciprocal pairs")
+	expect_match(flat(e), "at most 3 of their contrasts")
+	expect_match(flat(e), "exceed that bound by 2")
 	expect_match(flat(e), "symmetric = TRUE")
 	expect_match(flat(e), "dcor = FALSE")
 	# four actors all paired: 6 pairs, rank 3, three over
@@ -190,7 +191,7 @@ test_that("ame() fits an exactly symmetric four-actor cycle one pair over the ac
 	# the cycle with one chord: five pairs, two over the actor rank, improper under the prior and refused
 	Y5 = Y
 	Y5[1, 3] = Y5[3, 1] = .8
-	expect_message(
+	expect_no_message(
 		expect_error(
 			ame(
 				Y5,
@@ -204,8 +205,7 @@ test_that("ame() fits an exactly symmetric four-actor cycle one pair over the ac
 				plot = FALSE
 			),
 			class = "lame_improper_normal_reciprocity"
-		),
-		"exactly symmetric"
+		)
 	)
 })
 
@@ -245,23 +245,21 @@ test_that("normal coefficient priors refuse invalid g before RNG and exempt unus
 	expect_identical(.Random.seed, before)
 	Y = matrix(c(NA, .4, .8, .4, NA, 1.2, .8, 1.2, NA), 3L, 3L)
 	dimnames(Y) = list(c("a", "b", "c"), c("a", "b", "c"))
-	expect_message(
-		expect_error(
-			ame(
-				Y,
-				R = 0,
-				g = 0,
-				dcor = FALSE,
-				nscan = 6,
-				burn = 2,
-				odens = 1,
-				verbose = FALSE,
-				gof = FALSE,
-				plot = FALSE
-			),
-			class = "lame_invalid_normal_g"
+	# an invalid g stops at the entry point, before the data checks and before any draw
+	expect_error(
+		ame(
+			Y,
+			R = 0,
+			g = 0,
+			dcor = FALSE,
+			nscan = 6,
+			burn = 2,
+			odens = 1,
+			verbose = FALSE,
+			gof = FALSE,
+			plot = FALSE
 		),
-		"exactly symmetric"
+		class = "lame_invalid_normal_g"
 	)
 	expect_identical(.Random.seed, before)
 })
@@ -326,7 +324,7 @@ test_that("public higher-rank normal refusal preserves RNG and fixed-rho scope",
 	set.seed(47334712)
 	before = .Random.seed
 	for (rank in c(1L, 2L)) {
-		expect_message(
+		expect_no_message(
 			expect_error(
 				ame(
 					Y,
@@ -341,8 +339,7 @@ test_that("public higher-rank normal refusal preserves RNG and fixed-rho scope",
 					plot = FALSE
 				),
 				class = "lame_improper_normal_reciprocity"
-			),
-			"exactly symmetric"
+			)
 		)
 		expect_identical(.Random.seed, before)
 	}

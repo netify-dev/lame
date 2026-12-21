@@ -5,7 +5,7 @@
 		prior <- checkpoint[["resolved_prior"]]
 		input <- checkpoint[["requested_prior"]]
 		if (!is.list(prior) || (!is.null(input) && !is.list(input))) {
-			cli::cli_abort(
+			.lame_abort(
 				"The checkpoint carries an invalid prior specification.",
 				class = "lame_checkpoint_prior"
 			)
@@ -21,7 +21,7 @@
 	input <- if (is.null(input)) list() else if (is.list(input)) input else
 		eval(input, envir = envir)
 	if (!is.list(input)) {
-		cli::cli_abort(
+		.lame_abort(
 			"The saved checkpoint prior must evaluate to a list.",
 			class = "lame_checkpoint_prior"
 		)

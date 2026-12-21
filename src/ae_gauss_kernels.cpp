@@ -41,6 +41,15 @@ void copy_dim(SEXP from, NumericVector& to) {
 	}
 }
 
+// the checks of the arguments of the normal cells, then pair_mask() of the cells
+std::vector<char> gauss_cell_mask(const NumericVector& y, const NumericVector& m, const NumericVector& v,
+                                  const NumericVector& ve, const IntegerVector& one, const IntegerVector& two) {
+	const std::size_t n = y.size();
+	if ((std::size_t) m.size() != n) stop("'y' and 'm' must have the same length.");
+	if (v.size() == 0 || ve.size() == 0) stop("'v' and 've' must have elements.");
+	return pair_mask(n, one, two);
+}
+
 } // namespace
 
 // working problem of normal cells with predictor N(m, v) (.ae_gauss_cells): z, w, ell, ee, zero off
@@ -50,10 +59,8 @@ List ae_gauss_cells_cpp(const NumericVector& y, const NumericVector& m, const Nu
                         const NumericVector& ve, const IntegerVector& one, const IntegerVector& two,
                         int threads = 1) {
 	const std::size_t n = y.size();
-	if ((std::size_t) m.size() != n) stop("'y' and 'm' must have the same length.");
+	const std::vector<char> mask = gauss_cell_mask(y, m, v, ve, one, two);
 	const std::size_t nv = v.size(), nve = ve.size();
-	if (nv == 0 || nve == 0) stop("'v' and 've' must have elements.");
-	const std::vector<char> mask = pair_mask(n, one, two);
 	NumericVector z(n), w(n), ell(n), ee(n);
 	const double* yp = y.begin();
 	const double* mp = m.begin();
@@ -72,18 +79,13 @@ List ae_gauss_cells_cpp(const NumericVector& y, const NumericVector& m, const Nu
 		lp[i] = c0 - 0.5 * (r2 + vv) / s;
 		ep[i] = r2 + vv;
 	};
-	const int nt = resolve_threads(threads);
-	(void) nt;
 	const std::ptrdiff_t nn = (std::ptrdiff_t) n;
 	if (nve == 1) {
 		const double s = ve[0];
 		const double c0 = -0.5 * std::log(2.0 * M_PI * s);
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
-#endif
-		for (std::ptrdiff_t i = 0; i < nn; ++i) {
+		for_cells(nn, threads, [&](std::ptrdiff_t i) {
 			if (!mask[i] && std::isfinite(yp[i]) && std::isfinite(mp[i])) cell((std::size_t) i, s, c0);
-		}
+		});
 	} else {
 		std::size_t k = 0;
 		for (std::size_t i = 0; i < n; ++i) {
@@ -106,26 +108,19 @@ NumericVector ae_gauss_info_w_cpp(const NumericVector& y, const NumericVector& m
                                   const NumericVector& ve, const IntegerVector& one, const IntegerVector& two,
                                   int threads = 1) {
 	const std::size_t n = y.size();
-	if ((std::size_t) m.size() != n) stop("'y' and 'm' must have the same length.");
+	const std::vector<char> mask = gauss_cell_mask(y, m, v, ve, one, two);
 	const std::size_t nv = v.size(), nve = ve.size();
-	if (nv == 0 || nve == 0) stop("'v' and 've' must have elements.");
-	const std::vector<char> mask = pair_mask(n, one, two);
 	NumericVector out(n);
 	const double* yp = y.begin();
 	const double* mp = m.begin();
 	const double* vp = v.begin();
 	double* op = out.begin();
-	const int nt = resolve_threads(threads);
-	(void) nt;
 	const std::ptrdiff_t nn = (std::ptrdiff_t) n;
 	if (nve == 1) {
 		const double s = ve[0];
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
-#endif
-		for (std::ptrdiff_t i = 0; i < nn; ++i) {
+		for_cells(nn, threads, [&](std::ptrdiff_t i) {
 			if (!mask[i] && std::isfinite(yp[i]) && std::isfinite(mp[i])) op[i] = 1.0 / (s + clamp0(vp[(std::size_t) i % nv]));
-		}
+		});
 	} else {
 		std::size_t k = 0;
 		for (std::size_t i = 0; i < n; ++i) {
@@ -166,16 +161,11 @@ List ae_gauss_pair_cells_cpp(const NumericVector& y, const NumericVector& eta, c
 	double* cp = cw.begin();
 	double* gp = G.begin();
 	const std::vector<char> mask = pair_mask(n, one, two);
-	const int nt = resolve_threads(threads);
-	(void) nt;
 	// G of the other observed cells, w z
 	const std::ptrdiff_t nn = (std::ptrdiff_t) n;
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
-#endif
-	for (std::ptrdiff_t i = 0; i < nn; ++i) {
+	for_cells(nn, threads, [&](std::ptrdiff_t i) {
 		if (!mask[i] && std::isfinite(yp[i])) gp[i] = wp[i] * zp[i];
-	}
+	});
 	const double q = 1.0 - rho * rho;
 	const double k = 1.0 / (ve * q);
 	const double ck = -rho * k;
@@ -183,10 +173,7 @@ List ae_gauss_pair_cells_cpp(const NumericVector& y, const NumericVector& eta, c
 	const double hk = 0.5 * k;
 	const double r2rho = 2.0 * rho;
 	std::vector<double> ta(np), tb(np);
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
-#endif
-	for (R_xlen_t p = 0; p < np; ++p) {
+	for_cells((std::ptrdiff_t) np, threads, [&](std::ptrdiff_t p) {
 		const std::size_t a = (std::size_t) o1[p] - 1, b = (std::size_t) o2[p] - 1;
 		const double r1 = y1[p] - ep[a];
 		const double r2 = y2[p] - ep[b];
@@ -207,7 +194,7 @@ List ae_gauss_pair_cells_cpp(const NumericVector& y, const NumericVector& eta, c
 		eep[b] = 0.0;
 		lp[a] = s0 - hk * inner;
 		lp[b] = 0.0;
-	}
+	});
 	long double sa = 0.0L, sb = 0.0L;
 	for (R_xlen_t p = 0; p < np; ++p) {
 		sa += (long double) ta[p];
@@ -244,12 +231,7 @@ List ae_gauss_pair_info_w_cpp(const NumericVector& y, const NumericVector& eta, 
 	double* wp = w.begin();
 	double* cp = cw.begin();
 	const double rv = rho * ve;
-	const int nt = resolve_threads(threads);
-	(void) nt;
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
-#endif
-	for (R_xlen_t p = 0; p < np; ++p) {
+	for_cells((std::ptrdiff_t) np, threads, [&](std::ptrdiff_t p) {
 		const std::size_t a = (std::size_t) o1[p] - 1, b = (std::size_t) o2[p] - 1;
 		const double c11 = ve + vp[a];
 		const double c22 = ve + vp[b];
@@ -259,7 +241,7 @@ List ae_gauss_pair_info_w_cpp(const NumericVector& y, const NumericVector& eta, 
 		wp[b] = c11 / det;
 		cp[a] = -c12 / det;
 		cp[b] = -c12 / det;
-	}
+	});
 	return List::create(Named("w") = w, Named("cw") = cw);
 }
 

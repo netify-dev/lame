@@ -14,13 +14,19 @@ with values other than 0 and 1 is thresholded at zero, with a warning, as
 the fitters do, and the scored cells must hold both classes.}
 
 \item{y_pred}{Predicted probabilities / means on the response scale.
-Same shape as \code{y_obs}.}
+Same shape as \code{y_obs}. A matrix (or array of periods) that carries the
+row and column names of \code{y_obs} in another order is paired with it by
+actor name, and periods (a named list, or the third dimension of an
+array) named as those of \code{y_obs} in another order are paired by
+period name; cells are paired by position otherwise. The same holds for
+\code{mask}.}
 
 \item{mask}{Logical mask of the same shape as \code{y_obs} marking
-cells to score (\code{TRUE} = include in evaluation).}
+cells to score (\code{TRUE} = include in evaluation; a missing value
+is a cell that is not scored).}
 
-\item{family}{Family string; used to pick the scoring rule. Defaults
-to \code{"binary"}.}
+\item{family}{The family of the response, which picks the scoring rule:
+\code{"binary"} (the default), \code{"normal"} or \code{"poisson"}.}
 
 \item{fit}{For \code{family = "normal"}: the fit that produced
 \code{y_pred} (an \code{ame}/\code{lame} MCMC fit or an

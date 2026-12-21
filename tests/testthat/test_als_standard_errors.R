@@ -19,32 +19,20 @@ sim_se_net = function(family, n = 16, seed = 1, kind = "directed") {
 finite_pos = function(x) length(x) > 0 && all(is.finite(x)) && all(x > 0)
 
 test_that("a directed fit reports sds of the effects, positions and product cells", {
-	d = sim_se_net("binary", seed = 11)
-	# 16 actors are below what the fast route keeps a binary product on: both columns are retired
-	expect_warning(
-		{
-			f = ame_als(d$y, Xdyad = d$x, Xrow = d$xr, R = 2, family = "binary", verbose = FALSE)
-		},
-		class = "lame_als_retirement"
-	)
-	expect_identical(f$R, 0L)
-	# the fitted state, columns without product included (the report drops them, .ae_drop_empty_columns)
-	f = lame:::.ae_product_restore(f, state = FALSE)
+	# 24 actors: the fast route keeps the binary rank-2 product
+	d = sim_se_net("binary", n = 24, seed = 11)
+	f = ame_als(d$y, Xdyad = d$x, Xrow = d$xr, R = 2, family = "binary", verbose = FALSE)
+	expect_identical(f$R, 2L); expect_null(f$eb$retirement)
 	expect_true(finite_pos(f$a_sd))
 	expect_true(finite_pos(f$b_sd))
 	expect_identical(names(f$a_sd), names(f$a))
-	if (!lame:::.ae_product_is_withheld(f)) {
-		expect_identical(dimnames(f$U_sd), dimnames(f$U))
-		expect_identical(dimnames(f$UVPM_sd), dimnames(f$UVPM))
-		expect_true(finite_pos(f$U_sd))
-		expect_true(finite_pos(f$V_sd))
-		expect_true(finite_pos(f$UVPM_sd[row(f$UVPM_sd) != col(f$UVPM_sd)]))
-		lp = suppressMessages(latent_positions(f))
-		expect_true(finite_pos(lp$posterior_sd))
-	} else {
-		# a withheld product withholds its sds with it
-		expect_true(all(is.na(f$UVPM_sd)) && all(is.na(f$U_sd)))
-	}
+	expect_identical(dimnames(f$U_sd), dimnames(f$U))
+	expect_identical(dimnames(f$UVPM_sd), dimnames(f$UVPM))
+	expect_true(finite_pos(f$U_sd))
+	expect_true(finite_pos(f$V_sd))
+	expect_true(finite_pos(f$UVPM_sd[row(f$UVPM_sd) != col(f$UVPM_sd)]))
+	lp = suppressMessages(latent_positions(f))
+	expect_true(finite_pos(lp$posterior_sd))
 })
 
 test_that("variance components carry a standard error and an interval inside the parameter space", {
@@ -67,11 +55,9 @@ test_that("a symmetric fit reports eigenvector and eigenvalue sds and no sender-
 	expect_identical(f$a_sd, f$b_sd)
 	expect_true(finite_pos(f$VC_se[["va"]]))
 	expect_true(all(is.na(f$VC_se[c("cab", "vb", "rho", "ve")])))
-	if (!lame:::.ae_product_is_withheld(f)) {
-		expect_true(finite_pos(f$U_sd))
-		expect_true(finite_pos(f$L_sd))
-		expect_identical(f$ULUPM_sd, f$UVPM_sd)
-	}
+	expect_true(finite_pos(f$U_sd))
+	expect_true(finite_pos(f$L_sd))
+	expect_identical(f$ULUPM_sd, f$UVPM_sd)
 })
 
 test_that("bipartite and panel fits size their sds by side, without a product at rank zero", {
@@ -180,21 +166,22 @@ test_that("a weak undirected fit reports eigenvalue intervals on both signs and 
 	expect_true(all(f$U_sd[, ok] >= floor_sd - 1e-12))
 })
 
-test_that("a count product held at zero does not charge its prior width to the coefficients", {
+test_that("a count column without product leaves the fit and does not charge its prior width to the coefficients", {
 	d = sim_weak_net("poisson", 30, 24, 1, "bipartite")
-	expect_warning(
+	expect_message(
 		{
 			f = ame_als(d$y, Xdyad = d$x, R = 2, family = "poisson", mode = "bipartite", verbose = FALSE)
 		},
 		class = "lame_als_retirement"
 	)
-	# the fitted state, columns without product included (the report drops them, .ae_drop_empty_columns)
-	f = lame:::.ae_product_restore(f, state = FALSE)
+	# the column without product is dropped and the rank that is left is fitted
+	expect_identical(f$R, 1L); expect_identical(f$eb$retirement$steps[[1L]]$reason, "no product")
+	f1 = suppressMessages(ame_als(d$y, Xdyad = d$x, R = 1, family = "poisson", mode = "bipartite", verbose = FALSE))
+	expect_equal(vcov(f), vcov(f1), tolerance = 1e-8)
 	f0 = ame_als(d$y, Xdyad = d$x, R = 0, family = "poisson", mode = "bipartite", verbose = FALSE)
-	expect_true(any(colSums(f$U^2) == 0 | colSums(f[["V"]]^2) == 0))
 	se = function(g) sqrt(diag(vcov(g)))
-	# the rank-0 fit of the same counts is the reference: the held columns add at most their
-	# below-threshold cell variance
+	# the rank-0 fit of the same counts is the reference: the below-threshold column left adds at most its
+	# cell variance
 	expect_lt(max(se(f) / se(f0)), 1.3)
 	expect_true(finite_pos(f$UVPM_sd))
 })
@@ -253,22 +240,22 @@ test_that("an undirected column inside the sign margin takes the two-sign interv
 	expect_true(all(two$U_sd > out$U_sd))
 })
 
-test_that("an undirected column held at zero reports its zero positions with the uniform-direction sd", {
+test_that("undirected columns without product leave the fit, which is the fit of the rank that is left", {
 	d = sim_weak_net("poisson", 25, 25, 3, "symmetric")
-	expect_warning(
+	expect_message(
 		{
 			f = ame_als(d$y, Xdyad = d$x, R = 2, family = "poisson", symmetric = TRUE, verbose = FALSE)
 		},
 		class = "lame_als_retirement"
 	)
-	# the fitted state, columns without product included (the report drops them, .ae_drop_empty_columns)
-	f = lame:::.ae_product_restore(f, state = FALSE)
-	zero = f$L == 0
-	expect_true(any(zero))
-	expect_true(all(f$U[, zero] == 0))
-	expect_equal(unname(f$U_sd[, zero]), matrix(1 / sqrt(nrow(f$U)), nrow(f$U), sum(zero)))
-	lp = latent_positions(f)
-	expect_true(all(is.finite(lp$value)) && finite_pos(lp$posterior_sd))
+	expect_identical(f$R, 0L); expect_identical(f$R_requested, 2L)
+	expect_null(f$U); expect_null(f$L)
+	expect_identical(f$eb$retirement$steps[[1L]]$reason, "no product")
+	f0 = ame_als(d$y, Xdyad = d$x, R = 0, family = "poisson", symmetric = TRUE, verbose = FALSE)
+	expect_equal(coef(f), coef(f0), tolerance = 1e-10)
+	expect_equal(vcov(f), vcov(f0), tolerance = 1e-10)
+	expect_equal(f$a_sd, f0$a_sd, tolerance = 1e-10)
+	expect_true(finite_pos(f$a_sd))
 })
 
 test_that("the product cells of a weak undirected fit carry its undetermined direction and sign", {

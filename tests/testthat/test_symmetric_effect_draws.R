@@ -24,7 +24,7 @@ test_that('symmetric saved effects retain actor names and their shared draws', {
 				)
 			)
 		)
-		ab = suppressMessages(simulate_posterior(f, 'ab'))
+		ab = if (dyn) list(a = f$a_draws, b = f$b_draws) else list(a = f$a_samples, b = f$b_samples)
 		expect_identical(ab$a, ab$b)
 		expect_identical(dimnames(ab$a)[[1]], nm)
 		if (dyn) {

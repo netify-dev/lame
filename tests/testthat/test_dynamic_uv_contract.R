@@ -213,6 +213,7 @@ test_that("front-door dynamic ALS handles aliases, ignored controls, and update 
 	# the aliases are honoured: the family alias resolves, the ALS iteration
 	# cap reaches the fitter, and MCMC-only controls are reported as ignored
 	warns = character()
+	msgs = character()
 	classes = character()
 	fit = withCallingHandlers(
 		lame(
@@ -226,14 +227,14 @@ test_that("front-door dynamic ALS handles aliases, ignored controls, and update 
 			odens = 1,
 			keep_snap_draws = "draws",
 			time_index = c(1, 3),
-			period_exposure = c(1, 2),
 			checkpoint_path = tempfile(),
 			als_max_iter = 2,
 			verbose = FALSE
 		),
-		warning = function(w) { warns <<- c(warns, conditionMessage(w)); classes <<- c(classes, class(w)); invokeRestart("muffleWarning") }
+		warning = function(w) { warns <<- c(warns, conditionMessage(w)); classes <<- c(classes, class(w)); invokeRestart("muffleWarning") },
+		lame_als_ignored_args = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") }
 	)
-	expect_true(any(grepl("ignored MCMC-only arguments", warns)))
+	expect_true(any(grepl("settings of the sampler", gsub("\\s+", " ", msgs))))
 	# two iterations cannot meet the convergence criterion: the last iterate is returned with a warning
 	expect_true("lame_als_unsettled" %in% classes)
 	expect_s3_class(fit, "lame_dynamic_als")
@@ -318,10 +319,11 @@ test_that("ALS dynamic UV requires positive rank and supports symmetric and bipa
 	}
 	expect_equal(fs$Oarr + fs$eb$centre[["o"]], O_from_factors, tolerance = 1e-8)
 
+	# a two-mode panel with a rank-one product (a panel of noise alone retires its positions)
 	fb = suppressWarnings(lame(
 		replicate(
 			2,
-			matrix(rnorm(20), 5, 4),
+			matrix(rnorm(20), 5, 4) + 3 * outer(c(1, -1, 0.5, -0.5, 1), c(1, -1, 1, -1)),
 			simplify = FALSE
 		),
 		family = "normal",
@@ -485,7 +487,7 @@ test_that("snap summary helpers fall back to the posterior-mean row and handle o
 	fit = list(snap_prob = prob)
 	class(fit) = "lame"
 
-	expect_warning(
+	expect_message(
 		{
 			idx = snap_index_draws(fit)
 		},
@@ -494,7 +496,7 @@ test_that("snap summary helpers fall back to the posterior-mean row and handle o
 	expect_equal(attr(idx, "snap_draw_source"), "posterior_mean")
 	expect_true(is.na(idx$snap_index[idx$year == "t1"]))
 
-	expect_warning(
+	expect_message(
 		{
 			rank_one = snap_rank_summary(fit, years = "t2")
 		},

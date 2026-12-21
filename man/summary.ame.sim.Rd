@@ -4,12 +4,14 @@
 \alias{summary.ame.sim}
 \title{Summary method for AME simulations}
 \usage{
-\method{summary}{ame.sim}(object, ...)
+\method{summary}{ame.sim}(object, digits = 4, ...)
 }
 \arguments{
 \item{object}{simulation object of class "ame.sim"}
 
-\item{...}{additional arguments (not used)}
+\item{digits}{number of digits of the printed statistics (default 4).}
+
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 summary statistics invisibly

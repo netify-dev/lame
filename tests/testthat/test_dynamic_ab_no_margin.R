@@ -120,14 +120,12 @@ test_that("every margin off: the methods run on the resolved fit", {
 		expect_no_error(simulate(f, nsim = 1, seed = 1))
 		expect_no_error(simulate(f, nsim = 1, type = "approximate", seed = 1))
 		if (nm == "static") {
-			expect_warning(
-				{
-					p = predict(f, h = 2, seed = 1)
-				},
-				"no dynamic components"
-			)
+			# a fit with no moving term forecasts the fitted values, silently
+			expect_no_warning({
+				p = predict(f, h = 2, seed = 1)
+			})
 		} else p = predict(f, h = 2, seed = 1)
-		expect_true(all(is.finite(unlist(p))), info = nm)
+		expect_true(all(is.finite(unlist(lapply(p, function(m) m[row(m) != col(m)])))), info = nm)
 	}
 	# the moving intercept forecast holds the last level (rw1)
 	expect_identical(fits$icpt$dynamic_beta_kind_by_block[["intercept"]], "rw1")

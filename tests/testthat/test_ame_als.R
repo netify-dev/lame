@@ -101,7 +101,7 @@ test_that("ame_als fits a cross-sectional normal network", {
 	expect_s3_class(fit, "ame_als")
 	expect_true(fit$converged)
 	expect_length(coef(fit), 2L) # intercept + 1 dyad covariate
-	expect_named(coef(fit), c("intercept", "dyad1_dyad"))
+	expect_named(coef(fit), c("intercept", "Xdyad1_dyad"))
 	expect_true(all(is.finite(coef(fit))))
 	expect_true(is.matrix(fitted(fit)))
 	expect_equal(dim(fitted(fit)), c(25L, 25L))
@@ -136,7 +136,7 @@ test_that("ame_als handles bipartite (rectangular) networks", {
 	expect_length(fit$a, 30L)
 	expect_length(fit$b, 20L)
 	expect_true(is.na(fit$VC["cab"])) # no cross-covariance bipartite
-	expect_equal(unname(coef(fit)["dyad1_dyad"]), 0.7, tolerance = 0.12)
+	expect_equal(unname(coef(fit)["Xdyad1_dyad"]), 0.7, tolerance = 0.12)
 	expect_gt(cor(fit$a, d$a), 0.85)
 	expect_gt(cor(fit$b, d$b), 0.85)
 	# R > 0 fit: the multiplicative factors take the rectangular shapes
@@ -160,7 +160,7 @@ test_that("ame_als runs for binary and poisson families", {
 	for (fam in c("binary", "poisson")) {
 		Y = switch(fam, binary = Yb, poisson = Yp)
 		# the networks have no latent product: the fit retires its column
-		expect_warning(
+		expect_message(
 			{
 				fit = ame_als(Y, R = 1, family = fam, verbose = FALSE)
 			},
@@ -230,8 +230,8 @@ test_that("ame_als recovers known beta and additive effects", {
 		verbose = FALSE
 	)
 	ci = confint(bt)
-	expect_lte(ci["dyad1_dyad", 1], 0.6)
-	expect_gte(ci["dyad1_dyad", 2], 0.6)
+	expect_lte(ci["Xdyad1_dyad", 1], 0.6)
+	expect_gte(ci["Xdyad1_dyad", 2], 0.6)
 })
 
 test_that("inconsistent covariates and actor names are rejected", {
@@ -264,7 +264,7 @@ test_that("inconsistent covariates and actor names are rejected", {
 			dimnames = list(
 				paste0("a", 1:12),
 				paste0("a", 1:12),
-				c("z", "x")
+				c("z", "w")
 			)
 		),
 		array(
@@ -284,7 +284,7 @@ test_that("inconsistent covariates and actor names are rejected", {
 			family = "normal",
 			verbose = FALSE
 		),
-		"same covariate names"
+		class = "lame_covariate_names"
 	)
 	# named slices with changing actor sets are aligned to the union panel
 	Ybad = Y
@@ -441,7 +441,7 @@ test_that("block bootstrap works for longitudinal fits and runs the parametric s
 	fitL = lame_als(dL$Ylist, R = 1, family = "normal", verbose = FALSE)
 	btL = ame_als_bootstrap(
 		fitL,
-		R = 30,
+		R = 40,
 		type = "block",
 		seed = 4,
 		verbose = FALSE
@@ -452,12 +452,7 @@ test_that("block bootstrap works for longitudinal fits and runs the parametric s
 
 	dC = sim_ame(n = 18, Tt = 1, R = 1, seed = 24)
 	fitC = ame_als(dC$Ylist[[1]], R = 1, family = "normal", verbose = FALSE)
-	expect_message(
-		btC <- ame_als_bootstrap(fitC, R = 10, type = "block", verbose = FALSE),
-		class = "lame_als_bootstrap_block_short"
-	)
-	expect_identical(btC$type, "parametric")
-	expect_identical(btC$requested_type, "block")
+	expect_error(ame_als_bootstrap(fitC, R = 40, type = "block", verbose = FALSE), class = "lame_als_bootstrap_block_short")
 })
 
 test_that("block and parametric bootstrap give comparable SEs", {
@@ -491,7 +486,7 @@ test_that("block and parametric bootstrap give comparable SEs", {
 	expect_equal(b_par$type, "parametric")
 	# genuinely different resampling schemes, not one scheme twice
 	expect_false(isTRUE(all.equal(unname(b_blk$se), unname(b_par$se))))
-	ratio = b_blk$se["dyad1_dyad"] / b_par$se["dyad1_dyad"]
+	ratio = b_blk$se["Xdyad1_dyad"] / b_par$se["Xdyad1_dyad"]
 	expect_gt(ratio, 0.2)
 	expect_lt(ratio, 5)
 })
@@ -543,7 +538,7 @@ test_that("symmetric models bootstrap correctly (block and parametric)", {
 	expect_true(all(is.finite(b_par$se)) && all(b_par$se > 0))
 	expect_true(all(is.finite(b_blk$se)) && all(b_blk$se > 0))
 	# the parametric ses are not deflated relative to the block ses: the two are the same order of magnitude
-	ratio = b_par$se["dyad1_dyad"] / b_blk$se["dyad1_dyad"]
+	ratio = b_par$se["Xdyad1_dyad"] / b_blk$se["Xdyad1_dyad"]
 	expect_gt(ratio, 0.4)
 	expect_lt(ratio, 2.5)
 })
@@ -571,7 +566,7 @@ test_that("the gauge is fit-preserving: EZ = mu + Xb + a + b + UV'", {
 	O = tcrossprod(fit$U, fit$V)
 	off = !diag(TRUE, fit$dims$n_row)
 	for (t in seq_len(fit$n_time)) {
-		recon = fit$mu + unname(fit$beta["dyad1_dyad"]) * d$Xlist[[t]] +
+		recon = fit$mu + unname(fit$beta["Xdyad1_dyad"]) * d$Xlist[[t]] +
 			outer(fit$a, fit$b, "+") + O
 		expect_equal(fit$EZ[[t]][off], recon[off], tolerance = 1e-7)
 	}
@@ -629,7 +624,7 @@ test_that("the bootstrap handles a fit with node covariates", {
 		family = "normal",
 		verbose = FALSE
 	)
-	expect_named(coef(fit), c("intercept", "dyad1_dyad", "row1_row", "col1_col"))
+	expect_named(coef(fit), c("intercept", "Xrow1_row", "Xcol1_col", "Xdyad1_dyad"))
 	# the bootstrap gives ses and cis for the node coefficients too
 	bt = ame_als_bootstrap(
 		fit,
@@ -644,7 +639,7 @@ test_that("the bootstrap handles a fit with node covariates", {
 	# the default confint() returns every uncertainty channel; restrict
 	# to the regression block for the beta names
 	ci = confint(bt, which = "beta")
-	expect_equal(rownames(ci), c("intercept", "dyad1_dyad", "row1_row", "col1_col"))
+	expect_equal(rownames(ci), c("intercept", "Xrow1_row", "Xcol1_col", "Xdyad1_dyad"))
 	# parametric bootstrap also works with node covariates
 	btp = ame_als_bootstrap(
 		fit,
@@ -748,12 +743,12 @@ test_that("node covariates satisfy the orthogonality identification constraint",
 	expect_lt(max(abs(crossprod(fit$W_row, fit$a))), 1e-8)
 	expect_lt(max(abs(crossprod(fit$W_col, fit$b))), 1e-8)
 	expect_lt(abs(sum(fit$a)), 1e-8)
-	expect_named(coef(fit), c("intercept", "Xd_dyad", "row1_row", "col1_col"))
+	expect_named(coef(fit), c("intercept", "Xd_dyad", "Xrow1_row", "Xcol1_col"))
 	# the dyadic coefficient and the between-actor node coefficients are
 	# recovered when the additive effects are independent of the covariates
 	expect_equal(unname(coef(fit)["Xd_dyad"]), 0.6, tolerance = 0.1)
-	expect_equal(unname(coef(fit)["row1_row"]), 1.5, tolerance = 0.25)
-	expect_equal(unname(coef(fit)["col1_col"]), -1.0, tolerance = 0.25)
+	expect_equal(unname(coef(fit)["Xrow1_row"]), 1.5, tolerance = 0.25)
+	expect_equal(unname(coef(fit)["Xcol1_col"]), -1.0, tolerance = 0.25)
 })
 
 test_that("the bootstrap accounts for non-converged replicates", {
@@ -762,7 +757,7 @@ test_that("the bootstrap accounts for non-converged replicates", {
 	# the bootstrap reports the non-converged count and it is consistent
 	bt = ame_als_bootstrap(
 		fit,
-		R = 30,
+		R = 40,
 		type = "parametric",
 		seed = 1,
 		verbose = FALSE
@@ -858,7 +853,8 @@ test_that("a time-varying node covariate triggers a within-variation warning", {
 	})
 	# Xrow varies across time slices
 	Xrow_tv = lapply(seq_len(Tt), function(t) matrix(rnorm(n), n, 1))
-	expect_warning(
+	# information on the model fitted, a message (R10)
+	expect_message(
 		lame_als(
 			Y,
 			Xrow = Xrow_tv,
@@ -866,7 +862,8 @@ test_that("a time-varying node covariate triggers a within-variation warning", {
 			family = "normal",
 			verbose = FALSE
 		),
-		"varies within actor"
+		"varies within actor",
+		class = "lame_als_node_mean"
 	)
 	# a node covariate constant across time does not warn
 	w = matrix(rnorm(n), n, 1)
@@ -882,29 +879,31 @@ test_that("a time-varying node covariate triggers a within-variation warning", {
 	)
 })
 
-test_that("an all-missing time slice triggers a warning", {
+test_that("an all-missing time slice is stated in a message", {
 	set.seed(76)
 	n = 14; Tt = 3
 	Y = lapply(seq_len(Tt), function(t) {
 		m = matrix(rnorm(n * n), n, n); diag(m) = NA; m
 	})
 	Y[[2]][] = NA # slice 2 entirely missing
-	expect_warning(
+	expect_message(
 		lame_als(Y, R = 0, family = "normal", verbose = FALSE),
-		"no observed entries"
+		"no observed entries",
+		class = "lame_als_empty_period"
 	)
 })
 
-test_that("a degenerate binary slice triggers a warning", {
+test_that("a degenerate binary slice is stated in a message", {
 	set.seed(83)
 	n = 16; Tt = 3
 	Y = lapply(seq_len(Tt), function(t) {
 		m = matrix(rbinom(n * n, 1, 0.4), n, n); diag(m) = NA; m
 	})
 	Y[[2]][!is.na(Y[[2]])] = 0 # slice 2 a single distinct value
-	expect_warning(
+	expect_message(
 		lame_als(Y, R = 0, family = "binary", verbose = FALSE),
-		"single distinct observed"
+		"single distinct observed",
+		class = "lame_als_constant_period"
 	)
 })
 
@@ -1074,7 +1073,7 @@ test_that("the moving-block bootstrap draws contiguous blocks", {
 		m = matrix(rnorm(n * n), n, n); diag(m) = NA; m
 	})
 	# noise has no latent product: the fit retires its column
-	expect_warning(
+	expect_message(
 		{
 			fit = lame_als(Yl, R = 1, family = "normal", verbose = FALSE)
 		},
@@ -1104,7 +1103,7 @@ test_that("the moving-block bootstrap draws contiguous blocks", {
 	expect_error(
 		ame_als_bootstrap(
 			fit,
-			R = 10,
+			R = 40,
 			type = "block",
 			block_length = 0,
 			verbose = FALSE
@@ -1133,7 +1132,7 @@ test_that("vcov gives the Laplace covariance of the regression coefficients, clo
 	)
 	V = vcov(fit)
 	expect_equal(dim(V), c(2L, 2L))
-	expect_equal(rownames(V), c("intercept", "dyad1_dyad"))
+	expect_equal(rownames(V), c("intercept", "Xdyad1_dyad"))
 	expect_true(isSymmetric(V))
 	expect_true(all(diag(V) > 0))
 	# the analytic se is in the same ballpark as the bootstrap se
@@ -1144,7 +1143,7 @@ test_that("vcov gives the Laplace covariance of the regression coefficients, clo
 		seed = 1,
 		verbose = FALSE
 	)
-	ratio = sqrt(diag(V))[["dyad1_dyad"]] / bt$se[["dyad1_dyad"]]
+	ratio = sqrt(diag(V))[["Xdyad1_dyad"]] / bt$se[["Xdyad1_dyad"]]
 	expect_gt(ratio, 0.3)
 	expect_lt(ratio, 3)
 })
@@ -1211,7 +1210,7 @@ test_that("an IRLS fit bootstraps (refit re-runs the reweighting loop)", {
 	expect_equal(coef(rf), coef(fit), tolerance = 0.05)
 	bt = ame_als_bootstrap(
 		fit,
-		R = 30,
+		R = 40,
 		type = "parametric",
 		seed = 1,
 		verbose = FALSE
@@ -1340,8 +1339,8 @@ test_that("IRLS converges for R > 0 (penalized ALS factor solver)", {
 # EM-updated scale, so a null latent variance shrinks while real structure is still recovered
 
 test_that("binary R>0 IRLS does not run away on a null-latent DGP", {
-	# no latent structure in the DGP: the penalized factor block shrinks
-	# var(UV') toward zero and keeps the slope near the truth
+	# no latent structure in the DGP: the factor columns carry no product and leave, so the
+	# fit is the rank-0 fit, and the slope stays near the truth
 	n = 30
 	slopes = numeric(3); vars = numeric(3)
 	for (s in 1:3) {
@@ -1357,9 +1356,8 @@ test_that("binary R>0 IRLS does not run away on a null-latent DGP", {
 				verbose = FALSE
 			)
 		))
-		# the fitted state, columns without product included (the report drops them, .ae_drop_empty_columns)
-		f = lame:::.ae_product_restore(f, state = FALSE)
-		O = tcrossprod(f$U, f$V)
+		expect_identical(f$R, 0L)
+		O = f$UVPM
 		slopes[s] = unname(coef(f)[2]); vars[s] = var(O[row(O) != col(O)])
 	}
 	# the latent variance stays bounded under the penalty
@@ -1390,8 +1388,7 @@ test_that("binary R>0 IRLS recovers real latent structure without collapse", {
 				verbose = FALSE
 			)
 		))
-		# the fitted state, columns without product included (the report drops them, .ae_drop_empty_columns)
-		f = lame:::.ae_product_restore(f, state = FALSE)
+		expect_identical(f$R, 2L)
 		O = tcrossprod(f$U, f$V)
 		off = row(O) != col(O)
 		cors[s] = cor(O[off], O0[off]); vars[s] = var(O[off])
@@ -1401,8 +1398,8 @@ test_that("binary R>0 IRLS recovers real latent structure without collapse", {
 })
 
 test_that("poisson R>0 IRLS shrinks the null latent variance", {
-	# Poisson shares the penalized factor block: on a null-latent count DGP
-	# var(UV') shrinks toward zero while the slope stays unbiased
+	# Poisson shares the penalized factor block: on a null-latent count DGP the rank-2 fit holds no
+	# product, the fit steps one rank down and is the fit of the rank it ends at, while the slope stays unbiased
 	n = 30
 	slopes = numeric(3); vars = numeric(3)
 	for (s in 1:3) {
@@ -1420,14 +1417,15 @@ test_that("poisson R>0 IRLS shrinks the null latent variance", {
 				verbose = FALSE
 			)
 		))
-		# the fitted state, columns without product included (the report drops them, .ae_drop_empty_columns)
-		f = lame:::.ae_product_restore(f, state = FALSE)
-		# a null product is reported below the information threshold, shrunk, with cell sds wider than the product
-		info = f$eb$variational$information
-		expect_lt(info[["signal_per_loading"]], info[["threshold"]])
-		expect_false(lame:::.ae_product_is_withheld(f))
+		# no rank-2 product: the fit is the fit of the next rank down that holds its columns
+		expect_lt(f$R, 2L)
+		expect_identical(f$eb$retirement$steps[[1L]]$reason, "no product")
+		g = suppressWarnings(suppressMessages(ame_als(Y, Xdyad = array(X, c(n, n, 1)), R = f$R, family = "poisson", verbose = FALSE)))
+		expect_identical(g$R, f$R); expect_null(g$eb$retirement)
+		expect_equal(coef(f), coef(g), tolerance = 1e-10)
+		expect_equal(f$UVPM, g$UVPM, tolerance = 1e-10)
 		O = f$UVPM
-		expect_gt(median(f$UVPM_sd[row(O) != col(O)]), median(abs(O[row(O) != col(O)])))
+		if (f$R == 0L) { expect_null(f$U); expect_true(all(O[row(O) != col(O)] == 0)) }
 		slopes[s] = unname(coef(f)[2]); vars[s] = var(O[row(O) != col(O)])
 	}
 	expect_true(all(vars < 0.5))
@@ -1523,7 +1521,7 @@ test_that("confint.ame_als returns Wald intervals from the Laplace covariance, w
 	se = sqrt(diag(vcov(fit)))
 	expect_equal(unname(ci[, 2] - ci[, 1]), unname(2 * stats::qnorm(0.975) * se), tolerance = 1e-12)
 	expect_true(is.matrix(ci))
-	expect_equal(rownames(ci), c("intercept", "dyad1_dyad"))
+	expect_equal(rownames(ci), c("intercept", "Xdyad1_dyad"))
 	expect_true(all(ci[, 1] <= ci[, 2]))
 })
 
@@ -1556,11 +1554,11 @@ test_that("logLik / AIC are not defined for a fast AME fit", {
 	expect_error(AIC(fit), "not defined")
 })
 
-test_that("multiplicative factors carry dim column names", {
+test_that("multiplicative factors carry no column labels, as the samplers store them", {
 	d = sim_ame(n = 22, Tt = 1, R = 2, seed = 124)
 	fit = ame_als(d$Ylist[[1]], R = 2, family = "normal", verbose = FALSE)
-	expect_equal(colnames(fit$U), c("dim1", "dim2"))
-	expect_equal(colnames(fit$V), c("dim1", "dim2"))
+	expect_null(colnames(fit$U))
+	expect_null(colnames(fit$V))
 })
 
 test_that("non-0/1 data with the binary family are thresholded at zero, as the sampler does it", {
@@ -1592,16 +1590,26 @@ test_that("every fast route thresholds a latent-scale binary panel instead of fa
 	expect_true(all(unlist(f2$Y) %in% c(0, 1, NA)))
 })
 
-test_that("a 3D Xdyad array for lame_als raises an informative error", {
+test_that("a 3D Xdyad array for lame_als is a set of covariates given once", {
 	set.seed(127)
 	n = 16; Tt = 4
 	Y = lapply(seq_len(Tt), function(t) {
 		m = matrix(rnorm(n * n), n, n); diag(m) = NA; m
 	})
-	Xbad = array(rnorm(n * n * Tt), dim = c(n, n, Tt)) # ambiguous 3d
+	# an n x n x p array is read as p covariates given once, used for every period
+	X3 = array(rnorm(n * n * 2), dim = c(n, n, 2))
+	expect_message(
+		fit <- lame_als(Y, Xdyad = X3, family = "normal", verbose = FALSE),
+		class = "lame_covariate_recycled"
+	)
+	expect_equal(sum(grepl("_dyad$", names(coef(fit)))), 2L)
+	# one whose third dimension is named by the periods reads as a covariate over periods: refused
+	names(Y) = paste0("t", seq_len(Tt))
+	Xbad = array(rnorm(n * n * Tt), dim = c(n, n, Tt), dimnames = list(NULL, NULL, names(Y)))
 	expect_error(
 		lame_als(Y, Xdyad = Xbad, family = "normal", verbose = FALSE),
-		"ambiguous"
+		"periods",
+		class = "lame_bad_argument"
 	)
 })
 
@@ -1619,11 +1627,10 @@ test_that("S3 methods for ame_als and boot_ame run cleanly", {
 	expect_output(print(fit))
 	expect_s3_class(summary(fit), "summary.ame_als")
 	expect_output(print(summary(fit)))
-	expect_invisible(sampler_describe(fit, verbose = FALSE))
 
 	bt = ame_als_bootstrap(
 		fit,
-		R = 30,
+		R = 40,
 		type = "parametric",
 		seed = 10,
 		verbose = FALSE
@@ -1631,7 +1638,6 @@ test_that("S3 methods for ame_als and boot_ame run cleanly", {
 	expect_output(print(bt))
 	expect_s3_class(summary(bt), "summary.boot_ame")
 	expect_output(print(summary(bt)))
-	expect_invisible(sampler_describe(bt, verbose = FALSE))
 	expect_true(inherits(bt, "boot_ame"))
 })
 
@@ -1821,8 +1827,8 @@ test_that("ame() and lame() forward multistart to the static ALS estimators", {
 	})
 	expect_identical(fa$multistart, "cheap")
 	expect_length(fa$multistart_sse, 4L)
-	# the dynamic ALS route has no multi-start: say so rather than drop it
-	expect_warning(
+	# the dynamic ALS route has no multi-start: refused before fitting, never dropped
+	expect_error(
 		lame(
 			Yl,
 			R = 1,
@@ -1831,7 +1837,7 @@ test_that("ame() and lame() forward multistart to the static ALS estimators", {
 			multistart = "cheap",
 			verbose = FALSE
 		),
-		"multistart"
+		class = "lame_als_unused_argument"
 	)
 })
 
@@ -1849,9 +1855,9 @@ test_that("static ALS fits expose the multiplicative surface as UVPM (regression
 	fs = ame_als(Ys, family = "normal", R = 2, symmetric = TRUE)
 	expect_false(is.null(fs$ULUPM))
 	expect_lt(max(abs(fs$ULUPM - t(fs$ULUPM)), na.rm = TRUE), 1e-8)
-	# R = 0 fits have no multiplicative surface to report
+	# R = 0 fits report the zero surface, as the sampler does
 	f0 = ame_als(Y, family = "normal", R = 0)
-	expect_null(f0$UVPM)
+	expect_true(all(f0$UVPM == 0))
 })
 
 # the first reweighted IRLS step can overshoot on a Poisson panel with a
@@ -1954,43 +1960,21 @@ test_that("the parametric bootstrap draws additive effects on the fit's gauge", 
 	}
 })
 
-test_that("a block bootstrap below the minimum block count uses the parametric scheme", {
+test_that("a block bootstrap below the minimum block count is refused, naming the parametric scheme", {
 	set.seed(741)
 	n = 16L; Tt = 6L
 	Yl = lapply(seq_len(Tt), function(t) {
 		m = matrix(rnorm(n * n), n, n); diag(m) = NA; m
 	})
 	fit = lame_als(Yl, R = 0, family = "normal", verbose = FALSE)
-	expect_no_warning(expect_message(
-		ame_als_bootstrap(
-			fit,
-			R = 20,
-			type = "block",
-			seed = 1,
-			verbose = FALSE
-		),
-		"at least 10 resampling blocks"
-	))
-	bt = suppressMessages(ame_als_bootstrap(
-		fit,
-		R = 20,
-		type = "block",
-		seed = 1,
-		verbose = FALSE
-	))
-	expect_identical(bt$type, "parametric")
-	expect_identical(bt$requested_type, "block")
-	expect_true(all(is.finite(bt$se)))
-	# the parametric default records no substitution
-	bp = ame_als_bootstrap(
-		fit,
-		R = 20,
-		type = "parametric",
-		seed = 1,
-		verbose = FALSE
-	)
+	e = tryCatch(ame_als_bootstrap(fit, R = 40, type = "block", seed = 1, verbose = FALSE), error = function(e) e)
+	expect_s3_class(e, "lame_als_bootstrap_block_short")
+	expect_match(conditionMessage(e), "at least 10 resampling blocks", fixed = TRUE)
+	expect_match(conditionMessage(e), "type = \"parametric\"", fixed = TRUE)
+	# the same before anything is fitted, from the fitting call
+	expect_error(lame_als(Yl, R = 0, family = "normal", bootstrap = 40, bootstrap_type = "block", verbose = FALSE), class = "lame_als_bootstrap_block_short")
+	bp = ame_als_bootstrap(fit, R = 40, type = "parametric", seed = 1, verbose = FALSE)
 	expect_identical(bp$type, "parametric")
-	expect_identical(bp$requested_type, "parametric")
 })
 
 test_that("direct ALS fitters refuse non-count Poisson responses", {
@@ -2056,7 +2040,7 @@ test_that("the estimator and its bootstrap do not mutate the global RNG", {
 	set.seed(99)
 	invisible(ame_als_bootstrap(
 		fit,
-		R = 20,
+		R = 40,
 		type = "parametric",
 		seed = 7,
 		verbose = FALSE
@@ -2070,7 +2054,8 @@ test_that("near-collinear designs are solved stably by the eigen and qr solvers,
 	n = 30
 	Y = matrix(rnorm(n * n), n, n); diag(Y) = NA
 	x1 = matrix(rnorm(n * n), n, n)
-	x2 = x1 + matrix(rnorm(n * n, 0, 1e-6), n, n) # near-collinear, not equal
+	# near-collinear, not equal (a fast fit takes designs down to a relative 1e-5, test_als_normal_eb.R)
+	x2 = x1 + matrix(rnorm(n * n, 0, 1e-4), n, n)
 	Xd = array(c(x1, x2), dim = c(n, n, 2))
 	fit = suppressWarnings(transform_fit(Y, Xdyad = Xd))
 	expect_true(all(is.finite(coef(fit))))
@@ -2079,11 +2064,14 @@ test_that("near-collinear designs are solved stably by the eigen and qr solvers,
 	expect_lt(max(abs(coef(fit))), 5)
 	set.seed(225); n = 60
 	x1 = matrix(rnorm(n * n), n, n)
-	x2 = x1 + matrix(rnorm(n * n, 0, 1e-5), n, n)
+	x2 = x1 + matrix(rnorm(n * n, 0, 5e-5), n, n)
 	X = array(c(x1, x2), dim = c(n, n, 2))
 	Y = 0.5 + 0.4 * x1 + matrix(rnorm(n * n), n, n); diag(Y) = NA
 	cf = coef(suppressWarnings(transform_fit(Y, Xdyad = X, linear_solver = "qr")))
-	expect_true(all(abs(cf) < 50))
+	# the two coefficients are determined in their sum alone (their difference has a standard error in the
+	# hundreds): the qr solve returns finite values that add up to the slope the data hold
+	expect_true(all(is.finite(cf)))
+	expect_lt(abs(sum(cf[-1]) - 0.4), 0.1)
 	set.seed(97)
 	n = 30
 	Y = matrix(rnorm(n * n), n, n); diag(Y) = NA
@@ -2146,12 +2134,12 @@ test_that("an exactly rank-deficient design is refused with the aliased columns 
 	expect_true(all(is.finite(coef(fit))))
 	set.seed(60)
 	Y = matrix(rnorm(625), 25, 25); diag(Y) = NA
-	err = tryCatch(
-		ame_als(Y, Xdyad = matrix(1, 25, 25), R = 0, family = "normal", verbose = FALSE),
-		error = function(e) e
+	# a constant covariate is the intercept's: dropped with a message, and the fit is the fit without it
+	expect_message(
+		fc <- ame_als(Y, Xdyad = matrix(1, 25, 25), R = 0, family = "normal", verbose = FALSE),
+		class = "lame_constant_covariate"
 	)
-	expect_s3_class(err, "lame_design_rank")
-	expect_match(conditionMessage(err), "exactly rank-deficient")
+	expect_identical(coef(fc), coef(suppressMessages(ame_als(Y, R = 0, family = "normal", verbose = FALSE))))
 	set.seed(98)
 	n = 25
 	Y = matrix(rnorm(n * n), n, n); diag(Y) = NA

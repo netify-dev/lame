@@ -231,40 +231,28 @@ test_that("near-collinear designs are fitted, and so are designs aliased in some
 	expect_s3_class(fit_rank(d, panel = TRUE, dynamic_beta = TRUE), "lame")
 })
 
-test_that("a constant covariate is aliased with the intercept where the intercept is kept", {
+test_that("a constant covariate is the intercept's where the intercept is kept: dropped before fitting", {
+	skip_on_cran()
 	set.seed(8); nA = 8L; nB = 6L
 	Y = matrix(rnorm(nA * nB), nA, nB, dimnames = list(paste0("r", 1:nA), paste0("c", 1:nB)))
-	e = expect_error(
-		suppressWarnings(suppressMessages(ame(
-			Y,
-			Xcol = cbind(k = rep(1, nB)),
-			mode = "bipartite",
-			R_row = 0,
-			R_col = 0,
-			nscan = 6,
-			burn = 2,
-			odens = 1,
-			verbose = FALSE,
-			gof = FALSE
-		))),
-		class = "lame_design_rank"
-	)
-	expect_identical(e$aliased, "k_col")
+	fit_b = function(...) suppressWarnings(ame(Y, ..., mode = "bipartite", R_row = 0, R_col = 0, nscan = 6, burn = 2,
+		odens = 1, verbose = FALSE, gof = FALSE, seed = 2))
+	expect_message(f1 <- fit_b(Xcol = cbind(k = rep(1, nB))), class = "lame_constant_covariate")
+	f0 = suppressMessages(fit_b())
+	expect_identical(colnames(f1$BETA), "intercept")
+	expect_identical(f1$BETA, f0$BETA)
+	# the design check itself still names the alias, for a design that reaches it
+	x = array(1, c(nA, nB, 2), dimnames = list(NULL, NULL, c("intercept", "k_col")))
+	e = expect_error(lame:::.lame_check_design_rank(x, Y), class = "lame_design_rank")
 	expect_match(conditionMessage(e), "k_col = 1 intercept", fixed = TRUE)
-	# the directed design drops the redundant intercept itself
+	# the directed design and a dyadic slice named `intercept` (as in YX_nrm$X) the same way
 	n = 8L; nm = paste0("a", 1:n)
 	Yd = matrix(rnorm(n * n), n, n, dimnames = list(nm, nm)); diag(Yd) = NA
-	fit = suppressWarnings(suppressMessages(ame(
-		Yd,
-		Xrow = cbind(k = rep(2, n)),
-		R = 0,
-		nscan = 6,
-		burn = 2,
-		odens = 1,
-		verbose = FALSE,
-		gof = FALSE
-	)))
-	expect_false("intercept" %in% colnames(fit$BETA))
+	fit_d = function(...) suppressWarnings(suppressMessages(ame(Yd, ..., R = 0, nscan = 6, burn = 2, odens = 1,
+		verbose = FALSE, gof = FALSE, seed = 2)))
+	f0 = fit_d()
+	expect_identical(fit_d(Xrow = cbind(k = rep(2, n)))$BETA, f0$BETA)
+	expect_identical(fit_d(Xdyad = array(1, c(n, n, 1), dimnames = list(nm, nm, "intercept")))$BETA, f0$BETA)
 })
 
 test_that("more columns than observed cells is refused with the aliased columns named", {

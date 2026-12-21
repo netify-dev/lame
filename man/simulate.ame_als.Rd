@@ -4,7 +4,7 @@
 \alias{simulate.ame_als}
 \title{Simulate networks from a fitted ame_als model}
 \usage{
-\method{simulate}{ame_als}(object, nsim = 1, seed = NULL, posterior = FALSE, ...)
+\method{simulate}{ame_als}(object, nsim = 1, seed = NULL, posterior = FALSE, newdata = NULL, ...)
 }
 \arguments{
 \item{object}{an \code{ame_als} fit.}
@@ -17,7 +17,15 @@
 approximate posterior of the estimates (\code{TRUE}) or hold it at the
 estimates (\code{FALSE}, the default).}
 
-\item{...}{ignored.}
+\item{newdata}{optional dyadic covariates to simulate at, in the forms
+\code{\link{predict.ame_als}} takes, or as \code{simulate()} of a
+sampler fit takes them, a list with element \code{Xdyad} (read as the
+bare array is read); new \code{Xrow} or \code{Xcol} are refused (class
+\code{lame_newdata_covariates}). \code{NULL} (the default) for the
+fitted design.}
+
+\item{...}{not used; any argument is refused (class
+\code{lame_unused_argument}).}
 }
 \value{
 An object of class \code{"ame.sim"} with element \code{Y} -- a list
@@ -61,4 +69,23 @@ says which (\code{"approximate posterior"} or \code{"point estimate"}).
 The parameter draws take a random number stream of their own, started
 from \code{seed}, so for the same seed the noise is the noise of
 \code{posterior = FALSE}.
+
+A binary replicate at the estimates (and every binary replicate of a fit
+with moving terms) draws each cell with the probability \code{fitted()}
+gives (the predictive probability of an empirical-Bayes fit), so the
+replicates' mean agrees with the fitted values; the dyadic correlation
+enters through the latent draw.
+
+With \code{newdata} the replicates are drawn at the linear predictor that
+\code{predict(object, newdata, type = "link")} returns (a binary replicate
+at the estimates at the probability of \code{type = "response"}), and with
+\code{posterior = TRUE} the coefficient draws enter through the new
+covariates. \code{newdata} is read as \code{\link{predict.ame_als}} reads
+it, with the same refusals.
+
+Replicates are complete networks: cells missing in the data are simulated
+as well (the diagonal of a one-mode network stays \code{NA}). The periods of
+a longitudinal replicate carry the data's period names, and a panel whose
+actors enter and leave gives each period on the actors present in it, as
+\code{simulate()} of a sampler fit of the same panel does.
 }

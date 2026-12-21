@@ -4,12 +4,17 @@
 \alias{print.ame}
 \title{Print method for AME model objects}
 \usage{
-\method{print}{ame}(x, ...)
+\method{print}{ame}(x, compact = TRUE, digits = 3, ...)
 }
 \arguments{
 \item{x}{an object of class "ame" from fitting an AME model}
 
-\item{...}{additional arguments (not currently used)}
+\item{compact}{logical; the print has one form, which both values give.}
+
+\item{digits}{number of digits of the posterior means of the coefficients
+(default 3).}
+
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 Invisibly returns the input object (for method chaining)

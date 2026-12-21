@@ -1,4 +1,4 @@
-# print, summary, plot, autoplot, glance, update and sampler_describe methods on small fits that run on CRAN
+# print, summary, plot, autoplot, glance and update methods on small fits that run on CRAN
 skip_on_cran()
 
 # everything a method writes, standard output and messages (cli) together
@@ -19,10 +19,6 @@ skip_on_cran()
 
 test_that("print methods of the post-fit estimators state what they hold", {
 	d = .pm_panel()
-	adb = als_dynamic_beta(d$Y, d$X, lambda = 1)
-	txt = .pm_text(print(adb))
-	expect_match(txt, "lambda: 1"); expect_match(txt, "NOT a posterior summary")
-	expect_identical(attr(txt, "value"), adb)
 	fl = .pm_quiet(lame(
 		d$Y,
 		Xdyad = d$X,
@@ -37,9 +33,6 @@ test_that("print methods of the post-fit estimators state what they hold", {
 		plot = FALSE,
 		posterior_opts = posterior_options(save_ab = TRUE, thin_ab = 1)
 	))
-	pas = per_actor_slopes(fl, kind = "row", covariate_idx = 1L, lambda = 1)
-	txt = .pm_text(print(pas))
-	expect_match(txt, "actors x periods: 8 x 4"); expect_match(txt, "2 more rows")
 	g = gof_temporal(fl, stat = "mean", n_rep = 8, seed = 4)
 	txt = .pm_text(print(g))
 	expect_match(txt, "Temporal-trend"); expect_match(txt, "Replicates: 8")
@@ -54,7 +47,7 @@ test_that("print methods of the post-fit estimators state what they hold", {
 	expect_s3_class(plot(pit), "ggplot")
 })
 
-test_that("print methods of the multi-panel and robust fits report their structure", {
+test_that("print methods of the multi-panel fit report its structure", {
 	d = .pm_panel()
 	fm = .pm_quiet(lame_multi(
 		Y_list = list(d$Y, d$Y),
@@ -69,13 +62,6 @@ test_that("print methods of the multi-panel and robust fits report their structu
 	))
 	txt = .pm_text(print(fm))
 	expect_match(txt, "K = 2"); expect_match(txt, "Shared beta posterior mean"); expect_match(txt, "x1_dyad")
-	fr = .pm_quiet(lame_robust(d$Y, d$X, R = 0, burn = 0, nscan = 4, odens = 1, verbose = FALSE))
-	txt = .pm_text(print(fr))
-	expect_match(txt, "Robust longitudinal network model"); expect_match(txt, "4 retained draws")
-	sr = summary(fr)
-	txt = .pm_text(print(sr))
-	expect_match(txt, "posterior summary"); expect_match(txt, "x1")
-	expect_identical(attr(txt, "value"), sr)
 })
 
 test_that("simulation print and summary report the densities of the simulated networks", {
@@ -159,50 +145,4 @@ test_that("update() of an ame fit rebuilds the call and refits with the changes"
 	expect_true(is.call(cl)); expect_equal(cl$nscan, 20); expect_equal(cl$burn, 10)
 	f2 = .pm_quiet(update(fa, nscan = 20))
 	expect_s3_class(f2, "ame"); expect_equal(nrow(f2$BETA), 10L)
-})
-
-test_that("sampler_describe() of an MCMC lame fit names the sampler and the model", {
-	set.seed(6); n = 8; nm = sprintf("a%02d", 1:n)
-	Yl = lapply(1:3, function(t) { m = matrix(rbinom(n * n, 1, .3), n, n, dimnames = list(nm, nm)); diag(m) = NA; m })
-	fl = .pm_quiet(lame(
-		Yl,
-		family = "binary",
-		R = 0,
-		dynamic_ab = TRUE,
-		burn = 5,
-		nscan = 20,
-		odens = 2,
-		seed = 1,
-		verbose = FALSE,
-		gof = FALSE,
-		plot = FALSE
-	))
-	expect_silent(v <- sampler_describe(fl, verbose = FALSE))
-	expect_identical(v, fl)
-	txt = .pm_text(sampler_describe(fl))
-	expect_match(txt, "Bayesian MCMC"); expect_match(txt, "Periods T: 3"); expect_match(txt, "dynamic_ab")
-	expect_match(txt, "Stored draws: 10")
-})
-
-test_that("als_dynamic_beta names the coefficient rows after the intercept and the covariate slices", {
-	set.seed(12)
-	n = 6; TT = 3
-	X = lapply(
-		seq_len(TT),
-		function(t) array(rnorm(n * n * 2), c(n, n, 2), dimnames = list(NULL, NULL, c("trade", "dist")))
-	)
-	Y = lapply(
-		seq_len(TT),
-		function(t) { y = X[[t]][, , 1] - X[[t]][, , 2] + matrix(rnorm(n * n), n); diag(y) = NA; y }
-	)
-	fit = als_dynamic_beta(Y, X, lambda = 1)
-	expect_identical(dimnames(fit$beta), list(c("intercept", "trade", "dist"), c("t1", "t2", "t3")))
-	expect_identical(rownames(als_dynamic_beta(Y, X, intercept = FALSE)$beta), c("trade", "dist"))
-	# unnamed slices are numbered; a single covariate may be a matrix
-	Xu = lapply(X, function(x) { dimnames(x) = NULL; x })
-	expect_identical(rownames(als_dynamic_beta(Y, Xu)$beta), c("intercept", "x1", "x2"))
-	X1 = lapply(X, function(x) x[, , 1])
-	expect_identical(rownames(als_dynamic_beta(Y, X1)$beta), c("intercept", "x1"))
-	expect_identical(coef(fit), fit$beta)
-	expect_error(als_dynamic_beta(Y, c(X[1:2], list(X[[3]][, , 1, drop = FALSE]))), "same number of covariates")
 })

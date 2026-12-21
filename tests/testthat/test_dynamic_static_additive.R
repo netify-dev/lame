@@ -47,6 +47,8 @@ test_that("penalized changing intercepts and static actors reach the joint Gauss
 			verbose = FALSE,
 			prior = structure(list(), lame_als_estimator = 'none')
 		)
+		# one persistence per coefficient block; every block of this fit shares it
+		rho_b = unique(unname(fit$rho_beta));expect_length(rho_b, 1L)
 		nbeta = 2 * nt;q = nbeta + nr + if (sym) 0L else nc;rows = list();values = numeric()
 		for (t in seq_len(nt)) {
 			ij = which(is.finite(Y[[t]]), arr.ind = TRUE);N = nrow(ij);D = matrix(0, N, q)
@@ -55,12 +57,12 @@ test_that("penalized changing intercepts and static actors reach the joint Gauss
 			rows[[t]] = D;values = c(values, Y[[t]][ij])
 		}
 		D = do.call(rbind, rows);P = matrix(0, q, q);transition = matrix(0, nt - 1, nt)
-		for (t in 2:nt) {transition[t - 1, t] = 1;transition[t - 1, t - 1] = -fit$rho_beta}
+		for (t in 2:nt) {transition[t - 1, t] = 1;transition[t - 1, t - 1] = -rho_b}
 		# smoothness weight of a moving coefficient: lambda_beta times the column's mean square (one for the intercept)
 		ms = c(1, mean(unlist(lapply(seq_len(nt), function(t) {ok = is.finite(Y[[t]]);matrix(X[[t]], nr, nc)[ok]^2}))))
 		# an ar1 path is stationary around its own long-run mean, which is profiled out of the penalty
 		Kp = crossprod(transition)
-		if (fit$rho_beta < 1) {Kp[1, 1] = Kp[1, 1] + 1 - fit$rho_beta^2;k1 = rowSums(Kp);Kp = Kp - tcrossprod(k1) / sum(k1)}
+		if (rho_b < 1) {Kp[1, 1] = Kp[1, 1] + 1 - rho_b^2;k1 = rowSums(Kp);Kp = Kp - tcrossprod(k1) / sum(k1)}
 		for (k in 0:1) {jj = k * nt + seq_len(nt);P[jj, jj] = fit$lambda_beta_als * ms[k + 1] * Kp}
 		C = matrix(0, if (sym) 1L else 2L, q);C[1, nbeta + seq_len(nr)] = 1;if (!sym) C[2, nbeta + nr + seq_len(nc)] = 1
 		K = rbind(cbind(crossprod(D) + P, t(C)), cbind(C, matrix(0, nrow(C), nrow(C))))

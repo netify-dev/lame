@@ -265,13 +265,19 @@ test_that("near-equal strengths are flagged as tied", {
 	st = lame:::.uv_strength_table(c(50, 49.5, 10), D)
 	expect_equal(st$tied_with_next, c(TRUE, FALSE, FALSE))
 	expect_equal(sum(st$share), 1)
-	expect_false(lame:::.uv_strength_table(c(60, 40, 10), D)$tied_with_next[1])
+	D2 = cbind(rnorm(200, 60, 2), rnorm(200, 40, 2), rnorm(200, 10, 1))
+	expect_false(lame:::.uv_strength_table(c(60, 40, 10), D2)$tied_with_next[1])
+	# the gap is that of the draws: a posterior-mean product on a smaller scale than its draws is
+	# not tied when the draws order the two strengths, and is tied when they do not
+	D3 = cbind(rnorm(400, 14.4, 2.5), rnorm(400, 6.6, 1.5))
+	expect_false(lame:::.uv_strength_table(c(7, 1), D3)$tied_with_next[1])
+	expect_true(lame:::.uv_strength_table(c(7, 1), D[, 1:2])$tied_with_next[1])
 	# symmetric dimensions of opposite sign keep identified eigenvectors
 	expect_false(lame:::.uv_strength_table(c(50, 49.5), D[, 1:2], L = c(50, -49.5))$tied_with_next[1])
 	# no draws, no flag
 	expect_true(all(is.na(lame:::.uv_strength_table(c(50, 49.5))$tied_with_next)))
 	expect_match(lame:::.lame_tie_sentence(st), "Dimensions 1 and 2 have nearly equal strength, so their two axes are not well separated; read them together as a plane.", fixed = TRUE)
-	expect_null(lame:::.lame_tie_sentence(lame:::.uv_strength_table(c(60, 40, 10), D)))
+	expect_null(lame:::.lame_tie_sentence(lame:::.uv_strength_table(c(60, 40, 10), D2)))
 })
 
 test_that("a tied fit says so in summary() and latent_positions()", {

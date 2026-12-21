@@ -269,6 +269,45 @@ test_that("el2sm rebuilds the sociomatrix of an edge list", {
 	expect_equal(dim(Y2), dim(Y))
 })
 
+test_that("el2sm reads a data frame column by column and places an undirected tie once", {
+	# numeric ids beside a text column, as a file has them: the actors are the ids, not their padded print
+	d = data.frame(from = c(1, 2, 10, 5), to = c(2, 5, 1, 1), w = c(1, 2, 3, 4),
+		date = c("2001-02-01", "2001-03-01", "2001-01-05", "2001-04-01"))
+	m = el2sm(d, actors = 1:10)
+	expect_identical(dim(m), c(10L, 10L))
+	expect_identical(rownames(m), as.character(1:10))
+	expect_equal(m[cbind(d$from, d$to)], d$w)
+	expect_equal(sum(m, na.rm = TRUE), sum(d$w))
+	expect_identical(m, el2sm(as.matrix(d[, 1:3]), actors = 1:10))
+	# without `actors` fewer than half of the numbers 1 to 10 occur, so the ids are the actors that appear
+	m = suppressMessages(el2sm(d))
+	expect_identical(rownames(m), c("1", "2", "5", "10"))
+	expect_equal(m[cbind(as.character(d$from), as.character(d$to))], d$w)
+	# names, as text or as factors whose levels are not in alphabetical order
+	e = data.frame(from = c("b", "a", "c"), to = c("a", "c", "b"), w = c(1, 2, 3), when = c("x", "y", "z"), stringsAsFactors = FALSE)
+	f = e
+	f$from = factor(f$from, levels = c("c", "b", "a")); f$to = factor(f$to, levels = c("b", "c", "a"))
+	expect_identical(el2sm(e), el2sm(f))
+	expect_identical(rownames(el2sm(e)), c("a", "b", "c"))
+	expect_equal(el2sm(e)["b", "a"], 1)
+	expect_equal(el2sm(e)["a", "c"], 2)
+	# an undirected list: each tie once, or both directions of it, give the same matrix
+	once = data.frame(from = c("a", "b"), to = c("b", "c"), w = c(1, 3))
+	twice = data.frame(from = c("a", "b", "b", "c"), to = c("b", "a", "c", "b"), w = c(1, 1, 3, 3))
+	u = el2sm(once, directed = FALSE)
+	expect_identical(u, el2sm(twice, directed = FALSE))
+	expect_equal(c(u["a", "b"], u["b", "a"], u["b", "c"], u["c", "b"], u["a", "c"]), c(1, 1, 3, 3, 0))
+	# a tie listed twice with one weight is that tie; with two weights it is refused
+	expect_identical(el2sm(rbind(once, once)), el2sm(once))
+	expect_error(el2sm(data.frame(from = c("a", "a"), to = c("b", "b"), w = c(2, 3))), class = "lame_el2sm_repeated")
+	expect_error(el2sm(data.frame(from = c("a", "b"), to = c("b", "a"), w = c(2, 3)), directed = FALSE), class = "lame_el2sm_repeated")
+	# the example of the help page: a matrix of positions and weights
+	set.seed(1)
+	Y = matrix(rpois(100, 0.5), 10, 10); diag(Y) = NA
+	E = which(!is.na(Y) & Y != 0, arr.ind = TRUE)
+	expect_equal(unname(el2sm(cbind(E, Y[E]), actors = 1:10)), Y)
+})
+
 # GOF with custom_gof
 
 test_that("gof with custom_gof works for ame", {
@@ -449,26 +488,26 @@ test_that("the standard-error lines of a fast fit name the hyperparameters its s
 	expect_match(fit$meta$approximation_note, "Posterior draws come from lame() with method = \"mcmc\".", fixed = TRUE)
 })
 
-test_that("a fast fit with moving terms carries an estimated persistence as rho_ab and rho_uv", {
-	# the field is there exactly when the record calls the persistence an estimate
+test_that("a fast fit with moving terms carries its persistence as rho_ab and rho_uv", {
+	# the field is there whenever the model has the moving part, estimated or held, at the record's value
 	carries = function(fit, field, rec) {
-		if (isTRUE(rec$estimated)) {
-			expect_identical(fit[[field]], rec$persistence)
-			expect_length(fit[[field]], 1L)
-		} else {
-			expect_false(field %in% names(fit))
-		}
+		expect_identical(fit[[field]], rec$persistence)
+		expect_length(fit[[field]], 1L)
 	}
 	d = fast_panel(family = "binary", Tt = 3)
 	fit = suppressWarnings(lame(d$Y, Xdyad = d$X, family = "binary", dynamic_ab = TRUE, method = "als", verbose = FALSE))
 	carries(fit, "rho_ab", fit$eb$ab_dynamics)
-	expect_false("rho_uv" %in% names(fit))
-	expect_false(any(c("sigma_ab", "sigma_uv") %in% names(fit)))
+	expect_false(any(c("rho_uv", "sigma_uv") %in% names(fit)))
+	expect_equal(fit$sigma_ab, fit$eb$ab_dynamics$innovation_sd)
 	# a sampler started from the fit starts its persistence at the record's value either way
 	expect_identical(als_start_vals(fit)$rho_ab, fit$eb$ab_dynamics$persistence)
 
+	# a panel with a rank-one product, so the positions are kept (a panel without one retires them)
 	d = fast_panel(n = 10, family = "normal", Tt = 3)
+	u = seq(-1.5, 1.5, length.out = 10)
+	d$Y = lapply(d$Y, function(y) y + 1.5 * outer(u, rev(u)))
 	fit = suppressWarnings(lame(d$Y, Xdyad = d$X, R = 1, family = "normal", dynamic_uv = TRUE, method = "als", verbose = FALSE))
+	expect_equal(fit$R, 1)
 	carries(fit, "rho_uv", fit$eb$uv_dynamics)
 	expect_false("rho_ab" %in% names(fit))
 

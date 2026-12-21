@@ -132,22 +132,25 @@ test_that('actual bounded Gaussian proposals have exact separate fit counts', {
 })
 
 test_that('pooled fits retain a failure from a later chain and sum bound counts', {
-	make = function(uv, g, uv_bound, g_bound, iters) list(
+	make = function(uv, g, uv_bound, g_bound, iters) structure(list(
 		BETA = matrix(1:8, ncol = 1),
 		VC = matrix(1:8, ncol = 1),
 		tryErrorChecks = list(UV = uv, G = g),
 		sampler_health = .lame_sampler_health(list(UV = uv, G = g), uv_bound, g_bound),
 		sampler_health_iterations = iters,
 		uv_split_move = c(visits = 10, moved = 5)
-	)
+	), class = "ame")
 	a = make(2L, 0L, 2L, 0L, 20L); b = make(3L, 4L, 2L, 4L, 40L)
+	# two chains, not one chain twice
+	b$BETA = b$BETA + 1L; b$VC = b$VC + 1L
 	f = combine_ame_chains(list(a, b), diagnostics = FALSE)
 	expect_equal(f$sampler_health$numerical_failures, c(1, 0))
 	expect_equal(f$sampler_health$prior_bound_rejections, c(4, 4))
 	expect_equal(f$tryErrorChecks, list(UV = 5, G = 4))
 	expect_equal(f$refusal_share, c(UV = 5 / 60, G = 4 / 60))
 	expect_equal(f$sampler_health_iterations, 60)
-	expect_null(f$uv_split_move)
+	# the counts of a move add up over the chains (R250); each chain keeps its own in the records
+	expect_identical(f$uv_split_move, a$uv_split_move + b$uv_split_move)
 	expect_identical(f$sampler_diagnostics_by_chain[[2L]]$uv_split_move, b$uv_split_move)
 	b$sampler_health = NULL
 	legacy = combine_ame_chains(list(a, b), diagnostics = FALSE)

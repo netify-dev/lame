@@ -6,9 +6,9 @@
 #' @usage zscores(y)
 #' @param y a numeric vector
 #' @return a numeric vector of the same length as \code{y}
-#' @keywords internal
 #' @author lame authors
-#' @export zscores
+#' @keywords internal
+#' @noRd
 zscores <- function(y) {
 	scores <- rep(NA_real_, length(y))
 	observed <- which(!is.na(y))

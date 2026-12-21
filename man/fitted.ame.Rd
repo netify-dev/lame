@@ -9,7 +9,7 @@
 \arguments{
 \item{object}{Fitted AME model object (class "ame").}
 
-\item{...}{Additional arguments (not used).}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 An n x n matrix (unipartite) or nA x nB matrix (bipartite) of

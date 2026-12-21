@@ -29,11 +29,32 @@ caller's current RNG stream advances normally.}
 
 \item{newdata}{optional list containing new covariate data:
 \describe{
-\item{Xdyad}{list of T dyadic covariate arrays (n x n x p or nA x nB x p)}
-\item{Xrow}{list of T row/sender covariate matrices (n x p or nA x p)}
-\item{Xcol}{list of T column/receiver covariate matrices (n x p or nB x p)}
+\item{Xdyad}{dyadic covariate arrays (n x n x p or nA x nB x p)}
+\item{Xrow}{row/sender covariate matrices (n x p or nA x p)}
+\item{Xcol}{column/receiver covariate matrices (n x p or nB x p)}
 }
-If NULL, uses covariates from original model fit}
+If NULL, uses covariates from original model fit. Entries are matched to
+the fitted actors by their row (and column) names: actors left out of the
+fit are removed, every actor the fit has in a period must be given for
+that period (class \code{lame_covariate_actors}, as in
+\code{\link{predict.lame}}), and a kind of covariate not given keeps its
+fitted value; entries without names
+are read on the actors of the period's data as given at fit time. With T
+fitted periods, each kind is read by one rule at every \code{n_time}: a
+single array is used for every simulated period; an unnamed list of
+\code{n_time} elements gives one per simulated period, by position; an
+unnamed list of T elements gives the fitted periods by position; a list
+named with the fit's periods is placed by name and must hold every fitted
+period simulated (all T when \code{n_time} is T or more). A shorter
+\code{n_time} uses the first \code{n_time} fitted periods; past the
+fitted periods (the approximation with a longer \code{n_time}) the
+fitted periods' covariates repeat in turn, as the fit's own covariates do
+when \code{newdata} is NULL. An actor x actor x covariate x period array
+is read as the list of its periods. Anything else is refused (class
+\code{lame_bad_argument}, in the wording of \code{\link{predict.lame}};
+names the fit does not hold, class \code{lame_newdata_periods}; actors
+the fit does not hold, class \code{lame_newdata_actors}). A cell where a
+covariate given in \code{newdata} is missing has no replicate (\code{NA}).}
 
 \item{n_time}{number of time periods to simulate. If NULL, uses same as original data}
 
@@ -54,13 +75,17 @@ If NULL, uses covariates from original model fit}
 network from aligned saved posterior trajectories; \code{"approximate"} is
 the conditional approximation. See Details.}
 
-\item{...}{additional arguments (not currently used)}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 A list with components:
 \describe{
 \item{Y}{list of nsim simulated longitudinal network trajectories,
-each element is a list of T networks}
+each element is a list of T networks named by the fit's periods
+(periods past the fitted ones are unnamed), with the fit's
+actor names. Replicates are complete networks; cells missing in
+the data are simulated as well (the diagonal of a one-mode
+network is \code{NA}).}
 \item{method}{joint posterior or conditional approximation}
 \item{draw_index}{sampled coefficient-row indices for joint replication}
 \item{Z}{if return_latent=TRUE, list of nsim latent Z trajectories}
@@ -96,9 +121,7 @@ only; with \code{type = "posterior"} they are an error (class
 \code{lame_simulate_periods}). The approximation extends \code{n_time} past
 the fitted periods only for static coefficients; a \code{dynamic_beta} fit
 has coefficients for its fitted periods alone, so a longer \code{n_time} is
-the same error. In the approximation, \code{newdata$Xdyad}
-must be a list with one array per period; any other shape is an error (class
-\code{lame_simulate_xlist}).
+the same error.
 In the approximation, moving positions and the deviations of moving
 effects step from period to period as the fit's did: over the gaps of
 \code{time_index} where the fit took them (positions of kinds ar1, t and snap,
@@ -106,7 +129,8 @@ moving effects; the last fitted gap past the fitted periods), one step per
 period otherwise.
 Ordinal fits with explicit cutpoints use the corresponding saved cutpoint
 draw. Data-induced ordinal fits match the observed category frequencies, so
-these replications assess dependence conditional on those frequencies.
+these replications assess dependence conditional on those frequencies; a
+period with no observed cell takes the frequencies of all periods.
 }
 \examples{
 \donttest{

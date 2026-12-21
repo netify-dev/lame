@@ -12,21 +12,20 @@
 \arguments{
 \item{object}{an \code{ame} or \code{lame} fit.}
 
-\item{...}{ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 Never returns; raises an error.
 }
 \description{
 \code{ame()} and \code{lame()} produce a posterior sample, not a maximum-
-likelihood point. A pointwise log-likelihood is computable from the
-posterior draws but is not stored on the fit object, so \code{logLik()}
-(and the AIC / BIC generics that dispatch through it) error out
-informatively rather than return a misleading number.
+likelihood point, so \code{logLik()} (and the AIC / BIC generics that
+dispatch through it) error out informatively rather than return a
+misleading number.
 }
 \details{
-For Bayesian model comparison use posterior-predictive checks via
-\code{\link{gof}} / \code{\link{gof_plot}}, or compute WAIC / LOO yourself
-from the per-draw log-likelihoods (e.g. via the \pkg{loo} package on the
-BETA / VC chains).
+For Bayesian model comparison fit with \code{save_log_lik = TRUE}, which
+stores the pointwise log-likelihood of every stored draw, and call
+\code{\link{loo.ame}} (\code{loo(fit)}) or \code{waic(fit)}; or use the
+posterior-predictive checks of \code{\link{gof}} / \code{\link{gof_plot}}.
 }

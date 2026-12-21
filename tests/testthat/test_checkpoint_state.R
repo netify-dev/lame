@@ -152,3 +152,26 @@ test_that("pooled persistence retains its hierarchical state across resume", {
 	expect_identical(ck$start_vals$checkpoint_state$values$pool_rho_mu, state$pool_rho_mu)
 	expect_identical(ck$start_vals$checkpoint_state$values$pool_rho_tau, state$pool_rho_tau)
 })
+
+test_that("resume from a checkpoint refuses a saved name that now holds other data; a fit refits on the data it carries", {
+	skip_on_cran()
+	a = checkpoint_panel(); a$R = 0L
+	ck = tempfile(fileext = ".rds")
+	run = function() {
+		y_ck = a$Y
+		fit = suppressWarnings(suppressMessages(lame(Y = y_ck, Xdyad = a$Xdyad, R = 0L, burn = 20L, nscan = 30L, odens = 5L,
+			seed = 406L, gof = FALSE, plot = FALSE, verbose = FALSE, checkpoint_path = ck)))
+		y_ck = a$Y[1:5, 1:5, ]
+		e1 = tryCatch(lame_resume(ck, nscan_more = 20L), error = function(e) e)
+		e2 = tryCatch(update(fit), error = function(e) e)
+		f3 = suppressWarnings(suppressMessages(lame_resume(ck, nscan_more = 20L, Y = a$Y)))
+		list(e1 = e1, e2 = e2, f3 = f3)
+	}
+	out = run()
+	expect_s3_class(out$e1, "lame_update_data_changed")
+	expect_match(conditionMessage(out$e1), "would refit on other data")
+	# the fit carries its arguments (R49): update() refits on the data it was built on
+	expect_equal(dim(out$e2$YPM[[1]]), dim(a$Y)[1:2])
+	expect_equal(dim(out$f3$YPM[[1]]), dim(a$Y)[1:2])
+	unlink(ck)
+})

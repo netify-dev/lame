@@ -112,7 +112,7 @@
 	}
 	G <- E12 / d1
 	S2 <- diag(d2, length(d2)) - crossprod(E12, G)
-	L2 <- tryCatch(chol(S2), error = function(e) NULL)
+	L2 <- tryCatch(chol(S2), error = .lame_halt_through(function(e) NULL))
 	f <- list(form = "block", kind = K$kind, nr = nr, nc = nc, K = K, E = E, big_a = big_a, ok = !is.null(L2))
 	if (!f$ok) return(f)
 	f$d1 <- d1; f[["G"]] <- G; f$S2 <- S2; f$L2 <- L2
@@ -168,13 +168,19 @@
 	out[i, i]
 }
 
-# log determinant of K, which fails where chol() of the matrix fails
+# log determinant of K, a positive definite information. where rounding makes chol() fail (an
+# eigenvalue near 1e-16 of the largest, as for an actor with almost no information) it is the sum of
+# the logs of the eigenvalues, each held at the precision of the matrix, n eps times the largest
 .ae_ak_logdet <- function(K) {
 	if (identical(K$form, "block")) {
 		f <- .ae_ak_factor(K, inverse = FALSE)
 		if (f$ok) return(f$ld)
 	}
-	2 * sum(log(diag(chol(.ae_ak_dense(K)))))
+	Kd <- .ae_ak_dense(K)
+	L <- tryCatch(chol(Kd), error = .lame_halt_through(function(e) NULL))
+	if (!is.null(L)) return(2 * sum(log(diag(L))))
+	ev <- eigen((Kd + t(Kd)) / 2, symmetric = TRUE, only.values = TRUE)$values
+	sum(log(pmax(ev, nrow(Kd) * .Machine$double.eps * max(abs(ev)))))
 }
 
 # K^-1 as an actor covariance (.ae_acov()), by .ae_eb_inverse() when K is dense or its factor fails
@@ -306,10 +312,10 @@
 	}
 	Z <- do.call(cbind, lapply(tm, function(t) t$f[["G"]]))
 	C <- Ni + crossprod(Z, Z / Dg)
-	Lc <- tryCatch(chol((C + t(C)) / 2), error = function(e) NULL)
+	Lc <- tryCatch(chol((C + t(C)) / 2), error = .lame_halt_through(function(e) NULL))
 	if (is.null(Lc) || !all(Dg > 0)) return(NA_real_)
 	Y <- backsolve(Lc, do.call(rbind, rep(list(diag(n2)), J)), transpose = TRUE)
-	Ls <- tryCatch(chol(crossprod(Y)), error = function(e) NULL)
+	Ls <- tryCatch(chol(crossprod(Y)), error = .lame_halt_through(function(e) NULL))
 	if (is.null(Ls)) return(NA_real_)
 	sum(log(Dg)) + ld_n + 2 * sum(log(diag(Lc))) + 2 * sum(log(diag(Ls)))
 }
@@ -361,7 +367,7 @@
 	pa <- nrow(Hth); pg <- nrow(Sg) - pa
 	th <- seq_len(pa); g <- pa + seq_len(pg)
 	ia <- seq_len(nr); ib <- nr + seq_len(nc)
-	Lt <- tryCatch(chol(Hth), error = function(e) NULL)
+	Lt <- tryCatch(chol(Hth), error = .lame_halt_through(function(e) NULL))
 	if (is.null(Lt)) return(NA_real_)
 	Yt <- backsolve(Lt, B[th, , drop = FALSE], transpose = TRUE)
 	Yta <- Yt[, ia, drop = FALSE]
@@ -370,11 +376,11 @@
 	# the columns given (mu, beta) and the rows: S2 - Z N^-1 Z' with N = I - Ya' Da^-1 Ya and
 	# Z = Yb - E' Da^-1 Ya
 	Gy <- t(Yta) / K$da
-	Ni <- tryCatch(chol2inv(chol(diag(pa) - Yta %*% Gy)), error = function(e) NULL)
+	Ni <- tryCatch(chol2inv(chol(diag(pa) - Yta %*% Gy)), error = .lame_halt_through(function(e) NULL))
 	if (is.null(Ni)) return(NA_real_)
 	Z <- t(Yt[, ib, drop = FALSE]) - crossprod(f$E, Gy)
 	if (f$big_a) {
-		Lb <- tryCatch(chol(f$S2 - Z %*% Ni %*% t(Z)), error = function(e) NULL)
+		Lb <- tryCatch(chol(f$S2 - Z %*% Ni %*% t(Z)), error = .lame_halt_through(function(e) NULL))
 		if (is.null(Lb)) return(NA_real_)
 		p_b <- diag(Lb)^2
 	} else {
@@ -387,24 +393,31 @@
 	if (pg > 0L) {
 		Lg <- tryCatch(
 			chol(Sg[g, g, drop = FALSE] - Sg[g, th, drop = FALSE] %*% solve(Sg[th, th, drop = FALSE], Sg[th, g, drop = FALSE])),
-			error = function(e) NULL
+			error = .lame_halt_through(function(e) NULL)
 		)
 		if (is.null(Lg)) return(NA_real_)
 		p_g <- diag(Lg)^2
 	}
 	c(diag(Lt)^2, p_a, p_b, p_g)
 }
+# the blocks of the information of (mu, beta, gamma) against the effects at the effect precision `Lam`: the
+# rows B against the effects (gamma's through LM = Lam M) and Hrr, the information of the coefficients
+# themselves. returns list(LM, B, Hrr)
+.ae_eb_coef_blocks <- function(ctx, Lam) {
+	pa <- ctx$pa; pg <- ctx$pg
+	LM <- if (pg > 0L) .ae_prec_mult(Lam, ctx$M)
+	B <- rbind(t(ctx$C), if (pg > 0L) -t(LM))
+	Hrr <- matrix(0, pa + pg, pa + pg)
+	Hrr[seq_len(pa), seq_len(pa)] <- ctx$Hth
+	if (pg > 0L) Hrr[pa + seq_len(pg), pa + seq_len(pg)] <- crossprod(ctx$M, LM) + (if (!is.null(ctx$Pg)) ctx$Pg else 0)
+	list(LM = LM, B = B, Hrr = Hrr)
+}
 
 # the rows B of (mu, beta, gamma) of the information against the effects, BD = (K^-1 B')' and the Schur
 # complement Sg of the coefficients given the effects, from the factor `f` of K
 .ae_eb_system_parts <- function(ctx, Lam, f) {
-	pa <- ctx$pa; pg <- ctx$pg
-	th <- seq_len(pa); g <- pa + seq_len(pg)
-	LM <- if (pg > 0L) .ae_prec_mult(Lam, ctx$M)
-	B <- rbind(t(ctx$C), if (pg > 0L) -t(LM))
-	Hrr <- matrix(0, pa + pg, pa + pg)
-	Hrr[th, th] <- ctx$Hth
-	if (pg > 0L) Hrr[g, g] <- crossprod(ctx$M, LM) + (if (!is.null(ctx$Pg)) ctx$Pg else 0)
+	cb <- .ae_eb_coef_blocks(ctx, Lam)
+	B <- cb$B; Hrr <- cb$Hrr
 	BD <- t(.ae_ak_solve(f, t(B)))
 	list(B = B, BD = BD, Sg = Hrr - tcrossprod(BD, B))
 }
@@ -444,7 +457,7 @@
 	ia <- seq_len(nr); ib <- nr + seq_len(nc)
 	sp <- .ae_eb_system_parts(ctx, Lam, f)
 	B <- sp$B; BD <- sp$BD; Sg <- sp$Sg
-	chS <- tryCatch(chol((Sg + t(Sg)) / 2), error = function(e) NULL)
+	chS <- tryCatch(chol((Sg + t(Sg)) / 2), error = .lame_halt_through(function(e) NULL))
 	if (is.null(chS)) return(dense())
 	if (schur) {
 		if (!.ae_ak_well(c(pK, diag(chS)^2))) return(dense())

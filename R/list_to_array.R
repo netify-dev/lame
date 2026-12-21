@@ -12,7 +12,7 @@
 		)
 		return(A)
 	}
-	cli::cli_abort("Xdyad element must be matrix or 3D array")
+	.lame_abort("Xdyad element must be matrix or 3D array")
 }
 
 # coerce every time slice to a 3d array, naming the third dimension if missing
@@ -22,11 +22,11 @@
 		x <- Xdyad[[t]]
 		if (is.null(x)) return(NULL)
 		if (length(dim(x)) < 3L) {
-			.as_3d_array(x, name = "X1")
+			.as_3d_array(x, name = .lame_default_cov_names(1L, "dyad"))
 		} else {
 			dn <- dimnames(x)
 			if (length(dn) < 3L || is.null(dn[[3]])) {
-				dimnames(x) <- list(dn[[1]], dn[[2]], paste0("X", seq_len(dim(x)[3])))
+				dimnames(x) <- list(dn[[1]], dn[[2]], .lame_default_cov_names(dim(x)[3], "dyad"))
 			}
 			x
 		}
@@ -36,12 +36,25 @@
 #' Convert list to array
 #'
 #' @usage list_to_array(actors, Y, Xdyad, Xrow, Xcol)
-#' @param actors vector of actors
+#' @param actors vector of actors. Names are matched as they are written: a
+#'   name in two Unicode forms (a composed accented letter, or the letter and a
+#'   combining accent) is two actors. A message (class
+#'   \code{lame_unicode_forms}) says so when the actor set holds both forms, and
+#'   the refusal of a network name not in the set shows the code points of a
+#'   set name it differs from only in Unicode form.
 #' @param Y dv in list format
-#' @param Xdyad dyadic covariates in list format
-#' @param Xrow sender covariates in list format
-#' @param Xcol receiver covariates in list format
-#' @return transforms Y, Xdyad, Xrow, and Xcol to arrays
+#' @param Xdyad dyadic covariates in list format, or \code{NULL} (the default) for none.
+#'   The covariates of \code{Xdyad}, \code{Xrow} and \code{Xcol} take their names and their order from
+#'   the first period. A period that names the same covariates in another order is matched by name; a
+#'   period without covariate names is read by position; a period with names of its own is read by
+#'   position with a warning (class \code{lame_covariate_renamed}), unless a name it shares with the
+#'   first period sits at another place, which is refused (class \code{lame_covariate_names}). A
+#'   covariate list named by period is matched to the periods of \code{Y} by name (names that are
+#'   not its periods are refused, class \code{lame_covariate_periods}); an unnamed list is read by
+#'   position
+#' @param Xrow sender covariates in list format, or \code{NULL} (the default) for none
+#' @param Xcol receiver covariates in list format, or \code{NULL} (the default) for none
+#' @return transforms Y, Xdyad, Xrow, and Xcol to arrays, returned as a list (class \code{c("lame_panel_arrays", "lame_list")}, whose \code{$} matches names exactly)
 #' @examples
 #' n <- 12
 #' actors <- paste0("a", 1:n)
@@ -57,124 +70,18 @@
 #'
 #' @export list_to_array
 
-list_to_array <- function(actors, Y, Xdyad, Xrow, Xcol) {
-
-	N <- length(Y)
-	n <- length(actors)
-	pd_labs <- names(Y)
-
-	# nodal covariates given as data.frames become numeric matrices; default
-	# sequential rownames are positional, not actor names
-	.coerce_df_slices <- function(lst, what) {
-		if (is.null(lst)) return(NULL)
-		lapply(lst, function(x) {
-			if (!is.data.frame(x)) return(x)
-			m <- as.matrix(x)
-			if (!is.numeric(m)) {
-				cli::cli_abort(c(
-					"{.arg {what}} contains non-numeric columns.",
-					"i" = "Convert factors/characters to numeric indicators before fitting."
-				))
-			}
-			if (identical(rownames(m), as.character(seq_len(nrow(m))))) {
-				rownames(m) <- NULL
-			}
-			m
-		})
+list_to_array <- function(actors, Y, Xdyad = NULL, Xrow = NULL, Xcol = NULL) {
+	if (!(is.atomic(actors) || is.list(actors)) || is.null(actors)) .chk_fail("actors", "a vector of actor names", actors, environment())
+	.chk_present("Y", "a list of networks, one per period")
+	if (!is.list(Y) || is.data.frame(Y) || !length(Y) || !all(vapply(Y, function(y) length(dim(y)) == 2L, logical(1L)))) {
+		.chk_fail("Y", "a list of networks (matrices), one per period", Y, environment())
 	}
-	Xrow <- .coerce_df_slices(Xrow, "Xrow")
-	Xcol <- .coerce_df_slices(Xcol, "Xcol")
-
-	# place each Y slice by name; a slice without dimnames is placed by position
-	# when its dimensions match `actors`, and is an error otherwise
-	tmp <- array(
-		NA,
-		dim = c(n, n, N),
-		dimnames = list(actors, actors, names(Y))
-	)
-	for (t in 1:N) {
-		rn <- rownames(Y[[t]])
-		if (is.null(rn)) {
-			if (!all(dim(Y[[t]]) == n)) {
-				cli::cli_abort(paste0(
-					"list_to_array(): Y slice ",
-					t,
-					" has no actor names and is ",
-					"not ",
-					n,
-					"x",
-					n,
-					"; add dimnames so actors can be matched."
-				))
-			}
-			tmp[, , t] <- Y[[t]]
-		} else {
-			tmp[rn, rn, t] <- Y[[t]]
+	for (a in c("Xdyad", "Xrow", "Xcol")) {
+		x <- get(a)
+		if (!is.null(x) && (!is.list(x) || is.data.frame(x) || length(x) != length(Y))) {
+			.chk_fail(a, "{.code NULL} or a list with the covariates of each period, one element per network of {.arg Y}", x, environment())
 		}
 	}
-	Y <- tmp
-
-	# convert Xdyad
-	Xdyad <- .coerce_Xdyad_3d(Xdyad)
-
-	if (!is.null(Xdyad)) {
-		get_third_names <- function(x) {
-			dn <- dimnames(x)
-			if (length(dn) >= 3L && !is.null(dn[[3]])) dn[[3]] else paste0("X", seq_len(dim(x)[3]))
-		}
-
-		var_names <- get_third_names(Xdyad[[1]])
-		tmp <- array(
-			NA,
-			dim = c(n, n, dim(Xdyad[[1]])[3], N),
-			dimnames = list(actors, actors, var_names, pd_labs)
-		)
-		for (t in 1:N) {
-			rn <- rownames(Xdyad[[t]])
-			if (is.null(rn)) { tmp[, , , t] <- Xdyad[[t]] }
-			else { tmp[rn, rn, , t] <- Xdyad[[t]] }
-		}
-		Xdyad <- tmp
-	}
-
-	# a named node covariate is placed by actor name, so its names must be actors of Y
-	.check_node_names <- function(rn, what) {
-		if (all(rn %in% actors)) return(invisible())
-		cli::cli_abort(c(
-			"{.arg {what}} carries actor names that do not match {.arg Y}'s.",
-			"i" = "Covariates are aligned to {.arg Y} by name; rename {.arg {what}} to match, or drop its dimnames to force positional alignment."
-		))
-	}
-
-	# convert Xrow
-	if (!is.null(Xrow)) {
-		tmp <- array(
-			NA,
-			dim = c(n, dim(Xrow[[1]])[2], N),
-			dimnames = list(actors, colnames(Xrow[[1]]), pd_labs)
-		)
-		for (t in 1:N) {
-			rn <- rownames(Xrow[[t]])
-			if (is.null(rn)) { tmp[, , t] <- Xrow[[t]] }
-			else { .check_node_names(rn, "Xrow"); tmp[rn, , t] <- Xrow[[t]] }
-		}
-		Xrow <- tmp
-	}
-
-	# convert Xcol
-	if (!is.null(Xcol)) {
-		tmp <- array(
-			NA,
-			dim = c(n, dim(Xcol[[1]])[2], N),
-			dimnames = list(actors, colnames(Xcol[[1]]), pd_labs)
-		)
-		for (t in 1:N) {
-			rn <- rownames(Xcol[[t]])
-			if (is.null(rn)) { tmp[, , t] <- Xcol[[t]] }
-			else { .check_node_names(rn, "Xcol"); tmp[rn, , t] <- Xcol[[t]] }
-		}
-		Xcol <- tmp
-	}
-
-	return(list(Y = Y, Xdyad = Xdyad, Xrow = Xrow, Xcol = Xcol))
+	# the panel stacker shared with the two-mode form (R/support_stack.R)
+	.lame_list_class(.support_stack_panel(actors, actors, Y, Xdyad, Xrow, Xcol, bip = FALSE), "lame_panel_arrays")
 }

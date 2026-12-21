@@ -416,7 +416,8 @@ test_that("post-processing works under changing actor composition", {
 	)))
 	expect_equal(fb$tryErrorChecks$G, 0L)
 	expect_false(anyNA(fb$EZ[[1]]))
-	expect_equal(rownames(fb$EZ[[1]]), rn)
+	# each period's predictor holds that period's own actors
+	expect_equal(rownames(fb$EZ[[1]]), rn[-1]); expect_equal(colnames(fb$EZ[[1]]), cn[-1])
 })
 
 # a rank above floor(n/3) is fitted like any other, with no cap and no caution

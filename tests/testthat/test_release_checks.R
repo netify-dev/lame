@@ -103,10 +103,10 @@ test_that("a fit without regression coefficients has empty confint and tidy tabl
 	expect_error(ggplot2::autoplot(fit, which = "beta"), "no regression coefficients")
 })
 
-test_that("ame() drops a one-sided bipartite rank with a warning and uv_plot() says so", {
+test_that("ame() drops a one-sided bipartite rank with a message and uv_plot() says so", {
 	set.seed(6886)
 	Yb = matrix(rbinom(70, 1, 0.3), 10, 7, dimnames = list(sprintf("r%02d", 1:10), sprintf("c%02d", 1:7)))
-	w = warns_of(
+	expect_message(
 		fb <- ame(
 			Yb,
 			family = "binary",
@@ -119,9 +119,10 @@ test_that("ame() drops a one-sided bipartite rank with a warning and uv_plot() s
 			verbose = FALSE,
 			plot = FALSE,
 			gof = FALSE
-		)
+		),
+		"Only one of",
+		class = "lame_rank_pair_dropped"
 	)
-	expect_true(any(grepl("Only one of", w)))
 	expect_true(is.null(fb$U) || NCOL(fb$U) == 0L || all(fb$UVPM == 0))
 	expect_error(uv_plot(fb), "no latent positions")
 })
@@ -321,35 +322,8 @@ test_that("plot() skips the GOF panel with a message when no draws are stored", 
 	expect_false(any(grepl("geom_line", w)))
 })
 
-test_that("posterior_quantiles(component = 'UV') needs the saved position draws", {
+test_that("latent_positions() of a fit without positions says so", {
 	Y = bin_panel()
-	fit = quiet(lame(
-		Y,
-		family = "binary",
-		R = 2,
-		nscan = 20,
-		burn = 5,
-		odens = 1,
-		verbose = FALSE,
-		plot = FALSE,
-		gof = FALSE,
-		posterior_opts = posterior_options()
-	))
-	expect_error(posterior_quantiles(fit, component = "UV"), "save_UV")
-	fs = quiet(lame(
-		Y,
-		family = "binary",
-		R = 2,
-		nscan = 20,
-		burn = 5,
-		odens = 1,
-		verbose = FALSE,
-		plot = FALSE,
-		gof = FALSE,
-		posterior_opts = posterior_options(save_UV = TRUE)
-	))
-	pq = quiet(posterior_quantiles(fs, component = "UV"))
-	expect_equal(dim(pq)[1:2], c(12L, 12L))
 	f0 = quiet(lame(
 		Y,
 		family = "binary",
@@ -361,7 +335,6 @@ test_that("posterior_quantiles(component = 'UV') needs the saved position draws"
 		plot = FALSE,
 		gof = FALSE
 	))
-	expect_error(posterior_quantiles(f0, component = "UV"), "R = 0")
 	expect_message(latent_positions(f0), "no latent positions")
 })
 
@@ -566,7 +539,7 @@ test_that("a 4-D Xdyad array is accepted as the per-period list it stands for", 
 	expect_equal(f1$BETA, f2$BETA)
 })
 
-test_that("large covariates fit on the MCMC route with a note, and the ALS route refuses them", {
+test_that("large covariates fit on the MCMC route with a note, and on the fast route", {
 	Y = bin_panel()
 	set.seed(4)
 	Xbig = lapply(
@@ -610,10 +583,8 @@ test_that("large covariates fit on the MCMC route with a note, and the ALS route
 			)
 		)
 	)
-	expect_error(
-		quiet(lame(Y, Xdyad = Xbig, family = "binary", R = 0, method = "als", verbose = FALSE)),
-		class = "lame_als_covariate_scale"
-	)
+	# and on the fast route, which works in units of the covariate's spread
+	expect_true(all(is.finite(coef(quiet(lame(Y, Xdyad = Xbig, family = "binary", R = 0, method = "als", verbose = FALSE))))))
 })
 
 test_that("the bundled addhealthc9 covariates align with its network", {

@@ -185,6 +185,7 @@ test_that("with static effects the dynamic engine is the static empirical-Bayes 
 		fit = lame:::.lde_fit(ctx, max_iter = 300, tol = 1e-6)
 		expect_true(fit$converged)
 		th = fit$st$theta
+		th = th / ctx$scale
 		th[1] = th[1] - sum(ctx$centre * th)
 		# covariance of the coefficients, with factors marginal over them and over the scale of their prior (as the static estimator reports it)
 		Vc = if (R > 0L) lame:::.lde_fac_vcov(fit$ctx, fit$st, fit$ev)$vcov else fit$ev$fac$Szi[ctx$q + seq_len(ctx$mth), ctx$q + seq_len(ctx$mth)]
@@ -369,12 +370,15 @@ test_that("the generic methods work on an empirical-Bayes dynamic fit", {
 	expect_true(any(grepl("Laplace", msg)))
 	# coef() gives coefficients by period, the intercept being a path
 	expect_equal(rownames(coef(f)), c("intercept", "x1_dyad", "x2_dyad"))
+	# vcov() and confint() report the same cells as coef(), name[period]; a static coefficient is the same
+	# number in every period, so the covariance of the cells is positive semi-definite, singular along them
 	V = vcov(f)
-	expect_equal(dim(V), c(3L, 3L))
-	expect_true(all(eigen(V, symmetric = TRUE, only.values = TRUE)$values > 0))
+	expect_equal(dim(V), rep(length(coef(f)), 2L))
+	ev = eigen(V, symmetric = TRUE, only.values = TRUE)$values
+	expect_gt(min(ev), -1e-10 * max(ev))
 	ci = confint(f)
-	expect_equal(dim(ci), c(3L, 2L))
-	expect_true(all(ci[, 1] < f$coefficients & f$coefficients < ci[, 2]))
+	expect_equal(dim(ci), c(length(coef(f)), 2L))
+	expect_true(all(ci[, 1] < c(coef(f)) & c(coef(f)) < ci[, 2]))
 	pr = predict(f)
 	expect_true(length(pr) > 0)
 	expect_equal(length(fitted(f)), 4L)
@@ -616,7 +620,7 @@ test_that("moving positions: the reported object is complete on a bipartite pane
 	skip_on_cran()
 	# the directed object: "moving positions: a small directed panel is fitted by the default route and reported" in
 	# test_lame_dynamic_als_eb.R
-	# a bipartite panel; the interaction has rank min(R_row, R_col) and the larger factor carries zero columns
+	# a bipartite panel; the interaction has rank min(R_row, R_col), the rank fitted
 	db = vsim(n = 24, nb = 16, Tt = 4, mode = "bipartite", seed = 62, mu = -1, R = 1, dyn_uv = TRUE, sigma_uv = 0.4)
 	fb = eb_run(db, mode = "bipartite", R = 1, dynamic_uv = TRUE)
 	expect_true(fb$converged)
@@ -624,9 +628,10 @@ test_that("moving positions: the reported object is complete on a bipartite pane
 	expect_equal(dim(fb$V), c(16L, 1L, 4L))
 	for (t in 1:4) expect_equal(fb$Oarr[, , t], tcrossprod(fb$U[, , t], fb$V[, , t]), ignore_attr = TRUE)
 	f2 = suppressMessages(eb_run(db, mode = "bipartite", R_row = 2, R_col = 1, dynamic_uv = TRUE))
-	expect_equal(dim(f2$U), c(24L, 2L, 4L))
+	# the rank of the interaction is fitted and reported: the same fit
+	expect_equal(c(f2$R_row, f2$R_col), c(1L, 1L))
+	expect_equal(dim(f2$U), c(24L, 1L, 4L))
 	expect_equal(dim(f2$V), c(16L, 1L, 4L))
-	expect_true(all(f2$U[, 2, ] == 0))
 	expect_equal(f2$coefficients, fb$coefficients, tolerance = 1e-6)
 })
 
@@ -797,6 +802,7 @@ test_that("with static effects the dynamic engine with the dyadic correlation is
 		info = paste("truth", cf$dc)
 		expect_true(fit$converged, info = info)
 		th = fit$st$theta
+		th = th / ctx$scale
 		th[1] = th[1] - sum(ctx$centre * th)
 		q = fit$ctx$q; m = fit$ctx$mth
 		se = sqrt(diag(lame:::.lde_report_vcov(fit$ctx, fit$ev$fac$Szi[q + seq_len(m), q + seq_len(m), drop = FALSE])))
@@ -864,14 +870,15 @@ test_that("weakly identified static factors: the dynamic engine tracks the stati
 		fit = lame:::.lde_fit(ctx, max_iter = 600, tol = 1e-6)
 		expect_true(fit$converged, info = paste(cf$mode, cf$seed))
 		th = fit$st$theta
+		th = th / ctx$scale
 		th[1] = th[1] - sum(ctx$centre * th)
 		se = sqrt(diag(lame:::.lde_fac_vcov(fit$ctx, fit$st, fit$ev)$vcov))
-		st = suppressWarnings(suppressMessages(lame:::.ae_run(
+		static_at = function(R) suppressWarnings(suppressMessages(lame:::.ae_run(
 			d$Y,
 			d$X,
 			NULL,
 			NULL,
-			as.integer(cf$R),
+			as.integer(R),
 			"binary",
 			md,
 			sym,
@@ -886,6 +893,11 @@ test_that("weakly identified static factors: the dynamic engine tracks the stati
 			linear_solver = "eigen",
 			multistart = "none"
 		)))
+		st = static_at(cf$R)
+		# a static fit that holds no product at the rank asked for is the fit of a lower rank (R/ame_als_retire.R).
+		# the engine here keeps its rank: where its own product has vanished it is read against the static fit
+		# without factors
+		if (st$R < cf$R && max(abs(fit$st$O)) < 1e-6) st = static_at(0L)
 		info = paste(cf$mode, cf$seed)
 		# coefficients within a third of a posterior standard deviation, standard errors within 12 percent
 		expect_lt(max(abs(th - pop_coef(st)) / pop_se(st)), 0.35, label = paste("z", info))
@@ -915,6 +927,7 @@ test_that("static factors with the logit link are the static estimator's logit f
 	fit = lame:::.lde_fit(ctx, max_iter = 600, tol = 1e-6)
 	expect_true(fit$converged)
 	th = fit$st$theta
+	th = th / ctx$scale
 	th[1] = th[1] - sum(ctx$centre * th)
 	st = suppressWarnings(suppressMessages(lame:::.ae_run(
 		d$Y,

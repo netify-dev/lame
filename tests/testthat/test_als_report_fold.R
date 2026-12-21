@@ -120,21 +120,22 @@ test_that("the gradient of the product's grand mean matches a finite difference"
 })
 
 test_that("a weak product is reported and restores to the same fitted state however often it is asked for", {
-	w = rf_fit(rf_net("directed", "binary", n = 40, R = 1, seed = 3, uv_mean = 0, uv_sd = 0.14))
-	expect_false(lame:::.ae_product_is_withheld(w))
+	# a product below the information threshold that the fit keeps (a weaker one carries no product and leaves)
+	w = rf_fit(rf_net("directed", "binary", n = 40, R = 1, seed = 3, uv_mean = 0, uv_sd = 0.7))
+	expect_identical(w$R, 1L)
+	info = w$eb$variational$information
+	expect_lt(info[["signal_per_loading"]], info[["threshold"]])
 	expect_true(all(is.finite(w$U)) && all(is.finite(w$UVPM)))
 	s = lame:::.ae_product_restore(w)
 	expect_identical(lame:::.ae_product_restore(s), s)
 	r = lame:::.ae_product_restore(w, state = FALSE)
-	# columns without product dropped from the report (.ae_drop_empty_columns) come back in their reported form
-	ref = w; dr = w$eb$retirement$dropped; if (!is.null(dr)) for (k in intersect(c("U", "V", "UVPM"), names(dr))) ref[k] = list(dr[[k]])
-	expect_identical(r[c("coefficients", "a", "b", "U", "V", "UVPM")], ref[c("coefficients", "a", "b", "U", "V", "UVPM")])
+	expect_identical(r[c("coefficients", "a", "b", "U", "V", "UVPM")], w[c("coefficients", "a", "b", "U", "V", "UVPM")])
 })
 
 test_that("bootstrap point estimates are the reported ones", {
 	for (i in which(rf_grid$fam == "normal" & rf_grid$R == 2 & rf_grid$kind != "bipartite")) {
 		f = rf_fits[[i]]
-		b = suppressWarnings(ame_als_bootstrap(f, R = 10, seed = 1, verbose = FALSE))
+		b = suppressWarnings(ame_als_bootstrap(f, R = 40, seed = 1, verbose = FALSE))
 		expect_equal(b$point_est, coef(f), label = rf_label[i])
 		expect_equal(b$point_a, f$a, label = rf_label[i])
 		expect_equal(b$point_U, f$U, label = rf_label[i])

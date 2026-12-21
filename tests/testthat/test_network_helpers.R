@@ -19,7 +19,7 @@ test_that("absdiff, nodematch and nodefactor build the dyadic arrays they docume
 	# the "a" slice counts how many of a dyad's two actors are in "a"
 	expect_equal(f$a[1, 3], 2); expect_equal(f$a[1, 2], 1); expect_equal(f$b[1, 3], 0)
 	expect_named(nodefactor(c("y", "x")), c("x", "y"))
-	expect_error(nodefactor(list(1, 2)), "numeric, factor, or character")
+	expect_error(nodefactor(list(1, 2)), class = "lame_bad_argument")
 })
 
 test_that("as_lame_y converts matrices and numeric data frames and refuses edgelists", {
@@ -64,29 +64,8 @@ test_that("evaluate_heldout scores binary, normal and Poisson cells on the mask 
 	expect_equal(rp$mean_logdens, mean(dpois(c(0, 2, 5), c(1, 2, 4), log = TRUE)))
 	expect_error(evaluate_heldout(1:3, 1:2, rep(TRUE, 3)), "same shape")
 	expect_error(evaluate_heldout(1:3, 1:3, rep(FALSE, 3)), "selects no")
-	expect_warning(r4 <- evaluate_heldout(1:3, 1:3, rep(TRUE, 3), family = "ordinal"), "not handled")
-	expect_identical(r4$n_eval, 3L)
-})
-
-test_that("ame_memory_settings and ame_memory_usage report sizes", {
-	s = suppressMessages(ame_memory_settings(200, R = 2))
-	expect_equal(s$matrix_mb, 8 * 200^2 / 1024^2)
-	expect_equal(s$factor_mb, 8 * 200 * 2 * 2 / 1024^2)
-	expect_equal(s$total_mb, 3 * s$matrix_mb + s$factor_mb)
-	expect_null(s$optimized_mb)
-	expect_match(paste(capture_messages(ame_memory_settings(1200)), collapse = ""), "n > 1000")
-	# the printed total is the returned one
-	for (n in c(50, 200)) {
-		msg = gsub("\\s+", " ", paste(capture_messages(s_n <- ame_memory_settings(n)), collapse = ""))
-		expect_match(msg, paste0("UVPM[^:]*: ", round(s_n$total_mb, 1), " MB"))
-	}
-	fit = structure(list(BETA = matrix(0, 10, 2), YPM = matrix(0, 30, 30), APM = 1:3), class = "ame")
-	u = ame_memory_usage(fit, detailed = FALSE)
-	expect_setequal(u$Component, c("BETA", "YPM", "APM"))
-	expect_identical(u$Component[1], "YPM")
-	expect_equal(u$Bytes[u$Component == "YPM"], as.numeric(object.size(fit$YPM)))
-	expect_match(paste(capture_messages(ame_memory_usage(fit)), collapse = ""), "Predictions")
-	expect_error(ame_memory_usage(), "required")
+	# a family without a scoring rule is refused, never answered with the count alone
+	expect_error(evaluate_heldout(1:3, 1:3, rep(TRUE, 3), family = "ordinal"), class = "lame_bad_argument")
 })
 
 test_that("compact_ame drops empty slots, keeps the class and sparsifies sparse posterior means", {

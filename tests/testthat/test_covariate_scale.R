@@ -31,25 +31,22 @@ test_that("MCMC coefficient draws do not depend on covariate units", {
 	expect_equal(fits[[1]]$intercept, fits[[2]]$intercept, tolerance = 1e-6)
 })
 
-test_that("the ALS route refuses covariates on a very large scale", {
-	d = .scale_panel(1e5)
-	expect_error(
-		suppressMessages(lame(
-			d$Y,
-			Xdyad = d$X,
-			family = "binary",
-			method = "als",
-			verbose = FALSE
-		)),
-		class = "lame_als_covariate_scale"
-	)
-	expect_error(
-		suppressMessages(ame_als(
-			d$Y[[1]],
-			Xdyad = d$X[[1]],
-			family = "binary",
-			verbose = FALSE
-		)),
-		class = "lame_als_covariate_scale"
-	)
+test_that("the fast routes fit a covariate in any unit: the slope is the slope per unit", {
+	skip_on_cran()
+	one = function(sc, fn) {
+		d = .scale_panel(sc)
+		f = if (fn == "lame") {
+			suppressMessages(lame(d$Y, Xdyad = d$X, family = "binary", method = "als", verbose = FALSE))
+		} else suppressMessages(ame_als(d$Y[[1]], Xdyad = d$X[[1]], family = "binary", verbose = FALSE))
+		list(coef = coef(f), se = f$eb$se, fitted = unlist(fitted(f)))
+	}
+	for (fn in c("lame", "ame_als")) {
+		base = one(1, fn)
+		for (sc in c(1e5, 1e10, 1e-8)) {
+			big = one(sc, fn)
+			expect_equal(unname(big$coef * c(1, sc)), unname(base$coef), tolerance = 1e-6, label = paste(fn, sc, "coefficients"))
+			expect_equal(unname(big$se * c(1, sc)), unname(base$se), tolerance = 1e-5, label = paste(fn, sc, "standard errors"))
+			expect_equal(big$fitted, base$fitted, tolerance = 1e-6, label = paste(fn, sc, "fitted probabilities"))
+		}
+	}
 })

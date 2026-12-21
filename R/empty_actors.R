@@ -111,12 +111,23 @@
 	ic <- if (named && !is.null(cn)) {
 		!(cn %in% drop_col)
 	} else if (d[2L] == length(keep_c)) keep_c else rep(TRUE, d[2L])
+	.lame_cut_rows_cols(x, ir, ic)
+}
+
+# x[ri, ci] on the first two margins of a matrix or a 3-d or 4-d array, the other margins kept whole
+.lame_cut_rows_cols <- function(x, ri, ci) {
 	switch(
-		length(d) - 1L,
-		x[ir, ic, drop = FALSE],
-		x[ir, ic, , drop = FALSE],
-		x[ir, ic, , , drop = FALSE]
+		length(dim(x)) - 1L,
+		x[ri, ci, drop = FALSE],
+		x[ri, ci, , drop = FALSE],
+		x[ri, ci, , , drop = FALSE]
 	)
+}
+
+# the periods of a network as a list of matrices: a list stays, a 3-d array is cut along its third
+# dimension, a single matrix is one period
+.lame_period_slices <- function(Y) {
+	if (is.list(Y) && !is.data.frame(Y)) Y else if (length(dim(Y)) == 3L) lapply(seq_len(dim(Y)[3L]), function(t) Y[, , t]) else list(Y)
 }
 
 # a panel input as a list of periods: a list stays, an array is cut along its last dimension
@@ -132,7 +143,7 @@
 
 # the data without the actors that have no observed cell, and their names (NULL when none); Y is one
 # matrix, or a panel as a list of matrices or a 3-d array with Xdyad a list or 4-d array
-.lame_drop_empty_actors <- function(Y, Xdyad, Xrow, Xcol, bip, symmetric, longitudinal) {
+.lame_drop_cell_less_actors <- function(Y, Xdyad, Xrow, Xcol, bip, symmetric, longitudinal) {
 	none <- list(Y = Y, Xdyad = Xdyad, Xrow = Xrow, Xcol = Xcol, dropped = NULL)
 	y_array <- longitudinal && is.array(Y) && !is.list(Y)
 	as_list <- function(x) if (is.list(x) && !is.data.frame(x)) x
@@ -170,10 +181,11 @@
 	n_row <- empty$n_row - length(empty$row)
 	n_col <- empty$n_col - length(empty$col)
 	if (n_row < 3L || n_col < 3L) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"Too few actors have an observed cell to fit the model.",
-			"i" = "{n_row} row and {n_col} column actors have one; at least 3 per mode are needed."
-		))
+			"i" = "{n_row} row and {n_col} column actors have one; at least 3 per mode are needed.",
+			"i" = "Give more observed cells (a tie value that is not {.code NA}, with covariates that are not {.code NA}) so that at least 3 actors on each side have one."
+		), class = "lame_too_few_actors")
 	}
 	# the actors kept in period t, on the rows and on the columns
 	keep_r <- function(t) {
@@ -210,8 +222,124 @@
 	list(Y = Y, Xdyad = Xdyad, Xrow = Xrow, Xcol = Xcol, dropped = dropped)
 }
 
+# the data as every route fits it: without the actors that have no observed cell
+# (.lame_drop_cell_less_actors(); `dropped` names them) and, in a model with an intercept, without the
+# covariates constant over the observed cells (.lame_drop_constant_covariates(); `constant` records them
+# as a fit's `dropped_covariates`)
+.lame_drop_empty_actors <- function(Y, Xdyad, Xrow, Xcol, bip, symmetric, longitudinal, intercept = FALSE) {
+	out <- .lame_drop_cell_less_actors(Y, Xdyad, Xrow, Xcol, bip, symmetric, longitudinal)
+	cc <- .lame_drop_constant_covariates(out$Y, out$Xdyad, out$Xrow, out$Xcol, bip, symmetric, longitudinal, intercept)
+	if (is.null(cc)) return(out)
+	out["Xdyad"] <- list(cc$Xdyad)
+	out["Xrow"] <- list(cc$Xrow)
+	out["Xcol"] <- list(cc$Xcol)
+	out$constant <- cc$constant
+	out
+}
+
+# a covariate constant (and not zero) over the observed cells of every period duplicates the model's
+# intercept: with intercept = TRUE it is dropped before fitting, with one message, and the intercept
+# carries it, so the fit is the fit without it. Returns NULL when none is dropped, else the covariates
+# and `constant`, the record a fit keeps as `dropped_covariates` (.lame_dropped_covariates(): the design
+# names, and per argument the positions dropped among the slices or columns given and their count),
+# which .lame_newdata_drop_covariates() reads
+.lame_drop_constant_covariates <- function(Y, Xdyad, Xrow, Xcol, bip, symmetric, longitudinal, intercept) {
+	if (!isTRUE(intercept)) return(NULL)
+	as_list <- function(x) if (is.list(x) && !is.data.frame(x)) x
+	node <- function(x) if (!is.null(x) && is.null(dim(x))) matrix(x, ncol = 1L, dimnames = list(names(x), NULL)) else x
+	if (longitudinal) {
+		Yl <- .lame_period_list(Y, 3L)
+		Xdl <- .lame_period_list(Xdyad, 4L)
+		Xrl <- lapply(as_list(Xrow), node)
+		Xcl <- lapply(as_list(Xcol), node)
+	} else {
+		Yl <- list(Y)
+		Xdl <- if (!is.null(Xdyad)) list(if (length(dim(Xdyad)) == 2L) array(Xdyad, c(dim(Xdyad), 1L)) else Xdyad)
+		Xrl <- if (!is.null(Xrow)) list(node(Xrow))
+		Xcl <- if (!is.null(Xcol)) list(node(Xcol))
+	}
+	ok <- function(xl, k) {
+		length(xl) == length(Yl) && all(vapply(xl, function(x) (is.numeric(x) || is.logical(x)) && length(dim(x)) == k, logical(1L))) &&
+			length(unique(vapply(xl, function(x) dim(x)[k], integer(1L)))) == 1L
+	}
+	if (!is.list(Yl) || !length(Yl) || !all(vapply(Yl, function(y) length(dim(y)) == 2L, logical(1L)))) return(NULL)
+	if (!ok(Xdl, 3L)) Xdl <- NULL
+	if (!ok(Xrl, 2L)) Xrl <- NULL
+	if (!ok(Xcl, 2L)) Xcl <- NULL
+	if (is.null(Xdl) && is.null(Xrl) && is.null(Xcl)) return(NULL)
+	obs <- lapply(seq_along(Yl), function(t) .lame_covariate_observed_cells(Yl[[t]], Xdl[[t]], Xrl[[t]], Xcl[[t]], bip, symmetric))
+	sym <- isTRUE(symmetric) && !bip
+	# the values a column takes on the observed cells (dyadic) or on the actors with one (node)
+	values <- function(xl, k, j, side) {
+		unlist(lapply(seq_along(xl), function(t) {
+			o <- obs[[t]]
+			if (k == 3L) return(xl[[t]][, , j][o])
+			seen <- if (sym) rowSums(o) > 0 | colSums(o) > 0 else if (side == "row") rowSums(o) > 0 else colSums(o) > 0
+			xl[[t]][seen, j]
+		}), use.names = FALSE)
+	}
+	constant_at <- function(xl, k, side) {
+		if (is.null(xl)) return(integer(0))
+		which(vapply(seq_len(dim(xl[[1L]])[k]), function(j) {
+			v <- as.numeric(values(xl, k, j, side))
+			v <- v[!is.na(v)]
+			length(v) > 0L && v[1L] != 0 && all(abs(v - v[1L]) <= 1e-10 * abs(v[1L]))
+		}, logical(1L)))
+	}
+	hit <- list(Xdyad = constant_at(Xdl, 3L, "dyad"), Xrow = constant_at(Xrl, 2L, "row"), Xcol = constant_at(Xcl, 2L, "col"))
+	hit <- hit[lengths(hit) > 0L]
+	if (!length(hit)) return(NULL)
+	xls <- list(Xdyad = Xdl, Xrow = Xrl, Xcol = Xcl)
+	given <- list(Xdyad = Xdyad, Xrow = Xrow, Xcol = Xcol)
+	labels <- character(0)
+	constant <- list(names = character(0))
+	role <- c(Xdyad = "dyad", Xrow = "row", Xcol = "col")
+	# a covariate named for the intercept and equal to one is the intercept by its own declaration (a
+	# model matrix's first column, the first slice of the shipped YX_bin$X and YX_nrm$X): its effect is
+	# reported under the name it was given, and the message below is for the others
+	declared <- TRUE
+	for (a in names(hit)) {
+		k <- if (a == "Xdyad") 3L else 2L
+		x1 <- xls[[a]][[1L]]
+		nm <- dimnames(x1)[[k]] %||% paste0(a, seq_len(dim(x1)[k]))
+		j <- hit[[a]]
+		ones <- vapply(j, function(jj) {
+			v <- as.numeric(values(xls[[a]], k, jj, role[[a]]))
+			v <- v[!is.na(v)]
+			all(abs(v - 1) <= 1e-10)
+		}, logical(1L))
+		declared <- declared && all(ones & tolower(nm[j]) %in% c("intercept", "(intercept)"))
+		constant$names <- c(constant$names, paste0(nm[j], "_", role[[a]]))
+		constant[[paste0(role[[a]], "_index")]] <- j
+		constant[[paste0("n_", role[[a]])]] <- dim(x1)[k]
+		labels <- c(labels, sprintf("%s (%s)", nm[j], a))
+		keep <- setdiff(seq_len(dim(x1)[k]), j)
+		cut <- function(x) {
+			if (!length(keep)) return(NULL)
+			if (k == 2L) return(x[, keep, drop = FALSE])
+			if (length(dim(x)) == 4L) return(x[, , keep, , drop = FALSE])
+			x[, , keep, drop = FALSE]
+		}
+		x <- given[[a]]
+		given[a] <- list(if (!longitudinal || !is.list(x) || is.data.frame(x)) {
+			if (k == 2L) cut(node(x)) else if (length(dim(x)) == 2L) NULL else cut(x)
+		} else {
+			cx <- lapply(x, function(z) cut(node(z)))
+			if (all(vapply(cx, is.null, logical(1L)))) NULL else cx
+		})
+	}
+	e <- new.env(parent = baseenv())
+	e$labels <- labels
+	if (!declared) cli::cli_inform(c(
+		"i" = "{cli::qty(length(labels))}Covariate{?s} {.val {labels}} {?is/are} constant over the observed cells, so the model's intercept carries {?it/them}: {?it is/they are} dropped and the effect is reported as {.code intercept}.",
+		"i" = "With {.code intercept = FALSE} a constant covariate is the intercept under its own name."
+	), class = "lame_constant_covariate", .envir = e)
+	list(Xdyad = given$Xdyad, Xrow = given$Xrow, Xcol = given$Xcol, constant = constant)
+}
+
 # the fast route's drop: the reduced data, with the actors left out (NULL when none)
 .lame_fast_drop <- function(Y, Xdyad, Xrow, Xcol, mode, symmetric, longitudinal, R) {
+	# the fast routes always fit an intercept
 	bip <- identical(mode, "bipartite")
 	# a covariate missing everywhere is refused first, as in ame() and lame()
 	as_cov <- function(X, dyadic) {
@@ -223,12 +351,12 @@
 		})
 	}
 	.ae_check_all_na_cov(as_cov(Xdyad, TRUE), as_cov(Xrow, FALSE), as_cov(Xcol, FALSE), longitudinal)
-	dropped <- .lame_drop_empty_actors(Y, Xdyad, Xrow, Xcol, bip, symmetric, longitudinal)
+	dropped <- .lame_drop_empty_actors(Y, Xdyad, Xrow, Xcol, bip, symmetric, longitudinal, intercept = TRUE)
 	if (!is.null(dropped$dropped)) {
 		y1 <- if (is.list(dropped$Y)) dropped$Y[[1L]] else dropped$Y
 		n_min <- min(dim(y1)[1:2])
 		if (is.numeric(R) && length(R) == 1L && !is.na(R) && R >= n_min) {
-			cli::cli_abort(
+			.lame_abort(
 				"{.arg R} = {R} must be smaller than the network dimension ({n_min}) once the actors without an observed cell are left out."
 			)
 		}
@@ -236,9 +364,10 @@
 	dropped
 }
 
-# a fit with the actors it left out recorded
-.lame_with_dropped <- function(fit, dropped) {
+# a fit with the actors it left out and the constant covariates it dropped recorded
+.lame_with_dropped <- function(fit, dropped, constant = NULL) {
 	if (!is.null(dropped)) fit$dropped_actors <- dropped
+	if (length(constant)) fit$dropped_covariates <- constant
 	fit
 }
 
@@ -251,24 +380,30 @@
 		)
 	} else dropped
 	k <- length(label)
-	shown <- paste(utils::head(label, 10L), collapse = ", ")
-	more <- if (k > 10L) paste0(" and ", k - 10L, " more") else ""
+	shown <- .lame_names_shown(label)
 	where <- if (longitudinal) " in any period" else ""
 	cli::cli_inform(c(
-		"i" = "{k} actor{?s} with no observed cell{where} left out of the fit: {shown}{more}.",
+		"i" = "{k} actor{?s} with no observed cell{where} left out of the fit: {shown}.",
 		"i" = "The list is in {.code fit$dropped_actors}."
 	))
 	invisible(NULL)
 }
 
+# up to ten names, then a count of the others ("a, b, ... and 3 more")
+.lame_names_shown <- function(x) {
+	k <- length(x)
+	paste0(paste(utils::head(x, 10L), collapse = ", "), if (k > 10L) paste0(" and ", k - 10L, " more") else "")
+}
+
 # the line naming the actors observed on one side only: up to ten names, then a count
 .lame_inform_one_sided <- function(actors, side, longitudinal) {
+	# a network without actor names has none to list
+	actors <- actors[!is.na(actors)]
 	k <- length(actors)
 	if (!k) return(invisible(NULL))
-	shown <- paste(utils::head(actors, 10L), collapse = ", ")
-	more <- if (k > 10L) paste0(" and ", k - 10L, " more") else ""
+	shown <- .lame_names_shown(actors)
 	where <- if (longitudinal) " in every period" else ""
-	cli::cli_inform(c("i" = "{k} actor{?s} observed only as {side}{where}: {shown}{more}."))
+	cli::cli_inform(c("i" = "{k} actor{?s} observed only as {side}{where}: {shown}."))
 	invisible(NULL)
 }
 

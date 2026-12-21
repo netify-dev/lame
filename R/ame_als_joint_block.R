@@ -168,7 +168,7 @@
 	if (bl$bad > 0L) return(list(ok = FALSE))
 	Sch <- J$Hrr - crossprod(J$Bt, bl$Gt)
 	Sch <- (Sch + t(Sch)) / 2
-	Lr <- tryCatch(chol(Sch), error = function(e) NULL)
+	Lr <- tryCatch(chol(Sch), error = .lame_halt_through(function(e) NULL))
 	f <- list(ok = !is.null(Lr), ld1 = bl$ld, Dinv = bl$Dinv, Gt = bl$Gt, Sch = Sch, Lr = Lr)
 	if (!f$ok || !inverse) return(f)
 	k <- J$k
@@ -197,7 +197,7 @@
 	lead <- which(J$r_nat < min(J$l_nat[, -1L]))
 	B0 <- J$Bt[seq.int(1L, by = J$k, length.out = J$n1), lead, drop = FALSE]
 	Sc0 <- J$Hrr[lead, lead, drop = FALSE] - crossprod(B0, B0 / J$D[1L, 1L, ])
-	Lc <- tryCatch(chol((Sc0 + t(Sc0)) / 2), error = function(e) NULL)
+	Lc <- tryCatch(chol((Sc0 + t(Sc0)) / 2), error = .lame_halt_through(function(e) NULL))
 	if (is.null(Lc)) return(NA_real_)
 	p_lead <- diag(Lc)^2
 	p_long <- ae_jb_pivots_cpp(J$D, J$Bt[, lead, drop = FALSE], chol2inv(Lc), J$R)

@@ -164,10 +164,10 @@ test_that("lame() refuses an asymmetric Xdyad slice under symmetric = TRUE and n
 	expect_false(grepl("x_even", msg))
 	expect_match(msg, "period t2")
 	expect_match(msg, "(X + t(X)) / 2", fixed = TRUE)
-	# a slice without a name is named by its position (X2: the name lame() gives it)
+	# a slice without a name is named by its position (Xdyad2: the name every route gives it)
 	X2 = lapply(p$X, function(x) { dimnames(x)[[3]] = NULL; x })
 	e2 = expect_error(fit_panel(p, X = X2), class = "lame_symmetric_xdyad")
-	expect_match(conditionMessage(e2), "X2")
+	expect_match(conditionMessage(e2), "Xdyad2")
 	# two bad slices are both named
 	X3 = p$X; X3[[1]][, , 1] = matrix(rnorm(p$n^2), p$n, p$n)
 	e3 = expect_error(fit_panel(p, X = X3), class = "lame_symmetric_xdyad")
@@ -274,7 +274,7 @@ test_that("a small normal panel that the pair-count bound leaves proper is fitte
 	# the period's own check refuses it, and the refusal of that network carries the count and the remedy
 	expect_match(gsub("[[:space:]]+", " ", conditionMessage(e)), "reciprocal pairs of period 1 outnumber")
 	m = gsub("[[:space:]]+", " ", conditionMessage(e$parent))
-	expect_match(m, "All 5 observed reciprocal pairs"); expect_match(m, "rank at most 3"); expect_match(m, "exceed that rank by 2")
+	expect_match(m, "all 5 reciprocal pairs"); expect_match(m, "at most 3 of their contrasts"); expect_match(m, "exceed that bound by 2")
 	expect_match(m, "symmetric = TRUE"); expect_match(m, "dcor = FALSE")
 })
 
@@ -312,13 +312,13 @@ test_that("lame() applies the propriety bound to the pooled panel", {
 	# the pooled count agrees with the single-network certificate on one period
 	b = lame:::.lame_panel_reciprocity_bound(array(Yc, c(4, 4, 1)), list(array(1, c(4, 4, 1))), TRUE, TRUE, 0L)
 	expect_equal(c(b$pairs, b$rank), c(4, 3))
-	expect_false(b$improper)
+	expect_null(lame:::.lame_reciprocity_refuse(b))
 	b1 = lame:::.lame_panel_reciprocity_bound(array(Y4, c(4, 4, 1)), list(array(1, c(4, 4, 1))), TRUE, TRUE, 0L)
 	expect_equal(c(b1$pairs, b1$rank), c(6, 3))
-	expect_true(b1$improper)
+	expect_error(lame:::.lame_reciprocity_refuse(b1), class = "lame_improper_normal_reciprocity")
 	b2 = lame:::.lame_panel_reciprocity_bound(array(Y4, c(4, 4, 2)), rep(list(array(1, c(4, 4, 1))), 2), TRUE, TRUE, 0L)
 	expect_equal(c(b2$pairs, b2$rank), c(12, 3))
-	expect_true(b2$improper)
+	expect_error(lame:::.lame_reciprocity_refuse(b2), class = "lame_improper_normal_reciprocity")
 	# moving positions and moving coefficients each count per period
 	b3 = lame:::.lame_panel_reciprocity_bound(
 		array(Y4, c(4, 4, 2)),
@@ -412,6 +412,7 @@ test_that("the ALS Gaussian reciprocity check shares the pooled rank count", {
 	prep = function(Tt, X = NULL) list(
 		Yarr = array(Y4, c(4, 4, Tt)),
 		nr = 4L,
+		nc = 4L,
 		Tt = Tt,
 		p_dyad = if (is.null(X)) 0L else dim(X)[3L],
 		X = X
@@ -419,10 +420,10 @@ test_that("the ALS Gaussian reciprocity check shares the pooled rank count", {
 	chk = function(...) lame:::.ae_gauss_check_reciprocity(...)
 	expect_null(chk(prep(1L), 0L))
 	e = expect_error(chk(prep(2L), 0L), class = "lame_improper_normal_reciprocity")
-	expect_match(gsub("[[:space:]]+", " ", conditionMessage(e)), "All 12 observed reciprocal pairs.*bound is 3")
+	expect_match(gsub("[[:space:]]+", " ", conditionMessage(e)), "all 12 reciprocal pairs.*at most 3 of their contrasts")
 	# a factor of rank one absorbs n of the contrasts per fit, not per period
 	expect_null(chk(prep(1L), 1L))
 	X = array(1, c(4, 4, 1, 2)); X[1, 2, 1, 2] = 3
 	e = expect_error(chk(prep(2L, X), 0L), class = "lame_improper_normal_reciprocity")
-	expect_match(gsub("[[:space:]]+", " ", conditionMessage(e)), "bound is 4")
+	expect_match(gsub("[[:space:]]+", " ", conditionMessage(e)), "at most 4 of their contrasts (3 for the actor effects, 1 for the coefficients", fixed = TRUE)
 })

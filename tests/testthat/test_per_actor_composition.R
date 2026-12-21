@@ -41,6 +41,8 @@ test_that('actor-specific predictors retain alignment when composition changes',
 			x = X[[t]][r, c, 1, drop = FALSE];x = matrix(x, length(r), length(c), dimnames = list(r, c))
 			b = colMeans(f$BETA);th = f$theta_actor_mean[if (kind == 'row') r else c, t]
 			expected = b[1] + b[2] * x + outer(f$APM[r], f$BPM[c], '+') + sweep(x, if (kind == 'row') 1 else 2, th, '*')
+			# a panel prediction leaves the self-tie empty, as the data do
+			if (identical(r, c)) diag(expected) = NA
 			expect_equal(predicted[[t]], expected, tolerance = 1e-10)
 			stored = f$EZ[[t]][r, c, drop = FALSE];keep = is.finite(stored)
 			expect_equal(stored[keep], expected[keep], tolerance = 1e-10)

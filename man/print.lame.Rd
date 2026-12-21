@@ -10,12 +10,12 @@
 \item{x}{an object of class "lame"}
 
 \item{compact}{logical: when \code{TRUE} (default), use a compact joint
-table for fits with 2+ dynamic components; set to \code{FALSE} to
-force the per-component long-form display.}
+table for fits with 2+ dynamic components; \code{FALSE} gives one line
+per component.}
 
-\item{digits}{Number of digits to display in the compact table. Default 3.}
+\item{digits}{Number of digits of the printed estimates. Default 3.}
 
-\item{...}{additional arguments (not used)}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 the lame object invisibly
@@ -27,7 +27,7 @@ two or more dynamic effects active simultaneously
 combination), a
 compact joint table summarising the AR(1) hyperparameters of each
 dynamic block is printed instead of a separate paragraph per component.
-Disable the compact mode by passing \code{compact = FALSE}.
+\code{compact = FALSE} gives the long form, one line per dynamic block.
 A fit that stores no posterior draws (\code{max_seconds} elapsed before the
 first stored draw) prints its dimensions and says so.
 }

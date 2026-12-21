@@ -18,7 +18,7 @@
 \item{conf.level}{Confidence level for the interval. Default
 \code{0.95}.}
 
-\item{...}{Ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 Data frame with columns \code{term}, \code{estimate},

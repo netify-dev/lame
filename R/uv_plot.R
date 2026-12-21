@@ -43,7 +43,9 @@
 #' them as panels of one plot. When a side has more than 50 nodes and
 #' \code{show.usernames} is not set, only its 20 nodes with the longest
 #' position vectors in the plotted dimensions are labelled and the rest are
-#' drawn as small light points. The biplot of a bipartite fit rescales the
+#' drawn as small light points; with no side over 50 but more than 50 nodes
+#' in all, the tenth with the longest position vectors are labelled. The
+#' biplot of a bipartite fit rescales the
 #' row positions for display so that their root-mean-square radius equals
 #' that of the column positions, and says so in the caption; directions and
 #' the relative lengths within each side are kept. A symmetric fit
@@ -86,7 +88,7 @@
 #' @param node.size Node size: a numeric value, \code{"degree"} to scale by degree (needs \code{Y}), or \code{"magnitude"} (the default) to scale by the length of each latent vector
 #' @param label.nodes Logical; if TRUE, show node labels (default TRUE)
 #' @param label.size Size of node labels (default 3)
-#' @param show.usernames Which nodes to label: an integer (that many nodes, ranked by latent magnitude when available, else by degree), \code{TRUE} for all, a character vector of actor names, or \code{NULL} for the default
+#' @param show.usernames Which nodes to label: an integer (that many nodes, those with the longest position vectors in the plotted dimensions), \code{TRUE} for all, a character vector of actor names, \code{0} or \code{FALSE} for none, or \code{NULL} for the default
 #' @param sender.color Color for sender/row nodes, and for the nodes of a
 #'        symmetric fit (default "darkred")
 #' @param receiver.color Color for receiver/column nodes (default "darkblue")
@@ -94,10 +96,16 @@
 #'        such as a community. Nodes are coloured by group through the default
 #'        palette and a legend names the groups; add
 #'        \code{ggplot2::scale_colour_manual()} to the plot to set the colours.
+#'        A vector of another length stops with a message.
 #' @param title Optional title for the plot
 #' @param time_point For dynamic UV, which time point to plot (default: last).
 #'                   Can be numeric index or "average" for time-averaged
-#'                   positions (not for the heatmap, which draws one period)
+#'                   positions (not for the heatmap, which draws one period).
+#'                   A message says which is drawn: the last period when
+#'                   \code{time_point} is not given, or the time-averaged
+#'                   positions for \code{"average"} (each actor over the
+#'                   periods it is present in); the caption of the map names
+#'                   the period.
 #' @param plot_type For dynamic UV: "snapshot" (single time), "trajectory" (evolution),
 #'                  "faceted" (grid of time points). For static UV, this is ignored.
 #' @param show_arrows For trajectory plots, whether to show directional arrows
@@ -105,7 +113,8 @@
 #'        \code{plot_type = "trajectory"} plot. Highlighted actors are coloured
 #'        with the ColorBrewer Dark2 palette; all other actors are
 #'        rendered in grey at lower alpha. Ignored for static or snapshot plots.
-#' @return A ggplot2 object that can be further customized
+#' @return A ggplot2 object that can be further customized. A fit without
+#'   latent positions is refused (class \code{lame_no_positions}).
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
 #' @seealso \code{\link{latent_similarity}}, \code{\link{latent_positions}}
 #' @examples
@@ -156,13 +165,44 @@ uv_plot <- function(
 	show_arrows = TRUE,
 	highlight = NULL
 ) {
+	# argument checks (R/check_args.R)
+	if (!is.null(Y)) .chk_network(Y)
+	.chk_matrix(U, periods = TRUE)
+	.chk_matrix(V, periods = TRUE)
+	.chk_strings(row.names, null_ok = TRUE)
+	.chk_strings(col.names, null_ok = TRUE)
+	layout <- .chk_choice(layout)
+	.chk_numbers(dims, lower = 1, whole = TRUE, null_ok = TRUE)
+	nodes <- .chk_choice(nodes)
+	.chk_number(vscale, lower = 0, lower_open = TRUE)
+	.chk_flag(show.edges)
+	.chk_prob(edge.alpha)
+	# a named length-one value is a scalar
+	if (length(node.size) == 1L && is.atomic(node.size)) node.size <- unname(node.size)
+	if (!(identical(node.size, "magnitude") || identical(node.size, "degree") || (.chk_is_number(node.size) && is.finite(node.size) && node.size >= 0))) .chk_fail("node.size", "{.val magnitude}, {.val degree} or a non-negative number", node.size, environment())
+	.chk_flag(label.nodes)
+	.chk_number(label.size, lower = 0)
+	# 0 names no actor, as FALSE does
+	if ((.chk_is_number(show.usernames) && show.usernames == 0) || (!is.null(show.usernames) && is.atomic(show.usernames) && length(show.usernames) == 0L)) show.usernames <- FALSE
+	if (!(is.null(show.usernames) || (is.logical(show.usernames) && length(show.usernames) == 1L && !is.na(show.usernames)) || (is.character(show.usernames) && length(show.usernames) >= 1L && !anyNA(show.usernames)) || (.chk_is_number(show.usernames) && is.finite(show.usernames) && show.usernames >= 1 && show.usernames == round(show.usernames)))) .chk_fail("show.usernames", "{.code NULL}, {.code TRUE}, {.code FALSE}, a whole number of at least 1 or actor names", show.usernames, environment())
+	.chk_colour(sender.color)
+	.chk_colour(receiver.color)
+	.chk_time_point(time_point)
+	# the caption line that names the period a map of moving positions is of
+	shown_period <- NULL
+	plot_type <- .chk_choice(plot_type)
+	.chk_flag(show_arrows)
+	.chk_strings(highlight, null_ok = TRUE, min_len = 0L)
+	# an empty selection highlights nothing
+	if (length(highlight) == 0L) highlight <- NULL
+	if (!is.null(colors) && !(is.atomic(colors) && is.null(dim(colors)) && length(colors) > 0L)) .chk_fail("colors", "{.code NULL} or a vector with one value per drawn node", colors, environment())
 	.lame_require_draws(fit, "uv_plot")
 
-	layout <- match.arg(layout)
-	nodes <- match.arg(nodes)
-	plot_type <- match.arg(plot_type)
+	layout <- .chk_choice(layout)
+	nodes <- .chk_choice(nodes)
+	plot_type <- .chk_choice(plot_type)
 	if (layout == "heatmap" && !is.null(dims)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.code layout = \"heatmap\"} uses every fitted dimension, so it takes no {.arg dims}.",
 			"i" = "Drop {.arg dims}, or use {.code layout = \"circle\"} or {.code \"biplot\"} to draw chosen dimensions."
 		))
@@ -175,33 +215,44 @@ uv_plot <- function(
 
 	if (!is.null(fit)) {
 		if (!inherits(fit, c("ame", "lame", "ame_als"))) {
-			cli::cli_abort("fit must be an object of class 'ame', 'lame' or 'ame_als'")
-		}
-		# an ALS fit with a withheld latent product has no positions to plot
-		if (is.null(U) && .ae_product_is_withheld(fit)) {
-			pw <- fit$eb$product_withheld
-			cli::cli_abort(
-				c(
-					"This fit has no latent positions to plot: the latent product is not identified by the data at rank {pw$rank} ({signif(pw$per_loading, 2)} noise variances of signal per loading, below {pw$threshold}).",
-					"i" = "Compare ranks with {.code fit$eb$product_withheld$log_marginal}, or fit {.fn ame} / {.fn lame} for the posterior of the positions."
-				),
-				class = "lame_product_withheld"
-			)
+			.lame_abort("fit must be an object of class 'ame', 'lame' or 'ame_als'")
 		}
 		# positions factored from the posterior mean products
 		fit <- .lame_positions(fit)
 		is_sym <- isTRUE(fit$symmetric)
 		# the similarity heatmap is defined for symmetric fits; the maps are not
 		if (is_sym && nodes != "both" && layout != "heatmap") .uv_abort_symmetric_nodes(nodes)
+		# positions given next to a fit replace the fit's own, actor for actor and dimension for dimension
+		for (side in c("U", "V")) {
+			given <- get(side, inherits = FALSE)
+			own <- fit[[side]]
+			if (!is.null(given) && !is.null(own) && !identical(as.integer(dim(given)[1:2]), as.integer(dim(own)[1:2]))) {
+				.lame_abort(c(
+					"{.arg {side}} must have the shape of the fit's {.code {side}} ({paste(dim(own)[1:2], collapse = ' x ')}).",
+					"x" = "It is {paste(dim(given), collapse = ' x ')}."
+				), class = "lame_bad_argument")
+			}
+		}
 		if (is.null(U)) U <- fit$U
 		if (is.null(V)) V <- fit[["V"]]
 		# symmetric fits store U and L only; plot one latent space with V = U
 		if (is_sym && is.null(V) && !is.null(U)) V <- U
+		# positions given for one side need the fit's positions of the other
+		if (user_uv && xor(is.null(U), is.null(V))) {
+			.lame_abort(c(
+				"{.arg {if (is.null(U)) 'V' else 'U'}} was given, but the fit has no {.code {if (is.null(U)) 'U' else 'V'}} to pair it with.",
+				"i" = "Give both {.arg U} and {.arg V}."
+			), class = "lame_bad_argument")
+		}
+		# positions given next to a fit have the form of the fit's other side
+		if (user_uv && !is.null(U) && !is.null(V) && length(dim(U)) != length(dim(V))) {
+			.lame_abort(c(
+				"{.arg U} and {.arg V} must have the same form: both n x R matrices, or both n x R x T arrays for moving positions.",
+				"x" = "One has {length(dim(U))} dimensions and the other {length(dim(V))}."
+			), class = "lame_bad_argument")
+		}
 		if (is.null(U)) {
-			cli::cli_abort(c(
-				"This fit has no latent positions to plot.",
-				"i" = "It was fitted with {.code R = 0}, or with a one-sided bipartite rank, which drops the multiplicative term."
-			))
+			.refuse_no_positions("plot")
 		}
 		if (layout == "heatmap" && NCOL(U) > 0L) {
 			h_fit <- if (user_uv) .uv_matrix_fit(U, V, row.names, col.names) else fit
@@ -232,77 +283,27 @@ uv_plot <- function(
 					symmetric = is_sym
 				))
 			}
-			n_times <- dim(U)[3]
-			if (is.null(time_point)) {
-				time_point <- n_times
-				cli::cli_inform(c(
-					"i" = "Detected dynamic UV effects",
-					"*" = "Using last time point for visualization"
-				))
-			}
-			if (time_point == "average") {
-				U <- apply(U, c(1, 2), mean)
-				if (!is.null(V) && length(dim(V)) == 3) V <- apply(V, c(1, 2), mean)
-				cli::cli_inform("Using time-averaged positions")
-			} else {
-				# keep the n x R shape and actor names when slicing a period
-				dU <- dim(U)
-				U <- matrix(
-					U[, , time_point],
-					nrow = dU[1],
-					ncol = dU[2],
-					dimnames = list(dimnames(U)[[1]], NULL)
-				)
-				if (!is.null(V) && length(dim(V)) == 3) {
-					dV <- dim(V)
-					V <- matrix(
-						V[, , time_point],
-						nrow = dV[1],
-						ncol = dV[2],
-						dimnames = list(dimnames(V)[[1]], NULL)
-					)
-				}
-			}
+			snap <- .uv_snapshot_period(U, V, time_point)
+			U <- snap$U
+			V <- snap$V
+			shown_period <- snap$shown
 		} else if (!user_uv) {
 			st <- .lame_dim_strength(fit)
 		}
-		if (is.null(Y)) {
-			if (!is.null(fit$Y)) {
-				Y <- fit$Y
-			} else if (!is.null(fit$YPM)) {
-				Y <- fit$YPM
-			}
-			if (is.list(Y)) {
-				if (length(Y) > 0) {
-					Y_avg <- Y[[1]]
-					if (length(Y) > 1) {
-						for (t in 2:length(Y)) {
-							Y_avg <- Y_avg + Y[[t]]
-						}
-						Y_avg <- Y_avg / length(Y)
-					}
-					Y <- Y_avg
-				}
-			} else if (length(dim(Y)) == 3) {
-				Y <- apply(Y, c(1, 2), mean, na.rm = TRUE)
-			}
-		}
+		if (is.null(Y)) Y <- .uv_fit_network(fit)
 	}
 
 
-	# null or zero-size factors mean no latent space
+	# null or zero-size factors mean no latent space (a rank-0 fit stores none; a two-mode rank-0 fit
+	# saved by an earlier version holds placeholder positions)
 	.uv_empty <- function(M) is.null(M) || NCOL(M) == 0L || NROW(M) == 0L
+	rr <- if (!is.null(fit)) c(fit[["R_row", exact = TRUE]], fit[["R_col", exact = TRUE]])
+	if (length(rr) == 2L && is.numeric(rr) && all(rr == 0)) U <- V <- NULL
 	if (.uv_empty(U) && .uv_empty(V)) {
-		if (!is.null(fit)) {
-			# an R = 0 fit has no latent space, so no SVD of the data is used
-			cli::cli_abort(paste0(
-				"This fit has no multiplicative effects (R = 0); there is no ",
-				"estimated latent space to plot. Refit with R > 0, or use ",
-				"ab_plot() for the additive effects."
-			))
-		}
+		# an R = 0 fit has no latent space, so no SVD of the data is used
+		if (!is.null(fit)) .refuse_no_positions("plot")
 		if (is.null(Y)) {
-			cli::cli_abort("Must provide either a fit object with U and V, or a Y matrix to compute factors")
+			.lame_abort("Must provide either a fit object with U and V, or a Y matrix to compute factors")
 		}
 		Y_centered <- Y - mean(Y, na.rm = TRUE)
 		Y_centered[is.na(Y_centered)] <- 0
@@ -332,11 +333,18 @@ uv_plot <- function(
 		col.names <- rownames(V)
 		if (is.null(col.names)) col.names <- paste0(if (is_bip) "C" else "R", 1:n_col)
 	}
+	if (length(row.names) != n_row || length(col.names) != n_col) {
+		bad_nm <- if (length(row.names) != n_row) "row.names" else "col.names"
+		.lame_abort(c(
+			"{.arg {bad_nm}} must have one name per {if (bad_nm == 'row.names') 'row' else 'column'} actor ({if (bad_nm == 'row.names') n_row else n_col}).",
+			"x" = "It has length {length(if (bad_nm == 'row.names') row.names else col.names)}."
+		), class = "lame_bad_argument")
+	}
 	show_row <- nodes != "col"
 	# a symmetric fit has one set of positions, drawn once
 	show_col <- nodes != "row" && !is_sym
 	if (show.edges && !is.null(Y) && nodes != "both") {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"Edges join row and column nodes, so {.arg show.edges} needs both sides.",
 			"i" = "Use {.code nodes = \"both\"}, or drop {.arg show.edges}."
 		))
@@ -379,7 +387,7 @@ uv_plot <- function(
 	side <- c(rep("row", n_row), rep("col", n_col))
 	node_base <- data.frame(
 		name = c(row.names, col.names),
-		type = factor(c(rep(row_type_label, n_row), rep(col_type_label, n_col))),
+		type = .lame_name_factor(c(rep(row_type_label, n_row), rep(col_type_label, n_col))),
 		label = "",
 		stringsAsFactors = FALSE
 	)
@@ -395,8 +403,10 @@ uv_plot <- function(
 
 	if (!is.null(colors)) {
 		if (length(colors) != nrow(node_base)) {
-			cli::cli_warn("Length of colors doesn't match number of nodes, ignoring colors")
-			colors <- NULL
+			.lame_abort(c(
+				"{.arg colors} must have one value per drawn node ({nrow(node_base)}).",
+				"x" = "It has length {length(colors)}."
+			), class = "lame_bad_argument")
 		} else {
 			node_base$color <- colors
 		}
@@ -405,56 +415,10 @@ uv_plot <- function(
 	# a side over 50 nodes shows its 20 strongest; the rest are light points
 	side_n <- table(factor(side, levels = c("row", "col")))
 	large <- names(side_n)[side_n > 50]
-	faint <- rep(FALSE, nrow(node_base))
 	auto_large <- is.null(show.usernames) && length(large) > 0L
-	if (auto_large) {
-		for (s in large) {
-			idx <- which(side == s)
-			top <- idx[order(strength[idx], decreasing = TRUE)[seq_len(20L)]]
-			faint[setdiff(idx, top)] <- TRUE
-		}
-	}
+	faint <- .uv_faint_nodes(side, strength, large, auto_large)
 
-	if (label.nodes || !is.null(show.usernames)) {
-		if (!is.null(show.usernames)) {
-			if (is.logical(show.usernames) && show.usernames) {
-				node_base$label <- node_base$name
-			} else if (is.character(show.usernames)) {
-				node_base$label <- ifelse(
-					node_base$name %in% show.usernames,
-					node_base$name,
-					""
-				)
-			} else if (is.numeric(show.usernames)) {
-				n_top <- min(show.usernames, nrow(node_base))
-				if (layout == "circle") {
-					top_indices <- order(strength, decreasing = TRUE)[1:n_top]
-				} else if (!is.null(degree)) {
-					top_indices <- order(degree, decreasing = TRUE)[1:n_top]
-				} else {
-					top_indices <- 1:n_top
-				}
-				node_base$label <- ifelse(
-					seq_len(nrow(node_base)) %in% top_indices,
-					node_base$name,
-					""
-				)
-			}
-		} else if (auto_large) {
-			node_base$label <- ifelse(faint, "", node_base$name)
-		} else if (label.nodes) {
-			if (nrow(node_base) <= 50) {
-				node_base$label <- node_base$name
-			} else {
-				if (!is.null(degree)) {
-					top_nodes <- degree >= quantile(degree, 0.9)
-					node_base$label <- ifelse(top_nodes, node_base$name, "")
-				} else {
-					node_base$label <- ""
-				}
-			}
-		}
-	}
+	node_base$label <- .uv_node_labels(node_base, strength, faint, label.nodes, show.usernames, auto_large)
 
 	# coordinates of every panel
 	panel_names <- vapply(panels, function(pr) .uv_panel_name(pr, st), character(1))
@@ -523,25 +487,8 @@ uv_plot <- function(
 	}
 
 	if (show.edges && !is.null(Y)) {
-		ij <- which(!is.na(Y) & Y > 0, arr.ind = TRUE)
-		ij <- ij[order(ij[, 1], ij[, 2]), , drop = FALSE]
-		# a symmetric tie joins two drawn nodes and is drawn once
-		if (is_sym) ij <- ij[ij[, 1] < ij[, 2], , drop = FALSE]
-		to_off <- if (is_sym) 0L else n_row
-		if (nrow(ij) > 0) {
-			n_nodes <- if (is_sym) n_row else n_row + n_col
-			edge_data <- do.call(rbind, lapply(seq_along(panels), function(i) {
-				off <- (i - 1L) * n_nodes
-				out <- data.frame(
-					x = node_data$x[off + ij[, 1]],
-					y = node_data$y[off + ij[, 1]],
-					xend = node_data$x[off + to_off + ij[, 2]],
-					yend = node_data$y[off + to_off + ij[, 2]],
-					weight = Y[ij]
-				)
-				if (multi) out$panel <- factor(panel_names[i], levels = panel_names)
-				out
-			}))
+		edge_data <- .uv_edge_data(Y, node_data, panels, panel_names, multi, is_sym, n_row, n_col)
+		if (!is.null(edge_data) && nrow(edge_data) > 0) {
 			p <- p + ggplot2::geom_segment(
 				data = edge_data,
 				ggplot2::aes(x = x, y = y, xend = xend, yend = yend),
@@ -551,7 +498,12 @@ uv_plot <- function(
 		}
 	}
 
-	point_data <- if (any(faint_all)) node_data[!faint_all, , drop = FALSE]
+	# an actor without a position in a panel (absent from that period under changing composition) is
+	# left out of that panel's points and labels; the ties above were placed by row, before this
+	placed <- is.finite(node_data$x) & is.finite(node_data$y)
+	node_data <- node_data[placed, , drop = FALSE]
+	faint_all <- faint_all[placed]
+	point_data <- if (any(faint_all)) node_data[!faint_all, , drop = FALSE] else node_data
 	if (any(faint_all)) {
 		faint_data <- node_data[faint_all, , drop = FALSE]
 		p <- p + ggplot2::geom_point(
@@ -608,6 +560,43 @@ uv_plot <- function(
 		}
 	}
 
+	p <- .uv_plot_finish(p, node_data, multi, k, dims, st, layout, rescaled, title, shown_period)
+
+	return(p)
+}
+
+# the ties of Y between the drawn nodes of each panel (one row per tie and panel, a symmetric tie
+# once), from the node coordinates node_data; ties of an actor without a position in a panel are
+# left out. NULL when Y has no tie
+.uv_edge_data <- function(Y, node_data, panels, panel_names, multi, is_sym, n_row, n_col) {
+	ij <- which(!is.na(Y) & Y > 0, arr.ind = TRUE)
+	ij <- ij[order(ij[, 1], ij[, 2]), , drop = FALSE]
+	# a symmetric tie joins two drawn nodes and is drawn once
+	if (is_sym) ij <- ij[ij[, 1] < ij[, 2], , drop = FALSE]
+	to_off <- if (is_sym) 0L else n_row
+	if (nrow(ij) > 0) {
+		n_nodes <- if (is_sym) n_row else n_row + n_col
+		edge_data <- do.call(rbind, lapply(seq_along(panels), function(i) {
+			off <- (i - 1L) * n_nodes
+			out <- data.frame(
+				x = node_data$x[off + ij[, 1]],
+				y = node_data$y[off + ij[, 1]],
+				xend = node_data$x[off + to_off + ij[, 2]],
+				yend = node_data$y[off + to_off + ij[, 2]],
+				weight = Y[ij]
+			)
+			if (multi) out$panel <- factor(panel_names[i], levels = panel_names)
+			out
+		}))
+		# a tie of an actor without a position in the panel (absent under changing composition)
+		# has no end to draw, and is left out
+		edge_data <- edge_data[stats::complete.cases(edge_data[c("x", "y", "xend", "yend")]), , drop = FALSE]
+	}
+	if (nrow(ij) > 0) edge_data else NULL
+}
+
+# the theme, panel strips or axis titles, aspect, caption and title of a uv_plot() map
+.uv_plot_finish <- function(p, node_data, multi, k, dims, st, layout, rescaled, title, shown_period = NULL) {
 	p <- p +
 		ggplot2::scale_size_continuous(range = c(2, 6), guide = "none") +
 		ggplot2::theme_bw() +
@@ -642,18 +631,11 @@ uv_plot <- function(
 	}
 	# a biplot keeps one unit on both axes; a narrow side of the cloud is widened to at least 3/4 of the
 	# other so that the panel leaves room for the labels
-	if (layout == "biplot" && nrow(node_data) > 0L) {
-		xr <- range(node_data$x, finite = TRUE)
-		yr <- range(node_data$y, finite = TRUE)
-		span <- max(diff(xr), diff(yr))
-		if (is.finite(span) && span > 0) {
-			widen <- function(r) mean(r) + c(-1, 1) * max(diff(r), 0.75 * span) / 2
-			p <- p + ggplot2::expand_limits(x = widen(xr), y = widen(yr))
-		}
-	}
+	if (nrow(node_data) > 0L) p <- p + .lame_aspect_limits(node_data$x, node_data$y)
 	p <- p + ggplot2::coord_fixed(clip = "off")
 
 	caption <- c(
+		shown_period,
 		.uv_dims_caption(dims, k, st),
 		if (rescaled) "Row positions rescaled for display."
 	)
@@ -666,8 +648,130 @@ uv_plot <- function(
 	} else {
 		p <- p + ggplot2::ggtitle("Multiplicative effects (biplot)")
 	}
+	p
+}
 
-	return(p)
+# the positions of one period of moving positions for a snapshot: period time_point (by number or
+# name; the last period when NULL) or the time average ("average"), as n x R matrices (list U, V)
+.uv_snapshot_period <- function(U, V, time_point) {
+	n_times <- dim(U)[3]
+	if (is.null(time_point)) {
+		time_point <- n_times
+		cli::cli_inform(c(
+			"i" = "Detected dynamic UV effects",
+			"*" = "Using last time point for visualization"
+		))
+	}
+	tp_names <- dimnames(U)[[3]]
+	tp_ok <- identical(time_point, "average") ||
+		(is.numeric(time_point) && time_point <= n_times) ||
+		(is.character(time_point) && time_point %in% tp_names)
+	if (!tp_ok) {
+		.lame_abort(c(
+			"{.arg time_point} must be a period from 1 to {n_times}{if (length(tp_names)) ', a period name' else ''} or {.val average}.",
+			"x" = "It is {.val {time_point}}."
+		), class = "lame_bad_argument")
+	}
+	if (time_point == "average") {
+		# over the periods an actor is present in (an actor absent from a period has no position there)
+		avg <- function(A) {
+			m <- apply(A, c(1, 2), mean, na.rm = TRUE)
+			m[is.nan(m)] <- NA_real_
+			m
+		}
+		U <- avg(U)
+		if (!is.null(V) && length(dim(V)) == 3) V <- avg(V)
+		cli::cli_inform("Using time-averaged positions")
+		shown <- "Positions averaged over the periods."
+	} else {
+		shown <- paste0("Positions at period ", if (is.numeric(time_point) && length(tp_names)) tp_names[time_point] else time_point, ".")
+		# keep the n x R shape and actor names when slicing a period
+		U <- .uv_period_slice(U, time_point)
+		if (!is.null(V) && length(dim(V)) == 3) {
+			V <- .uv_period_slice(V, time_point)
+		}
+	}
+	# `shown`: the line of the caption that says which period the map is of
+	list(U = U, V = V, shown = shown)
+}
+
+# the network drawn behind the positions when none is given: the fit's Y (else YPM), averaged over
+# the periods of a panel
+.uv_fit_network <- function(fit) {
+	Y <- NULL
+	if (!is.null(fit$Y)) {
+		Y <- fit$Y
+	} else if (!is.null(fit$YPM)) {
+		Y <- fit$YPM
+	}
+	if (is.list(Y)) {
+		if (length(Y) > 0) {
+			Y_avg <- Y[[1]]
+			if (length(Y) > 1) {
+				for (t in 2:length(Y)) {
+					Y_avg <- Y_avg + Y[[t]]
+				}
+				Y_avg <- Y_avg / length(Y)
+			}
+			Y <- Y_avg
+		}
+	} else if (length(dim(Y)) == 3) {
+		Y <- apply(Y, c(1, 2), mean, na.rm = TRUE)
+	}
+	Y
+}
+
+# the nodes drawn as light points: on a side of over 50 nodes (`large`), all but its 20 with the
+# longest position vectors, when show.usernames is not given (auto_large)
+.uv_faint_nodes <- function(side, strength, large, auto_large) {
+	faint <- rep(FALSE, length(side))
+	if (auto_large) {
+		for (s in large) {
+			idx <- which(side == s)
+			top <- idx[order(strength[idx], decreasing = TRUE)[seq_len(20L)]]
+			faint[setdiff(idx, top)] <- TRUE
+		}
+	}
+	faint
+}
+
+# the label of each drawn node: the names asked for by show.usernames (all, those named, or that many
+# with the longest position vectors), else the strong nodes of a large side, else under label.nodes
+# every node, or the tenth with the longest vectors when there are over 50; "" for an unlabelled node
+.uv_node_labels <- function(node_base, strength, faint, label.nodes, show.usernames, auto_large) {
+	if (label.nodes || !is.null(show.usernames)) {
+		if (!is.null(show.usernames)) {
+			if (is.logical(show.usernames) && show.usernames) {
+				node_base$label <- node_base$name
+			} else if (is.character(show.usernames)) {
+				node_base$label <- ifelse(
+					node_base$name %in% show.usernames,
+					node_base$name,
+					""
+				)
+			} else if (is.numeric(show.usernames)) {
+				# that many nodes with the longest position vectors in the plotted dimensions
+				n_top <- min(show.usernames, nrow(node_base))
+				top_indices <- order(strength, decreasing = TRUE)[seq_len(n_top)]
+				node_base$label <- ifelse(
+					seq_len(nrow(node_base)) %in% top_indices,
+					node_base$name,
+					""
+				)
+			}
+		} else if (auto_large) {
+			node_base$label <- ifelse(faint, "", node_base$name)
+		} else if (label.nodes) {
+			if (nrow(node_base) <= 50) {
+				node_base$label <- node_base$name
+			} else {
+				# more than 50 nodes in all: the tenth with the longest position vectors
+				top_nodes <- strength >= quantile(strength, 0.9)
+				node_base$label <- ifelse(top_nodes, node_base$name, "")
+			}
+		}
+	}
+	node_base$label
 }
 
 # circle coordinates of two latent columns: directions on the unit circle for
@@ -708,20 +812,20 @@ uv_plot <- function(
 	ok <- is.numeric(dims) && length(dims) >= 1L && all(is.finite(dims)) &&
 		all(dims == round(dims)) && !anyDuplicated(dims)
 	if (!ok || any(dims < 1) || any(dims > k)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.arg dims} must be distinct whole numbers between 1 and {k}: this fit has {rank_say}.",
 			"x" = "You supplied {.code dims = {deparse(dims)}}."
-		))
+		), class = "lame_bad_argument")
 	}
 	dims <- as.integer(dims)
 	if (length(dims) > 4L) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.fn uv_plot} draws at most four dimensions at once (every pair as a panel); you asked for {length(dims)}.",
 			"i" = "Pick up to four, e.g. {.code dims = 1:4}, or use {.code layout = \"heatmap\"}, which uses all {k} dimensions."
 		))
 	}
 	if (dynamic && length(dims) != min(2L, k)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"A fit with dynamic positions is drawn one plane at a time: give {.arg dims} exactly two values, e.g. {.code dims = c(1, 3)}.",
 			"i" = "This fit has {rank_say}."
 		))
@@ -729,18 +833,30 @@ uv_plot <- function(
 	dims
 }
 
+# period `time_point` of an n x R x T array of positions as an n x R matrix, keeping the actor names
+# (a rank-1 slice stays a column)
+.uv_period_slice <- function(U, time_point) {
+	dU <- dim(U)
+	matrix(
+		U[, , time_point],
+		nrow = dU[1],
+		ncol = dU[2],
+		dimnames = list(dimnames(U)[[1]], NULL)
+	)
+}
+
 # axis label of a dimension, with its share of the latent product when known
-.uv_dim_label <- function(d, st) {
-	if (is.null(st) || !is.finite(st$share[d])) return(paste("Dimension", d))
-	sprintf("Dimension %d (%s%% of latent product)", d, formatC(100 * st$share[d], format = "f", digits = 0))
+.uv_dim_label <- function(d, st) .uv_dim_text(d, st, "Dimension", " of latent product")
+
+# "<word> d", with the share of dimension d in the latent product when known: "<word> d (s%<suffix>)"
+.uv_dim_text <- function(d, st, word, suffix) {
+	if (is.null(st) || !is.finite(st$share[d])) return(paste(word, d))
+	sprintf("%s %d (%s%%%s)", word, d, formatC(100 * st$share[d], format = "f", digits = 0), suffix)
 }
 
 # strip label of a panel: the across and up dimensions
 .uv_panel_name <- function(pr, st) {
-	short <- function(d) {
-		if (is.null(st) || !is.finite(st$share[d])) return(paste("dimension", d))
-		sprintf("dimension %d (%s%%)", d, formatC(100 * st$share[d], format = "f", digits = 0))
-	}
+	short <- function(d) .uv_dim_text(d, st, "dimension", "")
 	if (length(pr) == 1L) return(paste0("D", substring(short(pr[1]), 2L)))
 	paste0("Across: ", short(pr[1]), "; up: ", short(pr[2]))
 }
@@ -778,7 +894,7 @@ uv_plot <- function(
 
 # a symmetric fit has one set of positions
 .uv_abort_symmetric_nodes <- function(nodes) {
-	cli::cli_abort(c(
+	.lame_abort(c(
 		"A symmetric fit has one set of positions, so {.arg nodes} takes only {.val both}; you supplied {.val {nodes}}.",
 		"i" = "Drop {.arg nodes}, or use {.code layout = \"heatmap\"} with {.code nodes = \"row\"} for the similarity of its nodes."
 	))
@@ -810,7 +926,7 @@ uv_plot <- function(
 # nodes (latent_similarity), or the latent product of rows against columns
 .uv_heatmap <- function(fit, nodes, time_point, plot_type, title) {
 	if (plot_type != "snapshot") {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.code layout = \"heatmap\"} draws one period, so it takes only {.code plot_type = \"snapshot\"}.",
 			"i" = "Choose the period with {.arg time_point}."
 		))
@@ -836,7 +952,7 @@ uv_plot <- function(
 		if (n_side > cap) {
 			other <- if (nodes == "row") "col" else "row"
 			n_other <- if (nodes == "row") nrow(parts$V) else nrow(parts$U)
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"The {nodes} side ({side_lab[[nodes]]}) has {format(n_side, big.mark = ',')} nodes; the similarity heatmap draws at most {format(cap, big.mark = ',')}.",
 				"i" = "Use {.code nodes = \"{other}\"} ({format(n_other, big.mark = ',')} {side_lab[[other]]}), or {.code nodes = \"both\"} for the latent product of rows against columns."
 			))
@@ -852,15 +968,8 @@ uv_plot <- function(
 		is_weak <- nm %in% weak
 		S_plot[is_weak, ] <- NA
 		S_plot[, is_weak] <- NA
-		pos <- integer(n)
-		pos[ord] <- seq_len(n)
-		heat_data <- data.frame(
-			x = pos[rep(seq_len(n), each = n)],
-			y = pos[rep(seq_len(n), times = n)],
-			fill_value = as.vector(S_plot)
-		)
-		p <- ggplot2::ggplot(heat_data, ggplot2::aes(x = x, y = y, fill = fill_value))
-		p <- p + ggplot2::geom_raster()
+		pos <- .uv_heat_positions(ord, n)
+		p <- .uv_heat_raster(pos, pos, S_plot)
 		p <- p + ggplot2::scale_fill_gradient2(
 			low = div_low,
 			mid = "white",
@@ -922,22 +1031,14 @@ uv_plot <- function(
 	co <- side_order(V, "col")
 	n_r <- nrow(P)
 	n_c <- ncol(P)
-	r_pos <- integer(n_r)
-	r_pos[ro$ord] <- seq_len(n_r)
-	c_pos <- integer(n_c)
-	c_pos[co$ord] <- seq_len(n_c)
-	heat_data <- data.frame(
-		x = c_pos[rep(seq_len(n_c), each = n_r)],
-		y = r_pos[rep(seq_len(n_r), times = n_c)],
-		fill_value = as.vector(P)
-	)
+	r_pos <- .uv_heat_positions(ro$ord, n_r)
+	c_pos <- .uv_heat_positions(co$ord, n_c)
 	lim <- max(abs(P), na.rm = TRUE)
 	if (!is.finite(lim) || lim == 0) lim <- 1
 	is_sym <- isTRUE(fit$symmetric)
 	row_lab <- if (is_bip) "Row actors" else if (is_sym) "Actors" else "Senders"
 	col_lab <- if (is_bip) "Column actors" else if (is_sym) "Actors" else "Receivers"
-	p <- ggplot2::ggplot(heat_data, ggplot2::aes(x = x, y = y, fill = fill_value))
-	p <- p + ggplot2::geom_raster()
+	p <- .uv_heat_raster(c_pos, r_pos, P)
 	p <- p + ggplot2::scale_fill_gradient2(
 		low = div_low,
 		mid = "white",
@@ -969,6 +1070,27 @@ uv_plot <- function(
 		}
 	)
 	.uv_heat_theme(p, n_c)
+}
+
+# the place of each item in the order `ord` of n items
+.uv_heat_positions <- function(ord, n) {
+	pos <- integer(n)
+	pos[ord] <- seq_len(n)
+	pos
+}
+
+# raster of the matrix `values` (rows on y, columns on x), each cell at the places x_pos of its column
+# and y_pos of its row
+.uv_heat_raster <- function(x_pos, y_pos, values) {
+	n_x <- length(x_pos)
+	n_y <- length(y_pos)
+	heat_data <- data.frame(
+		x = x_pos[rep(seq_len(n_x), each = n_y)],
+		y = y_pos[rep(seq_len(n_y), times = n_x)],
+		fill_value = as.vector(values)
+	)
+	p <- ggplot2::ggplot(heat_data, ggplot2::aes(x = x, y = y, fill = fill_value))
+	p + ggplot2::geom_raster()
 }
 
 # heatmap axes: names on a side with at most 60 nodes, else only its order
@@ -1109,16 +1231,13 @@ uv_plot_dynamic_internal <- function(
 					color = if (!is.null(highlight)) highlight else node,
 					linetype = type
 				),
-				alpha = if (!is.null(highlight)) 0.4 else 0.5
+				alpha = if (!is.null(highlight)) 0.4 else 0.5,
+				# a period without an actor's position breaks its path; leading and trailing ones are dropped
+				na.rm = TRUE
 			) +
-			ggplot2::theme_bw() +
-			ggplot2::theme(
-				panel.border = ggplot2::element_blank(),
-				plot.caption = ggplot2::element_text(hjust = 0),
-				axis.ticks = ggplot2::element_blank(),
-				legend.position = "top"
-			) +
+			.plot_base_theme() +
 			ggplot2::coord_fixed(clip = "off") +
+			.lame_aspect_limits(traj_data$x, traj_data$y) +
 			ggplot2::labs(
 				x = x_lab,
 				y = y_lab,
@@ -1126,6 +1245,15 @@ uv_plot_dynamic_internal <- function(
 				linetype = type_title,
 				shape = type_title
 			)
+		# one unit on both axes, as in the biplot: a narrow side is widened to 3/4 of the other, so
+		# positions shrunk to (nearly) zero on one axis still leave a panel to draw in
+		xr <- range(traj_data$x, finite = TRUE)
+		yr <- range(traj_data$y, finite = TRUE)
+		span <- max(diff(xr), diff(yr))
+		if (is.finite(span) && span > 0) {
+			widen <- function(r) mean(r) + c(-1, 1) * max(diff(r), 0.75 * span) / 2
+			p <- p + ggplot2::expand_limits(x = widen(xr), y = widen(yr))
+		}
 		if (symmetric) p <- p + ggplot2::guides(linetype = "none", shape = "none")
 		if (!is.null(caption)) p <- p + ggplot2::labs(caption = caption)
 		if (!is.null(highlight)) {
@@ -1134,11 +1262,22 @@ uv_plot_dynamic_internal <- function(
 			p <- p + ggplot2::scale_colour_manual(values = dark2[seq_len(n_actors)])
 		}
 
+		# each actor's first and last period with a position (under changing composition an actor
+		# can be absent at either end), and the move between its last two
+		seen <- traj_data[is.finite(traj_data$x) & is.finite(traj_data$y), ]
+		# grouped by actor and side in the order they come, by their place and not by their text: a radix
+		# order of names read from a file (accented, encoding not declared) stops with R's error
+		seen <- seen[order(match(seen$node, unique(seen$node)), match(seen$type, unique(seen$type)), seen$time), ]
+		key <- paste(seen$node, seen$type, sep = "\r")
+		start_data <- seen[!duplicated(key), ]
+		end_data <- seen[!duplicated(key, fromLast = TRUE), ]
 		if (show_arrows) {
-			arrow_data <- traj_data[traj_data$time == n_times, ]
-			prev_data <- traj_data[traj_data$time == n_times - 1, ]
-			arrow_data$x_prev <- prev_data$x
-			arrow_data$y_prev <- prev_data$y
+			last <- !duplicated(key, fromLast = TRUE)
+			before <- c(last[-1L], FALSE) & c(key[-1L], "") == key
+			arrow_data <- seen[last & key %in% key[before], ]
+			prev_data <- seen[before, ]
+			arrow_data$x_prev <- prev_data$x[match(paste(arrow_data$node, arrow_data$type, sep = "\r"), key[before])]
+			arrow_data$y_prev <- prev_data$y[match(paste(arrow_data$node, arrow_data$type, sep = "\r"), key[before])]
 
 			p <- p + ggplot2::geom_segment(
 				data = arrow_data,
@@ -1153,9 +1292,6 @@ uv_plot_dynamic_internal <- function(
 				linewidth = 1
 			)
 		}
-
-		start_data <- traj_data[traj_data$time == 1, ]
-		end_data <- traj_data[traj_data$time == n_times, ]
 
 		p <- p +
 			ggplot2::geom_point(
@@ -1189,11 +1325,7 @@ uv_plot_dynamic_internal <- function(
 
 
 	} else if (plot_type == "faceted") {
-		if (n_times <= 6) {
-			show_times <- 1:n_times
-		} else {
-			show_times <- round(seq(1, n_times, length.out = 6))
-		}
+		show_times <- .plot_six_periods(n_times)
 
 		facet_data <- do.call(rbind, lapply(show_times, function(t) {
 			rbind(
@@ -1220,6 +1352,11 @@ uv_plot_dynamic_internal <- function(
 			)
 		}))
 		rownames(facet_data) <- NULL
+		# an actor without a position in a period (absent from it under changing composition) is left
+		# out of that period's panel
+		placed <- is.finite(facet_data$x) & is.finite(facet_data$y)
+		if (!is.null(colors) && length(colors) == nrow(facet_data)) colors <- colors[placed]
+		facet_data <- facet_data[placed, , drop = FALSE]
 
 		p <- ggplot2::ggplot(facet_data, ggplot2::aes(x = x, y = y)) +
 			ggplot2::geom_point(
@@ -1231,16 +1368,9 @@ uv_plot_dynamic_internal <- function(
 			) +
 			# coord_fixed() needs fixed facet scales
 			ggplot2::facet_wrap(~time, scales = "fixed") +
-			ggplot2::theme_bw() +
-			ggplot2::theme(
-				panel.border = ggplot2::element_blank(),
-				plot.caption = ggplot2::element_text(hjust = 0),
-				axis.ticks = ggplot2::element_blank(),
-				legend.position = "top",
-				strip.background = ggplot2::element_rect(fill = "black", color = "black"),
-				strip.text = ggplot2::element_text(color = "white", hjust = 0)
-			) +
+			.plot_base_theme(strips = TRUE) +
 			ggplot2::coord_fixed(clip = "off") +
+			.lame_aspect_limits(facet_data$x, facet_data$y) +
 			ggplot2::labs(
 				x = x_lab,
 				y = y_lab,
@@ -1267,4 +1397,16 @@ uv_plot_dynamic_internal <- function(
 
 		return(p)
 	}
+}
+
+# limits that keep a fixed-aspect panel from collapsing: each axis spans at least three quarters of the
+# wider one (a rank-one or constant coordinate has no spread of its own), and a single point spans one
+.lame_aspect_limits <- function(x, y) {
+	x <- x[is.finite(x)]; y <- y[is.finite(y)]
+	if (!length(x) || !length(y)) return(NULL)
+	xr <- range(x); yr <- range(y)
+	span <- max(diff(xr), diff(yr))
+	if (!is.finite(span) || span <= 0) span <- 1
+	widen <- function(r) mean(r) + c(-1, 1) * max(diff(r), 0.75 * span) / 2
+	ggplot2::expand_limits(x = widen(xr), y = widen(yr))
 }

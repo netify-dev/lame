@@ -15,7 +15,9 @@ init_bipartite_startvals <- function(
 	RB,
 	Tn,
 	Xlist = NULL,
-	unit_var = 1
+	unit_var = 1,
+	loff = NULL,
+	intercept = FALSE
 ) {
 
 	# seed Z
@@ -49,15 +51,18 @@ init_bipartite_startvals <- function(
 				)
 				Z[, , t] <- slice
 			}
+			# the latent log-rate is per unit of exposure (`loff`, the log exposure of each period)
+			if (length(loff) == Tn && is.finite(loff[t])) Z[, , t] <- Z[, , t] - loff[t]
 		} else if (family == "ordinal") {
 			# rank-normal start on observed cells; missing cells (every cell of an empty period) get a
 			# standard normal draw
 			y_top <- if (any(!is.na(Yt))) max(Yt, na.rm = TRUE) else 0
-			Z[, , t] <- matrix(
+			# categories below 0 (negative values) start at the rank-based scores instead
+			Z[, , t] <- if (!any(!is.na(Yt)) || min(Yt, na.rm = TRUE) > -0.5) matrix(
 				qnorm((Yt + 0.5) / (y_top + 1)),
 				nA,
 				nB
-			)
+			) else matrix(zscores(Yt), nA, nB)
 			miss <- is.na(Z[, , t])
 			if (any(miss)) Z[, , t][miss] <- stats::rnorm(sum(miss), 0, 1)
 		}
@@ -67,17 +72,8 @@ init_bipartite_startvals <- function(
 	a <- rep(0, nA)
 	b <- rep(0, nB)
 
-	if (RA > 0) {
-		U <- array(rnorm(nA * RA * Tn, 0, 0.1), c(nA, RA, Tn))
-	} else {
-		U <- array(0, c(nA, 1, Tn))
-	}
-
-	if (RB > 0) {
-		V <- array(rnorm(nB * RB * Tn, 0, 0.1), c(nB, RB, Tn))
-	} else {
-		V <- array(0, c(nB, 1, Tn))
-	}
+	U <- .lame_bip_position_start(nA, RA, Tn)
+	V <- .lame_bip_position_start(nB, RB, Tn)
 
 	if (RA > 0 && RB > 0) {
 		min_rank <- min(RA, RB)
@@ -91,6 +87,12 @@ init_bipartite_startvals <- function(
 	if (!is.null(Xlist)) {
 		p <- dim(Xlist[[1]])[3]
 		beta <- rep(0, p)
+		# the intercept of a normal or count fit starts at the level of the response (see
+		# .lame_level_free): the chain of a response moved by a constant is then the same chain, moved
+		if (p > 0 && .lame_level_free(family, intercept)) {
+			lev <- mean(Z[is.finite(Y)])
+			if (is.finite(lev)) beta[1L] <- lev
+		}
 	} else {
 		beta <- numeric(0)
 	}
@@ -116,9 +118,8 @@ init_bipartite_startvals <- function(
 	)
 }
 
-# overlay user-supplied start values on the bipartite initialiser's
-# output. a slot is taken only when its shape matches the panel; the
-# initialiser's value is kept for the others and they are reported once
+# overlay user-supplied start values, checked against the model by .lame_start_vals_model(), on the
+# bipartite initialiser's output, in the initialiser's layout
 .lame_bip_overlay_start <- function(
 	sv,
 	start_vals,
@@ -130,79 +131,45 @@ init_bipartite_startvals <- function(
 	dynamic_ab = FALSE
 ) {
 	if (!is.list(start_vals) || length(start_vals) == 0L) return(sv)
-	p <- length(sv$beta)
-	skipped <- character(0)
-	dims_ok <- function(x, d) {
-		is.numeric(x) && !is.null(dim(x)) &&
-			identical(as.integer(dim(x)), as.integer(d))
-	}
-	vec_ok <- function(x, len) is.numeric(x) && is.null(dim(x)) && length(x) == len
-	scalar_ok <- function(x) is.numeric(x) && length(x) == 1L && is.finite(x)
-	take <- function(nm, ok) {
+	# a one-period panel may give Z as a matrix
+	Z <- start_vals[["Z"]]
+	if (!is.null(Z)) sv$Z <- if (length(dim(Z)) == 2L) array(Z, c(nA, nB, 1L)) else Z
+	if (!is.null(start_vals[["beta"]])) sv$beta <- start_vals[["beta"]]
+	# additive effects: one value per actor, or one per actor and period for a dynamic fit; a static
+	# fit takes the actor means of a per-period start
+	for (nm in c("a", "b")) {
 		x <- start_vals[[nm]]
-		if (is.null(x)) return(invisible(NULL))
-		if (isTRUE(ok(x))) sv[[nm]] <<- x else skipped <<- c(skipped, nm)
-		invisible(NULL)
-	}
-	take("Z", function(x) dims_ok(x, c(nA, nB, N)))
-	take("beta", function(x) vec_ok(x, p))
-	# additive effects: one value per actor, or one per actor and period
-	# for a dynamic fit; a static fit takes the actor means of a per-period
-	# start
-	for (side in list(list(nm = "a", n = nA), list(nm = "b", n = nB))) {
-		x <- start_vals[[side$nm]]
 		if (is.null(x)) next
-		if (dims_ok(x, c(side$n, N)) && !dynamic_ab) x <- rowMeans(x)
-		if (vec_ok(x, side$n) || (dynamic_ab && dims_ok(x, c(side$n, N)))) {
-			sv[[side$nm]] <- x
-		} else {
-			skipped <- c(skipped, side$nm)
-		}
+		if (length(dim(x)) == 2L && !dynamic_ab) x <- rowMeans(x)
+		sv[[nm]] <- x
 	}
-	# latent positions: the initialiser carries one slice per period, so a
-	# static matrix is replicated across periods
-	for (side in list(
-		list(nm = "U", n = nA, r = RA),
-		list(nm = "V", n = nB, r = RB)
-	)) {
+	# latent positions: the initialiser carries one slice per period, so a static matrix is replicated
+	# across periods
+	for (side in list(list(nm = "U", n = nA, r = RA), list(nm = "V", n = nB, r = RB))) {
 		x <- start_vals[[side$nm]]
 		if (is.null(x) || side$r == 0L) next
-		if (dims_ok(x, c(side$n, side$r))) x <- array(x, c(side$n, side$r, N))
-		if (dims_ok(x, c(side$n, side$r, N))) {
-			sv[[side$nm]] <- x
-		} else {
-			skipped <- c(skipped, side$nm)
-		}
+		sv[[side$nm]] <- if (length(dim(x)) == 2L) array(x, c(side$n, side$r, N)) else x
 	}
 	g <- start_vals[["G"]]
 	if (!is.null(g) && RA > 0L && RB > 0L) {
 		# a per-period G enters as its period mean
-		if (dims_ok(g, c(RA, RB, N))) g <- apply(g, c(1L, 2L), mean)
-		if (dims_ok(g, c(RA, RB)) && all(is.finite(g))) {
-			sv$G <- g
-		} else {
-			skipped <- c(skipped, "G")
-		}
+		sv$G <- if (length(dim(g)) == 3L) apply(g, c(1L, 2L), mean) else g
 	}
-	take("s2", function(x) scalar_ok(x) && x > 0)
-	Sab <- start_vals[["Sab"]]
+	if (!is.null(start_vals[["s2"]])) sv$s2 <- start_vals[["s2"]]
+	Sab <- .lame_bip_sab_start(start_vals[["Sab"]])
 	if (!is.null(Sab)) {
-		if (dims_ok(Sab, c(2L, 2L)) && all(is.finite(diag(Sab))) &&
-				all(diag(Sab) > 0)) {
-			sv$sigma2_a <- Sab[1L, 1L]
-			sv$sigma2_b <- Sab[2L, 2L]
-		} else {
-			skipped <- c(skipped, "Sab")
-		}
+		sv$sigma2_a <- Sab[1L, 1L]
+		sv$sigma2_b <- Sab[2L, 2L]
 	}
-	for (nm in c("rho_uv", "sigma_uv", "rho_ab", "sigma_ab")) take(nm, scalar_ok)
-	if (length(skipped) > 0L) {
-		cli::cli_warn(c(
-			"{.arg start_vals} slot{?s} {.val {skipped}} do{?es/} not match this bipartite panel and {?is/are} ignored.",
-			"i" = "Expected {.code Z} {nA} x {nB} x {N}, {.code beta} of length {p}, {.code a} of length {nA}, {.code b} of length {nB}, {.code U} {nA} x {RA}, {.code V} {nB} x {RB}, {.code G} {RA} x {RB}, {.code Sab} 2 x 2 and {.code s2} a positive scalar."
-		))
-	}
+	for (nm in c("rho_uv", "sigma_uv", "rho_ab", "sigma_ab")) if (!is.null(start_vals[[nm]])) sv[[nm]] <- start_vals[[nm]]
 	sv
+}
+
+# the two-mode samplers draw the effects given Sab before they update it, so a start with a zero
+# effect variance starts Sab as a cold start does (NULL)
+.lame_bip_sab_start <- function(Sab) {
+	if (is.null(Sab) || any(diag(Sab) <= 0)) return(NULL)
+	Sab
 }
 
 #' Convert bipartite list data to array format
@@ -216,129 +183,16 @@ list_to_array_bipartite <- function(
 	Xrow = NULL,
 	Xcol = NULL
 ) {
-	nA <- length(rowActorSet)
-	nB <- length(colActorSet)
-	Tn <- length(Y_list)
+	# the panel stacker shared with the one-mode form (R/support_stack.R)
+	.support_stack_panel(rowActorSet, colActorSet, Y_list, Xdyad, Xrow, Xcol, bip = TRUE)
+}
 
-	# place Y on the sorted actor sets
-	Y_array <- array(
-		NA,
-		c(nA, nB, Tn),
-		dimnames = list(rowActorSet, colActorSet, names(Y_list))
-	)
-
-	for (t in 1:Tn) {
-		Yt <- Y_list[[t]]
-		row_idx <- match(rownames(Yt), rowActorSet)
-		col_idx <- match(colnames(Yt), colActorSet)
-
-		for (i in seq_along(row_idx)) {
-			for (j in seq_along(col_idx)) {
-				if (!is.na(row_idx[i]) && !is.na(col_idx[j])) {
-					Y_array[row_idx[i], col_idx[j], t] <- Yt[i, j]
-				}
-			}
-		}
+# starting positions of one mode of a two-mode panel: n x R x Tn draws N(0, 0.1^2), or an n x 1 x Tn
+# zero array when the rank is 0
+.lame_bip_position_start <- function(n, R, Tn) {
+	if (R > 0) {
+		array(rnorm(n * R * Tn, 0, 0.1), c(n, R, Tn))
+	} else {
+		array(0, c(n, 1, Tn))
 	}
-
-	# suffix rule shared with the other covariate-naming sites (R/globals.R)
-	.bip_apply_suffix <- .lame_apply_suffix
-
-	# every covariate below is placed by matching its dimnames against the
-	# sorted actor sets, so a slice without names cannot be placed and stops
-	# the fit here
-	.bip_need_names <- function(nms, t, what, axis, expect) {
-		if (!is.null(nms)) return(invisible(NULL))
-		cli::cli_abort(c(
-			"{.arg {what}} period {t} has no {axis} names.",
-			"i" = "Bipartite covariates are aligned to the actor sets by name; a slice without names cannot be placed.",
-			"i" = "Set {.code {axis}names()} to the {expect} actor labels used in {.arg Y}."
-		))
-	}
-
-	# place Xdyad on the sorted actor sets
-	if (!is.null(Xdyad)) {
-		Xdyad <- .coerce_Xdyad_3d(Xdyad)
-		Xdyad_out <- vector("list", Tn)
-		for (t in 1:Tn) {
-			Xt <- Xdyad[[t]]
-			# the slot stays NULL, keeping one element per period
-			if (is.null(Xt)) next
-			pd_t <- dim(Xt)[3]
-			# `_dyad` suffix on slice names, as in the unipartite design (R/design_array.R)
-			slice_nms <- dimnames(Xt)[[3]]
-			if (is.null(slice_nms)) slice_nms <- paste0("Xdyad", seq_len(pd_t))
-			slice_nms <- .bip_apply_suffix(slice_nms, "dyad")
-			Xt_new <- array(
-				NA,
-				dim = c(nA, nB, pd_t),
-				dimnames = list(rowActorSet, colActorSet, slice_nms)
-			)
-			.bip_need_names(rownames(Xt), t, "Xdyad", "row", "row")
-			.bip_need_names(colnames(Xt), t, "Xdyad", "col", "column")
-			row_idx <- match(rownames(Xt), rowActorSet)
-			col_idx <- match(colnames(Xt), colActorSet)
-			for (i in seq_along(row_idx)) {
-				for (j in seq_along(col_idx)) {
-					if (!is.na(row_idx[i]) && !is.na(col_idx[j])) {
-						Xt_new[row_idx[i], col_idx[j], ] <- Xt[i, j, ]
-					}
-				}
-			}
-			Xdyad_out[[t]] <- Xt_new
-		}
-		Xdyad <- Xdyad_out
-	}
-
-	# place Xrow on the sorted row actors as a 3-d array
-	if (!is.null(Xrow)) {
-		pr <- ncol(Xrow[[1]])
-		row_nms <- .bip_apply_suffix(
-			if (is.null(colnames(Xrow[[1]]))) paste0("Xrow", seq_len(pr))
-			else colnames(Xrow[[1]]),
-			"row"
-		)
-		Xrow_array <- array(
-			NA,
-			dim = c(nA, pr, Tn),
-			dimnames = list(rowActorSet, row_nms, names(Y_list))
-		)
-		for (t in 1:Tn) {
-			Xrt <- Xrow[[t]]
-			if (is.null(Xrt)) next
-			.bip_need_names(rownames(Xrt), t, "Xrow", "row", "row")
-			row_idx <- match(rownames(Xrt), rowActorSet)
-			for (i in seq_along(row_idx)) {
-				if (!is.na(row_idx[i])) Xrow_array[row_idx[i], , t] <- Xrt[i, ]
-			}
-		}
-		Xrow <- Xrow_array
-	}
-
-	# place Xcol on the sorted column actors as a 3-d array
-	if (!is.null(Xcol)) {
-		pc <- ncol(Xcol[[1]])
-		col_nms <- .bip_apply_suffix(
-			if (is.null(colnames(Xcol[[1]]))) paste0("Xcol", seq_len(pc))
-			else colnames(Xcol[[1]]),
-			"col"
-		)
-		Xcol_array <- array(
-			NA,
-			dim = c(nB, pc, Tn),
-			dimnames = list(colActorSet, col_nms, names(Y_list))
-		)
-		for (t in 1:Tn) {
-			Xct <- Xcol[[t]]
-			if (is.null(Xct)) next
-			.bip_need_names(rownames(Xct), t, "Xcol", "row", "column")
-			col_idx <- match(rownames(Xct), colActorSet)
-			for (i in seq_along(col_idx)) {
-				if (!is.na(col_idx[i])) Xcol_array[col_idx[i], , t] <- Xct[i, ]
-			}
-		}
-		Xcol <- Xcol_array
-	}
-
-	list(Y = Y_array, Xdyad = Xdyad, Xrow = Xrow, Xcol = Xcol)
 }

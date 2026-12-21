@@ -78,7 +78,7 @@ test_that('Poisson new-design response predictions are mean counts at the new pr
 	f = poisson_summary_fixture(TRUE, FALSE); f$period_exposure = c(0, 2)
 	x = f$X[, , 2, drop = FALSE]
 	a = predict(f, newdata = list(x, x))
-	expect_true(all(a[[1]] == 0)); expect_true(all(a[[2]] > 0))
+	expect_true(all(a[[1]] == 0, na.rm = TRUE)); expect_true(all(a[[2]] > 0, na.rm = TRUE))
 	# the stored predictor path returns the same values when no YPM is stored
 	f$YPM = NULL
 	b = predict(f)
@@ -101,11 +101,11 @@ test_that('Poisson forecast points are mean counts at the draw-averaged predicto
 		eta = predict(f, h = 2, type = 'link', by_draw = TRUE, seed = 13)
 		# each draw's conditional mean: e exp(eta_s + ve_s / 2)
 		expect_equal(draw[, , 2, ], exp(eta[, , 2, ] + .3) * 3, tolerance = 1e-12)
-		expect_true(all(draw[, , 1, ] == 0))
+		expect_true(all(draw[, , 1, ] == 0, na.rm = TRUE))
 		# the point forecast: the mean count at the mean predictor and mean variance
 		expect_silent({ avg = predict(f, h = 2, newexposure = c(0, 3), seed = 13) })
 		expect_equal(avg[[2]], exp(apply(eta[, , 2, ], 1:2, mean) + .3) * 3, tolerance = 1e-12)
-		expect_true(all(avg[[1]] == 0))
+		expect_true(all(avg[[1]] == 0, na.rm = TRUE))
 		expect_identical(dimnames(avg[[2]]), dimnames(draw)[1:2])
 		expect_silent({ zero = predict(f, h = 2, newexposure = c(0, 0), seed = 13) })
 		expect_true(all(unlist(zero)[is.finite(unlist(zero))] == 0))

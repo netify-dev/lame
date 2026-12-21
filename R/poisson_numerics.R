@@ -29,7 +29,7 @@
 	y <- if (is.list(Y) && !is.data.frame(Y)) unlist(lapply(Y, num), use.names = FALSE) else num(Y)
 	y <- y[is.finite(y)]
 	if (any(y < 0)) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"{.arg family} = {.val poisson} requires non-negative counts.",
 				"i" = "{.arg Y} has negative observed values."
@@ -40,7 +40,7 @@
 	bad <- y != round(y)
 	if (any(bad)) {
 		ex <- utils::head(unique(y[bad]), 3L)
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"{.arg family} = {.val poisson} requires integer counts.",
 				"x" = "{.arg Y} has {sum(bad)} non-integer observed value{?s} (e.g. {.val {signif(ex, 6)}}).",

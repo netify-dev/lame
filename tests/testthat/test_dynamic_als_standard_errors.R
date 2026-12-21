@@ -72,7 +72,6 @@ test_that("moving positions come with cell errors of the product; their AR(1) la
 	skip_on_cran()
 	d = dse_panel("normal", strength = 1.2, seed = 11)
 	fit = dse_fit(d, R = 1, dynamic_uv = TRUE)
-	skip_if(!is.null(fit$eb$product_withheld))
 	expect_identical(dim(fit$UVPM_sd), dim(fit$UVPM))
 	expect_true(fin_pos(fit$UVPM_sd))
 	expect_false(any(c("rho_uv", "sigma_uv") %in% names(fit$eb$hyper_se)))
@@ -182,10 +181,10 @@ test_that("a dynamic fast-route summary prints no smoothing setting and reports 
 	expect_false(any(grepl(paste0("^(", paste(smooth, collapse = "|"), ")"), names(fit$eb$hyper_se))))
 	for (tb in tabs) expect_true(fin_pos(tb[, "Std.Error"]))
 	expect_true(all(grepl("^sigma_beta\\.", rownames(s$hyper_table))) && "sigma_beta.dyad" %in% rownames(s$hyper_table))
-	# the AR(1) laws of the moving effects and positions are working values of the search, kept under their own
-	# record with what they are, and under no name of an estimate, top level or in fit$eb
+	# the AR(1) laws of the moving effects and positions are kept under their own record with what they are,
+	# and under the samplers' names at the top level only
 	for (k in c("rho_ab", "sigma_ab", "rho_uv", "sigma_uv")) {
-		expect_false(k %in% names(fit), info = k)
+		expect_true(k %in% names(fit), info = k)
 		expect_false(k %in% names(fit$eb), info = k)
 	}
 	expect_false(any(c("sigma2_ab", "uv_scale", "uv_variance", "uv_search") %in% names(fit$eb)))

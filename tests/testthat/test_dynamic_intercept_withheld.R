@@ -82,7 +82,7 @@ test_that("print() and summary() name the intercept path, not a withheld interce
 
 test_that("a weak static product keeps the intercept of a binary fit", {
 	skip_on_cran()
-	fit = diw_fit(diw_panel("binary", 0.3))
+	fit = diw_fit(diw_panel("binary", 0.5))
 	expect_lt(fit$eb$information[["signal_per_loading"]], 1.5)
 	expect_null(fit$eb$intercept_withheld)
 	expect_true(is.finite(fit$coefficients[["intercept"]]) && is.finite(fit$eb$se[["intercept"]]))

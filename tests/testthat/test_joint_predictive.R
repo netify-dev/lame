@@ -67,6 +67,28 @@ test_that('burning and thinning select shared original iteration indices', {
 	expect_error(simulate(f, type = 'posterior'), class = 'lame_predictive_draws')
 })
 
+test_that('effects held at zero do not limit the draws a replicate may use', {
+	# rvar = cvar = FALSE with effect draws saved on every second iteration: a replicate at an
+	# odd iteration has no saved effect draw, and needs none (the effects are zero)
+	set.seed(3)
+	n = 8; tt = 3; nm = paste0('n', 1:n)
+	Y = lapply(1:tt, function(t) matrix(sample(0:3, n * n, TRUE), n, n, dimnames = list(nm, nm)))
+	names(Y) = paste0('t', 1:tt)
+	po = posterior_options(save_UV = TRUE, save_ab = TRUE, thin_UV = 1, thin_ab = 2)
+	for (fam in c('ordinal', 'normal')) {
+		fl = lame(Y, R = 1, family = fam, rvar = FALSE, cvar = FALSE, nscan = 40, burn = 10, odens = 2,
+			chains = 1, seed = 5, posterior_opts = po, verbose = FALSE)
+		s = simulate(fl, nsim = 6, seed = 1, type = 'posterior')
+		expect_true(any(s$draw_index %% 2 == 1))
+		y = unlist(s$Y); expect_true(all(is.finite(y[!is.na(y)]))); expect_gt(sum(!is.na(y)), 0)
+		fs = ame(Y[[1]], R = 1, family = fam, rvar = FALSE, cvar = FALSE, nscan = 40, burn = 10, odens = 2,
+			seed = 5, posterior_opts = po, verbose = FALSE)
+		s = simulate(fs, nsim = 6, seed = 1, type = 'posterior')
+		y = unlist(s$Y); expect_true(all(is.finite(y[!is.na(y)]))); expect_gt(sum(!is.na(y)), 0)
+	}
+	expect_no_error(suppressMessages(gof(fl, nsim = 10)))
+})
+
 test_that('predictive draws have the specified outcomes and shared latent noise', {
 	skip_on_cran()
 	f = joint_fixture();f$family = 'binary';f$VC[, 'rho'] = .65
@@ -97,7 +119,6 @@ test_that('a squared bipartite grid retains its diagonal with independent noise'
 test_that('missing storage is explicit and probability utilities refuse it', {
 	f = joint_fixture();f$a_samples = NULL
 	expect_error(simulate(f, type = 'posterior'), class = 'lame_predictive_draws')
-	expect_error(simulate_posterior(f, 'Y'), class = 'lame_predictive_draws')
 	expect_error(predict(f, type = 'distribution'), class = 'lame_predictive_draws')
 	# a fit without joint draws is never simulated from a substitute unasked: the
 	# default aborts and names the approximate route
@@ -125,19 +146,18 @@ test_that('posterior replication refuses start_from and extended n_time and name
 test_that('the conditional approximation needs one covariate array per period', {
 	f = joint_fixture(TRUE);f$dynamic_ab = f$dynamic_uv = FALSE;f$BETA[] = 0;f$R = 0L
 	f$VC[, 've'] = 1;f$VC[, 'rho'] = 0
-	x = array(1, c(4, 4, 1), dimnames = list(paste0('r', 1:4), paste0('r', 1:4), 'intercept'))
-	# a bare array is not a list of periods: its length counts cells
-	e = expect_error(
-		simulate(f, nsim = 1, type = 'approximate', newdata = list(Xdyad = x)),
-		class = 'lame_simulate_xlist'
-	)
-	expect_match(conditionMessage(e), 'one dyadic covariate array per period')
+	# one dyadic covariate, which the new data give by name
+	f$BETA = cbind(f$BETA, x_dyad = 0)
+	f$Xlist = lapply(f$Xlist, function(z) array(1, c(4, 4, 2), dimnames = list(dimnames(z)[[1]], dimnames(z)[[2]], c('intercept', 'x_dyad'))))
+	x = array(1, c(4, 4, 1), dimnames = list(paste0('r', 1:4), paste0('r', 1:4), 'x'))
+	# a bare array is a covariate given once: it is used for every period, as at fit time
+	expect_length(simulate(f, nsim = 1, type = 'approximate', n_time = 3, newdata = list(Xdyad = x))$Y[[1]], 3)
 	expect_error(
 		simulate(f, nsim = 1, type = 'approximate', newdata = list(Xdyad = list())),
-		class = 'lame_simulate_xlist'
+		class = 'lame_bad_argument'
 	)
-	# a list is cycled or cut to the requested periods
-	expect_length(simulate(f, nsim = 1, type = 'approximate', n_time = 3, newdata = list(Xdyad = list(x)))$Y[[1]], 3)
+	# a list of another length than the fitted or the simulated periods is refused; one per fitted period is cut to the requested periods
+	expect_error(simulate(f, nsim = 1, type = 'approximate', n_time = 3, newdata = list(Xdyad = list(x))), class = 'lame_bad_argument')
 	expect_length(simulate(f, nsim = 1, type = 'approximate', n_time = 1, newdata = list(Xdyad = list(x, x)))$Y[[1]], 1)
 })
 

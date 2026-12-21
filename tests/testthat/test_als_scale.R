@@ -107,8 +107,9 @@ test_that("the cavity weight is the curvature of the log likelihood integrated o
 })
 
 test_that("the cavity covariance of a directed factor row is the inverse of its information form and exceeds the mean-field one", {
-	d = sc_panel("directed", n = 20, R = 2, seed = 4)
+	d = sc_panel("directed", n = 20, R = 2, seed = 4, sd_uv = 1.2)
 	res = sc_engine(d, 2, max_iter = 600L, tol = 1e-7)
+	expect_identical(ncol(res$S$U), 2L)
 	cx = res$cx; S = res$S
 	C = lame:::.ae_mf_info_sum(cx, res$ev)
 	cv = lame:::.ae_mf_cavity_cov(cx, S, C)
@@ -126,6 +127,7 @@ test_that("the cavity covariance of a directed factor row is the inverse of its 
 	# the undirected row leaves its own cell out (the diagonal of the weights)
 	ds = sc_panel("symmetric", n = 16, R = 1, seed = 5)
 	rs = sc_engine(ds, 1, max_iter = 600L, tol = 1e-7)
+	expect_identical(NCOL(rs$S$F), 1L)
 	Cs = lame:::.ae_mf_info_sum(rs$cx, rs$ev)
 	cs = lame:::.ae_mf_cavity_cov(rs$cx, rs$S, Cs)
 	Fs = rs$S$F * rs$S$sg
@@ -137,9 +139,10 @@ test_that("the cavity covariance of a directed factor row is the inverse of its 
 })
 
 test_that("the directed scale is the variational update from the rows' second moments and the fit is its fixed point", {
-	d = sc_panel("directed", n = 24, R = 2, seed = 6)
+	d = sc_panel("directed", n = 24, R = 2, seed = 6, sd_uv = 1.2)
 	res = sc_engine(d, 2, max_iter = 2000L, tol = 1e-8, scale = "cavity")
 	expect_identical(res$termination, "converged")
+	expect_identical(ncol(res$S$U), 2L)
 	S = res$S; cx = res$cx
 	C = lame:::.ae_mf_info_sum(cx, res$ev)
 	tg = lame:::.ae_mf_scale_target(cx, S, C)
@@ -232,27 +235,47 @@ test_that("an unknown scale rule in the option is refused", {
 	expect_error(sc_fit(d, R = 1), "TRUE")
 })
 
-test_that("a pure-noise panel fitted with a rank it does not have does not run away", {
+test_that("a pure-noise panel fitted with a rank it does not have is the rank-0 fit", {
 	skip_on_cran()
 	d = sc_panel("directed", n = 40, Tt = 2, R = 0, seed = 8, mu = -3)
+	f0 = sc_fit(d, R = 0)
 	for (r in 1:3) {
 		fit = sc_fit(d, R = r)
-		v = fit$eb$variational
-		expect_true(v$converged, info = r)
-		expect_lt(v$scale$s, 1.5)
-		expect_gt(v$scale$s, 0.05)
+		expect_true(fit$eb$variational$converged, info = r)
+		expect_identical(fit$R, 0L, info = r); expect_identical(fit$R_requested, r, info = r)
+		expect_equal(coef(fit), coef(f0), tolerance = 1e-8, info = r)
 	}
 })
 
-test_that("the posterior-mean update of the scale settles on a pure-noise panel at every rank and falls back on the plug-in where its steps stall", {
+test_that("the posterior-mean update of the scale settles at every rank and falls back on the plug-in where its steps stall", {
 	skip_on_cran()
-	d = sc_panel("directed", n = 40, Tt = 2, R = 0, seed = 8, mu = -3)
-	pl = sc_fit(d, R = 3)
+	# a pure-noise panel: a rank whose columns all leave is the rank-0 fit, a rank that keeps columns keeps its scale in range
+	dn = sc_panel("directed", n = 40, Tt = 2, R = 0, seed = 8, mu = -3)
+	f0 = sc_fit(dn, R = 0)
 	op = options(lame.eb_scale_stat = "mean")
 	on.exit(options(op), add = TRUE)
 	for (r in 1:3) {
+		fit = sc_fit(dn, R = r)
+		v = fit$eb$variational
+		expect_true(v$converged, info = paste("rank", r))
+		expect_lte(fit$R, r)
+		if (fit$R == 0L) {
+			expect_equal(coef(fit), coef(f0), tolerance = 1e-8, info = paste("rank", r))
+		} else {
+			expect_gt(v$scale$s, 0.05)
+			expect_lt(v$scale$s, 1.5)
+		}
+	}
+	# a panel with a rank-3 product: the update settles at every rank
+	options(op)
+	d = sc_panel("directed", n = 40, Tt = 2, R = 3, seed = 8, mu = -1.5)
+	pl = sc_fit(d, R = 3)
+	expect_identical(pl$R, 3L)
+	options(lame.eb_scale_stat = "mean")
+	for (r in 1:3) {
 		fit = sc_fit(d, R = r)
 		v = fit$eb$variational
+		expect_identical(fit$R, r, info = paste("rank", r))
 		expect_true(v$converged, info = paste("rank", r))
 		expect_gt(v$scale$s, 0.05)
 		expect_lt(v$scale$s, 1.5)
@@ -334,8 +357,9 @@ test_that("the bipartite prior is the sampler's: the sender scales are the eigen
 test_that("a variational fit of every kind records its scale rule and a finite uncertainty of the scale", {
 	skip_on_cran()
 	for (kind in c("directed", "bipartite", "symmetric")) {
-		d = sc_panel(kind, n = 22, R = 1, seed = 9)
+		d = sc_panel(kind, n = 22, R = 1, seed = 9, sd_uv = 1.2)
 		fit = sc_fit(d)
+		expect_identical(fit$R, 1L, info = kind)
 		sc = fit$eb$variational$scale
 		expect_identical(sc$rule, "cavity", info = kind)
 		expect_true(is.finite(sc$s) && sc$s > 0, info = kind)
@@ -365,17 +389,20 @@ test_that("the scale adds its uncertainty to the covariance of the coefficients"
 
 test_that("the curvature of the hyperprior is the second derivative of its log density", {
 	skip_on_cran()
-	d = sc_panel("directed", n = 16, R = 2, seed = 11)
+	d = sc_panel("directed", n = 16, R = 2, seed = 11, sd_uv = 1.6)
 	res = sc_engine(d, 2, max_iter = 600L, tol = 1e-7, scale = "cavity")
+	expect_identical(ncol(res$S$U), 2L)
 	S = res$S; p = 4L
 	s = mean(diag(S$prior$Suv))
 	expect_equal(lame:::.ae_mf_scale_prior_curvature(res$cx, S), p / (2 * s), tolerance = 1e-12)
-	db = sc_panel("bipartite", n = 16, R = 2, seed = 11)
+	db = sc_panel("bipartite", n = 16, R = 2, seed = 11, sd_uv = 2)
 	rb = sc_engine(db, 2, max_iter = 600L, tol = 1e-7, scale = "cavity")
+	expect_identical(NCOL(rb$S$U), 2L)
 	expect_equal(lame:::.ae_mf_scale_prior_curvature(rb$cx, rb$S), sum(rb$S$prior$su) / 2, tolerance = 1e-12)
 	# undirected: differences of the log density in the log of a common multiplier
-	ds = sc_panel("symmetric", n = 16, R = 2, seed = 11)
+	ds = sc_panel("symmetric", n = 16, R = 2, seed = 11, sd_uv = 1.6)
 	rs = sc_engine(ds, 2, max_iter = 600L, tol = 1e-7, scale = "cavity")
+	expect_identical(NCOL(rs$S$F), 2L)
 	tau = rs$S$prior$tau
 	lp = function(x) sum(lame:::.ae_mf_sym_logprior(tau * exp(x)) + log(tau * exp(x)))
 	h = 1e-2

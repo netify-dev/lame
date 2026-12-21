@@ -8,16 +8,19 @@
 #'
 #' @param object A fitted \code{ame}, \code{lame} or \code{ame_als} model
 #'   object with R > 0.
-#' @param align Logical. For dynamic \code{ame_als} fits, apply Procrustes
-#'   alignment across the time periods of the fit. It has no effect on
-#'   \code{ame} fits (a single period) or on \code{lame} fits, whose dynamic
-#'   positions are aligned when the model is fitted (see Details).
-#' @param ... Additional arguments (currently unused).
+#' @param ... Not used. An \code{align} argument is refused (class
+#'   \code{"lame_latent_align"}): an \code{ame()} fit has one network, and the
+#'   moving positions of a \code{lame()} fit, sampled or fast, are aligned when
+#'   the model is fitted (see Details). Any other argument is refused for a fast
+#'   fit (class \code{lame_unused_argument}).
 #'
 #' @details
 #' The latent product of each period is identified, the positions only up to a
 #' rotation or sign change that leaves the product unchanged. The positions of
-#' a static \code{ame} or \code{lame} fit therefore factor the posterior mean
+#' a fast fit (\code{ame_als}, \code{lame_als}, \code{method = "als"}) are the
+#' means of its variational posterior in the form its estimator fixes
+#' (\code{\link{ame_als}}, Details), reported as estimated. The positions of
+#' a static \code{ame} or \code{lame} fit of the sampler factor the posterior mean
 #' product at the fitted rank, with columns in decreasing order of its singular
 #' values and the sign of each column set so that its positive entries carry
 #' more of its squared length than its negative ones: \eqn{U V'} with the scale split evenly between \eqn{U} and
@@ -71,7 +74,13 @@
 #'     only \code{"U"}.}
 #' }
 #'
-#' Returns a zero-row data frame with correct column names if R = 0.
+#' A fit with \code{R = 0} has no latent positions: the function returns a
+#' zero-row data frame with these columns, and a message says so. When the
+#' posterior standard deviations cannot be had (a sampler fit that stored no
+#' draws of the positions, or an \code{ame_als} fit whose standard errors
+#' could not be formed), \code{posterior_sd} is \code{NA} and a message, shown
+#' once per session, says why and, for a sampler fit, which
+#' \code{posterior_opts} stores the draws.
 #'
 #' For a fit with static positions (\code{ame}, \code{lame} without
 #' \code{dynamic_uv}, and static \code{ame_als} fits) the data frame carries
@@ -111,38 +120,45 @@ latent_positions <- function(object, ...) {
 #' @rdname latent_positions
 #' @method latent_positions ame
 #' @export
-latent_positions.ame <- function(object, align = FALSE, ...) {
+latent_positions.ame <- function(object, ...) {
+	.lame_refuse_align(list(...), "ame")
+	.lame_refuse_dots(list(...), "latent_positions")
 	.lame_require_draws(object, "latent_positions")
 	object <- .lame_positions(object)
-	.lame_with_strength(.extract_latent_positions(object, align = align), object)
+	.lame_with_strength(.extract_latent_positions(object), object)
 }
 
 #' @rdname latent_positions
 #' @method latent_positions lame
 #' @export
-latent_positions.lame <- function(object, align = TRUE, ...) {
+latent_positions.lame <- function(object, ...) {
+	.lame_refuse_align(list(...), "lame")
+	.lame_refuse_dots(list(...), "latent_positions")
 	.lame_require_draws(object, "latent_positions")
 	# positions are factored (and dynamic ones aligned) when the model is fitted
 	object <- .lame_positions(object)
-	if (isTRUE(object$dynamic_uv)) align <- FALSE
-	.lame_with_strength(.extract_latent_positions(object, align = align), object)
+	.lame_with_strength(.extract_latent_positions(object), object)
+}
+
+# align has no use: an ame() fit has one network, and the moving positions of a lame() fit, sampled or
+# fast, are aligned when it is fitted
+.lame_refuse_align <- function(dots, fitter) {
+	if (!"align" %in% names(dots)) return(invisible(NULL))
+	.lame_abort(c(
+		"{.arg align} does not apply to a {.fn {fitter}} fit: {if (fitter == \"ame\") \"it has one network\" else \"its moving positions are aligned when it is fitted\"}.",
+		"i" = "Call {.code latent_positions(fit)}; to align positions you hold as an array, use {.fn procrustes_align}."
+	), class = "lame_latent_align", call = NULL)
 }
 
 #' @rdname latent_positions
 #' @method latent_positions ame_als
 #' @export
-latent_positions.ame_als <- function(object, align = FALSE, ...) {
+latent_positions.ame_als <- function(object, ...) {
+	.lame_refuse_align(list(...), if (isTRUE(object$longitudinal) || inherits(object, "lame_als")) "lame" else "ame")
+	.lame_refuse_dots(list(...), "latent_positions")
 	# ALS positions are static with no draws: posterior_sd is the Laplace sd the fit
-	# carries in U_sd / V_sd; a withheld product (.ae_withhold_product) gives NA positions
-	if (.ae_product_is_withheld(object)) {
-		pw <- object$eb$product_withheld
-		cli::cli_inform(
-			c(
-				"i" = "The latent product of this fit is withheld: it is not identified by the data at rank {pw$rank} ({signif(pw$per_loading, 2)} noise variances of signal per loading, below {pw$threshold}); the positions are NA."
-			)
-		)
-	}
-	.lame_with_strength(.extract_latent_positions(object, align = align), object)
+	# carries in U_sd / V_sd
+	.lame_with_strength(.extract_latent_positions(object), object)
 }
 
 # the strength table of the dimensions as attribute "strength" (.lame_dim_strength),
@@ -156,9 +172,9 @@ latent_positions.ame_als <- function(object, align = FALSE, ...) {
 	out
 }
 
-.extract_latent_positions <- function(object, align = FALSE) {
-
-	empty_df <- data.frame(
+# the latent_positions() frame with no rows
+.latent_positions_empty <- function() {
+	data.frame(
 		actor = character(0),
 		dimension = integer(0),
 		time = character(0),
@@ -167,6 +183,11 @@ latent_positions.ame_als <- function(object, align = FALSE, ...) {
 		type = character(0),
 		stringsAsFactors = FALSE
 	)
+}
+
+.extract_latent_positions <- function(object) {
+
+	empty_df <- .latent_positions_empty()
 
 	U <- object$U
 	V <- object[["V"]]
@@ -179,14 +200,6 @@ latent_positions.ame_als <- function(object, align = FALSE, ...) {
 	}
 
 	is_symmetric <- isTRUE(object$symmetric)
-
-	# Procrustes alignment if requested
-	if (align && length(dim(U)) == 3L) {
-		aligned <- procrustes_align(object = object)
-		U <- aligned$U
-		V <- aligned[["V"]]
-		G <- aligned$G
-	}
 
 	# posterior sds of the reported coordinates, from the draws matched onto them
 	U_sd <- if (identical(dim(object$U_sd), dim(U))) object$U_sd
@@ -217,18 +230,16 @@ latent_positions.ame_als <- function(object, align = FALSE, ...) {
 
 	# explain why posterior_sd is NA
 	if (nrow(out) > 0L && all(is.na(out$posterior_sd)) && inherits(object, "ame_als")) {
-		# an ALS fit carries the Laplace sds of its positions; they are missing only where the product is
-		# withheld (noted above) or the standard errors could not be formed
-		if (!.ae_product_is_withheld(object)) {
-			cli::cli_inform(
-				c(
-					"i" = "{.code posterior_sd} is {.val NA}: the standard errors of the positions could not be formed for this fit.",
-					"i" = "{.code fit$numerical_failures} records what failed."
-				),
-				.frequency = "once",
-				.frequency_id = "latent_positions_no_sd_als"
-			)
-		}
+		# an ALS fit carries the Laplace sds of its positions; they are missing only where the standard
+		# errors could not be formed
+		cli::cli_inform(
+			c(
+				"i" = "{.code posterior_sd} is {.val NA}: the standard errors of the positions could not be formed for this fit.",
+				"i" = "{.code fit$numerical_failures} records what failed."
+			),
+			.frequency = "once",
+			.frequency_id = "latent_positions_no_sd_als"
+		)
 	} else if (nrow(out) > 0L && all(is.na(out$posterior_sd))) {
 		cli::cli_inform(
 			c(
@@ -311,14 +322,6 @@ latent_positions.ame_als <- function(object, align = FALSE, ...) {
 		}
 		do.call(rbind, dfs)
 	} else {
-		data.frame(
-			actor = character(0),
-			dimension = integer(0),
-			time = character(0),
-			value = numeric(0),
-			posterior_sd = numeric(0),
-			type = character(0),
-			stringsAsFactors = FALSE
-		)
+		.latent_positions_empty()
 	}
 }

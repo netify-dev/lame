@@ -15,7 +15,7 @@ using namespace Rcpp;
 // vector beta of regression coefficients, the outer product of the a and b
 // random effects, and the third order effects U and V.
 
- // [[Rcpp::export]]
+ // [[Rcpp::export(rng = false)]]
 
  arma::cube get_EZ_cpp(
      Rcpp::List Xlist, arma::vec beta, arma::mat ab,

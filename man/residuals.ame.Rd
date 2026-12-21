@@ -12,7 +12,7 @@
 \item{type}{Character; \code{"response"} (default) for raw residuals or
 \code{"pearson"} for standardized residuals.}
 
-\item{...}{Additional arguments (not used).}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 An n x n matrix (unipartite) or nA x nB matrix (bipartite) of
@@ -32,14 +32,15 @@ binary \tab \eqn{\mu (1 - \mu)} \cr
 poisson \tab \eqn{\mu + \mu^2 (e^{\sigma^2_e} - 1)}, the variance of a
 count when \eqn{y \sim \mathrm{Poisson}(e^z)} and
 \eqn{z \sim N(\eta, \sigma^2_e)} \cr
-ordinal \tab the variance of the category distribution at the
-posterior-mean linear predictor; with explicit cutpoints the
-posterior-mean cutpoints, with data-induced cutpoints those that
-reproduce the observed category shares (the rule the posterior
-predictive draws use)
+ordinal \tab the variance of the category distribution whose mean is
+\eqn{\mu}; with explicit cutpoints the posterior-mean cutpoints, with
+data-induced cutpoints those that reproduce the observed category
+shares (the rule the posterior predictive draws use)
 }
-A cell whose variance is zero has no standardised residual and is
-\code{NA}.
+A fitted value on the edge of the response (a probability of exactly 0 or
+1, a mean count of 0, the lowest or highest ordinal level) has variance
+zero: a cell observed at that value has residual 0, any other cell there
+has no standardised residual and is \code{NA}.
 }
 \seealso{
 \code{\link{fitted.ame}}, \code{\link{predict.ame}}

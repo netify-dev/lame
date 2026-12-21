@@ -21,7 +21,7 @@ prior_summary(object, ...)
 \arguments{
 \item{object}{a fitted \code{ame}, \code{lame}, or \code{ame_als} object.}
 
-\item{...}{ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 \code{object}, invisibly.

@@ -105,46 +105,48 @@ test_that("dynamic_beta = FALSE is byte-identical (bipartite)", {
 test_that("lame:::parse_dynamic_beta(FALSE / NULL / TRUE / character / integer / logical) works", {
 	coef_names = c("intercept", "x1.dyad", "x2.dyad", "x3.row")
 	coef_block = c("intercept", "dyad", "dyad", "row")
-	res = lame:::parse_dynamic_beta(FALSE, coef_names, coef_block, 3, "normal")
+	res = lame:::parse_dynamic_beta(FALSE, coef_names, coef_block, 3)
 	expect_false(res$any)
 	expect_equal(res$n_groups, 0L)
 	expect_equal(res$dynamic_idx, integer(0))
 
-	res = lame:::parse_dynamic_beta(NULL, coef_names, coef_block, 3, "normal")
+	res = lame:::parse_dynamic_beta(NULL, coef_names, coef_block, 3)
 	expect_false(res$any)
 
-	res = lame:::parse_dynamic_beta(TRUE, coef_names, coef_block, 3, "normal")
+	res = lame:::parse_dynamic_beta(TRUE, coef_names, coef_block, 3)
 	expect_true(res$any)
 	expect_equal(sum(res$mask), 4L)
 	expect_setequal(res$group_names, c("intercept", "dyad", "row"))
 
-	res = lame:::parse_dynamic_beta("dyad", coef_names, coef_block, 3, "normal")
+	res = lame:::parse_dynamic_beta("dyad", coef_names, coef_block, 3)
 	expect_true(res$any)
 	expect_equal(res$mask, c(FALSE, TRUE, TRUE, FALSE))
 
-	res = lame:::parse_dynamic_beta(c("intercept", "x3.row"), coef_names, coef_block, 3, "normal")
+	res = lame:::parse_dynamic_beta(c("intercept", "x3.row"), coef_names, coef_block, 3)
 	expect_true(res$any)
 	expect_equal(res$mask, c(TRUE, FALSE, FALSE, TRUE))
 
-	res = lame:::parse_dynamic_beta(c(2L, 3L), coef_names, coef_block, 3, "normal")
+	res = lame:::parse_dynamic_beta(c(2L, 3L), coef_names, coef_block, 3)
 	expect_equal(res$mask, c(FALSE, TRUE, TRUE, FALSE))
 
 	res = lame:::parse_dynamic_beta(
 		c(FALSE, TRUE, FALSE, FALSE),
 		coef_names,
 		coef_block,
-		3,
-		"normal"
+		3
 	)
 	expect_equal(sum(res$mask), 1L)
 })
 
-test_that("parse_dynamic_beta family ban (ordinal) is enforced", {
+test_that("parse_dynamic_beta reads an ordinal intercept as any coefficient", {
 	coef_names = c("intercept", "x1.dyad")
 	coef_block = c("intercept", "dyad")
-	expect_error(
-		lame:::parse_dynamic_beta(TRUE, coef_names, coef_block, 3, "ordinal"),
-		"intercept"
+	# an explicit-cutpoint fit has an intercept, which moves as any coefficient
+	expect_identical(lame:::parse_dynamic_beta(TRUE, coef_names, coef_block, 3)$mask, c(TRUE, TRUE))
+	# a data-induced fit has none: naming it selects nothing and is refused
+	expect_warning(
+		expect_error(lame:::parse_dynamic_beta("intercept", "x1.dyad", "dyad", 3), "selected zero coefficients"),
+		"no coefficient has that block"
 	)
 })
 
@@ -154,8 +156,7 @@ test_that("parse_dynamic_beta unknown name aborts", {
 			"nonexistent_coef",
 			c("intercept", "x1.dyad"),
 			c("intercept", "dyad"),
-			3,
-			"normal"
+			3
 		),
 		"not a coefficient or block shortcut"
 	)
@@ -167,8 +168,7 @@ test_that("parse_dynamic_beta Tn < 2 aborts", {
 			TRUE,
 			c("intercept", "x1.dyad"),
 			c("intercept", "dyad"),
-			1L,
-			"normal"
+			1L
 		),
 		"at least 2 time periods"
 	)
@@ -180,7 +180,7 @@ test_that("dynamic_beta = TRUE produces 3-D BETA with right dim/names", {
 	fit = .db_s3_fit()
 	expect_equal(length(dim(fit$BETA)), 3L)
 	expect_equal(dim(fit$BETA), c(30L, 2L, 3L))
-	expect_equal(dimnames(fit$BETA)[[2]], c("intercept", "X1_dyad"))
+	expect_equal(dimnames(fit$BETA)[[2]], c("intercept", "Xdyad1_dyad"))
 	expect_true(isTRUE(fit$dynamic_beta))
 	expect_false(is.null(fit$rho_beta))
 	expect_false(is.null(fit$sigma_beta))
@@ -205,7 +205,7 @@ test_that("partial dynamic_beta (subset of coefs) gives the right mask", {
 	expect_true(all(beta_int[, 1] == beta_int[, 2]))
 	expect_true(all(beta_int[, 2] == beta_int[, 3]))
 	# the dynamic dyadic coefficient differs across periods (with overwhelming probability)
-	beta_dyad = fit$BETA[, "X1_dyad", ]
+	beta_dyad = fit$BETA[, "Xdyad1_dyad", ]
 	expect_false(all(beta_dyad[, 1] == beta_dyad[, 2]))
 })
 
@@ -216,7 +216,7 @@ test_that("coef.lame returns p x Tn matrix for dynamic_beta fit", {
 	cf = coef(fit)
 	expect_true(is.matrix(cf))
 	expect_equal(dim(cf), c(2L, 3L))
-	expect_equal(rownames(cf), c("intercept", "X1_dyad"))
+	expect_equal(rownames(cf), c("intercept", "Xdyad1_dyad"))
 })
 
 test_that("vcov returns (p*Tn) x (p*Tn) for dynamic_beta fit", {
@@ -390,11 +390,11 @@ test_that("dynamic_beta drift is detected when truth is time-varying", {
 		verbose = FALSE
 	)
 	# the per-period posterior-mean dyadic coefficients span a notable range
-	dyad_per_t = apply(fit$BETA[, "X1_dyad", , drop = FALSE], 3, mean)
+	dyad_per_t = apply(fit$BETA[, "Xdyad1_dyad", , drop = FALSE], 3, mean)
 	expect_gt(diff(range(dyad_per_t)), 0.2)
 })
 
-# alternative transition kinds, log_lik_method, per_actor_slopes and multiple panels
+# alternative transition kinds, log_lik_method and multiple panels
 
 .fit_dynamic_beta_alt = function(
 	kind = "ar1",
@@ -470,44 +470,6 @@ test_that("log_lik_method = 'augmented' is accepted silently", {
 	expect_silent(.fit_dynamic_beta_alt(ll_method = "augmented"))
 })
 
-test_that("per_actor_slopes returns the expected shape and label", {
-	data(YX_bin_list, envir = environment())
-	set.seed(7)
-	fit = suppressWarnings(suppressMessages(lame(
-		YX_bin_list$Y,
-		YX_bin_list$X,
-		family = "binary",
-		R = 0,
-		nscan = 60,
-		burn = 20,
-		odens = 5,
-		verbose = FALSE,
-		plot = FALSE
-	)))
-	pas = per_actor_slopes(fit, kind = "row", covariate_idx = 1L, lambda = 1)
-	expect_s3_class(pas, "per_actor_slopes")
-	expect_equal(dim(pas$slopes), c(50L, 4L))
-	expect_true(all(is.finite(pas$slopes)))
-})
-
-test_that("per_actor_slopes errors on bad lambda and bad kind", {
-	data(YX_bin_list, envir = environment())
-	set.seed(7)
-	fit = suppressWarnings(suppressMessages(lame(
-		YX_bin_list$Y,
-		YX_bin_list$X,
-		family = "binary",
-		R = 0,
-		nscan = 30,
-		burn = 10,
-		odens = 5,
-		verbose = FALSE,
-		plot = FALSE
-	)))
-	expect_error(per_actor_slopes(fit, lambda = -1), "non-negative")
-	expect_error(per_actor_slopes(fit, kind = "bogus"))
-})
-
 test_that("lame_multi with K=1 falls through to standard lame()", {
 	data(YX_bin_list, envir = environment())
 	set.seed(7)
@@ -567,76 +529,6 @@ test_that("lame_multi gives proper 1/K variance shrinkage with K identical panel
 	expect_lt(abs(fm$var_shrinkage - 1 / 3), 0.05)
 	expect_true(!is.null(fm$BETA_joint))
 	expect_true(!is.null(fm$beta_shared_se))
-})
-
-# penalised-ALS dynamic_beta (als_dynamic_beta)
-
-test_that("penalised ALS with lambda=0 equals per-period least squares", {
-	set.seed(1)
-	n = 12L; T_per = 4L
-	X = replicate(T_per, array(rnorm(n * n * 2), c(n, n, 2)), simplify = FALSE)
-	beta_true = rbind(
-		seq(-1, 1, length.out = T_per),
-		seq(0.5, -0.5, length.out = T_per)
-	)
-	Y = vector("list", T_per)
-	for (t in seq_len(T_per)) {
-		Yt = X[[t]][, , 1] * beta_true[1, t] +
-			X[[t]][, , 2] * beta_true[2, t] +
-			matrix(rnorm(n * n, 0, 0.2), n, n)
-		diag(Yt) = NA
-		Y[[t]] = Yt
-	}
-	fit = als_dynamic_beta(Y, X, lambda = 0, intercept = FALSE)
-	expect_s3_class(fit, "als_dynamic_beta")
-	expect_equal(dim(fit$beta), c(2L, T_per))
-	# per-period least squares by hand
-	beta_ols = matrix(NA_real_, 2L, T_per)
-	for (t in seq_len(T_per)) {
-		ok = !is.na(Y[[t]])
-		yobs = Y[[t]][ok]
-		Xobs = cbind(X[[t]][, , 1][ok], X[[t]][, , 2][ok])
-		beta_ols[, t] = as.numeric(solve(crossprod(Xobs), crossprod(Xobs, yobs)))
-	}
-	expect_lt(max(abs(fit$beta - beta_ols)), 1e-6)
-})
-
-test_that("penalised ALS with large lambda gives near-constant beta path", {
-	set.seed(2)
-	n = 12L; T_per = 5L
-	X = replicate(T_per, array(rnorm(n * n * 1), c(n, n, 1)), simplify = FALSE)
-	beta_true = seq(-1, 1, length.out = T_per)
-	Y = vector("list", T_per)
-	for (t in seq_len(T_per)) {
-		Yt = X[[t]][, , 1] * beta_true[t] +
-			matrix(rnorm(n * n, 0, 0.2), n, n)
-		diag(Yt) = NA
-		Y[[t]] = Yt
-	}
-	fit_smooth = als_dynamic_beta(Y, X, lambda = 1e6, intercept = FALSE)
-	expect_lt(diff(range(fit_smooth$beta)), 1e-3)
-})
-
-test_that("penalised ALS coef() returns the beta matrix", {
-	set.seed(3)
-	n = 8L; T_per = 3L
-	X = replicate(T_per, array(rnorm(n * n * 1), c(n, n, 1)), simplify = FALSE)
-	Y = lapply(X, function(xt) {
-		Yt = xt[, , 1] + matrix(rnorm(n * n, 0, 0.5), n, n)
-		diag(Yt) = NA; Yt
-	})
-	fit = als_dynamic_beta(Y, X, lambda = 1, intercept = TRUE)
-	cf = coef(fit)
-	expect_identical(cf, fit$beta)
-	expect_equal(nrow(cf), 2L)
-})
-
-test_that("penalised ALS errors on negative lambda", {
-	set.seed(4)
-	n = 5L
-	X = list(array(rnorm(n * n), c(n, n, 1)), array(rnorm(n * n), c(n, n, 1)))
-	Y = lapply(X, function(xt) xt[, , 1] + rnorm(n * n, 0, 0.1))
-	expect_error(als_dynamic_beta(Y, X, lambda = -1), "non-negative")
 })
 
 test_that("dynamic_beta + dynamic_ab samples the AR(1) hyperparameters (regression)", {

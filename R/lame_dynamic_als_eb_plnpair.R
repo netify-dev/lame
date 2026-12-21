@@ -55,11 +55,24 @@
 		lpf <- stats::splinefun(th, lg, method = "fmm")(fine)
 		rf <- sin(fine)
 		lw <- lpf + .lame_rho_prior_log(rf, .ae_rho_prior_power()) + log(cos(fine))
-		wt <- exp(lw - max(lw))
-		mu <- sum(wt * rf) / sum(wt)
-		list(mean = mu, sd = sqrt(sum(wt * (rf - mu)^2) / sum(wt)))
+		.ae_rho_grid_moments(rf, lw)
 	}
 	list(rho = max(min(post$mean, 0.98), -0.98), sd = post$sd, peak = rho_c, prec = prec)
+}
+
+# the information of the pair cells (positions `one`, `two`) under dyadic correlation `rho`, the pair
+# probability integrated over the predictors (variances v1, v2, covariance cvv), written into `w` and `cw`;
+# `quad` is the number of nodes per side of the rule
+#' @keywords internal
+#' @noRd
+.fast_pln_pair_w <- function(y1, y2, m1, m2, v1, v2, cvv, ve, rho, one, two, w, cw) {
+	Kw <- .ae_pln2_kin(max(v1, v2) + ve)
+	nd <- .ae_pln2_node(y1, y2, m1, m2, v1 + ve, v2 + ve, cvv + rho * ve, Kw)
+	w[one] <- pmax(nd$w11, 0)
+	w[two] <- pmax(nd$w22, 0)
+	cw[one] <- nd$w12
+	cw[two] <- nd$w12
+	list(w = w, cw = cw, quad = Kw)
 }
 
 # cell weights under dyadic correlation `rho`: the pair cells get the observed information of
@@ -72,12 +85,9 @@
 	if (pc$n_pairs > 0L) {
 		m1 <- eta[pc$one]; m2 <- eta[pc$two]
 		v1 <- V3[pc$one]; v2 <- V3[pc$two]
-		Kw <- .ae_pln2_kin(max(v1, v2) + ve)
-		nd <- .ae_pln2_node(ctx$y[pc$one], ctx$y[pc$two], m1, m2, v1 + ve, v2 + ve, cvv + rho * ve, Kw)
-		w[pc$one] <- pmax(nd$w11, 0)
-		w[pc$two] <- pmax(nd$w22, 0)
-		cw[pc$one] <- nd$w12
-		cw[pc$two] <- nd$w12
+		pw <- .fast_pln_pair_w(ctx$y[pc$one], ctx$y[pc$two], m1, m2, v1, v2, cvv, ve, rho, pc$one, pc$two, w, cw)
+		w <- pw$w
+		cw <- pw$cw
 	}
 	list(w = w, cw = cw)
 }

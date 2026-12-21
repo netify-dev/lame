@@ -175,8 +175,12 @@ test_that("the per-actor mean of a node covariate ignores the periods in which i
 	for (t in 1:3) Xr[[t]][6, 1] = NA # actor 6 is missing in every period
 	prep = lame:::.ae_prepare(d$Y, d$Xd, Xr, Xc, "unipartite", TRUE, "quiet")
 	rows = cbind(Xr[[1]][, 1], Xr[[2]][, 1], Xr[[3]][, 1])
+	# the mean runs over the cells the actor sends, a period weighing as many cells as it holds
+	sent = apply(is.finite(prep$Yarr), c(1, 3), sum) * is.finite(rows)
+	want = rowSums(sent * replace(rows, !is.finite(rows), 0)) / rowSums(sent)
 	expect_equal(prep$W_row[4, 1], mean(rows[4, ], na.rm = TRUE))
-	expect_equal(unname(prep$W_row[-6, 1]), unname(rowMeans(rows, na.rm = TRUE)[-6]))
+	expect_equal(unname(prep$W_row[-6, 1]), unname(want[-6]))
+	expect_gt(max(abs(want[-6] - rowMeans(rows, na.rm = TRUE)[-6])), 1e-4)
 	expect_equal(prep$W_col[9, 1], d$Xc[[2]][9, 1])
 	# the periods in which a value is missing hold the mean, so they add no variation
 	expect_equal(
@@ -242,7 +246,7 @@ test_that("a bootstrap of a fit with unobserved actors keeps them out", {
 	))
 	bt = suppressWarnings(ame_als_bootstrap(
 		eb,
-		R = 10,
+		R = 40,
 		type = "parametric",
 		seed = 1,
 		verbose = FALSE

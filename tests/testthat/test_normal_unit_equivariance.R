@@ -238,32 +238,14 @@ test_that("the dynamic samplers of lame() are equivariant too: moving effects, c
 test_that("the bipartite interaction no longer collapses at a large unit", {
 	d = eq_net("bip", R = 2, n = 14, nB = 10)
 	# at sd(y) of order 1e3 the interaction prior variance is in the unit of the response, so it is not shrunk to zero
-	f = eq_fit(d, 1e4, "ame", nscan = 60, burn = 20)
-	g = eq_fit(d, 1, "ame", nscan = 60, burn = 20)
+	# one short chain: rounding differences between the two units grow along a long run, so the identity of the
+	# draws is checked where it holds to rounding
+	f = eq_fit(d, 1e4, "ame", nscan = 60, burn = 20, chains = 1)
+	g = eq_fit(d, 1, "ame", nscan = 60, burn = 20, chains = 1)
 	# the sampler's interaction state; the reported G is the identity, with the scale in U and V
 	expect_equal(mean(abs(f$start_vals$G)) / 1e4, mean(abs(g$start_vals$G)), tolerance = 1e-8)
 	expect_gt(mean(abs(f$start_vals$G)), 1e3)
 	expect_equal(abs(f$U) / 1e2, abs(g$U), tolerance = 1e-6)
-})
-
-test_that("lame_robust() fits c * y as y: same-seed draws of the coefficients and the residual variance scale exactly", {
-	d = eq_net("dir", n = 10, R = 1, Tt = 3, miss = 0)
-	fit = function(scale) {
-		Y = lapply(d$Y, function(y) y * scale); names(Y) = paste0("t", seq_along(Y))
-		X = d$Xdyad; names(X) = names(Y)
-		suppressWarnings(
-			suppressMessages(
-				lame_robust(Y, Xdyad = X, R = 1L, burn = 20L, nscan = 40L, odens = 2L, seed = 3L, verbose = FALSE)
-			)
-		)
-	}
-	f1 = fit(1)
-	for (cc in c(1e-3, 1e3)) {
-		fc = fit(cc)
-		rel = function(a, b) max(abs(a - b)) / max(abs(b))
-		expect_lt(rel(fc$draws$beta, f1$draws$beta * cc), 1e-8, label = sprintf("beta c=%g", cc))
-		expect_lt(rel(fc$draws$hyper[, "ve"], f1$draws$hyper[, "ve"] * cc^2), 1e-8, label = sprintf("ve c=%g", cc))
-	}
 })
 
 test_that("ame_als() and lame_als() fit c * y as y to their stopping tolerance", {
@@ -300,17 +282,12 @@ test_that("ame_als() and lame_als() fit c * y as y to their stopping tolerance",
 				expect_lt(rel(unname(fc$coefficients), cc * unname(f1$coefficients)), 3e-4, label = lab)
 				expect_lt(rel(fc$VC[["ve"]], cc^2 * f1$VC[["ve"]]), 3e-4, label = lab)
 				if (R > 0L) {
-					# the rank reported and the columns without product it drops (.ae_zero_columns) are unit free
+					# the rank fitted and the columns without product dropped on the way to it (.ae_zero_columns) are unit free
 					expect_identical(fc$R, f1$R, label = lab)
-					expect_identical(fc$eb$retirement$empty_columns, f1$eb$retirement$empty_columns, label = lab)
-					# the product withholding decision (.ae_gauss_withhold) and the product are unit free
-					expect_identical(
-						lame:::.ae_product_is_withheld(fc),
-						lame:::.ae_product_is_withheld(f1),
-						label = lab
-					)
-					prod = function(f) if (lame:::.ae_product_is_withheld(f)) f$eb$product_withheld$means$UVPM else f$UVPM
-					expect_lt(rel(prod(fc), cc * prod(f1)), 3e-4, label = lab)
+					steps = function(f) lapply(f$eb$retirement$steps, function(st) st[c("rank", "column", "reason")])
+					expect_identical(steps(fc), steps(f1), label = lab)
+					# the product is unit free
+					expect_lt(rel(fc$UVPM, cc * f1$UVPM), 3e-4, label = lab)
 				}
 				expect_lt(rel(unlist(fc$a), cc * unlist(f1$a)), 3e-4, label = lab)
 			}
@@ -320,7 +297,8 @@ test_that("ame_als() and lame_als() fit c * y as y to their stopping tolerance",
 
 test_that("tall and wide two-mode ame_als() fits of c * y are the fits of y: the free side carries the unit", {
 	skip_on_cran()
-	# the scale of the side with fewer actors is held at 1, so the other side's scale carries the unit squared
+	# the scale of the side with fewer actors is held at 1 (R/ame_als_orientation.R), so the scale of the side
+	# with more actors carries the unit squared
 	for (shape in list(c(500, 38), c(38, 500))) {
 		d = eq_net("bip", R = 2, n = shape[1], nB = shape[2], miss = 0)
 		fit = function(scale) suppressWarnings(suppressMessages(ame_als(
@@ -343,7 +321,8 @@ test_that("tall and wide two-mode ame_als() fits of c * y are the fits of y: the
 			expect_lt(rel(fc$VC[["ve"]], cc^2 * f1$VC[["ve"]]), 3e-4, label = lab)
 			expect_lt(rel(fc$UVPM, cc * f1$UVPM), 3e-4, label = lab)
 			# the scale settles more loosely than the product (about 5e-4 at c = 2 as well); a collapse moves it by orders
-			expect_lt(rel(fc$eb$sig2_u, cc^2 * f1$eb$sig2_u), 2e-3, label = lab)
+			free = if (shape[1] > shape[2]) "sig2_u" else "sig2_v"
+			expect_lt(rel(fc$eb[[free]], cc^2 * f1$eb[[free]]), 2e-3, label = lab)
 		}
 	}
 })
@@ -419,8 +398,9 @@ test_that("the standard errors of ame_als() rank-2 fits are unit free: the facto
 
 test_that("the position sds of a two-mode dynamic fast fit with static factors are unit free", {
 	skip_on_cran()
-	# the receiver factor is held at unit scale, so the sender side carries the unit: the gauge is projected out with
-	# that side measured in units of the response (.lde_gauge_weights()), and its sds scale with the unit
+	# the factor of the mode with fewer actors is held at unit scale (R/ame_als_orientation.R), so the other side
+	# carries the unit: the gauge is projected out with that side measured in units of the response
+	# (.lde_gauge_weights()), and its sds scale with the unit
 	rel = function(x, y) max(abs(x - y)) / max(abs(y))
 	for (shape in list(c(14, 10), c(10, 14))) {
 		d = eq_net("bip", R = 2, n = shape[1], nB = shape[2], Tt = 3)
@@ -438,10 +418,11 @@ test_that("the position sds of a two-mode dynamic fast fit with static factors a
 		for (cc in c(10, 1e3)) {
 			fc = fit(cc)
 			lab = sprintf("%d x %d c=%g", shape[1], shape[2], cc)
-			expect_lt(rel(abs(fc$U), cc * abs(f1$U)), 5e-3, label = lab)
-			expect_lt(rel(abs(fc$V), abs(f1$V)), 5e-3, label = lab)
-			expect_lt(rel(fc$U_sd, cc * f1$U_sd), 5e-3, label = lab)
-			expect_lt(rel(fc$V_sd, f1$V_sd), 5e-3, label = lab)
+			free = if (shape[1] > shape[2]) c("U", "V") else c("V", "U")
+			expect_lt(rel(abs(fc[[free[1]]]), cc * abs(f1[[free[1]]])), 5e-3, label = lab)
+			expect_lt(rel(abs(fc[[free[2]]]), abs(f1[[free[2]]])), 5e-3, label = lab)
+			expect_lt(rel(fc[[paste0(free[1], "_sd")]], cc * f1[[paste0(free[1], "_sd")]]), 5e-3, label = lab)
+			expect_lt(rel(fc[[paste0(free[2], "_sd")]], f1[[paste0(free[2], "_sd")]]), 5e-3, label = lab)
 		}
 	}
 })

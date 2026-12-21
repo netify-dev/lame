@@ -12,7 +12,7 @@
 \arguments{
 \item{x}{an \code{ame} or \code{lame} fit.}
 
-\item{...}{ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 Never returns; raises an error.

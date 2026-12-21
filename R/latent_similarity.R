@@ -32,7 +32,8 @@
 #' its own does not sit at the origin but opposite the average pattern, and
 #' several such nodes look similar to each other.
 #'
-#' @return A symmetric matrix of similarities with the node names as dimnames,
+#' @return A symmetric matrix of similarities with the node names as dimnames
+#'   (a fit without latent positions is refused, class \code{lame_no_positions}),
 #'   with attributes \code{"order"} (the clustering order: average linkage on
 #'   one minus the similarity, the weak nodes last) and \code{"weak"} (the
 #'   names of the nodes not distinguishable from zero; \code{character(0)}
@@ -53,38 +54,26 @@
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
 #' @export
 latent_similarity <- function(fit, nodes, time_point = NULL) {
+	# argument checks (R/check_args.R)
+	.chk_present("nodes", "{.val row} for the rows of the latent product or {.val col} for its columns")
+	nodes <- .chk_choice(nodes, c("row", "col"))
+	.chk_time_point(time_point)
 	if (!inherits(fit, c("ame", "lame", "ame_als"))) {
-		cli::cli_abort("{.arg fit} must be an object of class {.cls ame}, {.cls lame} or {.cls ame_als}.")
+		.lame_abort("{.arg fit} must be an object of class {.cls ame}, {.cls lame} or {.cls ame_als}.")
 	}
-	if (missing(nodes)) {
-		cli::cli_abort("{.arg nodes} is required: {.val row} for the rows of the latent product or {.val col} for its columns.")
-	}
-	nodes <- match.arg(nodes, c("row", "col"))
+	nodes <- .chk_choice(nodes, c("row", "col"))
 	.lame_require_draws(fit, "latent_similarity")
-	if (.ae_product_is_withheld(fit)) {
-		pw <- fit$eb$product_withheld
-		cli::cli_abort(
-			c(
-				"This fit has no latent positions: the latent product is not identified by the data at rank {pw$rank}.",
-				"i" = "Compare ranks with {.code fit$eb$product_withheld$log_marginal}, or fit {.fn ame} / {.fn lame} for the posterior of the positions."
-			),
-			class = "lame_product_withheld"
-		)
-	}
 	fit <- .lame_positions(fit)
 	U <- fit[["U"]]
 	if (is.null(U) || length(dim(U)) < 2L || dim(U)[2L] == 0L) {
-		cli::cli_abort(c(
-			"This fit has no latent positions to compare.",
-			"i" = "It was fitted with {.code R = 0}, or with a one-sided bipartite rank, which drops the multiplicative term."
-		))
+		.refuse_no_positions("compare")
 	}
 	parts <- .uv_similarity_parts(fit, time_point)
 	A <- if (nodes == "row") parts$U else parts$V
 	if (nrow(A) > 2000L) {
 		other <- if (nodes == "row") "col" else "row"
 		n_other <- if (nodes == "row") nrow(parts$V) else nrow(parts$U)
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"Similarity is computed for at most 2,000 nodes; the {nodes} side has {format(nrow(A), big.mark = ',')}.",
 			"i" = "Use {.code nodes = \"{other}\"} ({format(n_other, big.mark = ',')} nodes), or {.code uv_plot(fit, layout = \"heatmap\", nodes = \"both\")} for the latent product."
 		))
@@ -106,14 +95,14 @@ latent_similarity <- function(fit, nodes, time_point = NULL) {
 		t_labels <- dimnames(U)[[3L]]
 		tp <- if (is.null(time_point)) n_t else time_point
 		if (identical(tp, "average")) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"Time-averaged positions are not the factors of any period's product, so the similarity needs one period.",
 				"i" = "Pass {.arg time_point} as a period index or name."
 			))
 		}
 		idx <- if (is.character(tp)) match(tp, t_labels) else tp
 		if (length(idx) != 1L || is.na(idx) || !idx %in% seq_len(n_t)) {
-			cli::cli_abort("{.arg time_point} must be one period: an index between 1 and {n_t}, or a period name.")
+			.lame_abort("{.arg time_point} must be one period: an index between 1 and {n_t}, or a period name.")
 		}
 		idx <- as.integer(idx)
 		slice <- function(A) {
@@ -126,7 +115,7 @@ latent_similarity <- function(fit, nodes, time_point = NULL) {
 		U_sd <- slice(U_sd)
 		V_sd <- slice(V_sd)
 	} else if (!is.null(time_point)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.arg time_point} applies to fits with dynamic positions; this fit has one set of positions.",
 			"i" = "Drop {.arg time_point}."
 		))

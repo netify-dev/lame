@@ -91,17 +91,20 @@ detect_change_point <- function(
 	threshold_bf = 10,
 	seed = NULL
 ) {
+	# argument checks (R/check_args.R)
+	.chk_seed(seed, null_ok = TRUE)
+	.refuse_fast_fit(fit, "detect_change_point", "Use {.fn coef} for the coefficient paths of a fast fit, or refit with {.code method = \"mcmc\"} for the change-point test.")
 	if (!isTRUE(fit$dynamic_beta)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"{.fn detect_change_point} requires a fit with {.code dynamic_beta} active.",
 			"i" = "Refit with {.code dynamic_beta = TRUE} or a per-coefficient subset."
 		))
 	}
 	if (is.null(fit$BETA) || length(dim(fit$BETA)) != 3L) {
-		cli::cli_abort("{.code fit$BETA} must be a 3-D array (iter x p x T).")
+		.lame_abort("{.code fit$BETA} must be a 3-D array (iter x p x T).")
 	}
 	if (is.null(fit$RHO_BETA) || is.null(fit$SIGMA_BETA)) {
-		cli::cli_abort("{.code fit$RHO_BETA} and {.code fit$SIGMA_BETA} required for the prior simulation.")
+		.lame_abort("{.code fit$RHO_BETA} and {.code fit$SIGMA_BETA} required for the prior simulation.")
 	}
 	if (!is.null(seed)) set.seed(seed)
 
@@ -109,12 +112,12 @@ detect_change_point <- function(
 			!is.finite(n_prior_sims) || n_prior_sims < 1 || n_prior_sims != floor(n_prior_sims) ||
 			!is.numeric(threshold_bf) || length(threshold_bf) != 1L ||
 			!is.finite(threshold_bf) || threshold_bf < 0) {
-		cli::cli_abort("Supply a positive integer n_prior_sims and a finite nonnegative threshold_bf.")
+		.lame_abort("Supply a positive integer n_prior_sims and a finite nonnegative threshold_bf.", class = "lame_bad_argument")
 	}
 	# the reference moves one step per period
 	ti <- fit$time_index
 	if (!is.null(ti) && length(unique(diff(as.numeric(ti)))) > 1L) {
-		cli::cli_abort(
+		.lame_abort(
 			"This diagnostic or forecast requires equally spaced coefficient periods.",
 			class = "lame_beta_transition"
 		)
@@ -122,23 +125,22 @@ detect_change_point <- function(
 	geometry <- .lame_beta_transition_scale(fit)
 	B <- fit$BETA; S <- dim(B)[1L]; Tn <- dim(B)[3L]
 	if (S < 1L || Tn < 2L || any(!is.finite(B))) {
-		cli::cli_abort("Change-point diagnostics require finite paths with at least two periods.")
+		.lame_abort("Change-point diagnostics require finite paths with at least two periods.")
 	}
 	coef_nms <- dimnames(B)[[2L]]
 	mask <- fit$beta_dynamic_mask
 	if (is.null(coefs)) coefs <- coef_nms[mask]
 	if (!is.character(coefs) || !length(coefs) || anyNA(coefs) || anyDuplicated(coefs) ||
 			!all(coefs %in% coef_nms[mask])) {
-		cli::cli_abort("coefs must select named dynamic coefficients from the fit.")
+		.lame_abort("coefs must select named dynamic coefficients from the fit.", class = "lame_bad_argument")
 	}
+	# the transition draws are finite, aligned and nonnegative (.lame_beta_transition_scale); each step is
+	# divided by its block's innovation scale, so that scale must also be positive in every draw
 	groups <- fit$beta_dynamic_groups
 	R <- fit$RHO_BETA; V <- fit$SIGMA_BETA
-	if (length(groups) != length(coef_nms) || anyNA(groups[mask]) ||
-			!is.matrix(R) || !is.matrix(V) || nrow(R) != S || nrow(V) != S ||
-			!all(groups[mask] %in% colnames(R)) || !all(groups[mask] %in% colnames(V)) ||
-			any(!is.finite(R)) || any(!is.finite(V)) || any(V <= 0)) {
-		cli::cli_abort(
-			"Coefficient paths and transition draws must be finite, positive-scaled and aligned.",
+	if (any(V[, unique(groups[match(coefs, coef_nms)]), drop = FALSE] <= 0)) {
+		.lame_abort(
+			"Change-point diagnostics divide each coefficient step by its innovation scale, so the transition draws must be positive-scaled; some are zero.",
 			class = "lame_beta_transition"
 		)
 	}
@@ -149,7 +151,7 @@ detect_change_point <- function(
 		(k == "ar1" && any(abs(R[, b]) >= 1)) || (k == "rw1" && any(R[, b] != 1))
 	}, logical(1))
 	if (any(bad_kind)) {
-		cli::cli_abort(
+		.lame_abort(
 			"Persistence draws do not match the fitted coefficient transition model.",
 			class = "lame_beta_transition"
 		)

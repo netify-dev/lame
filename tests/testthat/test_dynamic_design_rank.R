@@ -64,15 +64,17 @@ test_that("the dynamic estimators refuse an aliased covariate, empirical-Bayes a
 	expect_true(fit$converged)
 })
 
-test_that("a constant covariate beside the intercept is aliased with it", {
+test_that("a constant covariate beside the intercept is dropped as the intercept's, and the fit is the fit without it", {
 	d = dr_panel("poisson")
 	X = lapply(d$X, function(x) { x[, , 2] = 5; x })
+	X0 = lapply(d$X, function(x) x[, , 1, drop = FALSE])
 	for (bc in list(NULL, "none")) {
 		args = list(d$Y, X, family = "poisson", dynamic_ab = TRUE, verbose = FALSE)
 		if (!is.null(bc)) args$bias_correct = bc
-		err = expect_error(do.call(lame:::lame_dynamic_als, args), class = "lame_design_rank")
-		expect_identical(err$aliased, "x2_dyad")
-		expect_match(squash(err), "x2_dyad = 5 intercept", fixed = TRUE)
+		expect_message(fit <- do.call(lame:::lame_dynamic_als, args), class = "lame_constant_covariate")
+		args[[2]] = X0
+		expect_identical(coef(fit), coef(suppressMessages(do.call(lame:::lame_dynamic_als, args))))
+		expect_identical(fit$dropped_covariates$names, "x2_dyad")
 	}
 })
 

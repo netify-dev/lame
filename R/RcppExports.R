@@ -173,19 +173,6 @@ als_factor_balanced_cpp <- function(response, weights, u_init, v_init, su_init, 
     .Call(`_lame_dyn_pos_moments_cpp`, Ud, Vd, Gd, keep, U_ref, V_ref, rows_u, cols_v, kind, k, n_pos, scale, side, col_sign)
 }
 
-#' Initialize dynamic additive effects with AR(1) structure
-#'
-#' @param n Number of actors
-#' @param Tn Number of time points
-#' @param rho_ab AR(1) parameter
-#' @param sigma_ab Innovation standard deviation
-#' @param mean_a Mean for row effects
-#' @param mean_b Mean for column effects
-#' @return List with initialized a and b matrices
-init_dynamic_ab_cpp <- function(n, Tn, rho_ab, sigma_ab, mean_a = 0.0, mean_b = 0.0) {
-    .Call(`_lame_init_dynamic_ab_cpp`, n, Tn, rho_ab, sigma_ab, mean_a, mean_b)
-}
-
 lde_gh_cells_cpp <- function(y, eta, vnoise, znodes, wnodes, wfloor, delta_cap, what, per_sd, logit) {
     .Call(`_lame_lde_gh_cells_cpp`, y, eta, vnoise, znodes, wnodes, wfloor, delta_cap, what, per_sd, logit)
 }
@@ -216,6 +203,14 @@ lde_pln_expect_cpp <- function(y, lgy, m, v, ve, zo, wo, vcut, zk, lwk, zk2, lwk
 
 lde_pos_sweep_cpp <- function(w, z, eta_add, obs, umean, usig, vmean, vsig, na, nb, R, Tt, s2, rho, lam_u, lam_v) {
     .Call(`_lame_lde_pos_sweep_cpp`, w, z, eta_add, obs, umean, usig, vmean, vsig, na, nb, R, Tt, s2, rho, lam_u, lam_v)
+}
+
+.lame_watch_parent <- function() {
+    invisible(.Call(`_lame_lame_watch_parent`))
+}
+
+.lame_is_orphan <- function() {
+    .Call(`_lame_lame_is_orphan`)
 }
 
 ae_forked_child_cpp <- function() {
@@ -276,22 +271,6 @@ replicated_gaussian_design_cpp <- function(mX, n) {
 
 replicated_gaussian_draw_cpp <- function(design, ZT, Sab, rho, s2, P0, m0) {
     .Call(`_lame_replicated_gaussian_draw_cpp`, design, ZT, Sab, rho, s2, P0, m0)
-}
-
-robust_weighted_beta <- function(residual, weights, design, variance, prior_precision) {
-    .Call(`_lame_robust_weighted_beta`, residual, weights, design, variance, prior_precision)
-}
-
-robust_weighted_mu <- function(residual, weights, variance, rho, innovation_variance) {
-    .Call(`_lame_robust_weighted_mu`, residual, weights, variance, rho, innovation_variance)
-}
-
-robust_weighted_actor <- function(residual, weights, variance, rho, innovation_variance, level_cov, other_level, row_side, innovation_precision = NULL) {
-    .Call(`_lame_robust_weighted_actor`, residual, weights, variance, rho, innovation_variance, level_cov, other_level, row_side, innovation_precision)
-}
-
-robust_weighted_uv <- function(residual, weights, U_current, V_current, variance, rho, innovation_variance) {
-    .Call(`_lame_robust_weighted_uv`, residual, weights, U_current, V_current, variance, rho, innovation_variance)
 }
 
 tempered_binary_block <- function(q, context, temperatures, stepsizes, start, count, burn, thin, cold_steps = 1L) {

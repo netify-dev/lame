@@ -11,13 +11,7 @@
 # observed density of a binary network: the share of observed cells that are ties, the diagonal of a
 # one-mode network left out, pooled over the periods of a panel (a list of matrices or a 3-d array)
 .lame_fast_binary_density <- function(Y, mode = "unipartite") {
-	slices <- if (is.list(Y) && !is.data.frame(Y)) {
-		Y
-	} else if (is.array(Y) && length(dim(Y)) == 3L) {
-		lapply(seq_len(dim(Y)[3L]), function(t) Y[, , t])
-	} else {
-		list(Y)
-	}
+	slices <- .lame_period_slices(Y)
 	ties <- 0
 	cells <- 0
 	for (y in slices) {
@@ -35,7 +29,7 @@
 # density cannot be computed. `sampler` names the sampler for the same model
 .lame_fast_binary_warn <- function(Y, family, mode, sampler = "ame") {
 	if (!identical(family, "binary")) return(invisible(NULL))
-	d <- tryCatch(.lame_fast_binary_density(Y, as.character(mode)[1L]), error = function(e) NA_real_)
+	d <- tryCatch(.lame_fast_binary_density(Y, as.character(mode)[1L]), error = .lame_halt_through(function(e) NA_real_))
 	lo <- .lame_fast_binary_min_density
 	if (!is.numeric(d) || length(d) != 1L || !is.finite(d) || min(d, 1 - d) >= lo) return(invisible(NULL))
 	d_txt <- format(round(d, 3), nsmall = 3)

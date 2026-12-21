@@ -12,11 +12,14 @@
 \arguments{
 \item{object}{Fitted AME model (class \code{"ame"} or \code{"lame"}).}
 
-\item{...}{Additional arguments (ignored).}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 Named numeric vector (static fit) or \code{p x T} matrix
-(\code{dynamic_beta} fit) of posterior mean coefficients.
+(\code{dynamic_beta} fit) of posterior mean coefficients. A coefficient
+the fit withholds (the intercept of a sparse binary panel, see
+\code{\link{summary.lame}}) is \code{NA} here as in \code{summary()},
+\code{confint()} and \code{tidy()}; its draws stay in \code{fit$BETA}.
 }
 \description{
 Returns posterior means of regression coefficients from a fitted AME or

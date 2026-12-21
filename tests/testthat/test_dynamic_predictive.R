@@ -75,7 +75,7 @@ test_that("the fitted values follow the rules of the package: normal the predict
 				ignore_attr = TRUE,
 				info = info
 			)
-			expect_identical(residuals(fit, type = "working"), fit$residuals, info = info)
+			expect_identical(residuals(fit, type = "working"), fit$working_residuals, info = info)
 		}
 	}
 })

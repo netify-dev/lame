@@ -5,6 +5,15 @@
 #' a good latent-space solution and the MCMC chain should start near that
 #' solution rather than from diffuse random values.
 #'
+#' The start values have the rank \code{fit$R} of the fit (the rank it kept,
+#' which may be below the rank asked for, \code{fit$eb$retirement}), so
+#' \code{ame()} or \code{lame()} with \code{R = fit$R} takes them as they are.
+#'
+#' The sampler started from these values checks the data as for any call, and
+#' its messages concern the data, not the start: a sparse binary panel may
+#' report that \code{va} and \code{vb} are not estimated (or are reported
+#' under the supplied prior), with the events per actor-period it carries.
+#'
 #' @param fit a fitted \code{\link{ame_als}}, \code{\link{lame_als}}, or
 #'   dynamic ALS object returned by \code{\link{lame}} with
 #'   \code{method = "als"}.
@@ -13,7 +22,7 @@
 #'   for multiple MCMC chains.
 #' @param seed optional integer seed used for the jitter.
 #'
-#' @return A list that can be passed to \code{start_vals}. For a dynamic ALS
+#' @return A list (class \code{c("lame_start_vals", "lame_list")}, whose \code{$} matches names exactly) that can be passed to \code{start_vals}. For a dynamic ALS
 #'   fit it also carries \code{rho_uv}, \code{sigma_uv}, \code{rho_ab}, and
 #'   \code{sigma_ab}, so the MCMC run starts its AR(1) hyperparameters at the
 #'   values the fast route's search ended with
@@ -43,15 +52,35 @@
 #'                 nscan = 20, burn = 5, odens = 1, verbose = FALSE, chains = 1)
 #' @export
 als_start_vals <- function(fit, jitter = 0, seed = NULL) {
+	# argument checks (R/check_args.R)
+	.chk_number(jitter, lower = 0)
+	.chk_seed(seed, null_ok = TRUE)
+	.chk_fit_object(fit, what = "a fast fit ({.fn ame_als}, or {.fn ame} or {.fn lame} with {.code method = \"als\"})")
 	# restore a withheld product so starts use its variational means
+	empty <- if (is.list(fit$eb)) fit$eb$retirement$empty_columns
 	fit <- .ae_product_restore(fit)
+	# the start has the fit's rank fit$R: the columns without product that the report of a fit of a build
+	# before 1.4.5 dropped stay out
+	if (length(empty) && !is.null(fit$U)) {
+		keep <- setdiff(seq_len(ncol(as.matrix(fit$U))), empty)
+		cut <- function(x) if (is.null(x) || !length(keep)) NULL else as.matrix(x)[, keep, drop = FALSE]
+		fit["U"] <- list(cut(fit$U))
+		fit["V"] <- list(cut(fit[["V"]]))
+		if (!is.null(fit$L)) {
+			fit["L"] <- list(if (!length(keep)) NULL else if (is.matrix(fit$L)) fit$L[keep, keep, drop = FALSE] else fit$L[keep])
+		}
+		# the link matrix of a two-mode fit, one row and column per factor column
+		if (is.matrix(fit[["G"]]) && all(dim(fit[["G"]]) >= max(empty))) {
+			fit["G"] <- list(if (length(keep)) fit[["G"]][keep, keep, drop = FALSE])
+		}
+	}
 
 	if (!inherits(fit, c("ame_als", "lame_als"))) {
-		cli::cli_abort("{.arg fit} must be an ALS fit from {.fn ame_als}, {.fn lame_als}, or {.code lame(method = \"als\")}.")
+		.lame_abort("{.arg fit} must be an ALS fit from {.fn ame_als}, {.fn lame_als}, or {.code lame(method = \"als\")}.")
 	}
 	if (!is.numeric(jitter) || length(jitter) != 1L ||
 			!is.finite(jitter) || jitter < 0) {
-		cli::cli_abort("{.arg jitter} must be a non-negative finite number.")
+		.lame_abort("{.arg jitter} must be a non-negative finite number.")
 	}
 	if (!is.null(seed)) {
 		old_seed_exists <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
@@ -171,24 +200,9 @@ als_start_vals <- function(fit, jitter = 0, seed = NULL) {
 	boundary_rho <- abs(out$rho) == 1
 	out$rho[boundary_rho] <- sign(out$rho[boundary_rho]) * 0.99
 
-	# the AR(1) hyperparameters start at the values of a dynamic empirical-Bayes fit
-	# (fit$eb$uv_dynamics, fit$eb$ab_dynamics, whatever their estimated flag), or at the settings of the penalised fit that warm-starts the sampler
-	sm_uv <- if (is.list(fit$eb)) fit$eb$uv_dynamics
-	sm_ab <- if (is.list(fit$eb)) fit$eb$ab_dynamics
-	if (!is.null(sm_uv)) {
-		out$rho_uv <- sm_uv$persistence
-		out$sigma_uv <- sm_uv$innovation_sd
-	} else {
-		if (!is.null(fit$rho_uv)) out$rho_uv <- fit$rho_uv
-		if (!is.null(fit$sigma_uv)) out$sigma_uv <- fit$sigma_uv
-	}
-	if (!is.null(sm_ab)) {
-		out$rho_ab <- sm_ab$persistence
-		out$sigma_ab <- sm_ab$innovation_sd
-	} else {
-		if (!is.null(fit$rho_ab)) out$rho_ab <- fit$rho_ab
-		if (!is.null(fit$sigma_ab)) out$sigma_ab <- fit$sigma_ab
-	}
+	# the AR(1) hyperparameters start at the values of the dynamic fast fit, estimated or held (every fast
+	# route stores them under the samplers' names)
+	for (nm in c("rho_uv", "sigma_uv", "rho_ab", "sigma_ab")) if (!is.null(fit[[nm]])) out[[nm]] <- fit[[nm]]
 	if (!is.null(fit[["G"]])) out[["G"]] <- add_jitter(fit[["G"]], jitter / 5)
 
 	# shift a binary intercept so the implied tie rate matches the data; the
@@ -206,7 +220,7 @@ als_start_vals <- function(fit, jitter = 0, seed = NULL) {
 					c(-20, 20),
 					extendInt = "upX"
 				)$root,
-				error = function(e) NA_real_
+				error = .lame_halt_through(function(e) NA_real_)
 			)
 			if (is.finite(shift)) {
 				k <- which(names(out$beta) == "intercept")
@@ -221,7 +235,7 @@ als_start_vals <- function(fit, jitter = 0, seed = NULL) {
 	attr(out, "source") <- class(fit)[[1L]]
 	attr(out, "jitter") <- jitter
 	if (exists("level_shift", inherits = FALSE)) attr(out, "level_shift") <- level_shift
-	out
+	.lame_list_class(out, "lame_start_vals")
 }
 
 # make a starting Sab positive definite: floor the variances and drop a cross
@@ -235,8 +249,12 @@ als_start_vals <- function(fit, jitter = 0, seed = NULL) {
 	S[!active, ] <- 0
 	S[, !active] <- 0
 	idx <- which(active)
-	if (length(idx) > 1L && is.null(tryCatch(chol(S[idx, idx, drop = FALSE]), error = function(e) NULL))) {
-		S[row(S) != col(S)] <- 0
+	if (length(idx) > 1L) {
+		Si <- S[idx, idx, drop = FALSE]
+		# a covariance without a second direction (the two effects of a symmetric network are one) is
+		# decided by size: rounding alone made its factorisation succeed or fail
+		flat <- det(Si) <= 1e-8 * prod(diag(Si))
+		if (flat || is.null(tryCatch(chol(Si), error = .lame_halt_through(function(e) NULL)))) S[row(S) != col(S)] <- 0
 	}
 	S
 }

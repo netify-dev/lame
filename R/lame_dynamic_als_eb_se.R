@@ -125,11 +125,12 @@
 	ctf <- as.vector(Sz[ip, jt$ifi, drop = FALSE] %*% g)
 	vg <- sum(g * (Sff %*% g))
 	A <- .lde_avg_map(ctx)
-	v_path <- vapply(seq_len(ctx$Tt), function(t) vg + 2 * ctf[ctx$thidx[[t]][1L]], 0)
+	# each period's intercept is the reported one, for the covariates as given (.lde_coef_path)
+	v_path <- vg + 2 * as.vector(.lde_coef_path(ctx, ctf)[1L, ])
 	v_path <- ifelse(is.finite(v_path), v_path, vg)
 	# the reported coefficients' covariance with the factor rows, and their regression on them
 	Cf <- A %*% Sz[ip, jt$ifi, drop = FALSE]
-	B <- tryCatch(t(solve(Sff, t(Cf))), error = function(e) Cf %*% .lda_safe_pinv(Sff))
+	B <- tryCatch(t(solve(Sff, t(Cf))), error = .lame_halt_through(function(e) Cf %*% .lda_safe_pinv(Sff)))
 	Wt <- t(B)
 	Wt[, 1L] <- Wt[, 1L] + g
 	pred <- crossprod(Wt, Sff %*% Wt)
@@ -219,7 +220,7 @@
 		# the variational row covariances (cavity ones under the cavity rule) for the gamma interval
 		Sig <- st$pos$qu$sig[, , , 1L, drop = TRUE]
 		if (identical(ctx$fscale, "cavity") && !is.null(ev$lap)) {
-			cs <- tryCatch(.lde_fac_cavity(ctx, st, ev$lap)$S$Sig, error = function(e) NULL)
+			cs <- tryCatch(.lde_fac_cavity(ctx, st, ev$lap)$S$Sig, error = .lame_halt_through(function(e) NULL))
 			if (!is.null(cs) && all(is.finite(cs))) Sig <- cs
 		}
 		Sig <- array(Sig, c(R, R, na))
@@ -249,7 +250,7 @@
 		o
 	}
 	pb <- .ae_mf_prior_blocks(prior, R)
-	Cp <- tryCatch(solve(rbind(cbind(pb$uu, pb$uv), cbind(t(pb$uv), pb$vv))), error = function(e) NULL)
+	Cp <- tryCatch(solve(rbind(cbind(pb$uu, pb$uv), cbind(t(pb$uv), pb$vv))), error = .lame_halt_through(function(e) NULL))
 	pu <- pv <- NULL
 	if (!is.null(Cp)) {
 		pu <- turn(Cp[seq_len(R), seq_len(R), drop = FALSE])
@@ -261,8 +262,8 @@
 	rv <- rp
 	S_v <- NULL
 	if (identical(ctx$fscale, "cavity") && !is.null(ev$lap)) {
-		cv <- tryCatch(.lde_fac_cavity(ctx, st, ev$lap), error = function(e) NULL)
-		rc <- if (!is.null(cv)) tryCatch(.lde_fac_report(ctx, cv$pos), error = function(e) NULL)
+		cv <- tryCatch(.lde_fac_cavity(ctx, st, ev$lap), error = .lame_halt_through(function(e) NULL))
+		rc <- if (!is.null(cv)) tryCatch(.lde_fac_report(ctx, cv$pos), error = .lame_halt_through(function(e) NULL))
 		if (!is.null(rc) && all(is.finite(rc$U_sd)) && all(is.finite(rc$V_sd))) { rv <- rc; S_v <- cv$S; W_v <- cv$C }
 	}
 	if (is.null(S_v) && !is.null(ev$wk$w)) { S_v <- .lde_fac_state(ctx, st$pos, st$hyp$fac); W_v <- ev$wk$w }
@@ -270,7 +271,7 @@
 	# in the reported gauge (the rotation is orthogonal, so the gauge projection commutes with it)
 	if (!is.null(S_v) && !is.null(S_v$Sig) && !is.null(S_v$Om)) {
 		turn_cov <- function(A) array(vapply(seq_len(dim(A)[3L]), function(i) crossprod(Qr, matrix(A[, , i], R, R) %*% Qr), matrix(0, R, R)), c(R, R, dim(A)[3L]))
-		vw <- tryCatch(.ae_eb_weak_row_var(S_v$U %*% Qr, S_v[["V"]] %*% Qr, turn_cov(S_v$Sig), turn_cov(S_v$Om), W_v, centre = FALSE, w = w), error = function(e) NULL)
+		vw <- tryCatch(.ae_eb_weak_row_var(S_v$U %*% Qr, S_v[["V"]] %*% Qr, turn_cov(S_v$Sig), turn_cov(S_v$Om), W_v, centre = FALSE, w = w), error = .lame_halt_through(function(e) NULL))
 		if (length(vw) == (na + nb) * R && all(is.finite(vw))) {
 			rv$U_sd <- matrix(sqrt(pmax(vw[seq_len(na * R)], 0)), na, R)
 			rv$V_sd <- matrix(sqrt(pmax(vw[na * R + seq_len(nb * R)], 0)), nb, R)
@@ -566,7 +567,7 @@
 # attach the standard errors to the fitted object; a failure leaves the fit as it
 # is and notes what is missing
 .lde_attach_se <- function(out, ctx, st, ev, prep, fac_joint = NULL) {
-	res <- tryCatch(.lde_report_se(out, ctx, st, ev, prep, fac_joint), error = function(e) e)
+	res <- tryCatch(.lde_report_se(out, ctx, st, ev, prep, fac_joint), error = .lame_halt_through(function(e) e))
 	if (inherits(res, "error")) {
 		.ae_note_failure("dynamic_se", "the standard errors of the effects, variance components and product", res)
 		return(out)
@@ -581,10 +582,12 @@
 	# linearised sd misses its spread, so every column takes the static route's gamma interval
 	# (.ae_eb_eigen_interval(), the linearised sd where the variational covariances are missing)
 	if (!is.null(res$L_sd) && is.null(out$L_sd)) {
-		out <- .ae_eb_eigen_interval(out, res$L_sd, NULL, res$L_Sig, centred = FALSE, every = TRUE, L_extra = .lde_eigen_scale_var(out))
+		out <- .ae_eb_eigen_interval(out, res$L_sd, NULL, res$L_Sig, centred = FALSE, L_extra = .lde_eigen_scale_var(out))
 	}
 	if (!is.null(res$pos_var)) out$eb$position_sd_variational <- res$pos_var
-	out$eb$vc_se <- res$vc_se
+	# the variance components' standard errors and intervals under the static route's names
+	out$VC_se <- res$vc_se
+	out$VC_ci <- .lde_vc_ci(out$VC, res$vc_se)
 	out$eb$hyper_se <- res$hyper_se
 	out
 }
@@ -640,8 +643,15 @@
 	vc_se[c("va", "cab", "vb")] <- sqrt(pmax(vs[c("va", "cab", "vb")], 0))
 	if (ctx$sym) vc_se[["vb"]] <- NA_real_
 	pr_sd <- out$eb$pair$sd
-	if (!is.null(pr_sd) && is.finite(pr_sd)) vc_se[["rho"]] <- pr_sd
-	if (isTRUE(ctx$nrm) || isTRUE(ctx$pln)) vc_se[["ve"]] <- sqrt(.lde_ve_vc(ctx, st, ev))
+	# a normal panel estimates its noise variance and its dyadic correlation together: the sd of each is
+	# sqrt(1 + rho^2) times its sd with the other held at its estimate (.ae_eb_vc_se())
+	# and the pairs lose to the fitted effects the cells .lde_pair_lost() counts
+	pr_rho <- out$eb$pair$rho
+	pairs_nrm <- isTRUE(ctx$nrm) && !is.null(pr_sd) && is.finite(pr_sd) && length(pr_rho) == 1L && is.finite(pr_rho)
+	joint <- if (pairs_nrm) sqrt(1 + pr_rho^2) else 1
+	lost <- if (pairs_nrm) .lde_pair_lost(ctx, st, ev, pr_rho) else 1
+	if (!is.null(pr_sd) && is.finite(pr_sd)) vc_se[["rho"]] <- joint * lost * pr_sd
+	if (isTRUE(ctx$nrm) || isTRUE(ctx$pln)) vc_se[["ve"]] <- joint * sqrt(.lde_ve_vc(ctx, st, ev))
 	res$vc_se <- vc_se
 	res$hyper_se <- .lde_hyper_se(ctx, st, es$post)
 	# the latent product
@@ -682,6 +692,18 @@
 # information by the Louis identity, and for counts at least the supplemented-EM value,
 # whose rate is that of ve's own EM image (.lde_ve_rate_own()); the rate read from the
 # tail of the iteration carries the slowest hyperparameter's and serves only without it
+# sqrt(n / (n - df)) for the dyadic correlation of a normal panel, n the cells in pairs and df those
+# the fitted effects use up: the trace of the pairs' information, (1, -rho; -rho, 1) / (ve (1 - rho^2)),
+# times the posterior covariance of the two predictors of a pair (the static route: .ae_eb_cell_df())
+.lde_pair_lost <- function(ctx, st, ev, rho) {
+	pr <- ev$wk$pair; lap <- ev$lap; ve <- st$hyp$ve
+	n <- 2 * ctx$pc$n_pairs
+	if (is.null(pr) || is.null(lap$vcell) || is.null(lap$cvpair) || !isTRUE(is.finite(ve) && ve > 0) || abs(rho) >= 1 || n <= 0) return(1)
+	df <- sum(lap$vcell[pr$one] + lap$vcell[pr$two] - 2 * rho * lap$cvpair) / (ve * (1 - rho^2))
+	if (!is.finite(df) || df <= 0) return(1)
+	sqrt(n / max(n - df, 1))
+}
+
 .lde_ve_vc <- function(ctx, st, ev, sens = NULL) {
 	vp <- ctx$prior$ve_prior
 	obs <- ctx$obs
@@ -697,8 +719,8 @@
 	# information, that of the predictor included; the tail rate serves without it
 	r_ve <- st$ve_rate
 	if (isTRUE(ctx$pln)) {
-		if (is.null(sens)) sens <- tryCatch(.lde_ve_sens(ctx, st, ev), error = function(e) NULL)
-		r_own <- tryCatch(.lde_ve_rate_own(ctx, st, ev, sens), error = function(e) NA_real_)
+		if (is.null(sens)) sens <- tryCatch(.lde_ve_sens(ctx, st, ev), error = .lame_halt_through(function(e) NULL))
+		r_own <- tryCatch(.lde_ve_rate_own(ctx, st, ev, sens), error = .lame_halt_through(function(e) NA_real_))
 		if (isTRUE(is.finite(r_own) && r_own > 0 && r_own < 1)) r_ve <- r_own
 	}
 	if (isTRUE(ctx$pln) && isTRUE(is.finite(r_ve)) && r_ve > 0 && r_ve < 1) {
@@ -789,7 +811,7 @@
 .lde_coef_table <- function(est, se) {
 	if (is.null(se)) return(cbind(Estimate = est))
 	se <- se[names(est)]
-	tab <- cbind(Estimate = est, Std.Error = se, `CI 2.5%` = est - 1.96 * se, `CI 97.5%` = est + 1.96 * se)
+	tab <- cbind(Estimate = est, Std.Error = se, `CI 2.5%` = est - stats::qnorm(0.975) * se, `CI 97.5%` = est + stats::qnorm(0.975) * se)
 	rownames(tab) <- names(est)
 	tab
 }
@@ -801,42 +823,50 @@
 	est <- as.vector(path)
 	if (is.null(se_path)) return(matrix(est, ncol = 1L, dimnames = list(nm, "Estimate")))
 	se <- as.vector(se_path[rownames(path), colnames(path), drop = FALSE])
-	out <- cbind(Estimate = est, Std.Error = se, `CI 2.5%` = est - 1.96 * se, `CI 97.5%` = est + 1.96 * se)
+	out <- cbind(Estimate = est, Std.Error = se, `CI 2.5%` = est - stats::qnorm(0.975) * se, `CI 97.5%` = est + stats::qnorm(0.975) * se)
 	rownames(out) <- nm
 	out
 }
 
-# variance components with standard errors; intervals on the log scale for
-# variances, on the Fisher z scale for correlations, score-type for the covariance
-# (.ae_eb_cab_score_ci)
-.lde_vc_table <- function(object) {
-	se <- object$eb$vc_se
+# intervals of the variance components `est` with standard errors `se` (named as VC): on the log scale for
+# variances, on the Fisher z scale for correlations, score-type for the covariance (.ae_eb_cab_score_ci);
+# a two-column matrix (lower, upper) with a row per component, NA where a component has no finite
+# estimate or standard error
+.lde_vc_ci <- function(est, se) {
 	if (is.null(se)) return(NULL)
-	est <- object$VC
-	# components the model does not estimate (no dyad pairs, a fixed latent scale,
-	# a margin switched off) have no row
-	nm <- names(est)[is.finite(est) & names(est) %in% names(se)[is.finite(se)]]
-	if (!length(nm)) return(NULL)
-	se <- se[nm]
-	lo <- hi <- rep(NA_real_, length(nm))
+	nm <- names(est)
+	lo <- hi <- stats::setNames(rep(NA_real_, length(nm)), nm)
 	for (k in seq_along(nm)) {
-		e <- est[[nm[k]]]; s <- se[[k]]
-		if (!is.finite(s)) next
+		e <- est[[nm[k]]]
+		s <- if (nm[k] %in% names(se)) se[[nm[k]]] else NA_real_
+		if (!is.finite(e) || !is.finite(s)) next
 		if (nm[k] %in% c("va", "vb", "ve") && e > 0) {
-			lo[k] <- e * exp(-1.96 * s / e); hi[k] <- e * exp(1.96 * s / e)
+			lo[k] <- e * exp(-stats::qnorm(0.975) * s / e); hi[k] <- e * exp(stats::qnorm(0.975) * s / e)
 		} else if (identical(nm[k], "rho") && abs(e) < 1) {
 			z <- atanh(e); sz <- s / (1 - e^2)
-			lo[k] <- tanh(z - 1.96 * sz); hi[k] <- tanh(z + 1.96 * sz)
+			lo[k] <- tanh(z - stats::qnorm(0.975) * sz); hi[k] <- tanh(z + stats::qnorm(0.975) * sz)
 		} else if (identical(nm[k], "cab") && all(c("va", "vb") %in% names(est)) &&
 				isTRUE(est[["va"]] > 0 && est[["vb"]] > 0)) {
 			sc <- sqrt(est[["va"]] * est[["vb"]])
-			ci <- .ae_eb_cab_score_ci(e, s, sc^2, 1.96)
+			ci <- .ae_eb_cab_score_ci(e, s, sc^2, stats::qnorm(0.975))
 			lo[k] <- max(ci[1L], -sc); hi[k] <- min(ci[2L], sc)
 		} else {
-			lo[k] <- e - 1.96 * s; hi[k] <- e + 1.96 * s
+			lo[k] <- e - stats::qnorm(0.975) * s; hi[k] <- e + stats::qnorm(0.975) * s
 		}
 	}
-	out <- cbind(Estimate = unname(est[nm]), Std.Error = unname(se), `CI 2.5%` = lo, `CI 97.5%` = hi)
+	cbind(lower = lo, upper = hi)
+}
+
+# variance components with standard errors and intervals (fit$VC_se, fit$VC_ci); components the model
+# does not estimate (no dyad pairs, a fixed latent scale, a margin switched off) have no row
+.lde_vc_table <- function(object) {
+	se <- object$VC_se
+	if (is.null(se) || is.null(object$VC_ci)) return(NULL)
+	est <- object$VC
+	nm <- names(est)[is.finite(est) & names(est) %in% names(se)[is.finite(se)]]
+	if (!length(nm)) return(NULL)
+	out <- cbind(Estimate = unname(est[nm]), Std.Error = unname(se[nm]), `CI 2.5%` = unname(object$VC_ci[nm, 1L]),
+		`CI 97.5%` = unname(object$VC_ci[nm, 2L]))
 	rownames(out) <- nm
 	out
 }
@@ -849,8 +879,8 @@
 	nm <- intersect(names(se), names(est))
 	if (!length(nm)) return(NULL)
 	e <- est[nm]; s <- se[nm]
-	lo <- e * exp(-1.96 * s / e)
-	hi <- e * exp(1.96 * s / e)
+	lo <- e * exp(-stats::qnorm(0.975) * s / e)
+	hi <- e * exp(stats::qnorm(0.975) * s / e)
 	out <- cbind(Estimate = unname(e), Std.Error = unname(s), `CI 2.5%` = lo, `CI 97.5%` = hi)
 	rownames(out) <- nm
 	out

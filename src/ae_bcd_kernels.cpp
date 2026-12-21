@@ -352,26 +352,34 @@ static void matvec_wt(const double* w, int nr, int nc, const double* a, double* 
 	}
 }
 
+// the largest of `worst` and |cnt_i x_i + tmp_i - base_i| over the n actors with weight; the first NaN met instead
+static double margin_resid(int n, const double* cnt, const double* x, const std::vector<double>& tmp, const double* base,
+	double worst) {
+	for (int i = 0; i < n; ++i) {
+		if (cnt[i] == 0.0) continue;
+		const double r = std::fabs(cnt[i] * x[i] + tmp[i] - base[i]);
+		if (std::isnan(r)) return r;
+		if (r > worst) worst = r;
+	}
+	return worst;
+}
+
+// the Gauss-Seidel update of one margin's effects, x = (base - tmp) / pos, zero for the actors with no weight
+static void margin_update(int n, const double* base, const std::vector<double>& tmp, const std::vector<double>& pos,
+	const double* cnt, std::vector<double>& x) {
+	for (int i = 0; i < n; ++i) x[i] = (base[i] - tmp[i]) / pos[i];
+	for (int i = 0; i < n; ++i) if (cnt[i] == 0.0) x[i] = 0.0;
+}
+
 // largest residual of the normal equations (zero for actors with no weight)
 static double additive_resid(const double* w, int nr, int nc, const double* base_rs,
 	const double* base_cs, const double* a, const double* b, const double* cnt_row,
 	const double* cnt_col, std::vector<double>& tmp_r, std::vector<double>& tmp_c) {
 	matvec_w(w, nr, nc, b, tmp_r.data());
 	matvec_wt(w, nr, nc, a, tmp_c.data());
-	double worst = 0.0;
-	for (int i = 0; i < nr; ++i) {
-		if (cnt_row[i] == 0.0) continue;
-		const double r = std::fabs(cnt_row[i] * a[i] + tmp_r[i] - base_rs[i]);
-		if (std::isnan(r)) return r;
-		if (r > worst) worst = r;
-	}
-	for (int j = 0; j < nc; ++j) {
-		if (cnt_col[j] == 0.0) continue;
-		const double r = std::fabs(cnt_col[j] * b[j] + tmp_c[j] - base_cs[j]);
-		if (std::isnan(r)) return r;
-		if (r > worst) worst = r;
-	}
-	return worst;
+	const double worst = margin_resid(nr, cnt_row, a, tmp_r, base_rs, 0.0);
+	if (std::isnan(worst)) return worst;
+	return margin_resid(nc, cnt_col, b, tmp_c, base_cs, worst);
 }
 
 // [[Rcpp::export(rng = false)]]
@@ -428,16 +436,13 @@ List ae_additive_cpp(const NumericMatrix& wsum, const NumericVector& base_rs,
 		a_prev = a; b_prev = b;
 		if (symmetric) {
 			matvec_w(w, nr, nc, a.data(), tmp_r.data());
-			for (int i = 0; i < nr; ++i) a[i] = (base_rs[i] - tmp_r[i]) / pos_r[i];
-			for (int i = 0; i < nr; ++i) if (cnt_row[i] == 0.0) a[i] = 0.0;
+			margin_update(nr, base_rs.begin(), tmp_r, pos_r, cnt_row.begin(), a);
 			b = a;
 		} else {
 			matvec_w(w, nr, nc, b.data(), tmp_r.data());
-			for (int i = 0; i < nr; ++i) a[i] = (base_rs[i] - tmp_r[i]) / pos_r[i];
-			for (int i = 0; i < nr; ++i) if (cnt_row[i] == 0.0) a[i] = 0.0;
+			margin_update(nr, base_rs.begin(), tmp_r, pos_r, cnt_row.begin(), a);
 			matvec_wt(w, nr, nc, a.data(), tmp_c.data());
-			for (int j = 0; j < nc; ++j) b[j] = (base_cs[j] - tmp_c[j]) / pos_c[j];
-			for (int j = 0; j < nc; ++j) if (cnt_col[j] == 0.0) b[j] = 0.0;
+			margin_update(nc, base_cs.begin(), tmp_c, pos_c, cnt_col.begin(), b);
 		}
 		double da = 0.0, db = 0.0;
 		for (int i = 0; i < nr; ++i) da = std::max(da, std::fabs(a[i] - a_prev[i]));

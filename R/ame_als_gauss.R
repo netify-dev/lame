@@ -9,11 +9,10 @@
 }
 
 # additive-effects prior of ame() and lame() for normal data: scale .lame_ab_scale (R/normal_scale.R)
-# and the weight of .ae_eb_prior_weight_normal (the sampler's is round(4 + 3 n / 100), n the number of
-# row actors)
+# and the weight of .ae_eb_prior_weight_normal (the sampler's is round(4 + 3 n / 100), n the actors of
+# the larger mode, .lame_ab_prior_df)
 .ae_eb_hyperprior_norm <- function(Yarr) {
-	nact <- dim(Yarr)[1L]
-	list(Sab0 = diag(2) * .lame_ab_scale(Yarr), eta0 = .ae_eb_prior_weight_normal(round(4 + 3 * nact / 100), min(dim(Yarr)[1:2])))
+	list(Sab0 = diag(2) * .lame_ab_scale(Yarr), eta0 = .ae_eb_prior_weight_normal(.lame_ab_prior_df(dim(Yarr)[1L], dim(Yarr)[2L]), min(dim(Yarr)[1:2])))
 }
 
 # floors for the noise variance and effect covariance: relative to the response scale for a normal
@@ -158,12 +157,28 @@
 
 
 # signal of the fitted product against the noise per loading: the squared norm of the double-centred
-# mean product, summed over periods, over ve and the number of loadings (see .ae_withhold_product)
+# mean product, summed over the periods each cell counts in (.ae_signal_periods), over ve and the number of
+# loadings (see .ae_product_threshold)
 .ae_gauss_information <- function(cx, Pm, ve, loadings) {
 	if (is.null(Pm)) return(NULL)
 	P <- Pm - rowMeans(Pm) - rep(colMeans(Pm), each = nrow(Pm)) + mean(Pm)
-	signal <- cx$Tt * sum(P^2)
+	signal <- sum(.ae_signal_periods(cx$obs, !identical(cx$ab$kind, "bipartite")) * P^2)
 	c(signal = signal, loadings = loadings, per_loading = signal / (ve * loadings), threshold = .ae_product_threshold)
+}
+
+# the number of periods each cell counts in for the signal of a product (`obs`: rows x columns x periods,
+# TRUE where observed): those it is observed in, so a cell or a period without data adds no signal (the
+# product was counted on every cell of every period: a period without a single observed cell raised the
+# signal, and a panel with half its cells missing counted twice what its data hold). the diagonal of a
+# one-mode network, never observed, counts in the periods its actor has an observed cell, as on the
+# complete panels the thresholds were calibrated on: a complete panel keeps its value
+.ae_signal_periods <- function(obs, one_mode) {
+	if (length(dim(obs)) == 2L) obs <- array(obs, c(dim(obs), 1L))
+	cnt <- rowSums(obs, dims = 2L)
+	if (one_mode && nrow(cnt) == ncol(cnt)) {
+		diag(cnt) <- rowSums(apply(obs, c(1L, 3L), any) | apply(obs, c(2L, 3L), any))
+	}
+	cnt
 }
 
 # the same statistic for a binary or count fit, weighting each observed cell by its Fisher weight
@@ -194,14 +209,13 @@
 	if (identical(family, "normal")) info[["per_loading"]] else if ("signal_per_loading" %in% names(info)) info[["signal_per_loading"]] else NA_real_
 }
 
-.ae_product_is_withheld <- function(object) !is.null(object$eb$product_withheld)
-
-# the fit with its variational means back in the withheld slots, for internal computations that start
-# from the fitted state; the withholding record stays. `state = FALSE` keeps the reported
-# (identified) values of the intercept, effects and positions (.ae_report_fold)
+# the fit in its fitted state (a withheld intercept and the dropped columns back), for internal computations
+# that start from it; the records stay. `state = FALSE` keeps the reported (identified) values of the
+# intercept, effects and positions (.ae_report_fold)
 .ae_product_restore <- function(object, state = TRUE) {
 	object <- .lde_intercept_restore(object)
-	# columns without product that the report drops (.ae_drop_empty_columns) are back in the fitted state
+	# a fit of a build before 1.4.5 dropped its columns without product from the report only and kept them in
+	# `dropped`: they are back in the fitted state
 	dr <- object$eb$retirement$dropped
 	if (!is.null(dr)) {
 		for (k in setdiff(names(dr), "report")) object[k] <- list(dr[[k]])
@@ -209,22 +223,11 @@
 		# restored once: a second restore, or a copy without the factors, does not put them back
 		object$eb$retirement$dropped <- NULL
 	}
-	pw <- object$eb$product_withheld
-	if (!is.null(pw) && !is.null(pw$means)) {
-		m <- pw$means
-		# the means were withheld as reported; a fit already in its fitted state takes that state's
-		rf <- object$eb$report_fold
-		if (!is.null(rf) && identical(rf$view, "state")) {
-			k <- intersect(names(m), names(rf$state))
-			m[k] <- rf$state[k]
-		}
-		for (k in names(m)) object[k] <- list(m[[k]])
-	}
 	if (isTRUE(state)) .ae_report_set(object, "state") else object
 }
 
 # slots the identified report rewrites
-.ae_report_slots <- c("mu", "coefficients", "a", "b", "U", "V", "L", "UVPM", "ULUPM")
+.ae_report_slots <- c("mu", "coefficients", "a", "b", "APM", "BPM", "U", "V", "L", "UVPM", "ULUPM")
 
 # identified report of an empirical-bayes fit, as the sampler stores its draws: the positions are
 # centred over the actors and the row, column and grand means the product loses go to a, b and the
@@ -249,6 +252,8 @@
 	out$coefficients[1L] <- out$coefficients[1L] + cen$const
 	out$a <- out$a + a_row
 	out$b <- out$b + b_col
+	out$APM <- out$a
+	out$BPM <- out$b
 	Oc <- Om - outer(a_row, rep(1, ncol(Om))) - outer(rep(1, nrow(Om)), b_col) - cen$const
 	out$UVPM <- Oc
 	if (!is.null(out$ULUPM)) out$ULUPM <- Oc
@@ -292,58 +297,3 @@
 }
 .ae_report_view <- function(object) .ae_report_set(object, "report")
 
-# sentence print() and summary() give for a withheld product
-.ae_product_withheld_text <- function(pw) {
-	k <- pw$rank_chosen
-	unit <- if (isTRUE(pw$moving)) " noise variances of signal per loading of a period" else
-	if (identical(.ae_default(pw$family, "normal"), "normal")) " noise variances of signal per loading" else
-		" units of signal per loading, the product weighted by the information of each cell"
-	paste0(
-		"The latent product is not identified by the data at this rank (",
-		signif(pw$per_loading, 2),
-		unit,
-		", below ",
-		pw$threshold,
-		"); it is withheld (the positions {.code U}, {.code V} and the product {.code UVPM} are NA). ",
-		if (isTRUE(is.finite(k))) paste0(
-			"The rank evidence ({.code fit$eb$product_withheld$log_marginal}) chooses rank ",
-			k,
-			". "
-		) else "",
-		"Fitted values, predictions and residuals carry the variational posterior of the predictor."
-	)
-}
-
-# report of a settled fit whose columns `empty` carry no product (.ae_retire_columns): the estimates,
-# standard errors and variance components stay those of the fitted rank, the empty columns leave U, V,
-# L and their standard errors (with no column left, the product and its cells too), and fit$R counts the
-# columns kept. the reported slots are kept in fit$eb$retirement$dropped for the computations that start
-# from the fitted state (.ae_product_restore)
-.ae_drop_empty_columns <- function(out, empty) {
-	R <- .ae_fit_rank(out)
-	keep <- setdiff(seq_len(R), empty)
-	slots <- c("U", "V", "L", "U_sd", "V_sd", "UVPM", "UVPM_sd", "ULUPM", "R")
-	dropped <- out[intersect(slots, names(out))]
-	cut <- function(x) {
-		if (is.null(x) || !length(keep)) return(NULL)
-		if (is.matrix(x)) return(x[, keep, drop = FALSE])
-		if (is.array(x) && length(dim(x)) == 3L) return(x[, keep, , drop = FALSE])
-		if (is.list(x)) return(lapply(x, cut))
-		if (is.numeric(x) && length(x) == R) return(x[keep])
-		x
-	}
-	trim <- function(o) {
-		for (k in intersect(c("U", "V", "U_sd", "V_sd", "L"), names(o))) o[k] <- list(cut(o[[k]]))
-		if (!length(keep)) for (k in intersect(c("UVPM", "UVPM_sd", "ULUPM"), names(o))) o[k] <- list(NULL)
-		o
-	}
-	rf <- out$eb$report_fold
-	if (!is.null(rf)) {
-		dropped$report <- rf$report
-		out$eb$report_fold$report <- trim(rf$report)
-	}
-	out <- trim(out)
-	out$R <- length(keep)
-	out$eb$retirement$dropped <- dropped
-	out
-}

@@ -10,7 +10,7 @@
 #' @return a matrix with the dimensions of \code{EZ} of counts
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
 #' @keywords internal
-#' @export simY_pois
+#' @noRd
 simY_pois <- function(EZ, bipartite = FALSE) {
 	suppressWarnings(simY_pois_cpp(EZ, isTRUE(bipartite)))
 }

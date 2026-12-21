@@ -75,9 +75,9 @@ test_that('GOF alignment keeps singleton axes and refuses positional recycling',
 })
 
 
-test_that('explicit rank zero overrides compatibility coordinate placeholders', {
+test_that('a rank-zero fit stores no positions and its joint predictive state has none', {
 	z = .temporal_gof_fixture();f = z$fit
-	expect_equal(f$R, 0);expect_gt(dim(f$U)[2], 0)
+	expect_equal(f$R, 0);expect_null(f[['U']]);expect_null(f[['V']])
 	state = .joint_predictive_state(f)
 	expect_null(state$U);expect_null(state$V)
 	row = state$index[1];ab = match(row, state$ab_index)

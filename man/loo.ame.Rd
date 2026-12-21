@@ -47,9 +47,11 @@ session, supply an explicit persistent \code{log_lik_path} (e.g.
 \examples{
 \donttest{
 data(YX_nrm)
-# chains = 1 keeps the example short; the default runs two chains and compares them
-fit <- ame(YX_nrm$Y, Xdyad = YX_nrm$X, R = 0, dcor = FALSE,
-           nscan = 400, burn = 50, odens = 1,
+# the first 40 actors and one chain keep the example short; the default runs
+# two chains and compares them
+keep <- 1:40
+fit <- ame(YX_nrm$Y[keep, keep], Xdyad = YX_nrm$X[keep, keep, ], R = 0,
+           dcor = FALSE, nscan = 1000, burn = 200, odens = 1,
            save_log_lik = TRUE, verbose = FALSE, chains = 1)
 if (requireNamespace("loo", quietly = TRUE)) {
   loo_res <- loo::loo(fit)

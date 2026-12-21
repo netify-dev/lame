@@ -100,7 +100,9 @@ test_that("data-induced cutpoints leave an intercept asked for out, with one war
 		)
 		without = fits[[nm]](FALSE)
 		expect_false("intercept" %in% dimnames(with$BETA)[[2]], info = nm)
+		# the call and the arguments as given differ only in what was asked
 		with$call = without$call = NULL
+		with$call_values = without$call_values = NULL
 		expect_identical(with, without, info = nm)
 	}
 })
@@ -158,7 +160,7 @@ test_that("symmetric and two-mode ordinal fits with a moving intercept run on th
 test_that("a default ordinal call has no intercept and no warning, under either name and chain count", {
 	skip_on_cran()
 	d = oai_net(n = 10, periods = 3)
-	strip = function(f) { f$call = NULL; f }
+	strip = function(f) { f$call = NULL; f$call_values = NULL; f }
 	for (fn in c("ame", "lame")) {
 		Y = if (fn == "ame") d$Y[[1]] else d$Y
 		X = if (fn == "ame") d$X[[1]] else d$X

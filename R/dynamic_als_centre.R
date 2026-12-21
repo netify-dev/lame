@@ -127,6 +127,35 @@
 	)
 }
 
+# the coupling with the unknowns of a cell-wise change of period t whose weighted value is WA (and,
+# with the dyadic correlation, whose partner-shared information is CA): the sums of its stacked
+# rows and columns, and its cross-product with the period's design
+.lde_shift_coupling <- function(ctx, WA, CA, t, q, nu, zero_rs) {
+	rs <- zero_rs
+	rs[[t]] <- .lde_stack_sums(WA, ctx)
+	rz <- numeric(q + ctx$mth)
+	rz[q + ctx$thidx[[t]]] <- nu * as.vector(crossprod(ctx$Xc[[t]], as.vector(WA)))
+	if (!is.null(CA)) {
+		rs[[t]] <- rs[[t]] + c(colSums(CA), rowSums(CA))
+		Xt <- ctx$Xc[[t]]
+		rz[q + ctx$thidx[[t]]] <- rz[q + ctx$thidx[[t]]] +
+			nu * .fast_cross_design(CA, Xt, ctx)
+	}
+	list(rs = rs, rz = rz)
+}
+
+# sum over the actors j of the other side of row r of their position covariance So[, , j]
+# (times the signs sgr of an undirected network) against row j of Wm
+.lde_shift_force <- function(So, Wm, r, rmin, n, sgr = NULL) {
+	val <- 0
+	for (j in seq_len(n)) {
+		so_r <- matrix(So[, , j, 1L], rmin, rmin)[r, ]
+		if (!is.null(sgr)) so_r <- so_r * sgr
+		val <- val + sum(so_r * Wm[j, ])
+	}
+	val
+}
+
 # Laplace collapse of the common shifts of the moving positions, and its effect
 # on the reported coefficients. the mean-field posterior misses the direction in
 # which all positions of a side shift together in a period; the shifts z are
@@ -175,20 +204,9 @@
 		t <- coords$t[k]
 		J <- jac(k)
 		Jk[[k]] <- J
-		WJ <- W[, , t] * J
-		rs <- zero_rs
-		rs[[t]] <- .lde_stack_sums(WJ, ctx)
-		rz <- numeric(q + ctx$mth)
-		rz[q + ctx$thidx[[t]]] <- nu * as.vector(crossprod(ctx$Xc[[t]], as.vector(WJ)))
-		if (!is.null(CW)) {
-			# the dyadic correlation: the cell and its partner share the information C
-			JC <- J * CW[, , t]
-			rs[[t]] <- rs[[t]] + c(colSums(JC), rowSums(JC))
-			Xt <- ctx$Xc[[t]]
-			rz[q + ctx$thidx[[t]]] <- rz[q + ctx$thidx[[t]]] +
-				nu * vapply(seq_len(ncol(Xt)), function(l) sum(JC * t(matrix(Xt[, l], ctx$na, ctx$nb))), 0)
-		}
-		Bp_rs[[k]] <- rs; Bp_rz[[k]] <- rz
+		# the dyadic correlation: the cell and its partner share the information C
+		cp <- .lde_shift_coupling(ctx, W[, , t] * J, if (!is.null(CW)) J * CW[, , t], t, q, nu, zero_rs)
+		Bp_rs[[k]] <- cp$rs; Bp_rz[[k]] <- cp$rz
 	}
 	# the coupling of a shift (the tie of a coordinate to itself)
 	B_rs <- vector("list", K); B_rz <- vector("list", K)
@@ -200,17 +218,8 @@
 	# the coupling of a constant added to every cell of period t with the unknowns
 	R_rs <- R_rz <- vector("list", Tt)
 	for (t in seq_len(Tt)) {
-		rs <- zero_rs
-		rs[[t]] <- .lde_stack_sums(W[, , t], ctx)
-		rz <- numeric(q + ctx$mth)
-		rz[q + ctx$thidx[[t]]] <- nu * as.vector(crossprod(ctx$Xc[[t]], as.vector(W[, , t])))
-		if (!is.null(CW)) {
-			rs[[t]] <- rs[[t]] + c(colSums(CW[, , t]), rowSums(CW[, , t]))
-			Xt <- ctx$Xc[[t]]
-			rz[q + ctx$thidx[[t]]] <- rz[q + ctx$thidx[[t]]] +
-				nu * vapply(seq_len(ncol(Xt)), function(l) sum(CW[, , t] * t(matrix(Xt[, l], ctx$na, ctx$nb))), 0)
-		}
-		R_rs[[t]] <- rs; R_rz[[t]] <- rz
+		cp <- .lde_shift_coupling(ctx, W[, , t], if (!is.null(CW)) CW[, , t], t, q, nu, zero_rs)
+		R_rs[[t]] <- cp$rs; R_rz[[t]] <- cp$rz
 	}
 	Dp <- matrix(0, Kp, Kp)
 	for (k in seq_len(Kp)) for (l in k:Kp) if (coords$t[k] == coords$t[l]) {
@@ -232,7 +241,7 @@
 	BHB <- matrix(0, K, K)
 	for (k in seq_len(K)) for (l in seq_len(K)) BHB[l, k] <- dot(B_rs[[l]], B_rz[[l]], sols[[k]])
 	S <- (D - BHB + t(D - BHB)) / 2
-	Sinv <- tryCatch(solve(S), error = function(e) e)
+	Sinv <- tryCatch(solve(S), error = .lame_halt_through(function(e) e))
 	if (inherits(Sinv, "error") || any(!is.finite(Sinv))) {
 		.ae_note_failure(
 			"position_shift_collapse",
@@ -248,19 +257,13 @@
 			t <- coords$t[k]; r <- coords$r[k]
 			if (sym) {
 				Mt <- pm(qu, t); Wm <- crossprod(W[, , t], Mt); sgr <- sg[seq_len(rmin)]; So <- psg(qu, t)
-				val <- 0
-				for (j in seq_len(ctx$na)) val <- val + sum(matrix(So[, , j, 1L], rmin, rmin)[r, ] * sgr * Wm[j, ])
-				gp[k] <- -2 * nu * sg[r] * val
+				gp[k] <- -2 * nu * sg[r] * .lde_shift_force(So, Wm, r, rmin, ctx$na, sgr)
 			} else if (coords$side[k] == "u") {
 				Wm <- crossprod(W[, , t], pm(qu, t)); So <- psg(qv, t)
-				val <- 0
-				for (j in seq_len(ctx$nb)) val <- val + sum(matrix(So[, , j, 1L], rmin, rmin)[r, ] * Wm[j, ])
-				gp[k] <- -val
+				gp[k] <- -.lde_shift_force(So, Wm, r, rmin, ctx$nb)
 			} else {
 				Wm <- W[, , t] %*% pm(qv, t); So <- psg(qu, t)
-				val <- 0
-				for (i in seq_len(ctx$na)) val <- val + sum(matrix(So[, , i, 1L], rmin, rmin)[r, ] * Wm[i, ])
-				gp[k] <- -val
+				gp[k] <- -.lde_shift_force(So, Wm, r, rmin, ctx$na)
 			}
 		}
 	}

@@ -34,12 +34,14 @@ a modified copy of the fit object with aligned latent positions.
 Default FALSE.}
 
 \item{per_draw}{Logical. When TRUE, run Procrustes alignment per
-posterior draw rather than on the posterior-mean trajectory. This
-uses \code{object$U_draws} / \code{object$V_draws} on a dynamic fit,
-or \code{object$U_samples} on a static one (populated by
+posterior draw rather than on the posterior-mean trajectory of a fit
+with moving positions. This uses \code{object$U_draws} /
+\code{object$V_draws} (populated by
 \code{posterior_opts = list(save_UV_draws = TRUE)}) when present;
 otherwise falls back to mean-trajectory
-alignment and emits an informational note. On a bipartite fit each draw
+alignment and emits an informational note. A fit with static positions
+has nothing to align over time, and \code{per_draw = TRUE} on it is refused
+(class \code{lame_procrustes_per_draw}). On a bipartite fit each draw
 is aligned with its own interaction-matrix draw from
 \code{object$G_samples}, so every draw's U G V' is unchanged; without
 those draws per-draw alignment is an error. Per-draw alignment is the
@@ -47,10 +49,10 @@ methodologically correct treatment -- rotation indeterminacy is a
 per-draw property, not a per-mean one -- but is more memory-hungry.
 Default FALSE.}
 
-\item{...}{Additional arguments (currently unused).}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
-If \code{return_fit = FALSE} (default): a list with components
+If \code{return_fit = FALSE} (default): a list (class \code{c("lame_procrustes", "lame_list")}, whose \code{$} matches names exactly) with components
 \code{U} (aligned sender positions), \code{V} (aligned receiver positions,
 if applicable), and \code{G} (the interaction matrix, for bipartite).
 
@@ -64,15 +66,17 @@ trajectories of latent positions, since the latent space is only identified
 up to rotation at each time point.
 
 Uses Procrustes rotation: at each time step, finds the orthogonal rotation
-matrix that best aligns the current sender coordinates to the preceding
-period, then applies it sequentially through the series.
+matrix that best aligns the current coordinates (senders and receivers
+stacked, where both are given) to the preceding period, then applies it
+sequentially through the series.
 }
 \details{
 For directed unipartite networks, U and V share one Procrustes rotation per
 period, found from the stacked positions, so the product U V' is unchanged.
 For symmetric networks the product is \eqn{U L U'} with a diagonal L, which
 only a sign change of a column of U leaves unchanged; each period takes the
-column signs that best match the period before it.
+column signs that best match the period before it (a stored V takes the same
+signs).
 
 For bipartite networks, one G serves every period, so a period's product
 \code{U \%*\% G \%*\% t(V)} is unchanged only by transformations
@@ -80,6 +84,11 @@ For bipartite networks, one G serves every period, so a period's product
 singular-vector bases of G these are sign changes of a singular direction,
 applied to U and V together; each period takes the sign changes that best
 match the period before it, and G is returned unchanged.
+
+An actor absent in a period (a row of \code{NA}) does not enter the
+rotation of that period or the next; the rotation is found from the actors
+present in both periods, applied to every row, and the absent row stays
+\code{NA}.
 
 If U is a 2D matrix (static model with a single time point), it is returned
 unchanged with an informational message.

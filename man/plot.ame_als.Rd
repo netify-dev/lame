@@ -4,21 +4,32 @@
 \alias{plot.ame_als}
 \title{Plot the convergence of a fast AME fit}
 \usage{
-\method{plot}{ame_als}(x, ...)
+\method{plot}{ame_als}(x, which = "convergence", ...)
 }
 \arguments{
 \item{x}{an \code{ame_als} object.}
 
-\item{...}{further arguments passed to the underlying plot.}
+\item{which}{the panels to draw, by name or number: 1 or
+\code{"convergence"} (the default, the history above; \code{"gof"} for a
+fit that stores none), 2 or \code{"gof"}
+(\code{gof_plot()}), 3 or \code{"effects"} (\code{ab_plot()}), 4 or
+\code{"positions"} (\code{uv_plot()}). A panel the fit does not have (no
+stored history, no additive effects, rank 0) is refused with class
+\code{lame_plot_panel}.}
+
+\item{...}{not used; any argument is refused (class
+\code{lame_plot_argument}).}
 }
 \value{
-\code{x}, invisibly.
+\code{x}, invisibly, for the convergence panel alone; otherwise the
+ggplot2 object drawn, or a list of them, invisibly.
 }
 \description{
 Plots the convergence history a fast fit stores -- for a fit of
 \code{\link{ame_als}} or \code{\link{lame_als}}, the penalized working
 residual sum of squares over the sweeps of the last reweighting step of its
-posterior mode. A fit that stores fewer than two values, such as a refit,
-stops with an error that names the substantive plots. For substantive plots see \code{\link{uv_plot}}, \code{\link{ab_plot}}
+posterior mode. A fit stopped by \code{max_iter} after one sweep shows its
+single value; a fit that stores no history, such as a refit, draws its
+\code{gof_plot()} by default. For substantive plots see \code{\link{uv_plot}}, \code{\link{ab_plot}}
 and \code{\link{gof_plot}}.
 }

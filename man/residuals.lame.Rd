@@ -14,7 +14,8 @@
 \item{...}{Additional arguments}
 }
 \value{
-List of residual matrices (one per time point)
+List of residual matrices, one per time period, named by period as
+\code{fitted()} is
 }
 \description{
 Response residuals are \code{Y - fitted(object)} in each period. Pearson
@@ -23,6 +24,7 @@ response with that fitted value, as in \code{\link{residuals.ame}}: the
 residual variance for the normal family, \eqn{\mu (1 - \mu)} for binary,
 \eqn{\mu + \mu^2 (e^{\sigma^2_e} - 1)} for Poisson (the fitted mean
 \eqn{\mu} carries the exposure of the period), and the variance of the
-category distribution at the posterior-mean linear predictor for ordinal
-fits. A cell whose variance is zero is \code{NA}.
+category distribution whose mean is \eqn{\mu} for ordinal fits. Where the
+variance is zero a cell observed at its fitted value has residual 0 and
+any other cell is \code{NA}.
 }

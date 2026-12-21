@@ -17,15 +17,15 @@ boot_fixture = function(n = 14, Tt = 3, R = 0, seed = 813114L, family = "normal"
 
 # the minimum number of replicates
 
-test_that("bootstrap = N below 30 is refused before anything is fitted", {
+test_that("bootstrap = N below 40 is refused before anything is fitted", {
 	y = boot_fixture()
-	for (n in c(1L, 10L, 29L)) {
+	for (n in c(1L, 10L, 39L)) {
 		err = tryCatch(
 			lame_als(y, R = 0, family = "normal", bootstrap = n, verbose = FALSE),
 			error = identity
 		)
 		expect_s3_class(err, "lame_als_bootstrap_replicates")
-		expect_match(conditionMessage(err), "minimum of 30", fixed = TRUE)
+		expect_match(conditionMessage(err), "minimum of 40", fixed = TRUE)
 	}
 	y1 = y[[1]]
 	expect_error(
@@ -37,16 +37,16 @@ test_that("bootstrap = N below 30 is refused before anything is fitted", {
 		lame(y, R = 0, family = "normal", method = "als", bootstrap = 12L, verbose = FALSE),
 		class = "lame_als_bootstrap_replicates"
 	)
-	# 30 is accepted and bootstrap = 0 is no bootstrap
-	fit = lame_als(y, R = 0, family = "normal", bootstrap = 30L, bootstrap_seed = 1, verbose = FALSE)
+	# 40 is accepted and bootstrap = 0 is no bootstrap
+	fit = lame_als(y, R = 0, family = "normal", bootstrap = 40L, bootstrap_seed = 1, verbose = FALSE)
 	expect_s3_class(fit$bootstrap, "boot_ame")
-	expect_equal(fit$bootstrap$n_total, 30L)
+	expect_equal(fit$bootstrap$n_total, 40L)
 	expect_null(lame_als(y, R = 0, family = "normal", bootstrap = 0L, verbose = FALSE)$bootstrap)
 })
 
-test_that("ame_als_bootstrap() needs ten valid replicates", {
+test_that("ame_als_bootstrap() needs forty replicates, the 95% interval 39 valid ones", {
 	f = lame_als(boot_fixture(), R = 0, family = "normal", verbose = FALSE)
-	for (n in c(1L, 5L, 9L)) {
+	for (n in c(1L, 5L, 9L, 12L, 39L)) {
 		expect_error(
 			ame_als_bootstrap(f, R = n, verbose = FALSE),
 			class = "lame_als_bootstrap_replicates"
@@ -54,8 +54,8 @@ test_that("ame_als_bootstrap() needs ten valid replicates", {
 	}
 	expect_error(ame_als_bootstrap(f, R = 0, verbose = FALSE), "positive whole number")
 	expect_error(ame_als_bootstrap(f, R = 12.5, verbose = FALSE), "positive whole number")
-	b = ame_als_bootstrap(f, R = 10, seed = 1, verbose = FALSE)
-	expect_equal(b$n_valid, 10L)
+	b = ame_als_bootstrap(f, R = 40, seed = 1, verbose = FALSE)
+	expect_equal(b$n_valid, 40L)
 })
 
 # replicates that did not converge
@@ -84,18 +84,18 @@ test_that("replicates that did not converge are dropped, counted, and kept out o
 		},
 		.package = "lame"
 	)
-	# 2 of 40 is within the 5 percent cap
-	b = ame_als_bootstrap(f, R = 40, seed = 3, verbose = FALSE)
-	expect_equal(b$n_valid, 38L)
+	# 2 of 41 is within the 5 percent cap and leaves the 39 a 95% interval needs
+	b = ame_als_bootstrap(f, R = 41, seed = 3, verbose = FALSE)
+	expect_equal(b$n_valid, 39L)
 	expect_equal(b$n_failed, 2L)
 	expect_equal(which(nzchar(b$fail_reason)), drop)
 	expect_true(all(b$fail_reason[drop] == "nonconverged"))
 	expect_true(all(is.na(b$coefs[drop, ])))
 	expect_true(all(b$boot_converged[b$n_valid > 0 & !nzchar(b$fail_reason)]))
 	expect_equal(b$n_nonconverged, 0)
-	# the interval is the quantile of the 38 valid replicates
+	# the interval is the quantile of the 39 valid replicates
 	ok = !nzchar(b$fail_reason)
-	expect_equal(unname(b$ci_lo), unname(apply(b$coefs[ok, , drop = FALSE], 2, quantile, 0.025)))
+	expect_equal(unname(b$ci_lo), unname(apply(b$coefs[ok, , drop = FALSE], 2, quantile, 0.025, type = 6)))
 	expect_equal(b$max_fail_share, 0.05)
 })
 
@@ -122,14 +122,14 @@ test_that("more than 5 percent of dropped replicates is refused, at the replicat
 		},
 		.package = "lame"
 	)
-	# R = 40 allows 2: the third failure, at replicate 9, stops the run
-	err = tryCatch(ame_als_bootstrap(f, R = 40, seed = 3, verbose = FALSE), error = identity)
+	# R = 41 allows 2: the third failure, at replicate 9, stops the run
+	err = tryCatch(ame_als_bootstrap(f, R = 41, seed = 3, verbose = FALSE), error = identity)
 	expect_s3_class(err, "lame_als_bootstrap_convergence")
 	expect_equal(calls, 9L)
 	expect_equal(err$replicate, 3L)
 	expect_equal(err$n_failed, 3L)
 	expect_equal(err$max_failed, 2L)
-	expect_equal(err$n_total, 40L)
+	expect_equal(err$n_total, 41L)
 	expect_match(conditionMessage(err), "5%", fixed = TRUE)
 	expect_match(conditionMessage(err), "max_iter", fixed = TRUE)
 	# the one-call route
@@ -182,8 +182,8 @@ test_that("a replicate is refit once, from the variational state of the fit", {
 		},
 		.package = "lame"
 	)
-	b = ame_als_bootstrap(f, R = 12, seed = 2, verbose = FALSE)
-	expect_equal(calls, 12L)
+	b = ame_als_bootstrap(f, R = 40, seed = 2, verbose = FALSE)
+	expect_equal(calls, 40L)
 	expect_match(b$optimum_check, "variational state of the fit", fixed = TRUE)
 })
 
@@ -201,16 +201,16 @@ test_that("a coefficient outside its own bootstrap interval takes the analytic e
 		},
 		.package = "lame"
 	)
-	b = ame_als_bootstrap(f, R = 20, seed = 1, verbose = FALSE)
+	b = ame_als_bootstrap(f, R = 40, seed = 1, verbose = FALSE)
 	expect_s3_class(b, "boot_ame")
-	expect_equal(b$n_valid, 20L)
+	expect_equal(b$n_valid, 40L)
 	expect_setequal(b$coef_uncentred$parameter, names(coef(f)))
 	expect_equal(unname(b$se), unname(f$eb$se[names(coef(f))]), tolerance = 1e-12)
 	expect_true(all(names(coef(f)) %in% b$se_source$parameter))
 	expect_match(b$se_source$reason[1], "outside the interval of its replicates", fixed = TRUE)
 	expect_true(all(b$point_est > b$ci_lo & b$point_est < b$ci_hi))
 	# through the one-call route the fit carries the bootstrap and its analytic errors
-	g = lame_als(boot_fixture(), R = 0, family = "normal", bootstrap = 30L, verbose = FALSE)
+	g = lame_als(boot_fixture(), R = 0, family = "normal", bootstrap = 40L, verbose = FALSE)
 	expect_equal(sqrt(diag(vcov(g))), sqrt(diag(vcov(f))), tolerance = 1e-12)
 	expect_true(all(is.finite(confint(g, parm = names(coef(g))))))
 })
@@ -221,31 +221,34 @@ test_that("a variance component outside its interval gets the analytic one, and 
 	local_mocked_bindings(
 		.ae_boot_refit = function(object, Y_b, X_b, max_iter, tol) {
 			out = real(object, Y_b, X_b, max_iter, tol)
+			out$fit$VC[["ve"]] = out$fit$VC[["ve"]] + 5
 			out$fit$VC[["va"]] = out$fit$VC[["va"]] + 5
 			out
 		},
 		.package = "lame"
 	)
-	b = ame_als_bootstrap(f, R = 20, seed = 1, verbose = FALSE)
+	b = ame_als_bootstrap(f, R = 40, type = "parametric", seed = 1, verbose = FALSE)
 	expect_s3_class(b, "boot_ame")
-	# va is pushed off its replicates (the empirical-Bayes vb may be too, by its own bias)
-	un = b$vc_uncentred[b$vc_uncentred$component == "va", ]
+	# ve is pushed off its replicates: outside its percentile interval, it takes the analytic one of the fit
+	un = b$vc_uncentred[b$vc_uncentred$component == "ve", ]
 	expect_equal(nrow(un), 1L)
-	expect_equal(un$estimate, unname(f$VC[["va"]]))
-	# outside its interval (for an empirical-Bayes fit the bias-corrected basic interval, which sits below)
+	expect_equal(un$estimate, unname(f$VC[["ve"]]))
 	expect_true(un$estimate < un$lo || un$estimate > un$hi)
-	expect_equal(b$vc_se[["va"]], f$VC_se[["va"]], tolerance = 1e-12)
-	expect_equal(unname(c(b$vc_ci_lo[["va"]], b$vc_ci_hi[["va"]])), unname(f$VC_ci["va", ]), tolerance = 1e-12)
-	expect_true("va" %in% b$se_source$parameter)
-	# the other components and the coefficients keep their intervals
-	ok = setdiff(names(b$vc_se), c("va", "cab", "rho"))
-	expect_true(all(is.finite(b$vc_se[ok])))
+	expect_equal(b$vc_se[["ve"]], f$VC_se[["ve"]], tolerance = 1e-12)
+	expect_equal(unname(c(b$vc_ci_lo[["ve"]], b$vc_ci_hi[["ve"]])), unname(f$VC_ci["ve", ]), tolerance = 1e-12)
+	expect_true("ve" %in% b$se_source$parameter)
+	# va, pushed the same way, keeps a bootstrap interval: the wider of the percentile and the shift-removed
+	# interval holds the estimate whatever the shift of the replicates (decision R104)
+	expect_false("va" %in% b$vc_uncentred$component)
+	expect_true(b$vc_ci_lo[["va"]] <= f$VC[["va"]] && f$VC[["va"]] <= b$vc_ci_hi[["va"]])
+	expect_identical(unname(b$vc_ci_lo[["va"]]), 0)
+	# the coefficients keep their intervals
 	expect_true(all(is.finite(b$ci_lo)))
 	ci = confint(b, which = "vc")
-	expect_equal(unname(ci["va", ]), unname(f$VC_ci["va", ]), tolerance = 1e-12)
+	expect_equal(unname(ci["ve", ]), unname(f$VC_ci["ve", ]), tolerance = 1e-12)
 	expect_true(all(is.finite(ci["vb", ])))
 	txt = paste(cli::ansi_strip(capture.output(print(summary(b)))), collapse = " ")
-	expect_match(txt, "Analytic standard error and interval for va", fixed = TRUE)
+	expect_match(txt, "Analytic standard error and interval for ve", fixed = TRUE)
 })
 
 test_that("the lognormal variance of a count network without extra-Poisson noise gets the analytic interval, and its coefficients keep theirs", {
@@ -268,7 +271,7 @@ test_that("the lognormal variance of a count network without extra-Poisson noise
 		verbose = FALSE
 	)
 	expect_null(fit$bias_correct)
-	b = ame_als_bootstrap(fit, R = 30, seed = 1, verbose = FALSE)
+	b = ame_als_bootstrap(fit, R = 40, seed = 1, verbose = FALSE)
 	# ve has a standard error and an interval either way: the analytic ones where its replicates
 	# sit off the estimate, the replicates' otherwise
 	expect_true(is.finite(b$vc_se[["ve"]]) && b$vc_se[["ve"]] > 0)
@@ -346,7 +349,7 @@ test_that("a rank-one term has no pair to separate and keeps its standard errors
 	# noise variances of signal per loading, withholds)
 	y = boot_fixture(n = 16, Tt = 1, R = 1)
 	f = lame_als(y, R = 1, family = "normal", verbose = FALSE)
-	b = ame_als_bootstrap(f, R = 30, seed = 4, verbose = FALSE)
+	b = ame_als_bootstrap(f, R = 40, seed = 4, verbose = FALSE)
 	expect_identical(b$sv_separation$resolved, TRUE)
 	expect_true(all(is.finite(b$se_U)))
 })

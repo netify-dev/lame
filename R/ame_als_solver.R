@@ -3,7 +3,7 @@
 #   "qr"    QR of the weighted observed design, avoiding the squared condition number; a near-singular
 #           design falls back to "eigen" with a warning
 #   "auto"  "qr" for a moderately ill-conditioned full-rank design, "eigen" otherwise
-# returns `solve(resid_arr)` giving (mu, beta) from a residual array, `solve_xty` (eigen only) from X'W r,
+# returns `solve(resid_arr)` (qr only) giving (mu, beta) from a residual array, `solve_xty` (eigen only) from X'W r,
 # and `XtX`; the factorisation is built once and reused across BCD iterations
 
 .ae_linsolver <- function(
@@ -15,7 +15,7 @@
 	XtX = NULL
 ) {
 	pa <- p + 1L
-	# observed-cell design, built on first use; only the QR solver and the cell-level `solve` need it
+	# observed-cell design, built on first use; only the QR solver needs it
 	cells <- NULL
 	observed_cells <- function() {
 		if (is.null(cells)) {
@@ -28,11 +28,6 @@
 	}
 
 	# eigenvalues of X'WX give the numerical rank and the condition number of the weighted design
-	if (is.null(XtX)) {
-		oc <- observed_cells()
-		D <- cbind(1, oc$Xcols)
-		XtX <- crossprod(D, oc$Wv * D)
-	}
 	eg <- eigen((XtX + t(XtX)) / 2, symmetric = TRUE)
 	lam <- eg$values
 	lam_max <- max(lam, 0)
@@ -78,13 +73,8 @@
 		}
 		solve_xty <- NULL
 	} else {
-		solve_fun <- function(resid_arr) {
-			oc <- observed_cells()
-			wy <- oc$Wv * resid_arr[oc$obs_idx]
-			Xty <- c(sum(wy), if (p > 0) as.numeric(crossprod(oc$Xcols, wy)))
-			.ae_safe_solve(XtX, Xty)
-		}
-		# the same solve from X'W r, for callers that accumulate it from sums (the BCD sweeps)
+		solve_fun <- NULL
+		# the solve from X'W r, for callers that accumulate it from sums (the BCD sweeps)
 		solve_xty <- .ae_safe_solver(XtX)
 	}
 

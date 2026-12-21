@@ -74,7 +74,7 @@ test_that("S3 consumers of a symmetric node fit work", {
 	expect_s3_class(simulate(f, nsim = 2, seed = 1), "ame_als.sim")
 	r = ame_als_refit(f)
 	expect_equal(coef(r), coef(f), tolerance = 1e-3)
-	b = suppressWarnings(ame_als_bootstrap(f, R = 10, seed = 1, verbose = FALSE))
+	b = suppressWarnings(ame_als_bootstrap(f, R = 40, seed = 1, verbose = FALSE))
 	expect_true(all(c("x_node", "z_node") %in% b$param_names))
 })
 
@@ -96,11 +96,12 @@ test_that("symmetric panels use each distinct node covariate once", {
 	expect_length(predict(g), 2L)
 	# a column that matches Xrow in one period only is a different covariate
 	XC2 = list(d1$X, d1$Z); colnames(XC2[[2]]) = "x"
-	expect_warning(
+	expect_message(
 		{
 			h = lame_als(list(d1$Y, d2$Y), Xrow = XR, Xcol = XC2, R = 0, symmetric = TRUE, verbose = FALSE)
 		},
-		"A col covariate varies within actor across time"
+		"A col covariate varies within actor across time",
+		class = "lame_als_node_mean"
 	)
 	expect_setequal(names(coef(h)), c("intercept", "x_node", "x.1_node"))
 	k = lame(list(d1$Y, d2$Y), Xrow = XR, Xcol = XC, R = 0, symmetric = TRUE, dynamic_ab = TRUE,

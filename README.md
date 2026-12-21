@@ -60,7 +60,7 @@ trace_plot(fit)            # check mixing; gof_plot(fit) for posterior-predictiv
 
 ### Longitudinal
 
-Pass a list of `Y` matrices (and lists of covariates) to `lame()`:
+Pass a list of `Y` matrices (and lists of covariates) to `lame()`. It centres the actor effects over the observed actors, so its intercept is their level (`?lame`):
 
 ```r
 data("dutchcollege")       # 32 students, 7 waves of friendship nominations

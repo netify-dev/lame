@@ -19,7 +19,6 @@
 	link,
 	max_iter,
 	tol,
-	verbose = FALSE,
 	start = NULL,
 	pair = NULL,
 	ve_fixed = FALSE,
@@ -35,7 +34,6 @@
 		ir$W,
 		max_iter = .ae_mf_budget(max_iter, scale),
 		tol = .ae_mf_tol(tol),
-		verbose = verbose,
 		start = start,
 		scale = scale,
 		pair = pair,
@@ -62,7 +60,6 @@
 			NULL,
 			max_iter = .ae_mf_budget(max_iter, scale),
 			tol = .ae_mf_tol(tol),
-			verbose = verbose,
 			start = S1,
 			scale = scale,
 			pair = pair,
@@ -91,9 +88,7 @@
 		rest <- .ae_mf_cavity_cov(cx, S, res$scale$C)
 		Sr$Sig <- rest$Sig; if (!cx$sym) Sr$Om <- rest$Om
 		# the predictor at the cavity covariances (with the dyad covariance under a dyadic correlation)
-		pr <- .ae_mf_predictor(cx, Sr)
-		evr <- list(eta = pr$eta, V = pr$Vt, ve = S$ve)
-		if (!is.null(cx$pair)) evr$pair <- list(cv = .ae_pair_cov(cx, Sr), rho = S$rho)
+		evr <- .ae_mf_eval_state(cx, Sr, S)
 	}
 	f <- ir$fit
 	f$mu <- S$mu; f$beta <- S$beta; f$a <- S$a; f$b <- S$b; f$gamma <- S$gamma
@@ -155,8 +150,10 @@
 	# the part of the uncertainty of the coefficients that comes from the scale of the factor prior
 	extra <- NULL
 	pending <- NULL
+	# the record of the uncertainty terms deferred to .ae_mf_finish()
+	pending_of <- function(...) c(list(prep = prep, ab = ab, R = R, symmetric = cx$sym, link = link, res = res), list(...))
 	if (!is.null(res$scale) && identical(res$scale$rule, "cavity") && isTRUE(defer_uncertainty)) {
-		pending <- list(prep = prep, ab = ab, R = R, symmetric = cx$sym, link = link, res = res)
+		pending <- pending_of()
 	} else if (!is.null(res$scale) && identical(res$scale$rule, "cavity") && .ae_mf_uncertainty_on()) {
 		st <- .ae_mf_scale_or_note(prep, ab, R, cx$sym, link, res)
 		record$uncertainty_terms <- c(record$uncertainty_terms, scale = st$path)
@@ -170,17 +167,17 @@
 	ve_curve <- if (isTRUE(ve_fixed)) ir$fit$ve_search$curve
 	if (!is.null(ve_curve) && .ae_mf_uncertainty_on()) {
 		if (isTRUE(defer_uncertainty)) {
-			if (is.null(pending)) pending <- list(prep = prep, ab = ab, R = R, symmetric = cx$sym, link = link, res = res, scale_on = FALSE)
+			if (is.null(pending)) pending <- pending_of(scale_on = FALSE)
 			pending$ve_curve <- ve_curve
 		} else {
-			vt <- tryCatch(.ae_mf_ve_term(prep, ab, R, cx$sym, link, res, ve_curve), error = function(e) NULL)
+			vt <- tryCatch(.ae_mf_ve_term(prep, ab, R, cx$sym, link, res, ve_curve), error = .lame_halt_through(function(e) NULL))
 			if (!is.null(vt)) extra <- c(if (!is.null(extra)) list(extra), list(vt))
 		}
 	}
 	# a binary fit: the uncertainty of the variance components too (.ae_mf_vc_term())
 	if (!cx$gauss && !cx$pln && .ae_mf_uncertainty_on()) {
 		if (isTRUE(defer_uncertainty)) {
-			if (is.null(pending)) pending <- list(prep = prep, ab = ab, R = R, symmetric = cx$sym, link = link, res = res, scale_on = FALSE)
+			if (is.null(pending)) pending <- pending_of(scale_on = FALSE)
 			pending$vc <- TRUE
 		} else {
 			vt_c <- .ae_mf_vc_or_note(prep, ab, R, cx$sym, link, res)
@@ -214,7 +211,7 @@
 	# and information at the fitted state change the standard errors, not the effects
 	pair_fit <- NULL
 	if (cx$pln && !is.null(pair)) {
-		pair_fit <- tryCatch(.ae_pln_pair_stage(cx, Sr, evr, S$ve), error = function(e) {
+		pair_fit <- tryCatch(.ae_pln_pair_stage(cx, Sr, evr, S$ve), error = .lame_halt_through(function(e) {
 			cli::cli_warn(
 				c(
 					"The dyadic correlation of the counts could not be computed; the cells of a dyad are treated as independent.",
@@ -223,7 +220,7 @@
 				class = "lame_als_pair"
 			)
 			NULL
-		})
+		}))
 		if (!is.null(pair_fit)) {
 			record$pair <- list(
 				rho = pair_fit$rho,
@@ -266,7 +263,7 @@
 	f_in <- .ae_mf_vcov_key(f)
 	f$eb_vcov <- tryCatch(
 		.ae_eb_vcov(prep, f, Winfo, ab, R, eta = eta, link = link, vb = vb_cov, extra = extra, keep_inverse = !is.null(pending)),
-		error = function(e) structure(list(), message = conditionMessage(e))
+		error = .lame_halt_through(function(e) structure(list(), message = conditionMessage(e)))
 	)
 	# the finish forms the covariance again from the same information: it takes these inverses when
 	# the fit it is handed is the one they were formed at
@@ -297,7 +294,7 @@
 	cur <- res
 	for (k in seq_len(rounds)) {
 		cx <- cur$cx
-		ex <- tryCatch(.ae_gauss_bulk_excess(cx, cur$ev, cx$R), error = function(e) 0)
+		ex <- tryCatch(.ae_gauss_bulk_excess(cx, cur$ev, cx$R), error = .lame_halt_through(function(e) 0))
 		if (!isTRUE(is.finite(ex)) || ex == 0) break
 		ve <- .ae_pln_ve_image(sum(cur$ev$wk$ee) + ex, cx$n_obs, cx$nu, cx$ab$ve_prior, .ae_ve_floor(cx$ab))
 		if (!isTRUE(is.finite(ve) && ve > 0) || abs(ve / cur$S$ve - 1) < rtol) break
@@ -306,10 +303,10 @@
 		S1 <- cur$S
 		S1$ve <- ve
 		stat <- if (!is.null(cur$scale)) cur$scale$stat
-		r1 <- tryCatch(solve(S1, stat), error = function(e) NULL)
+		r1 <- tryCatch(solve(S1, stat), error = .lame_halt_through(function(e) NULL))
 		if (!is.null(r1) && !isTRUE(r1$converged) && identical(r1$termination, "no improving step") &&
 				identical(stat, "mean")) {
-			r1 <- tryCatch(solve(S1, "plugin"), error = function(e) NULL)
+			r1 <- tryCatch(solve(S1, "plugin"), error = .lame_halt_through(function(e) NULL))
 		}
 		if (is.null(r1) || (isTRUE(res$converged) && !isTRUE(r1$converged))) break
 		cur <- r1
@@ -343,7 +340,7 @@
 			.ae_note_failure("mf_scale_uncertainty", "the uncertainty of the factor-prior scale in the standard errors", why)
 			paths["scale"] <- "not run"
 		}
-		if (isTRUE(pd$vc)) {
+		if (isTRUE(pd[["vc"]])) {
 			.ae_note_failure("mf_vc_uncertainty", "the uncertainty of the variance components in the standard errors", why)
 			paths["components"] <- "not run"
 		}
@@ -352,7 +349,7 @@
 		pd$scale_on <- FALSE
 		pd$vc <- FALSE
 	}
-	vt <- if (!is.null(pd$ve_curve)) tryCatch(.ae_mf_ve_term(pd$prep, pd$ab, pd$R, pd$symmetric, pd$link, pd$res, pd$ve_curve), error = function(e) NULL)
+	vt <- if (!is.null(pd$ve_curve)) tryCatch(.ae_mf_ve_term(pd$prep, pd$ab, pd$R, pd$symmetric, pd$link, pd$res, pd$ve_curve), error = .lame_halt_through(function(e) NULL))
 	su <- NULL
 	if (!isFALSE(pd$scale_on)) {
 		st <- .ae_mf_scale_or_note(pd$prep, pd$ab, pd$R, pd$symmetric, pd$link, pd$res)
@@ -360,7 +357,7 @@
 		paths["scale"] <- st$path
 	}
 	vct <- NULL
-	if (isTRUE(pd$vc)) {
+	if (isTRUE(pd[["vc"]])) {
 		vt_c <- .ae_mf_vc_or_note(pd$prep, pd$ab, pd$R, pd$symmetric, pd$link, pd$res)
 		vct <- vt_c$term
 		paths["components"] <- vt_c$path
@@ -385,10 +382,10 @@
 				report = FALSE,
 				inverse = inv
 			),
-			error = function(e) {
+			error = .lame_halt_through(function(e) {
 				.ae_note_failure("mf_scale_uncertainty", "the uncertainty of the factor-prior scale in the standard errors", e)
 				NULL
-			}
+			})
 		)
 		if (!is.null(vc)) {
 			f$eb_vcov$vcov <- vc$vcov
@@ -411,6 +408,14 @@
 	ir$fit <- f
 	ir
 }
+# the evaluation of the refinement at the state `Sx`: its predictor and predictive variances, the noise
+# variance and dyadic correlation of the state `S`
+.ae_mf_eval_state <- function(cx, Sx, S) {
+	pr <- .ae_mf_predictor(cx, Sx)
+	ev <- list(eta = pr$eta, V = pr$Vt, ve = S$ve)
+	if (!is.null(cx$pair)) ev$pair <- list(cv = .ae_pair_cov(cx, Sx), rho = S$rho)
+	ev
+}
 
 # state the information of the fit is evaluated at (the weights, and the second moments of the
 # other side in the factor block, .ae_eb_extend()): the cavity covariances `Sr` and their
@@ -432,9 +437,7 @@
 		Si$Om[held, , ] <- S$Om[held, , , drop = FALSE]
 		Si$Om[, held, ] <- S$Om[, held, , drop = FALSE]
 	}
-	pr <- .ae_mf_predictor(cx, Si)
-	ev <- list(eta = pr$eta, V = pr$Vt, ve = S$ve)
-	if (!is.null(cx$pair)) ev$pair <- list(cv = .ae_pair_cov(cx, Si), rho = S$rho)
+	ev <- .ae_mf_eval_state(cx, Si, S)
 	list(S = Si, ev = ev)
 }
 
@@ -452,24 +455,31 @@
 	first <- NULL
 	for (k in seq_along(tries)) {
 		tr <- tries[[k]]
-		out <- tryCatch(run(tr[["h"]] * .ae_mf_term_h, as.integer(tr[["budget"]] * .ae_mf_term_max_iter)), error = function(e) e)
+		out <- tryCatch(run(tr[["h"]] * .ae_mf_term_h, as.integer(tr[["budget"]] * .ae_mf_term_max_iter)), error = .lame_halt_through(function(e) e))
 		if (!inherits(out, "error") && usable(out)) return(list(term = out, path = if (k == 1L) "first try" else "retry"))
 		if (k == 1L) first <- out
 	}
 	list(term = NULL, path = "dropped", failure = first)
 }
+# an uncertainty term `term` with its retry (.ae_mf_term_retry(); `ok` accepts a result), or the failure
+# noted under `key` (`what` the term, `why_default` the reason when no error was raised)
+.ae_mf_term_or_note <- function(term, ok, key, what, why_default) {
+	tr <- .ae_mf_term_retry(term, ok)
+	if (identical(tr$path, "dropped")) {
+		why <- if (inherits(tr$failure, "error")) tr$failure else why_default
+		.ae_note_failure(key, what, why)
+	}
+	tr
+}
 
 # the factor-scale term (.ae_mf_scale_uncertainty()) with its retry, or NULL with the failure noted
 .ae_mf_scale_or_note <- function(prep, ab, R, symmetric, link, res) {
-	tr <- .ae_mf_term_retry(
+	.ae_mf_term_or_note(
 		function(h, max_iter) .ae_mf_scale_uncertainty(prep, ab, R, symmetric, link, res, h = h, max_iter = max_iter),
-		function(su) is.finite(su$sd_log) && isTRUE(su$ok)
+		function(su) is.finite(su$sd_log) && isTRUE(su$ok),
+		"mf_scale_uncertainty", "the uncertainty of the factor-prior scale in the standard errors",
+		"the refits at the shifted scale did not converge or gave no curvature"
 	)
-	if (identical(tr$path, "dropped")) {
-		why <- if (inherits(tr$failure, "error")) tr$failure else "the refits at the shifted scale did not converge or gave no curvature"
-		.ae_note_failure("mf_scale_uncertainty", "the uncertainty of the factor-prior scale in the standard errors", why)
-	}
-	tr
 }
 
 # uncertainty of the coefficients from the scale of the factor prior: the log scale
@@ -497,13 +507,9 @@
 		)
 		C1 <- .ae_mf_info_sum(r1$cx, r1$ev)
 		# grand mean of the product, which the reported intercept carries (.ae_report_fold)
-		gm <- if (R < 1L) 0 else if (isTRUE(symmetric)) sum(r1$S$sg * colMeans(r1$S$F)^2) else
-			sum(colMeans(r1$S$U) * colMeans(r1$S[["V"]]))
+		gm <- .fast_mf_grand_mean(r1$S, R, symmetric)
 		# the centred product, which the reported product cells are (.ae_report_fold)
-		cells <- if (R < 1L) NULL else if (isTRUE(symmetric)) {
-			Fc <- sweep(r1$S$F, 2L, colMeans(r1$S$F))
-			Fc %*% (r1$S$sg * t(Fc))
-		} else tcrossprod(sweep(r1$S$U, 2L, colMeans(r1$S$U)), sweep(r1$S[["V"]], 2L, colMeans(r1$S[["V"]])))
+		cells <- .fast_mf_centred_product(r1$S, R, symmetric)
 		list(theta = c(r1$S$mu, r1$S$beta, r1$S$gamma), gm = gm, cells = cells, g = .ae_mf_scale_score(r1$cx, r1$S, C1), ok = r1$converged)
 	}
 	a <- one(1); b <- one(-1)
@@ -520,6 +526,17 @@
 		c_prior = c_prior,
 		sd_log = if (is.finite(cc) && cc > 0) 1 / sqrt(cc) else NA_real_,
 		ok = a$ok && b$ok
+	)
+}
+
+# the point of a refit `r1` that a finite-difference term differences: the coefficients (mu, beta,
+# gamma), the actor effects and the grand mean of the product
+.ae_mf_term_point <- function(r1, R, symmetric) {
+	gm <- .fast_mf_grand_mean(r1$S, R, symmetric)
+	list(
+		theta = c(r1$S$mu, r1$S$beta, r1$S$gamma),
+		s = if (isTRUE(symmetric)) r1$S$a else c(r1$S$a, r1$S$b),
+		gm = gm
 	)
 }
 
@@ -597,20 +614,8 @@
 			pair = if (!is.null(cx$pair)) list(rho = S1$rho, quad = cx$pair_quad, update = FALSE),
 			sab_fixed = TRUE
 		)
-		gm <- if (R < 1L) 0 else if (isTRUE(symmetric)) sum(r1$S$sg * colMeans(r1$S$F)^2) else
-			sum(colMeans(r1$S$U) * colMeans(r1$S[["V"]]))
-		cells <- if (R < 1L) NULL else if (isTRUE(symmetric)) {
-			Fc <- sweep(r1$S$F, 2L, colMeans(r1$S$F))
-			Fc %*% (r1$S$sg * t(Fc))
-		} else tcrossprod(sweep(r1$S$U, 2L, colMeans(r1$S$U)), sweep(r1$S[["V"]], 2L, colMeans(r1$S[["V"]])))
-		list(
-			theta = c(r1$S$mu, r1$S$beta, r1$S$gamma),
-			s = if (isTRUE(symmetric)) r1$S$a else c(r1$S$a, r1$S$b),
-			gm = gm,
-			cells = cells,
-			g = score(r1),
-			ok = isTRUE(r1$converged)
-		)
+		cells <- .fast_mf_centred_product(r1$S, R, symmetric)
+		c(.ae_mf_term_point(r1, R, symmetric), list(cells = cells, g = score(r1), ok = isTRUE(r1$converged)))
 	}
 	k_n <- length(comp)
 	fd <- lapply(comp, function(k) {
@@ -658,15 +663,12 @@
 
 # the variance-component term (.ae_mf_vc_term()) with its retry, or NULL with the failure noted
 .ae_mf_vc_or_note <- function(prep, ab, R, symmetric, link, res) {
-	tr <- .ae_mf_term_retry(
+	.ae_mf_term_or_note(
 		function(h, max_iter) .ae_mf_vc_term(prep, ab, R, symmetric, link, res, h = h, max_iter = max_iter),
-		function(vc) !is.null(vc)
+		function(vc) !is.null(vc),
+		"mf_vc_uncertainty", "the uncertainty of the variance components in the standard errors",
+		"the refits at the shifted components did not converge or gave no positive-definite precision"
 	)
-	if (identical(tr$path, "dropped")) {
-		why <- if (inherits(tr$failure, "error")) tr$failure else "the refits at the shifted components did not converge or gave no positive-definite precision"
-		.ae_note_failure("mf_vc_uncertainty", "the uncertainty of the variance components in the standard errors", why)
-	}
-	tr
 }
 
 # uncertainty of the held count noise variance in the coefficients of a variational fit
@@ -696,14 +698,7 @@
 			ve_fixed = TRUE,
 			pair = if (!is.null(res$cx$pair)) list(rho = S$rho, quad = res$cx$pair_quad, update = FALSE)
 		)
-		gm <- if (R < 1L) 0 else if (isTRUE(symmetric)) sum(r1$S$sg * colMeans(r1$S$F)^2) else
-			sum(colMeans(r1$S$U) * colMeans(r1$S[["V"]]))
-		list(
-			theta = c(r1$S$mu, r1$S$beta, r1$S$gamma),
-			s = if (isTRUE(symmetric)) r1$S$a else c(r1$S$a, r1$S$b),
-			gm = gm,
-			ok = isTRUE(r1$converged)
-		)
+		c(.ae_mf_term_point(r1, R, symmetric), list(ok = isTRUE(r1$converged)))
 	}
 	up <- one(1)
 	dn <- one(-1)
@@ -720,7 +715,10 @@
 
 # the refit of a variational fit on new data: the iteration starts at the fit's
 # own variational state (the previous fit is the warm start, so no mode is
-# computed), on the same actors and the same rank
+# computed), on the same actors and the same rank. the rule of a fit holds for a refit (.ae_retire_columns):
+# one that settles with columns that carry no product is not the fit of its rank, so those columns are
+# dropped and the rank that is left is fitted from the posterior mode of the new data, where a fit starts
+# (the steps down are in `no_product` of the value)
 .ae_mf_refit <- function(
 	prep,
 	object,
@@ -728,16 +726,101 @@
 	link,
 	max_iter,
 	tol,
-	verbose = FALSE,
 	mode_args = NULL,
-	ve_hold = FALSE
+	ve_hold = FALSE,
+	R_start = NULL
 ) {
-	# restore a withheld product (.ae_withhold_product) to its variational means
+	# the fitted state behind the report (.ae_product_restore)
 	object <- .ae_product_restore(object)
 	ms <- .ae_mf_object_state(object)
 	pln <- identical(object$family, "poisson")
+	sym <- isTRUE(object$symmetric)
 	mode_evidence <- NULL
 	steps <- 0L
+	# what every refit ends with
+	finish <- function(vb, steps, Rr = object$R) {
+		# the reweighting steps this refit ran (none for a binary fit, which computes no mode)
+		vb$irls_iters <- steps
+		# a normal fit: the evidence of the new data is that of the mode at the variance of the noise the refit settled on
+		if (!is.null(mode_args) && identical(object$family, "normal")) {
+			ir2 <- .ae_gauss_evidence(
+				prep,
+				list(fit = vb$fit),
+				ab,
+				Rr,
+				sym,
+				link,
+				max(max_iter, 50L),
+				tol,
+				mode_args$lowrank_method,
+				mode_args$linear_solver
+			)
+			vb$fit <- ir2$fit
+		}
+		vb
+	}
+	# the fit of the new data from its own posterior mode at rank Rr (.ae_mode_at_rank), where a fit starts
+	from_mode <- function(Rr) {
+		ir <- .ae_mode_at_rank(
+			prep,
+			object$family,
+			link,
+			Rr,
+			sym,
+			200L,
+			1e-6,
+			.ae_default(object$lowrank_method, "mm"),
+			.ae_default(object$linear_solver, "eigen"),
+			ab,
+			pln
+		)
+		vb <- .ae_mf_refine(
+			prep,
+			ir,
+			ab,
+			Rr,
+			sym,
+			link,
+			max(max_iter, 50L),
+			tol,
+			pair = if (!is.null(object$eb$pair)) list(rho = object$eb$pair$rho, quad = object$eb$pair$quad),
+			ve_fixed = pln
+		)
+		finish(vb, as.integer(ir$irls_iters), Rr)
+	}
+	# a settled refit whose columns carry no product: the next rank down, fitted from its mode
+	unit <- if (identical(object$family, "normal")) max(stats::sd(prep$Yarr[!is.na(prep$Yarr)]), .Machine$double.eps) else 1
+	lower <- function(vb) {
+		Rr <- .ae_fit_rank(vb$fit)
+		down <- list()
+		while (Rr > 0L && isTRUE(vb$converged)) {
+			zero <- .ae_zero_columns(vb$fit, sym, unit)
+			if (length(zero) != Rr || !any(zero)) break
+			strength <- .ae_column_strength(vb$fit, sym)
+			down[[length(down) + 1L]] <- list(
+				rank = Rr,
+				column = which(zero),
+				strength = strength[zero],
+				share = 0,
+				strengths = strength,
+				stage = "variational refinement",
+				termination = vb$record$termination %||% "converged",
+				iterations = as.integer(vb$record$iterations %||% NA_integer_),
+				to = Rr - 1L,
+				reason = "no product"
+			)
+			# the next rank down, as a fit steps (.ae_retire_columns)
+			Rr <- Rr - 1L
+			vb <- from_mode(Rr)
+		}
+		if (length(down)) vb$no_product <- down
+		vb
+	}
+	# a replicate that neither the fit's state nor a cold start settles (.ae_boot_refit) starts where a fit
+	# does: at the posterior mode of its own data, at the fit's rank
+	# a refit on new data is also started there, at the rank the fit was asked for (R_start, ame_als_refit())
+	if (!is.null(R_start)) return(lower(from_mode(R_start)))
+	if (isTRUE(getOption("lame.refit_from_mode"))) return(lower(from_mode(object$R)))
 	if (pln) {
 		# a count network: the noise variance of the new data maximises the Laplace marginal
 		# likelihood of its mode, by a local search about the fit's value (.ae_pln_ve_search)
@@ -801,10 +884,10 @@
 				linear_solver = mode_args$linear_solver,
 				ab_prior = ab
 			)$fit$eb_vcov$evidence,
-			error = function(e) {
+			error = .lame_halt_through(function(e) {
 				.ae_note_failure("mode_evidence", "the Laplace evidence at the mode of the new data", e)
 				NULL
-			}
+			})
 		)
 	}
 	fit0 <- list(
@@ -838,30 +921,11 @@
 		link,
 		max(max_iter, 50L),
 		tol,
-		verbose,
 		start = ms$S,
 		pair = if (!is.null(object$eb$pair)) list(rho = object$eb$pair$rho, quad = object$eb$pair$quad),
 		ve_fixed = pln
 	)
-	# the reweighting steps this refit ran (none for a binary fit, which computes no mode)
-	vb$irls_iters <- steps
-	# a normal fit: the evidence of the new data is that of the mode at the variance of the noise the refit settled on
-	if (!is.null(mode_args) && identical(object$family, "normal")) {
-		ir2 <- .ae_gauss_evidence(
-			prep,
-			list(fit = vb$fit),
-			ab,
-			object$R,
-			isTRUE(object$symmetric),
-			link,
-			max(max_iter, 50L),
-			tol,
-			mode_args$lowrank_method,
-			mode_args$linear_solver
-		)
-		vb$fit <- ir2$fit
-	}
-	vb
+	lower(finish(vb, steps))
 }
 
 # the variational stage of one converged mode `ir`, in the form the multistart
@@ -917,7 +981,7 @@
 .ae_mf_scale_rule <- function(R) {
 	opt <- getOption("lame.eb_scale", "cavity")
 	if (!is.character(opt) || length(opt) != 1L || !opt %in% c("cavity", "plugin")) {
-		cli::cli_abort("{.code options(lame.eb_scale)} must be {.val cavity} or {.val plugin}.")
+		.lame_abort("{.code options(lame.eb_scale)} must be {.val cavity} or {.val plugin}.")
 	}
 	if (R == 0L || identical(opt, "plugin")) "plugin" else "cavity"
 }
@@ -925,7 +989,7 @@
 .ae_mf_uncertainty_on <- function() {
 	opt <- getOption("lame.eb_scale_uncertainty", TRUE)
 	if (!is.logical(opt) || length(opt) != 1L || is.na(opt)) {
-		cli::cli_abort("{.code options(lame.eb_scale_uncertainty)} must be {.val TRUE} or {.val FALSE}.")
+		.lame_abort("{.code options(lame.eb_scale_uncertainty)} must be {.val TRUE} or {.val FALSE}.")
 	}
 	opt
 }
@@ -938,12 +1002,13 @@
 		record$termination,
 		"iteration limit" = paste0("it reached the limit of ", record$iterations, " iterations"),
 		"no improving step" = paste0("no damped step improved the objective after ", record$iterations, " iterations"),
+		"stalled" = paste0("it stopped moving towards a solution after ", record$iterations, " iterations"),
 		record$termination
 	)
 	rk <- if (is.null(R)) "this rank" else paste0("rank ", R)
 	# a fit without factors: nearly collinear covariates are the usual cause
 	if (!is.null(R) && R == 0L && (is.null(requested) || requested <= R)) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"The variational refinement of the coefficients and effects did not converge: {why}.",
 				"x" = "The largest step a full update would still take is {signif(record$residual, 2)} (tolerance {signif(record$tolerance, 2)}); the data do not determine the coefficients and effects.",
@@ -962,7 +1027,7 @@
 		if (requested - R > 1L) "s were" else " was",
 		" retired)"
 	) else ""
-	cli::cli_abort(
+	.lame_abort(
 		c(
 			"The variational refinement of the latent factors did not converge: {why}.",
 			"x" = "The largest step a full update would still take is {signif(record$residual, 2)} (tolerance {signif(record$tolerance, 2)}); the data do not determine the product at {rk}{left}.",
@@ -988,19 +1053,12 @@
 # .ae_mf_refine): the means and covariances of the factors, the effects and
 # their covariance, recomputed from the weights the fit stores
 .ae_mf_object_state <- function(object) {
-	# restore a withheld product (.ae_withhold_product) to its variational means
+	# the fitted state behind the report (.ae_product_restore)
 	object <- .ae_product_restore(object)
 	st <- .ae_eb_state(object)
 	ab <- st$ab; fit <- st$fit; R <- st$R
 	post <- object$eb$factor_posterior
-	S <- list(
-		mu = fit$mu,
-		beta = as.numeric(fit$beta),
-		a = as.numeric(fit$a),
-		b = as.numeric(fit$b),
-		gamma = as.numeric(fit$gamma),
-		sab = fit$sab
-	)
+	S <- .ae_mf_point_state(fit)
 	if (object$family %in% c("poisson", "normal")) S$ve <- fit$ve
 	if (!is.null(object$eb$pair)) S$rho <- object$eb$pair$rho
 	W <- st$w; W[!is.finite(W)] <- 0
@@ -1029,7 +1087,7 @@
 # own when NULL) under the variational posterior, as [n_row, n_col, T] arrays: the
 # Gaussian additive part at the expected weights plus the product's mean and variance
 .ae_mf_predictive <- function(object, X = NULL) {
-	# restore a withheld product (.ae_withhold_product) to its variational means
+	# the fitted state behind the report (.ae_product_restore)
 	object <- .ae_product_restore(object)
 	add <- object
 	add$R <- 0L; add$U <- NULL; add[["V"]] <- NULL; add$L <- NULL

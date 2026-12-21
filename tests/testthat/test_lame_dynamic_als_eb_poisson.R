@@ -281,7 +281,7 @@ test_that("the penalised fit stays available to package code and the empirical-B
 	expect_null(fnn$bias_correct)
 	expect_error(
 		lame:::lame_dynamic_als(d$Y, d$X, family = "poisson", dynamic_ab = TRUE, bootstrap = 5L, verbose = FALSE),
-		class = "lame_als_bootstrap_replicates"
+		class = "lame_dynamic_eb_unsupported"
 	)
 })
 
@@ -626,12 +626,13 @@ test_that("the prior of the noise variance is the sampler's and the prior of a b
 	expect_identical(f25$eb$ve_prior, c(nu0 = 1, s20 = 25))
 	expect_gt(f25$VC[["ve"]], f1$VC[["ve"]])
 	expect_error(pln_fit(d, prior = list(s20 = -1)))
-	# lame() takes the degrees of freedom of the additive effects from the number of row actors
+	# the degrees of freedom of the additive effects come from the number of row actors of the fit's
+	# canonical orientation, the mode with more actors (R/ame_als_orientation.R): here the 60 columns
 	db = pln_sim(n = 10, nb = 60, Tt = 3, mode = "bipartite", seed = 74)
 	fb = suppressWarnings(
 		lame:::lame_dynamic_als(db$Y, db$X, family = "poisson", dynamic_ab = TRUE, mode = "bipartite", verbose = FALSE)
 	)
-	expect_equal(fb$eb$eta0, round(4 + 3 * 10 / 100))
+	expect_equal(fb$eb$eta0, round(4 + 3 * 60 / 100))
 })
 
 test_that("a binary fit's empirical-Bayes record has no count entries", {

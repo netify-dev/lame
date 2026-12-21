@@ -76,24 +76,21 @@
 	out
 }
 
-# gaps of the effect transitions into periods 2..n (deviations step by rho_ab^d)
-.lame_ab_period_gaps <- function(fit, n) {
+# gaps of the transitions into periods 2..n of a term that moves when `moving`: the gaps of
+# time_index, then its last gap; all ones without time_index or when the term does not move
+.lame_period_gaps <- function(fit, n, moving) {
 	if (n < 2L) return(numeric(0))
 	ti <- fit$time_index
-	if (length(ti) < 2L || !isTRUE(fit$dynamic_ab)) return(rep(1, n - 1L))
+	if (length(ti) < 2L || !isTRUE(moving)) return(rep(1, n - 1L))
 	g <- diff(as.numeric(ti))
 	g[pmin(seq_len(n - 1L), length(g))]
 }
 
-# gaps of the position transitions into periods 2..n: the gaps of time_index, then its last gap;
-# all ones without time_index or moving positions
-.lame_uv_period_gaps <- function(fit, n) {
-	if (n < 2L) return(numeric(0))
-	ti <- fit$time_index
-	if (length(ti) < 2L || !isTRUE(fit$dynamic_uv)) return(rep(1, n - 1L))
-	g <- diff(as.numeric(ti))
-	g[pmin(seq_len(n - 1L), length(g))]
-}
+# gaps of the effect transitions into periods 2..n (deviations step by rho_ab^d)
+.lame_ab_period_gaps <- function(fit, n) .lame_period_gaps(fit, n, fit$dynamic_ab)
+
+# gaps of the position transitions into periods 2..n
+.lame_uv_period_gaps <- function(fit, n) .lame_period_gaps(fit, n, fit$dynamic_uv)
 
 # ar(1) of positions over a gap d: f = rho^d, q = (1 - rho^(2 d)) / (1 - rho^2)
 .lame_uv_gap_step <- function(rho, d) {
@@ -108,7 +105,7 @@
 		ok <- tryCatch({
 			v <- get(nm, envir = e, inherits = FALSE)
 			TRUE
-		}, error = function(err) FALSE)
+		}, error = .lame_halt_through(function(err) FALSE))
 		if (!ok) next
 		if (is.function(v) && identical(environment(v), e)) environment(v) <- e2
 		assign(nm, v, envir = e2)
@@ -140,6 +137,33 @@
 
 # data, priors, starting state and storage settings of the chain, from lame()'s environment `e`
 .lame_core_inputs <- function(e) {
+	step_out <- .lame_core_data(e)
+	bip <- step_out$bip; family <- step_out$family; Y <- step_out$Y; N <- step_out$N; nr <- step_out$nr
+	nc <- step_out$nc; p <- step_out$p; X <- step_out$X; mg <- step_out$mg; dyn_ab <- step_out$dyn_ab
+	sym <- step_out$sym; R1 <- step_out$R1; R2 <- step_out$R2; dyn_uv <- step_out$dyn_uv
+	resp <- step_out$resp; ord_ex <- step_out$ord_ex; dat <- step_out$dat; gen <- step_out$gen
+	pa <- step_out$pa
+	rm(step_out)
+	step_out <- .lame_core_prior(
+		e, bip, p, mg, N, X, R1, nr, family, dyn_uv, sym, gen, dat, pa, dyn_ab
+	)
+	prior <- step_out$prior; pr <- step_out$pr; dat <- step_out$dat
+	rm(step_out)
+	step_out <- .lame_core_init(
+		e, sym, family, resp, nr, N, nc, dat, R1, R2, bip, gen, mg, prior, pa, dyn_ab, dyn_uv, pr,
+		ord_ex
+	)
+	init <- step_out$init
+	rm(step_out)
+	step_out <- .lame_core_store(family, Y, N, e, ord_ex, sym, mg)
+	store <- step_out$store
+	rm(step_out)
+	list(dat = dat, prior = pr, init = init, store = store, merge = mg)
+}
+
+# the core's data: the response codes, the design as the likelihood sees it, the model's shape and
+# the time gaps and exposures of the periods
+.lame_core_data <- function(e) {
 	bip <- isTRUE(e$bip)
 	family <- e$family
 	Y <- e$Y
@@ -212,6 +236,17 @@
 	if (!is.null(e$time_index) && N > 1L && (dyn_uv || gen || dyn_ab)) dat$gaps <- diff(as.numeric(e$time_index))
 	# poisson exposure: y ~ poisson(exposure_t exp(z)), the log exposure of each period
 	if (identical(family, "poisson") && isTRUE(e$poisson_exposure_active)) dat$loff <- log(as.numeric(e$period_exposure))
+	list(
+		bip = bip, family = family, Y = Y, N = N, nr = nr, nc = nc, p = p, X = X, mg = mg,
+		dyn_ab = dyn_ab, sym = sym, R1 = R1, R2 = R2, dyn_uv = dyn_uv, resp = resp, ord_ex = ord_ex,
+		dat = dat, gen = gen, pa = pa
+	)
+}
+
+# the core's prior settings, read from the resolved prior list
+.lame_core_prior <- function(
+	e, bip, p, mg, N, X, R1, nr, family, dyn_uv, sym, gen, dat, pa, dyn_ab
+) {
 	prior <- e$prior
 	g <- as.numeric(e$g)
 	if (bip) {
@@ -221,15 +256,22 @@
 		if (!is.null(mg) && !is.null(xx)) xx <- .lame_core_sym_merge_xx(xx, mg)
 		if (is.null(xx) || !identical(dim(xx)[1:2], c(p, p))) {
 			xx <- array(0, c(p, p, N))
-			for (t in seq_len(N)) xx[, , t] <- crossprod(matrix(X[, , , t], ncol = p))
+			for (t in seq_len(N)) {
+				mt <- matrix(X[, , , t], ncol = p)
+				gone <- if (is.null(e$Y)) integer(0) else .lame_cells_without_outcome(.lame_period_cells(e$Y, t))
+				xx[, , t] <- .lame_prior_cross(mt, if (length(gone) < nrow(mt)) gone else integer(0), crossprod(mt))
+			}
 		}
-		iV0 <- apply(xx, c(1L, 2L), sum) / (N * g[1L])
-		iV0 <- iV0 / 2 + t(iV0) / 2
+		# the panel prior over the periods that hold an observed cell (.lame_replicated_prior)
+		iV0 <- .lame_replicated_prior(xx, g[1L], p, N, empty = if (!is.null(e$Y)) .lame_rho_empty_periods(e$Y))
 	} else iV0 <- matrix(0, 0L, 0L)
+	# the level of the response enters no prior (R/residual_variance_prior.R)
+	level_free <- .lame_level_free(family, e$intercept)
+	iV0_joint <- iV0
+	if (level_free) iV0 <- .lame_prior_flat_first(iV0)
 	unit_var <- as.numeric(e$unit_var)
 	pr <- list(
 		iV0 = iV0,
-		m0 = rep(0, p),
 		beta_s2 = bip,
 		center = isTRUE(e$intercept),
 		Sab0 = prior$Sab0,
@@ -318,6 +360,17 @@
 				}
 			}
 		}
+		if (level_free) {
+			# the intercept among the moving coefficients: the long-run mean of its ar1 path and the level of
+			# its rw2 or matern32 path are flat, the first state of its rw1 path is centred at the level of
+			# the response unless the caller gave its mean; a static intercept is flat
+			j0 <- match(0L, dat$dk)
+			if (is.na(j0)) {
+				if (length(pr$iVs)) pr$iVs <- .lame_prior_flat_first(pr$iVs)
+			} else if (dat$gkind[dat$dgrp[j0] + 1L] == 1L) {
+				if (is.null(prior$beta0_mean)) pr$m0r[j0] <- .lame_response_level(e$Y, family, dat$loff)
+			} else pr$v0[j0] <- Inf
+		}
 	}
 	if (pa) {
 		# actor-specific slopes of one dyadic covariate, a path per row (or column) actor
@@ -331,7 +384,7 @@
 	if (dyn_ab) {
 		# prior precision of the static coefficients: with a moving intercept, the marginal of the panel
 		# prior on the other slices (its Schur complement)
-		P0 <- iV0
+		P0 <- iV0_joint
 		pr$iV0x <- if (gen) {
 			pr$iVs
 		} else if (!isTRUE(e$intercept)) {
@@ -343,7 +396,10 @@
 			)
 		} else matrix(0, 0L, 0L)
 		if (isTRUE(e$intercept) && !gen) {
-			pr$b0_mean <- as.numeric(e$beta0_mean %||% 0)[1L]
+			# the first state of the intercept path is centred at the level of the response
+			pr$b0_mean <- if (level_free && is.null(prior$beta0_mean)) {
+				.lame_response_level(e$Y, family, dat$loff)
+			} else as.numeric(e$beta0_mean %||% 0)[1L]
 			pr$b0_var <- as.numeric(e$beta0_var)
 			pr$sb_shape <- as.numeric(prior$sigma_beta_shape)
 			pr$sb_scale <- as.numeric(prior$sigma_beta_scale)
@@ -377,6 +433,15 @@
 		pr$pi_a <- as.numeric(prior$snap_pi_a %||% 1)
 		pr$pi_b <- as.numeric(prior$snap_pi_b %||% 9)
 	}
+	list(
+		prior = prior, pr = pr, dat = dat
+	)
+}
+
+# the core's starting state: lame()'s own
+.lame_core_init <- function(
+	e, sym, family, resp, nr, N, nc, dat, R1, R2, bip, gen, mg, prior, pa, dyn_ab, dyn_uv, pr, ord_ex
+) {
 	# starting state: lame()'s own
 	Z <- e$Z
 	if (sym) {
@@ -476,10 +541,20 @@
 		init$alpha <- as.numeric(e$alpha)
 		init$tau_prop <- as.numeric(e$tau_prop)
 	}
+	list(
+		init = init
+	)
+}
+
+# what the core stores per draw: the categories of an ordinal response, the replicate count, and the
+# tied symmetric coefficients
+.lame_core_store <- function(family, Y, N, e, ord_ex, sym, mg) {
 	ord_lv <- ord_cu <- list()
 	if (identical(family, "ordinal")) {
+		ord_all <- .ame_core_ordinal(Y)
 		for (t in seq_len(N)) {
-			o <- .ame_core_ordinal(Y[, , t])
+			# a period with no observed cell takes the categories and shares of all periods, as simulate() does
+			o <- if (any(!is.na(Y[, , t]))) .ame_core_ordinal(Y[, , t]) else ord_all
 			ord_lv[[t]] <- o$levels
 			ord_cu[[t]] <- o$cum
 		}
@@ -517,7 +592,9 @@
 			)
 		)
 	}
-	list(dat = dat, prior = pr, init = init, store = store, merge = mg)
+	list(
+		store = store
+	)
 }
 
 # lame()'s chain on the core; `progress` runs between blocks of sweeps and stops the chain on FALSE
@@ -542,8 +619,7 @@
 	}
 	burn <- e$burn
 	nscan <- e$nscan
-	total <- burn + nscan
-	store_at <- .ame_sweeps_every(e$odens, burn + 1, total)
+	store_at <- .ame_store_sweeps(e$odens, burn, nscan)
 	out <- .ame_core_call(
 		inp$dat,
 		inp$prior,
@@ -585,28 +661,27 @@
 		}
 		y
 	}
-	for (nm in c("BETA", "VC", "LOG_LIK", "UV_MEAN")) {
-		if (exists(nm, envir = e, inherits = FALSE)) assign(nm, grow(get(nm, envir = e), 1L, n), envir = e)
-	}
-	for (nm in c("RHO_AB", "SIGMA_AB", "RHO_UV", "SIGMA_UV", "PI_SNAP", "SNAP_DRAWS", "SNAP_DRAWS_V")) {
+	for (nm in c(
+		"BETA", "VC", "LOG_LIK", "UV_MEAN",
+		"RHO_AB", "SIGMA_AB", "RHO_UV", "SIGMA_UV", "PI_SNAP", "SNAP_DRAWS", "SNAP_DRAWS_V"
+	)) {
 		if (exists(nm, envir = e, inherits = FALSE)) assign(nm, grow(get(nm, envir = e), 1L, n), envir = e)
 	}
 	fc <- e$FC_STATE
 	for (nm in names(fc)) fc[[nm]] <- grow(fc[[nm]], length(dim(fc[[nm]])), n)
 	e$FC_STATE <- fc
-	for (nm in c("U_DRAWS", "V_DRAWS", "U_SAMPLES", "V_SAMPLES", "G_SAMPLES")) {
-		x <- e[[nm]]
-		if (!is.null(x)) assign(nm, grow(x, length(dim(x)), n), envir = e)
+	# draw arrays that keep the draw in their last margin
+	grow_last <- function(nms, k) {
+		for (nm in nms) {
+			x <- e[[nm]]
+			if (!is.null(x)) assign(nm, grow(x, length(dim(x)), k), envir = e)
+		}
 	}
-	if (isTRUE(e$posterior_opts$save_UV_draws)) e$n_uv_draws <- n
+	grow_last(c("U_DRAWS", "V_DRAWS", "U_SAMPLES", "V_SAMPLES", "G_SAMPLES"), n)
 	if (isTRUE(e$posterior_opts$save_ab)) {
 		m <- floor(n / e$thin_ab)
-		for (nm in c("A_SAMPLES", "B_SAMPLES", "A_LEVEL_SAMPLES", "B_LEVEL_SAMPLES")) {
-			x <- e[[nm]]
-			if (!is.null(x)) assign(nm, grow(x, length(dim(x)), m), envir = e)
-		}
+		grow_last(c("A_SAMPLES", "B_SAMPLES", "A_LEVEL_SAMPLES", "B_LEVEL_SAMPLES"), m)
 		if (length(e$ab_draw_index) == 0L) {
-			e$n_ab_draws <- m
 			e$ab_draw_index <- seq_len(m) * e$thin_ab
 		}
 	}

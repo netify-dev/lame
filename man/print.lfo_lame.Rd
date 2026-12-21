@@ -4,12 +4,14 @@
 \alias{print.lfo_lame}
 \title{Print method for lfo() results}
 \usage{
-\method{print}{lfo_lame}(x, ...)
+\method{print}{lfo_lame}(x, digits = 5, ...)
 }
 \arguments{
 \item{x}{A \code{lfo_lame} object.}
 
-\item{...}{Ignored.}
+\item{digits}{significant digits of the printed values (default 5).}
+
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 \code{x}, invisibly. Called for its side effect of printing a

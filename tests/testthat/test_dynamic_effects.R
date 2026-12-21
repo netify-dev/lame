@@ -420,7 +420,7 @@ test_that("every documented latent-scale prior element is recognised", {
 		function(t) { m = matrix(rbinom(64, 1, 0.4), 8); diag(m) = NA; dimnames(m) = list(letters[1:8], letters[1:8]); m }
 	)
 	pr = list(
-		G_max = 100, uv_max_abs = 50, uv_var_cap = 4, ab_var_cap = Inf, sigma_uv_max = 10, sigma_ab_scale = 1, sigma_ab_shape = 2,
+		uv_max_abs = 50, uv_var_cap = 4, ab_var_cap = Inf, sigma_uv_max = 10, sigma_ab_scale = 1, sigma_ab_shape = 2,
 		rho_ab_mean = 0.8, rho_ab_sd = 0.15, rho_uv_mean = 0.9, rho_uv_sd = 0.1, sigma_uv_shape = 2, sigma_uv_scale = 1
 	)
 	w = character(0)
@@ -454,29 +454,7 @@ test_that("an early exit under max_seconds leaves every per-draw store at the co
 			sprintf("a%02d", 1:n)
 		); m }
 	)
-	# the budget follows the machine: two short timed fits set the number of sweeps allowed
-	fit_seconds = function(nscan) {
-		t0 = proc.time()[["elapsed"]]
-		suppressWarnings(suppressMessages(lame(
-			Y,
-			family = "binary",
-			R = 2,
-			dynamic_ab = TRUE,
-			dynamic_uv = TRUE,
-			gof = TRUE,
-			burn = 20,
-			nscan = nscan,
-			odens = 4,
-			seed = 3,
-			verbose = FALSE,
-			plot = FALSE
-		)))
-		proc.time()[["elapsed"]] - t0
-	}
-	t_short = fit_seconds(40)
-	per_sweep = max((fit_seconds(2040) - t_short) / 2000, 1e-5)
-	budget = t_short + 0.25 * 40000 * per_sweep
-	f = suppressWarnings(suppressMessages(lame(
+	fit = function(nscan, odens, ...) suppressWarnings(suppressMessages(lame(
 		Y,
 		family = "binary",
 		R = 2,
@@ -484,24 +462,35 @@ test_that("an early exit under max_seconds leaves every per-draw store at the co
 		dynamic_uv = TRUE,
 		gof = TRUE,
 		burn = 20,
-		nscan = 40000,
-		odens = 4,
-		max_seconds = budget,
+		nscan = nscan,
+		odens = odens,
 		seed = 3,
 		verbose = FALSE,
-		plot = FALSE
+		plot = FALSE,
+		...
 	)))
-	expect_true(isTRUE(f$terminated_early))
-	nd = nrow(f$VC)
-	expect_lt(nd, 10000)
-	expect_equal(dim(f$BETA)[1], nd)
-	expect_equal(length(f$rho_ab), nd); expect_equal(length(f$sigma_ab), nd)
-	expect_equal(length(f$rho_uv), nd); expect_equal(length(f$sigma_uv), nd)
-	expect_true(all(f$rho_uv > 0)); expect_true(all(f$sigma_ab > 0))
-	# effects and positions average over completed draws, undiluted
-	expect_gt(max(abs(f$a_dynamic)), 0.05)
-	expect_gt(sd(as.vector(f$U)), 0.02)
-	ypm = unlist(f$YPM); expect_lt(abs(mean(ypm[is.finite(unlist(Y))]) - mean(unlist(Y), na.rm = TRUE)), 0.1)
+	# the budget follows the machine: the time of a 40-sweep fit (set-up and assembly) and a few seconds of
+	# sampling on top, against a run that needs some hundred times those seconds (no sweep is timed: the short
+	# fit's rounds of extension would be counted as sweeps)
+	t0 = steady_seconds()
+	fit(40, 4)
+	budget = 2 * (steady_seconds() - t0) + 3
+	# one chain stops inside its only block; two chains stop inside their first round
+	for (chains in 1:2) {
+		f = fit(1000000, 100, chains = chains, max_seconds = budget)
+		expect_true(isTRUE(f$terminated_early))
+		nd = nrow(f$VC)
+		expect_gt(nd, 0)
+		expect_lt(nd, 10000)
+		expect_equal(dim(f$BETA)[1], nd)
+		expect_equal(length(f$rho_ab), nd); expect_equal(length(f$sigma_ab), nd)
+		expect_equal(length(f$rho_uv), nd); expect_equal(length(f$sigma_uv), nd)
+		expect_true(all(f$rho_uv > 0)); expect_true(all(f$sigma_ab > 0))
+		# effects and positions average over completed draws, undiluted
+		expect_gt(max(abs(f$a_dynamic)), 0.05)
+		expect_gt(sd(as.vector(f$U)), 0.02)
+		ypm = unlist(f$YPM); expect_lt(abs(mean(ypm[is.finite(unlist(Y))]) - mean(unlist(Y), na.rm = TRUE)), 0.1)
+	}
 })
 
 # the only recovery of rho_ab by the sampler: persistent effects (rho 0.8) give a positive estimate, and rho_ab and
@@ -568,7 +557,6 @@ test_that("symmetric dynamic fits simulate, with no V behind partial matching", 
 	expect_null(f[["V"]])
 	s = simulate(f, nsim = 1)
 	expect_true(is.list(s) || is.array(s))
-	expect_error(simulate_posterior(f, component = "Y"), "longitudinal")
 })
 
 test_that("no fit element is read with a dollar when a longer name shares its prefix", {

@@ -24,11 +24,12 @@
 #' dim(ll)
 #' @export
 read_log_lik <- function(x) {
+	.refuse_fast_fit(x, "read_log_lik", "Refit with {.code method = \"mcmc\"} and {.code save_log_lik = TRUE} for draws of the log-likelihood.")
 	ll_mat <- x[["log_lik"]]
 	if (!is.null(ll_mat)) return(ll_mat)
 	meta <- x[["log_lik_chunks"]]
 	if (is.null(meta)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"No log-likelihood stored on the fit object.",
 			"i" = "Refit with {.code save_log_lik = TRUE} (or, for {.fn lame}, {.code save_log_lik = \"chunked\"})."
 		))
@@ -38,17 +39,34 @@ read_log_lik <- function(x) {
 	.lame_read_log_lik_chunks(meta)
 }
 
+# the checksums of the chunk files of one chain, kept by the fit that wrote them; NULL when a file
+# cannot be read
+.lame_log_lik_md5 <- function(files) {
+	md5 <- tryCatch(unname(tools::md5sum(files)), error = .lame_halt_through(function(e) NULL))
+	if (!is.null(md5) && !anyNA(md5)) md5
+}
+
 # the [n_stored, n_obs] matrix of one chain's chunk files
 .lame_read_log_lik_chunks <- function(meta) {
+	# files that no longer hold what the fit wrote (a fit of an earlier version carries no checksum)
+	if (!is.null(meta$md5) && all(file.exists(meta$files)) && !identical(.lame_log_lik_md5(meta$files), meta$md5)) {
+		.lame_abort(c(
+			"The log-likelihood files in {.path {dirname(meta$files[1L])}} no longer hold the values of this fit.",
+			"i" = "A later run wrote to the same {.arg log_lik_path}; give each fit its own directory, and refit for the values of this one."
+		), class = "lame_log_lik_overwritten", call = NULL)
+	}
 	out <- matrix(NA_real_, nrow = meta$n_stored, ncol = meta$n_obs_total)
 	for (cc in seq_len(meta$n_chunks)) {
 		f <- meta$files[cc]
 		if (!file.exists(f)) {
-			cli::cli_abort("Log-lik chunk file {.file {f}} not found; was {.var tempdir()} cleared?")
+			.lame_abort(c(
+				"Log-lik chunk file {.file {f}} not found.",
+				"i" = "The chunks are files of the fit: a session's temporary directory is gone with the session. Refit with {.arg log_lik_path} set to a directory that stays."
+			), class = "lame_log_lik_missing", call = NULL)
 		}
 		w <- meta$chunk_ends[cc] - meta$chunk_starts[cc] + 1L
 		if (file.size(f) < 8 * meta$n_stored * w) {
-			cli::cli_abort(c(
+			.lame_abort(c(
 				"Log-lik chunk file {.file {f}} holds fewer draws than the fit ({meta$n_stored}).",
 				"i" = "A later run wrote to the same {.arg log_lik_path}; give each fit its own directory."
 			))
@@ -64,6 +82,22 @@ read_log_lik <- function(x) {
 		)
 	}
 	out
+}
+
+# the stored log-likelihood matrix of a fit for loo::loo() and loo::waic(): refused with `no_log_lik`
+# when the fit keeps none (its template may name the fitting function as `fitter`), and when the loo
+# package cannot be loaded (.lame_need_pkg); the observed-likelihood contract is checked first
+.lame_loo_log_lik <- function(x, no_log_lik) {
+	# [[ avoids partial matching of $log_lik to $log_lik_method
+	ll_mat <- x[["log_lik"]]
+	ll_chunks <- x[["log_lik_chunks"]]
+	if (is.null(ll_mat) && is.null(ll_chunks)) {
+		fitter <- if (inherits(x, "lame")) "lame" else "ame"
+		.lame_abort(no_log_lik)
+	}
+	.lame_require_loo_contract(x)
+	.lame_need_pkg("loo", "for loo() and waic()")
+	if (!is.null(ll_mat)) ll_mat else read_log_lik(x)
 }
 
 #' Approximate leave-one-out cross-validation for AME / LAME fits
@@ -98,9 +132,11 @@ read_log_lik <- function(x) {
 #' @examples
 #' \donttest{
 #' data(YX_nrm)
-#' # chains = 1 keeps the example short; the default runs two chains and compares them
-#' fit <- ame(YX_nrm$Y, Xdyad = YX_nrm$X, R = 0, dcor = FALSE,
-#'            nscan = 400, burn = 50, odens = 1,
+#' # the first 40 actors and one chain keep the example short; the default runs
+#' # two chains and compares them
+#' keep <- 1:40
+#' fit <- ame(YX_nrm$Y[keep, keep], Xdyad = YX_nrm$X[keep, keep, ], R = 0,
+#'            dcor = FALSE, nscan = 1000, burn = 200, odens = 1,
 #'            save_log_lik = TRUE, verbose = FALSE, chains = 1)
 #' if (requireNamespace("loo", quietly = TRUE)) {
 #'   loo_res <- loo::loo(fit)
@@ -113,21 +149,14 @@ read_log_lik <- function(x) {
 #' @exportS3Method loo::loo
 loo.ame <- function(x, ...) {
 	.lame_require_draws(x, "loo")
-	# [[ avoids partial matching of $log_lik to $log_lik_method
-	ll_mat <- x[["log_lik"]]
-	ll_chunks <- x[["log_lik_chunks"]]
-	if (is.null(ll_mat) && is.null(ll_chunks)) {
-		cli::cli_abort(c(
+	ll <- .lame_loo_log_lik(
+		x,
+		no_log_lik = c(
 			"No log-likelihood stored on the fit object.",
 			"i" = "Refit with {.code save_log_lik = TRUE} to enable {.fn loo::loo}.",
-			"i" = "Example: {.code lame(..., save_log_lik = TRUE)}."
-		))
-	}
-	.lame_require_loo_contract(x)
-	if (!requireNamespace("loo", quietly = TRUE)) {
-		cli::cli_abort("Package {.pkg loo} is required. Install with {.code install.packages(\"loo\")}.")
-	}
-	ll <- if (!is.null(ll_mat)) ll_mat else read_log_lik(x)
+			"i" = "Example: {.code {fitter}(..., save_log_lik = TRUE)}."
+		)
+	)
 	loo::loo(ll, ...)
 }
 
@@ -154,19 +183,13 @@ loo.lame <- function(x, ...) {
 #' @exportS3Method loo::waic
 waic.ame <- function(x, ...) {
 	.lame_require_draws(x, "waic")
-	ll_mat <- x[["log_lik"]]
-	ll_chunks <- x[["log_lik_chunks"]]
-	if (is.null(ll_mat) && is.null(ll_chunks)) {
-		cli::cli_abort(c(
+	ll <- .lame_loo_log_lik(
+		x,
+		no_log_lik = c(
 			"No log-likelihood stored on the fit object.",
 			"i" = "Refit with {.code save_log_lik = TRUE} to enable {.fn loo::waic}."
-		))
-	}
-	.lame_require_loo_contract(x)
-	if (!requireNamespace("loo", quietly = TRUE)) {
-		cli::cli_abort("Package {.pkg loo} is required.")
-	}
-	ll <- if (!is.null(ll_mat)) ll_mat else read_log_lik(x)
+		)
+	)
 	loo::waic(ll, ...)
 }
 
@@ -187,7 +210,8 @@ waic.lame <- function(x, ...) {
 #' @export
 #' @exportS3Method loo::loo
 loo.ame_als <- function(x, ...) {
-	cli::cli_abort(c(
+	.lame_refuse_dots(list(...), "loo")
+	.lame_abort(c(
 		"{.fn loo::loo} is not available for {.cls ame_als} fits.",
 		"i" = "ALS fits have no per-iteration log-likelihood.",
 		"i" = "For LOO / WAIC, refit with {.code method = \"mcmc\"} and {.code save_log_lik = TRUE}."
@@ -199,7 +223,8 @@ loo.ame_als <- function(x, ...) {
 #' @export
 #' @exportS3Method loo::waic
 waic.ame_als <- function(x, ...) {
-	cli::cli_abort(c(
+	.lame_refuse_dots(list(...), "waic")
+	.lame_abort(c(
 		"{.fn loo::waic} is not available for {.cls ame_als} fits.",
 		"i" = "ALS fits have no per-iteration log-likelihood.",
 		"i" = "For LOO / WAIC, refit with {.code method = \"mcmc\"} and {.code save_log_lik = TRUE}."

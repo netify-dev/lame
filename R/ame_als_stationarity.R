@@ -1,7 +1,8 @@
 # certify the likelihood equations at the fitted factor variances and the empirical variance fixed
 # point separately (a flat working-response SSE establishes neither for a non-normal likelihood).
-# `eta`, `xmat` (dyadic design as a cell-by-covariate matrix in array order), `working` and, for
-# probit, `terms` may be passed by a caller that already has them; `ab_prior` is the EB actor-effect
+# `eta`, `xmat` (dyadic design as a cell-by-covariate matrix in array order, NULL without dyadic
+# covariates) and `working` come from the caller; for probit, `terms` may be passed by a caller that
+# already has them; `ab_prior` is the EB actor-effect
 # prior of ame_als_eb.R, whose equations include the EM fixed point of Sab
 .ae_irls_stationarity <- function(
 	prep,
@@ -20,20 +21,9 @@
 ) {
 	nr <- prep$nr
 	nc <- prep$nc
-	nt <- prep$Tt
 	p <- prep$p_dyad
 	y <- prep$Yarr
-	if (is.null(xmat) && p > 0L) {
-		xmat <- matrix(aperm(prep$X, c(1L, 2L, 4L, 3L)), length(y), p)
-	}
 	if (p > 0L && !all(is.finite(xmat))) xmat[!is.finite(xmat)] <- 0
-	if (is.null(eta)) {
-		eta <- array(
-			rep(fit$mu + outer(fit$a, fit$b, "+") + fit$Omat, nt),
-			dim(y)
-		)
-		if (p > 0L) eta <- eta + as.vector(xmat %*% fit$beta)
-	}
 	# a count network under the EB prior: score and information of the Poisson-lognormal cell at the
 	# iterate (ame_als_pln.R)
 	pln <- identical(family, "poisson")
@@ -74,30 +64,11 @@
 	if (R > 0L && symmetric) {
 		# the symmetric EB factor scale update uses the factor rows' posterior second moment, which needs
 		# the dyad weights
-		wt <- if (is.null(working)) {
-			if (pln) .ae_irls_pln(eta, terms)$w
-			else if (gauss) terms$w
-			else if (family == "poisson") .ae_irls_poisson(y, eta)$w
-			else if (link == "probit") .ae_irls_binary_probit(y, eta, terms = terms)$w
-			else .ae_irls_binary_logit(y, eta)$w
-		} else working$w
+		wt <- working$w
 		wt[!observed] <- 0
 		weight_sum <- rowSums(wt, dims = 2L)
 	}
 	if (R > 0L && !symmetric) {
-		if (is.null(working)) {
-			working <- if (pln) {
-				.ae_irls_pln(eta, terms)
-			} else if (gauss) {
-				list(z = y, w = terms$w)
-			} else if (family == "poisson") {
-				.ae_irls_poisson(y, eta)
-			} else if (link == "probit") {
-				.ae_irls_binary_probit(y, eta, terms = terms)
-			} else {
-				.ae_irls_binary_logit(y, eta)
-			}
-		}
 		wt <- working$w
 		wt[!observed] <- 0
 		weight_sum <- rowSums(wt, dims = 2L)
@@ -119,14 +90,10 @@
 	eb_extra <- NULL
 	eb_img <- NULL
 	# Laplace correction and EM image of the covariance at the iterate's own weights and predictor
-	w_eb <- if (!is.null(working)) working$w else if (pln) .ae_irls_pln(eta, terms)$w else if (gauss) terms$w else if (identical(link, "probit")) {
-		.ae_irls_binary_probit(y, eta, terms = terms)$w
-	} else {
-		.ae_irls_binary_logit(y, eta)$w
-	}
+	w_eb <- working$w
 	eb_img <- tryCatch(
 		.ae_eb_at_iterate(prep, fit, w_eb, eta, terms, link, ab_prior),
-		error = function(e) NULL
+		error = .lame_halt_through(function(e) NULL)
 	)
 	if (is.null(eb_img)) {
 		return(list(
@@ -176,20 +143,9 @@
 		score_sum_f <- score_sum - eb_img$kd
 	}
 	scale_change <- unused_rank_score <- 0
-	suv0 <- .ae_uv_prior_scale(y, family)
-	kappa0 <- 2 * R + 2
-	# a directed unipartite EB fit uses the factor prior of ame() and lame() (R/uv_prior.R), as in
-	# .ae_irls_run
-	if (R > 0L && !symmetric && !isTRUE(prep$bip)) {
-		uvp <- .lame_uv_prior(y, family, R)
-		kappa0 <- uvp$df
-		suv0 <- uvp$psi
-	}
-	# a bipartite fit holds one side's scale at 1 and the other side's factors carry the whole unit
-	# of the product, as in .ae_irls_run
-	fixed_side <- .ae_fixed_side(prep, R, symmetric)
-	factor_unit <- if (fixed_side != "none") .lame_unit_sd(y, family) else 1
-	suv0 <- suv0 * factor_unit
+	# the factor prior of the fit (.ae_factor_prior, R/ame_als_irls.R)
+	fp <- .ae_factor_prior(y, family, R, symmetric, prep)
+	kappa0 <- fp$kappa0; suv0 <- fp$suv0; fixed_side <- fp$fixed_side; factor_unit <- fp$unit
 	if (R > 0L) {
 		if (symmetric) {
 			factor <- sweep(fit$U, 2, sqrt(abs(fit$L)), "*")

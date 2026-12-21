@@ -33,11 +33,16 @@
 #' A quantity the model fixes draws no panel: the error variance of the
 #' binary and ordinal families (fixed at 1), the dyadic correlation
 #' and sender-receiver covariance of bipartite fits, the dyadic correlation of
-#' a fit with \code{dcor = FALSE} and the receiver terms of a symmetric fit.
+#' a fit with \code{dcor = FALSE}, the variances of additive effects the fit
+#' was made without (\code{rvar}, \code{cvar} or \code{nvar = FALSE}) and the
+#' receiver terms of a symmetric fit.
 #' Such a quantity is left out only when its draws are constant, so a stuck
 #' chain on an estimated quantity always shows. A quantity that
 #' \code{summary()} reports as not estimated (for example the effect
 #' variances of a sparse panel) is left out as well, with a message naming it.
+#' A fit that estimates nothing of what \code{params} asks for stops and says
+#' so (class \code{lame_no_trace} when it has neither a coefficient nor a
+#' variance component).
 #'
 #' For a fit with several chains, \code{burn.in} and \code{thin} apply within
 #' each chain.
@@ -56,7 +61,9 @@
 #' @param fit An object of class "ame" or "lame" containing MCMC samples
 #' @param params Character vector specifying which parameters to plot:
 #'        "beta" for regression coefficients, "variance" for variance components,
-#'        "dynamic" for the dynamic hyperparameters, or "all" (default) for all three
+#'        "dynamic" for the dynamic hyperparameters, or "all" (default) for all three.
+#'        A selection the fit has nothing for (\code{"beta"} on a fit with no
+#'        regression coefficient) stops and names the selection to use instead.
 #' @param include Character vector of specific parameter names to include.
 #'        Raw names ("va", "ve", "rho", "rho_uv", "sigma_ab", ...) and their
 #'        display labels ("Error variance", "Position persistence (rho_uv)", ...)
@@ -67,12 +74,20 @@
 #' @param exclude Character vector of specific parameter names to exclude.
 #'        Base names match all per-period traces, as with \code{include}
 #' @param ncol Number of columns for plot layout (default 3)
-#' @param nrow Number of rows for plot layout (default NULL, determined automatically)
+#' @param nrow Number of rows for plot layout (default NULL, determined automatically).
+#'        When \code{nrow * ncol} is less than the number of panels, the
+#'        layout takes as many columns as the panels need.
 #' @param burn.in Number of initial iterations of each chain to exclude as
 #'        burn-in (default 0, assumes burn-in already removed)
 #' @param thin Thinning interval for display, within each chain (default 1, no thinning)
 #' @param title Optional title for the plot
-#' @return A ggplot2 object that can be further customized
+#' @return A ggplot2 object that can be further customized: the traces above
+#'   their posterior densities. A selection of more than nine parameters is
+#'   drawn nine to a page: the result is then a list of such figures, one per
+#'   page (class \code{"lame_figure_pages"}), which \code{print()} draws in
+#'   turn; \code{+} and \code{&} act on every page as on one figure, a part of
+#'   the list (\code{pages[1:2]}) is again such a list, and \code{ggsave()} of the
+#'   list draws every page (a pdf holds them all).
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
 #' @examples
 #' \donttest{
@@ -110,13 +125,253 @@ trace_plot <- function(
 	thin = 1,
 	title = NULL
 ) {
+	# argument checks (R/check_args.R)
+	params <- .chk_choice(params)
+	.chk_strings(include, null_ok = TRUE)
+	.chk_strings(exclude, null_ok = TRUE, min_len = 0L)
+	# an empty selection excludes nothing
+	if (length(exclude) == 0L) exclude <- NULL
+	.chk_count(ncol, min = 1, null_ok = TRUE)
+	.chk_count(nrow, min = 1, null_ok = TRUE)
+	.chk_count(burn.in)
+	.chk_count(thin, min = 1)
+	.chk_string(title, null_ok = TRUE, nonempty = FALSE)
+	.refuse_fast_fit(fit, "trace_plot", "Use {.fn plot} for the convergence path of a fast fit and {.fn summary} for its estimates.")
 	.lame_require_draws(fit, "trace_plot")
 
 	if (!inherits(fit, c("ame", "lame"))) {
-		cli::cli_abort("fit must be an object of class 'ame' or 'lame'")
+		.lame_abort("fit must be an object of class 'ame' or 'lame'")
 	}
 
-	params <- match.arg(params)
+	params <- .chk_choice(params)
+	draws <- .trace_plot_draws(fit, params, burn.in, thin)
+	plot_data <- draws$plot_data
+	has_chains <- draws$has_chains
+	all_labels <- draws$all_labels
+	beta_names <- draws$beta_names
+	left_out <- draws$left_out
+
+	if (length(left_out)) {
+		cli::cli_inform(c("i" = "Not drawn: {.val {unique(left_out)}}, which {.fn summary} reports as not estimated."))
+	}
+
+
+	# display labels
+	if (nrow(plot_data) > 0L) {
+		plot_data$parameter <- ifelse(
+			plot_data$parameter %in% names(all_labels),
+			all_labels[plot_data$parameter],
+			plot_data$parameter
+		)
+	}
+
+	# include / exclude match the panel, the trace name or its base name without a
+	# trailing '[..]' suffix (so "x_dyad" selects every period), and accept raw names
+	# ("ve", "rho_uv") or display labels in any case
+	.map_filter <- function(x) {
+		hit <- x %in% names(all_labels)
+		x[hit] <- all_labels[x[hit]]
+		lab_hit <- match(tolower(x), tolower(all_labels))
+		x[!is.na(lab_hit)] <- all_labels[lab_hit[!is.na(lab_hit)]]
+		x
+	}
+	include <- if (!is.null(include)) .map_filter(include) else include
+	exclude <- if (!is.null(exclude)) .map_filter(exclude) else exclude
+	base_name <- sub("\\[[^]]*\\]$", "", plot_data$series)
+	if (!is.null(include)) {
+		keep <- plot_data$parameter %in% include | plot_data$series %in% include | base_name %in% include
+		plot_data <- plot_data[keep, ]
+		base_name <- base_name[keep]
+	}
+	if (!is.null(exclude)) {
+		keep <- !(plot_data$parameter %in% exclude | plot_data$series %in% exclude | base_name %in% exclude)
+		plot_data <- plot_data[keep, ]
+	}
+
+	if (nrow(plot_data) == 0) {
+		# what a fit without the traces asked for says; the coefficients of a fit that has none and the dynamic
+		# panel say it whatever was filtered, the others when nothing was filtered
+		no_trace <- list(
+			beta = c(
+				if (length(beta_names)) "This fit estimates no regression coefficient to trace." else "This fit has no regression coefficients to trace.",
+				"i" = "Use {.code params = \"variance\"} for the variance components."
+			),
+			dynamic = c(
+				"This fit has no dynamic hyperparameters to trace.",
+				"i" = "Use {.code params = \"all\"} for the coefficients and variance components."
+			),
+			variance = c(
+				"This fit estimates no variance component to trace.",
+				"i" = "Use {.code params = \"beta\"} for the coefficients."
+			),
+			all = c(
+				"This fit estimates no coefficient and no variance component to trace.",
+				"i" = "Its other panels are drawn by {.code plot(fit, which = \"effects\")} and {.code plot(fit, which = \"gof\")}."
+			)
+		)
+		named <- identical(params, "dynamic") || (identical(params, "beta") && !length(beta_names)) ||
+			(is.null(include) && is.null(exclude))
+		if (named && params %in% names(no_trace)) {
+			.lame_abort(no_trace[[params]], call = NULL, class = if (identical(params, "all")) "lame_no_trace")
+		}
+		.lame_abort(c(
+			"No parameter is left to plot after {.arg include} and {.arg exclude}.",
+			"i" = "Name parameters as {.fn summary} labels them, or leave {.arg include} and {.arg exclude} unset."
+		), call = NULL, class = "lame_bad_argument")
+	}
+
+
+	# at most nine panels on a page: a fit with more traces gives one page for each nine, in order
+	panels <- unique(as.character(plot_data$parameter))
+	if (length(panels) <= .trace_page_panels) {
+		return(.trace_plot_figure(plot_data, has_chains, ncol, nrow, title))
+	}
+	page_of <- ceiling(match(as.character(plot_data$parameter), panels) / .trace_page_panels)
+	n_pages <- max(page_of)
+	pages <- lapply(seq_len(n_pages), function(k) {
+		.trace_plot_figure(plot_data[page_of == k, , drop = FALSE], has_chains, ncol, nrow,
+			paste0(title %||% .trace_default_title, " (page ", k, " of ", n_pages, ")"))
+	})
+	structure(pages, class = "lame_figure_pages")
+}
+
+# the pages of a figure drawn nine panels to a page (trace_plot()): a list of ggplot figures that prints each
+# page in turn and takes `+` (a theme, labels, a scale) on every page, as one figure does
+#' @exportS3Method print lame_figure_pages
+print.lame_figure_pages <- function(x, ...) {
+	for (pg in unclass(x)) print(pg, ...)
+	invisible(x)
+}
+
+#' @exportS3Method plot lame_figure_pages
+plot.lame_figure_pages <- function(x, ...) print.lame_figure_pages(x, ...)
+
+#' @exportS3Method "+" lame_figure_pages
+`+.lame_figure_pages` <- function(e1, e2) {
+	if (!inherits(e1, "lame_figure_pages")) return(e2 + e1)
+	structure(lapply(unclass(e1), function(pg) pg + e2), class = class(e1))
+}
+
+#' @exportS3Method "&" lame_figure_pages
+`&.lame_figure_pages` <- function(e1, e2) {
+	if (!inherits(e1, "lame_figure_pages")) return(e2 & e1)
+	structure(lapply(unclass(e1), function(pg) pg & e2), class = class(e1))
+}
+
+# a part of a page list is a page list (pages[1:2], rev(pages))
+#' @exportS3Method "[" lame_figure_pages
+`[.lame_figure_pages` <- function(x, i) structure(unclass(x)[i], class = class(x))
+
+# grid.draw() of a page list (ggsave() of it) draws every page in turn: a pdf holds them all
+#' @exportS3Method grid::grid.draw lame_figure_pages
+grid.draw.lame_figure_pages <- function(x, recording = TRUE) {
+	# a bitmap or svg file without a page number in its name holds one page: the last one drawn
+	dev <- names(grDevices::dev.cur())
+	if (length(x) > 1L && grepl("png|jpeg|bmp|tiff|svg", dev, ignore.case = TRUE)) {
+		cli::cli_warn(c(
+			"A {.val {dev}} file holds one page: unless its name carries a page number ({.val trace_%02d.png}), it keeps the last of the {length(x)} pages.",
+			"i" = "Save each page ({.code ggsave(file, pages[[k]])}), name the file with a page number, or use a pdf, which holds them all."
+		), class = "lame_figure_pages_one_file")
+	}
+	for (pg in unclass(x)) print(pg, newpage = TRUE)
+	invisible(x)
+}
+
+# R 4.3 and later ask both operands' classes which `+` or `&` method to use; a page list's is the one
+.lame_pages_ops <- function(x, y, mx, my, cl, reverse) TRUE
+
+# panels on one page of trace_plot()
+.trace_page_panels <- 9L
+.trace_default_title <- "MCMC diagnostics: trace plots (top) and posterior densities (bottom)"
+
+# the figure of trace_plot(): the traces above their posterior densities, one panel per parameter
+.trace_plot_figure <- function(plot_data, has_chains, ncol, nrow, title) {
+	# one line per chain and period; panels keep the order the series were added in
+	plot_data$parameter <- factor(plot_data$parameter, levels = unique(plot_data$parameter))
+	plot_data$line <- interaction(
+		plot_data$chain,
+		ifelse(is.na(plot_data$period), "", plot_data$period),
+		drop = TRUE
+	)
+	labels <- .lame_trace_period_labels(plot_data)
+	trace_aes <- if (has_chains) {
+		ggplot2::aes(x = iteration, y = value, color = chain, group = line)
+	} else ggplot2::aes(x = iteration, y = value, group = line)
+	dens_aes <- if (has_chains) {
+		ggplot2::aes(x = value, color = chain, group = line)
+	} else ggplot2::aes(x = value, group = line)
+	trace_theme <- ggplot2::theme_bw() +
+		ggplot2::theme(
+			panel.border = ggplot2::element_blank(),
+			axis.line = ggplot2::element_blank(),
+			axis.ticks = ggplot2::element_blank(),
+			legend.position = "top",
+			plot.title = ggplot2::element_text(hjust = 0),
+			plot.subtitle = ggplot2::element_text(hjust = 0),
+			plot.caption = ggplot2::element_text(hjust = 0),
+			strip.background = ggplot2::element_rect(fill = "black", color = "black"),
+			strip.text = ggplot2::element_text(color = "white", hjust = 0, size = 9),
+			panel.spacing = ggplot2::unit(0.5, "lines")
+		)
+
+	# a fixed number of rows takes as many columns as the panels need
+	if (!is.null(nrow) && !is.null(ncol) && nrow * ncol < length(unique(plot_data$parameter))) {
+		ncol <- ceiling(length(unique(plot_data$parameter)) / nrow)
+	}
+	trace_plots <- ggplot2::ggplot(plot_data, trace_aes) +
+		ggplot2::geom_line(alpha = 0.7) +
+		ggplot2::facet_wrap(
+			~parameter,
+			scales = "free_y",
+			ncol = ncol,
+			nrow = nrow
+		) +
+		ggplot2::labs(x = "Iteration", y = "Value", color = if (has_chains) "Chain") +
+		trace_theme
+
+	density_plots <- ggplot2::ggplot(plot_data, dens_aes) +
+		ggplot2::geom_density() +
+		ggplot2::facet_wrap(~parameter, scales = "free", ncol = ncol, nrow = nrow) +
+		ggplot2::labs(x = "Value", y = "Density", color = if (has_chains) "Chain") +
+		trace_theme
+
+	# period labels: at the right of each trace, at its median, and above the peak of each density
+	if (!is.null(labels)) {
+		trace_plots <- trace_plots +
+			ggplot2::geom_text(
+				data = labels$trace,
+				ggplot2::aes(x = x, y = y, label = label),
+				inherit.aes = FALSE,
+				hjust = 0,
+				size = 2.6
+			) +
+			ggplot2::scale_x_continuous(expand = ggplot2::expansion(mult = c(0.02, 0.1)))
+		density_plots <- density_plots +
+			ggplot2::geom_text(
+				data = labels$density,
+				ggplot2::aes(x = x, y = y, label = label),
+				inherit.aes = FALSE,
+				vjust = -0.4,
+				size = 2.6
+			) +
+			ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.02, 0.15)))
+	}
+
+
+	# the `/` of two plots is patchwork's method, registered when its namespace loads
+	loadNamespace("patchwork")
+	# trace 60% height, density 40%
+	p <- trace_plots / density_plots + patchwork::plot_layout(heights = c(3, 2))
+	p <- p + patchwork::plot_annotation(title = title %||% .trace_default_title)
+
+	p
+}
+
+# the draws trace_plot() draws, one row per kept draw of each trace (plot_data, after burn-in and
+# thinning within each chain), with whether the fit has several chains, the display labels of the
+# variance components and hyperparameters, the coefficient names and the quantities left out because
+# summary() reports them as not estimated
+.trace_plot_draws <- function(fit, params, burn.in, thin) {
 	plot_data <- data.frame()
 	# multi-chain fits carry a per-iteration chain_indicator; traces are then
 	# coloured by chain
@@ -127,7 +382,7 @@ trace_plot <- function(
 	# bipartite network has rows and columns, not senders and receivers
 	bip <- identical(fit$mode, "bipartite")
 	vc_labels <- c(
-		"va" = if (bip) "Row variance" else "Sender variance",
+		"va" = if (bip) "Row variance" else if (isTRUE(fit$symmetric)) "Nodal variance" else "Sender variance",
 		"vb" = if (bip) "Column variance" else "Receiver variance",
 		"cab" = "Sender-receiver covariance",
 		"rho" = "Dyadic correlation",
@@ -180,10 +435,7 @@ trace_plot <- function(
 	ab_reason <- .lame_ab_var_unident_reason(fit)
 	if (!is.na(ab_reason)) hidden <- .lame_ab_var_hidden_rows(ab_reason)
 	beta_names <- if (!is.null(fit$BETA) && length(dim(fit$BETA)) >= 2L) dimnames(fit$BETA)[[2L]] else NULL
-	coef_hidden <- if (length(beta_names)) .lame_ab_coef_hidden_rows(
-		.lame_ab_coef_reason(fit),
-		beta_names
-	) else character(0)
+	coef_hidden <- if (length(beta_names)) .lame_coef_withheld(fit, beta_names) else character(0)
 	left_out <- character(0)
 
 	# quantities the model fixes; one is left out only when its draws are
@@ -192,6 +444,8 @@ trace_plot <- function(
 		if (isTRUE(fit$family %in% c("binary", "ordinal"))) "ve",
 		if (identical(fit$mode, "bipartite")) c("cab", "rho"),
 		if (identical(fit$dcor, FALSE)) "rho",
+		if (identical(fit$rvar, FALSE)) c("va", "cab"),
+		if (identical(fit$cvar, FALSE)) c("vb", "cab"),
 		if (isTRUE(fit$symmetric)) c("vb", "cab", "rho")
 	)
 	.is_constant <- function(x) {
@@ -263,10 +517,6 @@ trace_plot <- function(
 		for (v in c("rho_ab", "sigma_ab", "rho_uv", "sigma_uv", "pi_snap")) {
 			x <- fit[[v]]
 			if (!is.numeric(x) || length(x) < 2L) next
-			if (v %in% hidden) {
-				left_out <- c(left_out, v)
-				next
-			}
 			kd <- .keep_draws(length(x))
 			plot_data <- rbind(plot_data, .series_frame(kd, as.numeric(x)[kd$idx], v, "Dynamic"))
 		}
@@ -305,139 +555,8 @@ trace_plot <- function(
 			}
 		}
 	}
-
-	if (length(left_out)) {
-		cli::cli_inform(c("i" = "Not drawn: {.val {unique(left_out)}}, which {.fn summary} reports as not estimated."))
-	}
-
-
-	# display labels
-	if (nrow(plot_data) > 0L) {
-		plot_data$parameter <- ifelse(
-			plot_data$parameter %in% names(all_labels),
-			all_labels[plot_data$parameter],
-			plot_data$parameter
-		)
-	}
-
-	# include / exclude match the panel, the trace name or its base name without a
-	# trailing '[..]' suffix (so "x_dyad" selects every period), and accept raw names
-	# ("ve", "rho_uv") or display labels in any case
-	.map_filter <- function(x) {
-		hit <- x %in% names(all_labels)
-		x[hit] <- all_labels[x[hit]]
-		lab_hit <- match(tolower(x), tolower(all_labels))
-		x[!is.na(lab_hit)] <- all_labels[lab_hit[!is.na(lab_hit)]]
-		x
-	}
-	include <- if (!is.null(include)) .map_filter(include) else include
-	exclude <- if (!is.null(exclude)) .map_filter(exclude) else exclude
-	base_name <- sub("\\[[^]]*\\]$", "", plot_data$series)
-	if (!is.null(include)) {
-		keep <- plot_data$parameter %in% include | plot_data$series %in% include | base_name %in% include
-		plot_data <- plot_data[keep, ]
-		base_name <- base_name[keep]
-	}
-	if (!is.null(exclude)) {
-		keep <- !(plot_data$parameter %in% exclude | plot_data$series %in% exclude | base_name %in% exclude)
-		plot_data <- plot_data[keep, ]
-	}
-
-	if (nrow(plot_data) == 0) {
-		cli::cli_abort("No parameters to plot after filtering")
-	}
-
-
-	# one line per chain and period; panels keep the order the series were added in
-	plot_data$parameter <- factor(plot_data$parameter, levels = unique(plot_data$parameter))
-	plot_data$line <- interaction(
-		plot_data$chain,
-		ifelse(is.na(plot_data$period), "", plot_data$period),
-		drop = TRUE
-	)
-	labels <- .lame_trace_period_labels(plot_data)
-	trace_aes <- if (has_chains) {
-		ggplot2::aes(x = iteration, y = value, color = chain, group = line)
-	} else ggplot2::aes(x = iteration, y = value, group = line)
-	dens_aes <- if (has_chains) {
-		ggplot2::aes(x = value, color = chain, group = line)
-	} else ggplot2::aes(x = value, group = line)
-	trace_theme <- ggplot2::theme_bw() +
-		ggplot2::theme(
-			panel.border = ggplot2::element_blank(),
-			axis.line = ggplot2::element_blank(),
-			axis.ticks = ggplot2::element_blank(),
-			legend.position = "top",
-			plot.title = ggplot2::element_text(hjust = 0),
-			plot.subtitle = ggplot2::element_text(hjust = 0),
-			plot.caption = ggplot2::element_text(hjust = 0),
-			strip.background = ggplot2::element_rect(fill = "black", color = "black"),
-			strip.text = ggplot2::element_text(color = "white", hjust = 0, size = 9),
-			panel.spacing = ggplot2::unit(0.5, "lines")
-		)
-
-	trace_plots <- ggplot2::ggplot(plot_data, trace_aes) +
-		ggplot2::geom_line(alpha = 0.7) +
-		ggplot2::facet_wrap(
-			~parameter,
-			scales = "free_y",
-			ncol = ncol,
-			nrow = nrow
-		) +
-		ggplot2::labs(x = "Iteration", y = "Value", color = if (has_chains) "Chain") +
-		trace_theme
-
-	density_plots <- ggplot2::ggplot(plot_data, dens_aes) +
-		ggplot2::geom_density() +
-		ggplot2::facet_wrap(~parameter, scales = "free", ncol = ncol, nrow = nrow) +
-		ggplot2::labs(x = "Value", y = "Density", color = if (has_chains) "Chain") +
-		trace_theme
-
-	# period labels: at the right of each trace, at its median, and above the peak of each density
-	if (!is.null(labels)) {
-		trace_plots <- trace_plots +
-			ggplot2::geom_text(
-				data = labels$trace,
-				ggplot2::aes(x = x, y = y, label = label),
-				inherit.aes = FALSE,
-				hjust = 0,
-				size = 2.6
-			) +
-			ggplot2::scale_x_continuous(expand = ggplot2::expansion(mult = c(0.02, 0.1)))
-		density_plots <- density_plots +
-			ggplot2::geom_text(
-				data = labels$density,
-				ggplot2::aes(x = x, y = y, label = label),
-				inherit.aes = FALSE,
-				vjust = -0.4,
-				size = 2.6
-			) +
-			ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.02, 0.15)))
-	}
-
-
-	if (requireNamespace("patchwork", quietly = TRUE)) {
-		# trace 60% height, density 40%
-		p <- trace_plots / density_plots + patchwork::plot_layout(heights = c(3, 2))
-
-		if (!is.null(title)) {
-			p <- p + patchwork::plot_annotation(title = title)
-		} else {
-			p <- p + patchwork::plot_annotation(
-				title = "MCMC diagnostics: trace plots (top) and posterior densities (bottom)"
-			)
-		}
-	} else {
-		cli::cli_warn("Install 'patchwork' for combined trace and density plots. Returning trace plots only.")
-		p <- trace_plots
-		if (!is.null(title)) {
-			p <- p + ggplot2::ggtitle(title)
-		} else {
-			p <- p + ggplot2::ggtitle("MCMC trace plots")
-		}
-	}
-
-	return(p)
+	list(plot_data = plot_data, has_chains = has_chains, all_labels = all_labels, beta_names = beta_names,
+		left_out = left_out)
 }
 
 # spread label positions `y` at least `gap` apart, keeping their order and their mean

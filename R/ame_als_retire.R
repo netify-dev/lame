@@ -82,30 +82,42 @@
 	steps <- list()
 	Rr <- R
 	keep_init <- init
-	# a settled iteration whose columns carry no product (.ae_zero_columns) keeps its estimates: those
-	# columns are recorded and dropped from the report only (.ae_drop_empty_columns), as a variance
-	# component estimated at zero; no lower rank is fitted
-	empty <- integer(0)
-	mark_empty <- function() {
-		if (Rr == 0L || !.ae_ir_settled(ir, vb_follows)) return(invisible())
-		zero <- .ae_zero_columns(ir$fit, symmetric, unit)
-		if (length(zero) != Rr || !any(zero)) return(invisible())
-		strength <- .ae_column_strength(ir$fit, symmetric)
-		empty <<- which(zero)
-		steps[[length(steps) + 1L]] <<- list(
-			rank = Rr,
-			column = which(zero),
-			strength = strength[zero],
-			share = 0,
-			strengths = strength,
-			stage = "variational refinement",
-			termination = ir$fit$eb_mf$record$termination %||% "converged",
-			iterations = .ae_ir_stop_iterations(ir, "variational refinement"),
-			reason = "no product",
-			refit = FALSE
-		)
+	# a settled iteration whose columns carry no product (.ae_zero_columns) is not the fit of its rank: the
+	# iteration holds such a column at zero with its scale where it stood, so the estimates would carry a
+	# factor variance that no column supports, at a point that depends on the path taken. the next rank
+	# down is fitted, one rank at a time, so a fit that keeps k columns is the rank-k fit and k is the
+	# highest rank up to the one asked for whose own fit holds all its columns. (the number of columns left is
+	# not that rank: an iteration at a rank above what the data support can lose every column. a binary
+	# network of 25 actors with a clear rank-2 product kept 2 columns at rank 2 and none at ranks 3 to 5,
+	# and a fit that went to the number left returned no factors where rank 2 was asked for less.)
+	drop_empty <- function() {
+		while (Rr > 0L && .ae_ir_settled(ir, vb_follows)) {
+			zero <- .ae_zero_columns(ir$fit, symmetric, unit)
+			if (length(zero) != Rr || !any(zero)) break
+			strength <- .ae_column_strength(ir$fit, symmetric)
+			steps[[length(steps) + 1L]] <<- list(
+				rank = Rr,
+				column = which(zero),
+				strength = strength[zero],
+				share = 0,
+				strengths = strength,
+				stage = "variational refinement",
+				termination = ir$fit$eb_mf$record$termination %||% "converged",
+				iterations = .ae_ir_stop_iterations(ir, "variational refinement"),
+				to = Rr - 1L,
+				reason = "no product"
+			)
+			# start values given by the caller keep their strongest columns
+			keep <- if (length(strength) == Rr && all(is.finite(strength))) {
+				sort(order(strength, decreasing = TRUE)[seq_len(Rr - 1L)])
+			} else seq_len(Rr - 1L)
+			keep_init <<- .ae_init_keep(keep_init, keep)
+			Rr <<- Rr - 1L
+			ir <<- run(keep_init, Rr)
+		}
+		invisible()
 	}
-	mark_empty()
+	drop_empty()
 	while (!.ae_ir_settled(ir, vb_follows) && Rr > 0L) {
 		strength <- .ae_column_strength(ir$fit, symmetric)
 		if (length(strength) != Rr || !all(is.finite(strength))) break
@@ -146,14 +158,12 @@
 		keep_init <- lower_init
 		Rr <- Rr - 1L
 		ir <- lower
-		mark_empty()
+		drop_empty()
 	}
 	if (length(steps)) {
 		ir$retirement <- list(
 			requested_rank = R,
-			effective_rank = Rr - length(empty),
-			fitted_rank = Rr,
-			empty_columns = empty,
+			effective_rank = Rr,
 			steps = steps,
 			settled = .ae_ir_settled(ir, vb_follows)
 		)
@@ -175,6 +185,7 @@
 		"iteration limit" = paste0("reached its iteration limit", it),
 		"no improving step" = ,
 		"no improving conditional step" = paste0("found no step that improves its objective", it),
+		"stalled" = paste0("stopped moving towards a solution", it),
 		paste0("stopped (", termination, ")", it)
 	)
 }
@@ -201,9 +212,12 @@
 	}
 	for (nm in c("U", "V", "L", "UVPM", "ULUPM", "a", "b")) if (!no_bad(out[[nm]])) return(FALSE)
 	# a method that refuses by design (class lame_als_prediction) refuses for a settled fit too
-	can <- function(expr) tryCatch(isTRUE(expr), lame_als_prediction = function(e) TRUE, error = function(e) FALSE)
+	can <- function(expr) tryCatch(isTRUE(expr), lame_als_prediction = function(e) TRUE, error = .lame_halt_through(function(e) FALSE))
+	# the fitted values in both their forms: the mean of a count over the posterior of its predictor overflows
+	# where the variance of the effects has run away, with the value at the estimates still finite
 	ok <- can(all_finite(stats::coef(out))) && can(all_finite(stats::vcov(out))) &&
 		can(all_finite(stats::confint(out))) && cells_ok(out$YPM) && can(cells_ok(stats::fitted(out))) &&
+		can(cells_ok(stats::fitted(out, plug_in = FALSE))) &&
 		can(cells_ok(stats::predict(out))) && can(cells_ok(stats::simulate(out, nsim = 1L, seed = 1L)$Y))
 	ok
 }
@@ -214,21 +228,27 @@
 	req <- ret$requested_rank
 	eff <- ret$effective_rank
 	none <- if (eff == 0L) " (no latent factors)" else ""
-	# the rank the estimates are those of: the reported rank plus the columns without product it drops
+	# a fit of a build before 1.4.5 kept the estimates of the rank it stopped at and dropped its columns without
+	# product from the report only (steps with refit = FALSE; `fitted_rank` is that rank)
 	fr <- ret$fitted_rank %||% eff
+	kept_estimates <- function(st) identical(st$reason, "no product") && identical(st$refit, FALSE)
 	unformed <- Filter(function(st) isTRUE(st$reason %in% c("not formed", "bootstrap")), ret$steps)
 	zero <- Filter(function(st) identical(st$reason, "no product"), ret$steps)
 	zero_why <- vapply(zero, function(st) {
 		k <- length(st$column)
+		# the rank fitted next: one down (`to`); a fit of a build before 1.4.5 went to the number of columns left
+		left <- st$to %||% (st$rank - k)
 		paste0(
 			"At rank ", st$rank, ", ", if (k == 1L) "one factor column" else paste(k, "factor columns"),
 			" retained no product (every cell below ", format(.ae_zero_product),
-			if (identical(family, "normal")) " standard deviations of the response" else " on the scale of the linear predictor", ") and ",
-			if (k == 1L) "is" else "are", " dropped from the report; the estimates and standard errors are those of the rank-",
-			st$rank, " fit, with no refit at a lower rank."
+			if (identical(family, "normal")) " standard deviations of the response" else " on the scale of the linear predictor", ")",
+			if (kept_estimates(st)) paste0(
+				" and ", if (k == 1L) "is" else "are", " dropped from the report; the estimates and standard errors are those of the rank-",
+				st$rank, " fit, with no refit at a lower rank."
+			) else paste0(", so rank ", left, " was fitted", if (left == 0L) " (no latent factors)" else "", ".")
 		)
 	}, character(1))
-	refits <- Filter(function(st) !identical(st$reason, "no product"), ret$steps)
+	refits <- Filter(function(st) !kept_estimates(st), ret$steps)
 	if (!length(refits)) {
 		return(list(
 			head = paste0(
@@ -285,12 +305,13 @@
 	)
 }
 
-# warning for a fit with retired columns (print and summary repeat its statement)
+# message for a fit with retired columns (print and summary repeat its statement): information on the
+# fit returned, the rank it reports, not a doubt about it (R10)
 .ae_inform_retirement <- function(ret, family) {
 	if (is.null(ret)) return(invisible(NULL))
 	st <- .ae_retirement_statement(ret, family)
 	esc <- function(x) gsub("}", "}}", gsub("{", "{{", x, fixed = TRUE), fixed = TRUE)
-	cli::cli_warn(
+	cli::cli_inform(
 		c(
 			esc(st$head),
 			stats::setNames(esc(st$why), rep("i", length(st$why))),

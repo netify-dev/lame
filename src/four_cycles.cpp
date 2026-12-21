@@ -14,7 +14,7 @@ using namespace Rcpp;
 // A 4-cycle in bipartite is: i->j->k->l->i where i,k are in A and j,l are in B
 // Counts via row-pair common neighbors: sum_{i<k} C(c_{ik}, 2) where c_{ik} = |N(i) ∩ N(k)|
 // Treats any nonzero as an edge. Missing values should be pre-imputed to 0.
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 arma::vec count_four_cycles_bip_cpp(const arma::cube& Y) {
   const unsigned int T = Y.n_slices;
   arma::vec out(T, fill::zeros);

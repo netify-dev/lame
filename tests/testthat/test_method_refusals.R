@@ -12,10 +12,10 @@ test_that("prior_summary() has no default method and says for which class", {
 	expect_error(prior_summary(1), "numeric")
 })
 
-test_that("fitted() and residuals() of a bootstrap point to the underlying fit", {
+test_that("fitted() and residuals() of a bootstrap point to the bootstrapped fit", {
 	b = structure(list(), class = "boot_ame")
-	expect_error(fitted(b), "not defined for a")
-	expect_error(residuals(b), "underlying")
+	expect_error(fitted(b), "not defined for a", class = "lame_boot_no_fitted")
+	expect_error(residuals(b), "bootstrapped", class = "lame_boot_no_fitted")
 })
 
 test_that("loo() and waic() of a fast fit refuse and name the MCMC route", {
@@ -65,11 +65,16 @@ test_that("lame_resume() names a saved data object the session no longer holds",
 	)))
 	kept = env$panel_gone
 	rm("panel_gone", envir = env)
-	e = expect_error(lame_resume(fit, nscan_more = 10, .envir = env), class = "lame_resume_missing_object")
+	# a fit saved by an earlier version did not carry its arguments: the refusal comes alone, the missing object evaluated once
+	carried = fit$call_values
+	fit$call_values = NULL
+	expect_no_warning(e <- tryCatch(lame_resume(fit, nscan_more = 10, .envir = env), error = function(e) e))
+	expect_s3_class(e, "lame_resume_missing_object")
 	expect_identical(e$objects, "panel_gone")
 	expect_match(conditionMessage(e), "panel_gone")
 	if (file.exists(ck)) {
-		e = expect_error(lame_resume(ck, nscan_more = 10, .envir = env), class = "lame_resume_missing_object")
+		expect_no_warning(e <- tryCatch(lame_resume(ck, nscan_more = 10, .envir = env), error = function(e) e))
+		expect_s3_class(e, "lame_resume_missing_object")
 		expect_identical(e$objects, "panel_gone")
 		by_file = suppressWarnings(suppressMessages(lame_resume(ck, nscan_more = 10, Y = kept, .envir = env)))
 		expect_s3_class(by_file, "lame")
@@ -78,6 +83,9 @@ test_that("lame_resume() names a saved data object the session no longer holds",
 	again = suppressWarnings(suppressMessages(lame_resume(fit, nscan_more = 10, Y = kept, .envir = env)))
 	expect_s3_class(again, "lame")
 	expect_identical(nrow(again$BETA), 10L)
+	# a fit carries its arguments (R49): it continues on them (last, as a continuation rewrites the checkpoint)
+	fit$call_values = carried
+	expect_s3_class(suppressWarnings(suppressMessages(lame_resume(fit, nscan_more = 10, .envir = env))), "lame")
 	unlink(ck)
 })
 

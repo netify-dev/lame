@@ -4,14 +4,16 @@
 \alias{print.ame_als}
 \title{Print an ame_als object}
 \usage{
-\method{print}{ame_als}(x, digits = 4, ...)
+\method{print}{ame_als}(x, compact = TRUE, digits = 4, ...)
 }
 \arguments{
 \item{x}{an \code{ame_als} object.}
 
+\item{compact}{logical; the print has one form, which both values give.}
+
 \item{digits}{number of digits to display.}
 
-\item{...}{ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 \code{x}, invisibly.

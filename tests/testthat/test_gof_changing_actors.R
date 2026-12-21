@@ -84,3 +84,51 @@ test_that('gof() of a bipartite panel with changing rows and columns matches the
 	rownames(bad[[1]])[1] = 'unknown'
 	expect_error(gof(fit, Y = bad, nsim = 2, verbose = FALSE), class = 'lame_gof_alignment')
 })
+
+# a network without an observed cell has no statistic: zeros stood for it, in gof_stats() and in the
+# stored statistics of an empty period, and pulled the averages over the periods toward zero
+gof_empty_panel = function(empty, fam = 'normal', n = 12L) {
+	set.seed(3); nm = sprintf('a%02d', seq_len(n))
+	Y = lapply(1:4, function(t) {
+		z = matrix(rnorm(n * n), n) + outer(rnorm(n, 0, .5), rnorm(n, 0, .5), '+')
+		y = if (fam == 'binary') 1 * (z > 0) else z
+		diag(y) = NA; dimnames(y) = list(nm, nm); y
+	})
+	names(Y) = paste0('p', 1:4)
+	for (t in empty) Y[[t]][] = NA
+	Y
+}
+gof_quiet_plot = function(p) {
+	cond = character(0)
+	withCallingHandlers(
+		{ grDevices::pdf(NULL); on.exit(grDevices::dev.off()); print(p) },
+		warning = function(w) { cond <<- c(cond, conditionMessage(w)); invokeRestart('muffleWarning') },
+		message = function(m) { cond <<- c(cond, conditionMessage(m)); invokeRestart('muffleMessage') }
+	)
+	cond
+}
+
+test_that('a network without an observed cell has no statistic', {
+	y = matrix(NA_real_, 8, 8)
+	expect_true(all(is.na(gof_stats(y))))
+	expect_true(all(is.na(gof_stats(matrix(NA_real_, 5, 7), mode = 'bipartite'))))
+	y[1, 2] = 1; y[3, 4] = 0
+	expect_true(all(is.finite(gof_stats(y)[c('sd.rowmean', 'sd.colmean')])))
+})
+
+test_that('an empty period holds NA in the stored statistics and the figures draw around it', {
+	skip_on_cran()
+	for (empty in list(2L, 2:4)) for (fam in c('normal', 'binary')) {
+		Y = gof_empty_panel(empty, fam)
+		f = suppressWarnings(suppressMessages(lame(Y, family = fam, R = 0, burn = 50, nscan = 150, odens = 5, chains = 1,
+			verbose = FALSE, gof = TRUE, plot = FALSE)))
+		held = setdiff(1:4, empty)
+		for (g in f$GOF) {
+			expect_true(all(is.na(g[empty, ])))
+			expect_true(all(is.finite(g[held, ])))
+		}
+		expect_identical(gof_quiet_plot(gof_plot(f)), character(0))
+		a = suppressWarnings(suppressMessages(lame_als(Y, family = fam, R = 0, verbose = FALSE)))
+		expect_identical(gof_quiet_plot(gof_plot(a)), character(0))
+	}
+})

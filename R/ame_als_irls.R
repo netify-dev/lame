@@ -5,7 +5,7 @@
 			"{.arg family} = {.val binary} but {.arg Y} contains values other than 0/1.",
 			"i" = "{.arg Y} will be thresholded to {.code 1 * (Y > 0)}; if you meant counts, use {.val poisson}, or {.val normal} as appropriate (ordinal outcomes take {.fn ame} or {.fn lame} with {.code method = \"mcmc\"})."
 		),
-		class = "lame_als_thresholded"
+		class = c("lame_binary_thresholded", "lame_als_thresholded")
 	)
 }
 
@@ -29,7 +29,7 @@
 		y[] <- 1 * (y > 0)
 	}
 	if (family == "poisson" && any(observed_y < 0)) {
-		cli::cli_abort(
+		.lame_abort(
 			"family = {.val poisson} requires non-negative counts.",
 			class = "lame_als_data"
 		)
@@ -132,20 +132,6 @@
 	tm
 }
 
-# family deviances (the IRLS ranking objective)
-
-.ae_dev_poisson <- function(y, mu) {
-	mu <- pmax(mu, 1e-12)
-	term <- ifelse(y == 0 | !is.finite(y), 0, y * log(y / mu))
-	2 * sum((term - (y - mu))[is.finite(y)])
-}
-
-.ae_dev_binary <- function(y, p) {
-	p <- pmin(pmax(p, 1e-12), 1 - 1e-12)
-	ok <- is.finite(y)
-	-2 * sum((y * log(p) + (1 - y) * log(1 - p))[ok])
-}
-
 # minus twice the observed-cell log likelihood of gaussian or poisson-lognormal cell terms
 .ae_dev_terms <- function(terms) -2 * sum(terms$l)
 
@@ -187,18 +173,12 @@
 	if (is.null(link) || !(family %in% c("binary", "poisson"))) {
 		return(sum(vapply(resid, function(r) sum(r[is.finite(r)]^2), numeric(1))))
 	}
+	# from the predictor (.ae_irls_deviance), the count mean adding latent_var / 2
 	d <- 0
-	for (t in seq_along(fitted)) {
-		y <- Yarr[, , t]
-		m <- fitted[[t]]
-		ok <- is.finite(y) & is.finite(m)
-		if (!is.null(eta)) {
-			predictor <- eta[[t]]
-			if (family == "poisson") predictor <- predictor + latent_var / 2
-			d <- d + .ae_irls_deviance(y, predictor, family, link)
-		} else {
-			d <- d + if (identical(family, "binary")) .ae_dev_binary(y[ok], m[ok]) else .ae_dev_poisson(y[ok], m[ok])
-		}
+	for (t in seq_along(eta)) {
+		predictor <- eta[[t]]
+		if (family == "poisson") predictor <- predictor + latent_var / 2
+		d <- d + .ae_irls_deviance(Yarr[, , t], predictor, family, link)
 	}
 	d
 }
@@ -221,10 +201,7 @@
 	if (family != "poisson") return(1)
 	.lame_data_memo("uv_scale_poisson", y, function(y) {
 		Ymom <- log1p(pmax(y, 0))
-		Ec <- Ymom - mean(Ymom, na.rm = TRUE)
-		a_tmp <- apply(Ec, 1, mean, na.rm = TRUE); a_tmp[is.na(a_tmp)] <- 0
-		b_tmp <- apply(Ec, 2, mean, na.rm = TRUE); b_tmp[is.na(b_tmp)] <- 0
-		vscale <- mean(c(stats::var(a_tmp), stats::var(b_tmp)), na.rm = TRUE)
+		vscale <- .fast_margin_var(Ymom)
 		if (!is.finite(vscale) || vscale <= 0) {
 			vscale <- max(stats::var(c(Ymom), na.rm = TRUE), 1e-12)
 		}
@@ -236,14 +213,7 @@
 # the incoming factors so its penalized deviance is comparable to the candidates
 .ae_irls_warm_state <- function(init, nr, nc, R, symmetric, uv_prior) {
 	U <- init$U; V <- init[["V"]]; L <- init$L
-	Omat <- matrix(0, nr, nc)
-	if (R > 0 && !is.null(U)) {
-		if (symmetric && !is.null(L)) {
-			Omat <- U %*% (L * t(U))
-		} else if (!is.null(V)) {
-			Omat <- tcrossprod(U, V)
-		}
-	}
+	Omat <- .fast_init_product(U, V, L, R, symmetric, nr, nc)
 	sig2_u <- sig2_v <- NULL
 	if (R > 0 && !is.null(uv_prior) && !is.null(U)) {
 		if (symmetric) {
@@ -289,6 +259,12 @@
 
 # smallest relaxation of the reweighting map (.ae_irls_run)
 .ae_irls_omega_min <- 2^-6
+
+# accepted steps after which a reweighting loop whose residual has not reached a new low (by a
+# hundredth) stops as stalled (.ae_irls_run): where the equations have no fixed point, steps accepted
+# alternately for the residual and for the objective wander without end; a solve that converges takes a
+# few tens of steps at most
+.ae_irls_stall <- 100L
 
 # a posterior mode the reweighting loop leaves unsettled (its map cycles around the fixed point, or the
 # budget ends while the objective still falls) is continued from its last iterate with the map relaxed:
@@ -353,45 +329,120 @@
 	out
 }
 
-# IRLS outer loop
-#   prep       canonical prep list (.ae_prepare / .ae_prep_from_canonical)
-#   init       optional warm-start state; when NULL the loop is seeded by the
-#              one-shot transform fit
-#   warm       start the reweighting at `init`
-#   ab_prior   the EB actor-effect prior (.ae_eb_prior)
-#   warm_retry rerun a warm start that fails the certificate from the spectral start
-#   ve_fixed   count network under EB: noise variance held at this value (used by
-#              .ae_pln_ve_search)
-#   vcov_mode  "full" (covariance and evidence), "coef" (the same without the
-#              standard errors of the effects and product, for a mode a
-#              variational stage refines), "evidence" (log determinant only) or "none"
-#   omega0     relaxation the loop starts at (1: the full map; .ae_irls_relax lowers it)
-# returns list(fit, Z, W, dev_trace, irls_iters, best_obj, data_deviance, eta,
-# stationarity)
-.ae_irls_run <- function(
-	prep,
-	family,
-	link,
-	R,
-	symmetric,
-	max_iter,
-	tol,
-	lowrank_method = "mm",
-	irls_maxit = NULL,
-	irls_tol = NULL,
-	init = NULL,
-	linear_solver = "eigen",
-	warm = FALSE,
-	ab_prior,
-	ve_fixed = NULL,
-	warm_retry = TRUE,
-	vcov_mode = c("full", "coef", "evidence", "none"),
-	omega0 = 1
-) {
-	vcov_mode <- match.arg(vcov_mode)
-	if (is.null(irls_maxit)) irls_maxit <- max_iter
-	if (is.null(irls_tol)) irls_tol <- 1e-9
+# MAP prior for the factor block of a penalised fit (see ame_als_lowrank.R): the unpenalized rank-R GLM
+# fit does not exist under quasi-separation, so the ridge keeps the factors finite. the EB fit of a
+# directed unipartite network uses the uv prior of ame() and lame() (R/uv_prior.R); other penalised fits
+# keep the stabilising ridge. a bipartite fit holds the scale of one side at 1 (.ae_fixed_side); the other
+# side's factors then carry the whole unit of the product (the response's for a normal fit), and their
+# prior scale its square, as in the variational stage. returns list(suv0, kappa0, fixed_side, unit)
+.ae_factor_prior <- function(y, family, R, symmetric, prep) {
+	kappa0 <- 2 * R + 2
+	suv0 <- .ae_uv_prior_scale(y, family)
+	if (R > 0 && !symmetric && !isTRUE(prep$bip)) {
+		uvp <- .lame_uv_prior(y, family, R)
+		kappa0 <- uvp$df
+		suv0 <- uvp$psi
+	}
+	fixed_side <- .ae_fixed_side(prep, R, symmetric)
+	factor_unit <- if (fixed_side != "none") .lame_unit_sd(y, family) else 1
+	suv0 <- suv0 * factor_unit
+	list(suv0 = suv0, kappa0 = kappa0, fixed_side = fixed_side, unit = factor_unit)
+}
+# the iterate a penalised IRLS fit starts from (.ae_irls_run()): the warm state of `init`, or the one-shot
+# transform fit with the same penalty as the reweighted fits; a normal network starts at the fixed-effects
+# fit and the variance of its residuals (.ae_gauss_seed), a count network at its noise-variance start
+.ae_irls_seed <- function(prep, y, family, pln, gauss, has_ve, R, symmetric, max_iter, bcd_iter, tol, init, warm,
+		lowrank_method, linear_solver, ve_fixed, uv_prior, ab_prior) {
+	Tt <- prep$Tt; nr <- prep$nr; nc <- prep$nc
+	Z0 <- if (pln) .ae_pln_working_start(y) else .ae_working_response(y, family)
+	if (symmetric) for (t in seq_len(Tt)) Z0[, , t] <- .ae_symmetrize(Z0[, , t])
+	# a normal network starts at the fixed-effects fit and the variance of its
+	# residuals (.ae_gauss_seed)
+	ve_seed <- NULL
+	if (gauss) {
+		gs <- .ae_gauss_seed(prep, Z0, R, symmetric, max_iter, tol, init, lowrank_method, linear_solver, ve_fixed)
+		init <- gs$init
+		ve_seed <- gs$ve
+	}
+	fit <- if (warm) {
+		.ae_irls_warm_state(init, nr, nc, R, symmetric, uv_prior)
+	} else {
+		.ae_bcd_fit(
+			Z0,
+			prep$X,
+			R,
+			symmetric,
+			bcd_iter,
+			tol,
+			init = init,
+			lowrank_method = lowrank_method,
+			weights = if (gauss) array(1 / ve_seed, dim(y)),
+			linear_solver = linear_solver,
+			uv_prior = uv_prior,
+			ab_prior = ab_prior
+		)
+	}
+	if (has_ve) fit$ve <- if (!is.null(ve_fixed)) ve_fixed else if (gauss) ve_seed else if (!is.null(init$ve)) init$ve else .ae_pln_ve_start
+	fit
+}
 
+# the result of a penalised IRLS fit (.ae_irls_run()) at its best iterate `best_fit`: the working response
+# and weights at the final predictor `eta_fit`, the weighted sum of squares, the cell scores of a count fit,
+# and the Laplace covariance of the regression coefficients at the final weights (`vcov_mode`)
+.ae_irls_result <- function(prep, family, link, R, symmetric, ab_prior, vcov_mode, best_fit, eta_fit, work_fit,
+		unobserved, dev_trace, n_accepted, best_dev, dev_fit, certificate) {
+	Tt <- prep$Tt
+	# working response and weights at the final predictor
+	eta <- eta_fit
+	working <- work_fit
+	working$z[unobserved] <- NA_real_
+	working$w[unobserved] <- NA_real_
+	if (symmetric) for (t in seq_len(Tt)) {
+		working$z[, , t] <- .ae_symmetrize(working$z[, , t])
+		working$w[, , t] <- .ae_symmetrize(working$w[, , t])
+	}
+	best_fit$sse <- sum(working$w * (working$z - eta)^2, na.rm = TRUE)
+	# cell scores at the mode summed over periods: the matrix the product of a count fit is fitted to
+	# (.ae_pln_bulk_charge)
+	if (identical(family, "poisson")) {
+		best_fit$score_sum <- rowSums(working$w * (working$z - eta), dims = 2L, na.rm = TRUE)
+	}
+	# Laplace covariance of the regression coefficients at the final weights
+	best_fit$ab_prior <- ab_prior
+	best_fit$eb_vcov <- if (identical(vcov_mode, "none")) list() else
+		tryCatch(
+			.ae_eb_vcov(
+				prep,
+				best_fit,
+				working$w,
+				ab_prior,
+				R,
+				eta = eta,
+				link = link,
+				evidence_only = identical(vcov_mode, "evidence"),
+				report = identical(vcov_mode, "full")
+			),
+			error = .lame_halt_through(function(e) structure(list(), message = conditionMessage(e)))
+		)
+	list(
+		fit = best_fit,
+		Z = working$z,
+		W = working$w,
+		dev_trace = dev_trace,
+		irls_iters = n_accepted,
+		best_obj = best_dev,
+		data_deviance = dev_fit,
+		eta = eta,
+		stationarity = certificate
+	)
+}
+
+# the model of a penalised IRLS fit (.ae_irls_run()): the response `y` of the family, its unobserved cells, the
+# dyadic design `xmat` (cells by covariates, cells in array order), the factor prior (.ae_factor_prior()) and
+# the closures of an iterate: its predictor (eta_of), working response (work_fun), deviance (dev_fun), probit,
+# count or normal terms (terms_of), EM state (eb_state), noise-variance image (ve_next), Laplace-marginal
+# objective (pdev_of), certificate (cert_of), merit (merit_of) and all of these at once (score_of)
+.ae_irls_model <- function(prep, family, link, R, symmetric, tol, ab_prior, ve_fixed) {
 	Tt <- prep$Tt; nr <- prep$nr; nc <- prep$nc
 	y <- .ae_check_als_response(prep$Yarr, family)
 
@@ -423,7 +474,7 @@
 		"binary probit" = function(eta, terms = NULL)
 			.ae_irls_binary_probit(y, eta, terms = terms),
 		"normal identity" = function(eta, terms = NULL) .ae_irls_gauss(y, terms),
-		cli::cli_abort("IRLS is not available for family {.val {family}}.")
+		.lame_abort("IRLS is not available for family {.val {family}}.")
 	)
 	dev_fun <- function(eta, terms = NULL)
 		if (pln || gauss) .ae_dev_terms(terms) else .ae_irls_deviance(y, eta, family, link, terms)
@@ -434,29 +485,11 @@
 		if (pln) .ae_pln_terms(y, eta, f$ve) else if (gauss) .ae_gauss_terms(y, eta, f$ve) else if (probit) .ae_probit_terms(eta, one_cells)
 	}
 
-	# MAP prior for the factor block (see ame_als_lowrank.R): the unpenalized
-	# rank-R GLM fit does not exist under quasi-separation, so the ridge keeps the
-	# factors finite
-	kappa0 <- 2 * R + 2
-	suv0 <- .ae_uv_prior_scale(y, family)
-	# the EB fit of a directed unipartite network uses the uv prior of ame() and
-	# lame() (R/uv_prior.R); other penalised fits keep the stabilising ridge
-	if (R > 0 && !symmetric && !isTRUE(prep$bip)) {
-		uvp <- .lame_uv_prior(y, family, R)
-		kappa0 <- uvp$df
-		suv0 <- uvp$psi
-	}
-	# a bipartite fit holds the scale of one side at 1 (.ae_fixed_side); the other side's factors
-	# then carry the whole unit of the product (the response's for a normal fit), and their prior
-	# scale its square, as in the variational stage
-	fixed_side <- .ae_fixed_side(prep, R, symmetric)
-	factor_unit <- if (fixed_side != "none") .lame_unit_sd(y, family) else 1
-	suv0 <- suv0 * factor_unit
-	uv_prior <- if (R > 0) list(suv0 = suv0, kappa0 = kappa0, fixed_side = fixed_side, unit = factor_unit) else NULL
+	# MAP prior for the factor block (.ae_factor_prior)
+	fp <- .ae_factor_prior(y, family, R, symmetric, prep)
+	kappa0 <- fp$kappa0; suv0 <- fp$suv0; fixed_side <- fp$fixed_side; factor_unit <- fp$unit
+	uv_prior <- if (R > 0) fp else NULL
 
-	# an EB step runs a few BCD sweeps, then refreshes weights, Laplace correction
-	# and EM scale images, so the loop does not stall on stale weights
-	bcd_iter <- min(max_iter, .ae_eb_sweeps)
 	# EM state a reweighted solve starts from: incoming actor-effect covariance and
 	# sums of h' at its predictor
 	eb_state <- function(f, eta, terms) {
@@ -473,18 +506,18 @@
 		if (!is.null(ve_fixed)) return(ve_fixed)
 		.ae_pln_ve_image(sum(terms$ee), sum(!unobserved), ab_prior$nu, ab_prior$ve_prior, .ae_ve_floor(ab_prior))
 	}
-	# the EM image of a weakly informed variance contracts slowly, so accepted
-	# iterates are extrapolated to their geometric limit (Aitken, .ae_pln_aitken)
-	ve_hist <- numeric(0)
 	# the EB objective is the Laplace-marginal one: actor-effect penalty and log
 	# determinant of their information at the iterate's Fisher weights
 	pdev_of <- function(f, scales = f, dev = NULL, work = NULL) {
 		if (is.null(dev)) dev <- dev_fun(eta_of(f))
+		# a cell without an outcome holds no information on the actor effects
+		w <- work$w
+		w[unobserved] <- NA_real_
 		dev <- dev + .ae_eb_penalty(
 			f,
 			scales$sab,
 			ab_prior,
-			wsum = rowSums(work$w, dims = 2L, na.rm = TRUE)
+			wsum = rowSums(w, dims = 2L, na.rm = TRUE)
 		)
 		if (is.null(uv_prior) || is.null(f$U) || is.null(f$sig2_u)) {
 			return(dev)
@@ -531,49 +564,87 @@
 		if (!all(is.finite(c(cert$max_score, cert$scale_change)))) return(Inf)
 		max(cert$max_score, cert$scale_change, cert$unused_rank_score)
 	}
+	# an iterate scored: predictor, terms, deviance, working response, objective, certificate and merit
+	score_of <- function(f) {
+		eta <- eta_of(f)
+		terms <- terms_of(eta, f)
+		dev <- dev_fun(eta, terms)
+		work <- work_fun(eta, terms)
+		pdev <- pdev_of(f, dev = dev, work = work)
+		cert <- cert_of(f, eta, work, terms)
+		list(eta = eta, terms = terms, dev = dev, work = work, pdev = pdev, cert = cert, merit = merit_of(cert))
+	}
+	list(Tt = Tt, nr = nr, nc = nc, y = y, unobserved = unobserved, xmat = xmat, pln = pln, gauss = gauss,
+		has_ve = has_ve, eta_of = eta_of, work_fun = work_fun, dev_fun = dev_fun, terms_of = terms_of,
+		uv_prior = uv_prior, eb_state = eb_state, ve_next = ve_next, pdev_of = pdev_of, cert_of = cert_of,
+		merit_of = merit_of, score_of = score_of)
+}
+
+# IRLS outer loop
+#   prep       canonical prep list (.ae_prepare / .ae_prep_from_canonical)
+#   init       optional warm-start state; when NULL the loop is seeded by the
+#              one-shot transform fit
+#   warm       start the reweighting at `init`
+#   ab_prior   the EB actor-effect prior (.ae_eb_prior)
+#   warm_retry rerun a warm start that fails the certificate from the spectral start
+#   ve_fixed   count network under EB: noise variance held at this value (used by
+#              .ae_pln_ve_search)
+#   vcov_mode  "full" (covariance and evidence), "coef" (the same without the
+#              standard errors of the effects and product, for a mode a
+#              variational stage refines), "evidence" (log determinant only) or "none"
+#   omega0     relaxation the loop starts at (1: the full map; .ae_irls_relax lowers it)
+# returns list(fit, Z, W, dev_trace, irls_iters, best_obj, data_deviance, eta,
+# stationarity)
+.ae_irls_run <- function(
+	prep,
+	family,
+	link,
+	R,
+	symmetric,
+	max_iter,
+	tol,
+	lowrank_method = "mm",
+	irls_maxit = NULL,
+	irls_tol = NULL,
+	init = NULL,
+	linear_solver = "eigen",
+	warm = FALSE,
+	ab_prior,
+	ve_fixed = NULL,
+	warm_retry = TRUE,
+	vcov_mode = c("full", "coef", "evidence", "none"),
+	omega0 = 1
+) {
+	vcov_mode <- .chk_choice(vcov_mode)
+	if (is.null(irls_maxit)) irls_maxit <- max_iter
+	if (is.null(irls_tol)) irls_tol <- 1e-9
+
+	# the model of the fit (.ae_irls_model())
+	m <- .ae_irls_model(prep, family, link, R, symmetric, tol, ab_prior, ve_fixed)
+	Tt <- m$Tt; nr <- m$nr; nc <- m$nc; y <- m$y; unobserved <- m$unobserved; xmat <- m$xmat; pln <- m$pln
+	gauss <- m$gauss; has_ve <- m$has_ve; eta_of <- m$eta_of; work_fun <- m$work_fun; dev_fun <- m$dev_fun
+	terms_of <- m$terms_of; uv_prior <- m$uv_prior; eb_state <- m$eb_state; ve_next <- m$ve_next
+	pdev_of <- m$pdev_of; cert_of <- m$cert_of; merit_of <- m$merit_of; score_of <- m$score_of
+	# an EB step runs a few BCD sweeps, then refreshes weights, Laplace correction
+	# and EM scale images, so the loop does not stall on stale weights
+	bcd_iter <- min(max_iter, .ae_eb_sweeps)
+	# the EM image of a weakly informed variance contracts slowly, so accepted
+	# iterates are extrapolated to their geometric limit (Aitken, .ae_pln_aitken)
+	ve_hist <- numeric(0)
 
 	# seed: warm start, or the one-shot transform fit with the same penalty as
 	# the reweighted fits
-	Z0 <- if (pln) .ae_pln_working_start(y) else .ae_working_response(y, family)
-	if (symmetric) for (t in seq_len(Tt)) Z0[, , t] <- .ae_symmetrize(Z0[, , t])
 	warm <- isTRUE(warm) && !is.null(init)
-	# a normal network starts at the fixed-effects fit and the variance of its
-	# residuals (.ae_gauss_seed)
-	ve_seed <- NULL
-	if (gauss) {
-		gs <- .ae_gauss_seed(prep, Z0, R, symmetric, max_iter, tol, init, lowrank_method, linear_solver, ve_fixed)
-		init <- gs$init
-		ve_seed <- gs$ve
-	}
-	fit <- if (warm) {
-		.ae_irls_warm_state(init, nr, nc, R, symmetric, uv_prior)
-	} else {
-		.ae_bcd_fit(
-			Z0,
-			prep$X,
-			R,
-			symmetric,
-			bcd_iter,
-			tol,
-			init = init,
-			lowrank_method = lowrank_method,
-			weights = if (gauss) array(1 / ve_seed, dim(y)),
-			linear_solver = linear_solver,
-			uv_prior = uv_prior,
-			ab_prior = ab_prior
-		)
-	}
-	if (has_ve) fit$ve <- if (!is.null(ve_fixed)) ve_fixed else if (gauss) ve_seed else if (!is.null(init$ve)) init$ve else .ae_pln_ve_start
+	fit <- .ae_irls_seed(prep, y, family, pln, gauss, has_ve, R, symmetric, max_iter, bcd_iter, tol, init, warm,
+		lowrank_method, linear_solver, ve_fixed, uv_prior, ab_prior)
 
 	# predictor, deviance and working response of the current iterate, computed
 	# once per accepted iterate
-	eta_fit <- eta_of(fit)
-	terms_fit <- terms_of(eta_fit, fit)
-	dev_fit <- dev_fun(eta_fit, terms_fit)
-	work_fit <- work_fun(eta_fit, terms_fit)
+	sc <- score_of(fit)
+	eta_fit <- sc$eta; terms_fit <- sc$terms; dev_fit <- sc$dev; work_fit <- sc$work
 	best_fit <- fit
-	best_dev <- pdev_of(fit, dev = dev_fit, work = work_fit)
-	merit_fit <- merit_of(cert_of(fit, eta_fit, work_fit, terms_fit))
+	best_dev <- sc$pdev
+	merit_fit <- sc$merit
 	merit_best <- merit_fit
 	dev_trace <- best_dev
 	n_accepted <- 0L
@@ -589,6 +660,9 @@
 	omega <- omega0
 	changes <- numeric(0)
 	cap_resets <- 0L
+	# accepted steps since the residual last fell by a hundredth (.ae_irls_stall)
+	stall_low <- merit_fit
+	stall_run <- 0L
 
 	for (k in seq_len(irls_maxit)) {
 		# with a noise variance, move it to its EM image first and form the
@@ -643,20 +717,18 @@
 		}
 		if (has_ve) cand$ve <- ve_new
 		if (omega < 1) cand <- .ae_irls_blend(fit, cand, omega, symmetric)
-		eta_cand <- eta_of(cand)
-		terms_cand <- terms_of(eta_cand, cand)
-		dev_cand <- dev_fun(eta_cand, terms_cand)
-		# the candidate's Fisher weights enter its objective
-		work_cand <- work_fun(eta_cand, terms_cand)
-		dev_k <- pdev_of(cand, dev = dev_cand, work = work_cand)
+		# the candidate's Fisher weights enter its objective (score_of)
+		sc <- score_of(cand)
+		eta_cand <- sc$eta; terms_cand <- sc$terms; dev_cand <- sc$dev; work_cand <- sc$work
+		dev_k <- sc$pdev
 		prev <- pdev_of(fit, cand, dev = dev_fit, work = work_fit)
 		# the reweighted equations carry the previous Laplace correction, so a step is accepted when it
 		# lowers the scaled residual of the equations, or when it lowers the objective against the
 		# iterate at the step's scales: the residual is not a descent function, and where the
 		# likelihood is nearly flat (row effects against a factor with constant receiver loadings) a
 		# step that lowers the objective can raise it
-		cert_cand <- cert_of(cand, eta_cand, work_cand, terms_cand)
-		merit_cand <- merit_of(cert_cand)
+		cert_cand <- sc$cert
+		merit_cand <- sc$merit
 		improves <- function(s, dev_s, merit_s, prev_s = pdev_of(fit, s, dev = dev_fit, work = work_fit)) {
 			if (!is.finite(dev_s)) return(FALSE)
 			# allow the residual to rise by 5 percent, never beyond twice the best
@@ -669,19 +741,13 @@
 		if (!accepted) {
 			for (step in 2^(-seq_len(20L))) {
 				damped <- .ae_irls_blend(anchor, cand, step, symmetric)
-				eta_damped <- eta_of(damped)
-				terms_damped <- terms_of(eta_damped, damped)
-				dev_damped <- dev_fun(eta_damped, terms_damped)
-				work_damped <- work_fun(eta_damped, terms_damped)
-				dev_s <- pdev_of(damped, dev = dev_damped, work = work_damped)
-				cert_s <- cert_of(damped, eta_damped, work_damped, terms_damped)
-				merit_s <- merit_of(cert_s)
-				if (improves(damped, dev_s, merit_s)) {
+				scd <- score_of(damped)
+				if (improves(damped, scd$pdev, scd$merit)) {
 					accepted <- TRUE
-					cand <- damped; dev_k <- dev_s
-					eta_cand <- eta_damped; dev_cand <- dev_damped
-					terms_cand <- terms_damped; work_cand <- work_damped
-					cert_cand <- cert_s; merit_cand <- merit_s
+					cand <- damped; dev_k <- scd$pdev
+					eta_cand <- scd$eta; dev_cand <- scd$dev
+					terms_cand <- scd$terms; work_cand <- scd$work
+					cert_cand <- scd$cert; merit_cand <- scd$merit
 					break
 				}
 			}
@@ -716,8 +782,18 @@
 		certificate_now <- cert_cand
 		merit_fit <- merit_cand
 		merit_best <- min(merit_best, merit_cand)
+		if (is.finite(merit_cand) && merit_cand < 0.99 * stall_low) {
+			stall_low <- merit_cand
+			stall_run <- 0L
+		} else {
+			stall_run <- stall_run + 1L
+		}
 		if (isTRUE(certificate_now$pass)) {
 			termination <- "converged"
+			break
+		}
+		if (stall_run >= .ae_irls_stall) {
+			termination <- "stalled"
 			break
 		}
 		# the noise variance converges slowly: jump along its geometric tail
@@ -795,111 +871,8 @@
 		}
 	}
 
-	# working response and weights at the final predictor
-	eta <- eta_fit
-	working <- work_fit
-	working$z[unobserved] <- NA_real_
-	working$w[unobserved] <- NA_real_
-	if (symmetric) for (t in seq_len(Tt)) {
-		working$z[, , t] <- .ae_symmetrize(working$z[, , t])
-		working$w[, , t] <- .ae_symmetrize(working$w[, , t])
-	}
-	best_fit$sse <- sum(working$w * (working$z - eta)^2, na.rm = TRUE)
-	# cell scores at the mode summed over periods: the matrix the product of a count fit is fitted to
-	# (.ae_pln_bulk_charge)
-	if (identical(family, "poisson")) {
-		best_fit$score_sum <- rowSums(working$w * (working$z - eta), dims = 2L, na.rm = TRUE)
-	}
-	# Laplace covariance of the regression coefficients at the final weights
-	best_fit$ab_prior <- ab_prior
-	best_fit$eb_vcov <- if (identical(vcov_mode, "none")) list() else
-		tryCatch(
-			.ae_eb_vcov(
-				prep,
-				best_fit,
-				working$w,
-				ab_prior,
-				R,
-				eta = eta,
-				link = link,
-				evidence_only = identical(vcov_mode, "evidence"),
-				report = identical(vcov_mode, "full")
-			),
-			error = function(e) structure(list(), message = conditionMessage(e))
-		)
-	list(
-		fit = best_fit,
-		Z = working$z,
-		W = working$w,
-		dev_trace = dev_trace,
-		irls_iters = n_accepted,
-		best_obj = best_dev,
-		data_deviance = dev_fit,
-		eta = eta,
-		stationarity = certificate
-	)
-}
-
-# mark the effects of dropped boundary actors as not estimated: a / b and the
-# predictor and fitted values of their cells are NA, and fit$not_estimated
-# records the actors
-.ae_mark_not_estimated <- function(out, db) {
-	if (is.null(db) || (!length(db$row) && !length(db$col))) return(out)
-	sym <- isTRUE(out$symmetric)
-	if (length(db$row)) out$a[db$row] <- NA_real_
-	if (length(db$col)) out$b[db$col] <- NA_real_
-	blank <- function(M) {
-		if (is.null(M)) return(M)
-		if (length(db$row)) M[db$row, ] <- NA_real_
-		if (length(db$col)) M[, db$col] <- NA_real_
-		M
-	}
-	for (nm in c("EZ", "fitted", "YPM")) {
-		if (is.list(out[[nm]])) out[[nm]] <- lapply(out[[nm]], blank)
-	}
-	lab <- function(idx, val, names, role) {
-		if (!length(idx)) return(NULL)
-		data.frame(
-			actor = names[idx],
-			side = role,
-			outcome = ifelse(
-				is.na(val),
-				"no observed cell",
-				ifelse(val > 0, "only ties", "no tie")
-			),
-			stringsAsFactors = FALSE
-		)
-	}
-	role_r <- if (sym) "actor" else if (identical(out$mode, "bipartite")) "row" else "sender"
-	role_c <- if (identical(out$mode, "bipartite")) "column" else "receiver"
-	out$not_estimated <- rbind(
-		lab(db$row, db$row_val, out$row_names, role_r),
-		if (!sym) lab(db$col, db$col_val, out$col_names, role_c)
-	)
-	out
-}
-
-# the message naming the actors whose effect is not estimated
-.ae_inform_not_estimated <- function(ne) {
-	if (is.null(ne) || !nrow(ne)) return(invisible(NULL))
-	few <- function(x) paste(utils::head(x, 5L), collapse = ", ")
-	txt <- paste0(ne$actor, " (", ne$side, ", ", ne$outcome, ")")
-	boundary <- any(ne$outcome != "no observed cell")
-	empty <- any(ne$outcome == "no observed cell")
-	if (!empty) {
-		cli::cli_inform(c(
-			"i" = "{nrow(ne)} actor effect{?s} not estimated: {few(txt)}{if (nrow(ne) > 5L) ', ...' else ''}.",
-			" " = "An actor with a single outcome value on a side has its effect there at the boundary of the probit / logit fit; its cells on that side are left out, its effect is NA in {.code a} / {.code b}, and {.code va} / {.code vb} describe the estimated effects. The list is in {.code fit$not_estimated}."
-		))
-		return(invisible(NULL))
-	}
-	# an actor whose covariates are missing in every period has no observed cell
-	cli::cli_inform(c(
-		"i" = "{nrow(ne)} actor effect{?s} not estimated: {few(txt)}{if (nrow(ne) > 5L) ', ...' else ''}.",
-		" " = if (boundary) "An actor with a single outcome value on a side has its effect there at the boundary of the probit / logit fit, and its cells on that side are left out.",
-		" " = "An actor with no observed cell on a side (a covariate missing in every period leaves none) has no effect there to estimate. The effect is NA in {.code a} / {.code b}, {.code va} / {.code vb} describe the estimated effects, and the list is in {.code fit$not_estimated}."
-	))
-	invisible(NULL)
+	.ae_irls_result(prep, family, link, R, symmetric, ab_prior, vcov_mode, best_fit, eta_fit, work_fit, unobserved,
+		dev_trace, n_accepted, best_dev, dev_fit, certificate)
 }
 
 # an effect vector with its not-estimated entries at zero (for a warm start)
@@ -909,32 +882,3 @@
 	x
 }
 
-# dropped-actor record of a refit: actors this data puts at the boundary plus
-# those the original fit left out
-.ae_refit_boundary <- function(db, ne, row_names, col_names, symmetric) {
-	if (is.null(ne) || !nrow(ne)) return(db)
-	row_side <- ne$side %in% c("sender", "row", "actor")
-	r <- match(ne$actor[row_side], row_names)
-	cc <- if (symmetric) r else match(ne$actor[!row_side], col_names)
-	val_of <- function(o) {
-		ifelse(o == "only ties", 1, ifelse(o == "no tie", 0, NA_real_))
-	}
-	rv <- val_of(ne$outcome[row_side])
-	cv <- if (symmetric) rv else val_of(ne$outcome[!row_side])
-	keep_r <- !is.na(r); keep_c <- !is.na(cc)
-	old <- list(
-		row = r[keep_r],
-		col = cc[keep_c],
-		row_val = rv[keep_r],
-		col_val = cv[keep_c]
-	)
-	if (is.null(db)) return(old)
-	add_r <- !old$row %in% db$row
-	add_c <- !old$col %in% db$col
-	list(
-		row = c(db$row, old$row[add_r]),
-		col = c(db$col, old$col[add_c]),
-		row_val = c(db$row_val, old$row_val[add_r]),
-		col_val = c(db$col_val, old$col_val[add_c])
-	)
-}

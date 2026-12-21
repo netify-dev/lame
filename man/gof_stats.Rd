@@ -11,7 +11,8 @@ gof_stats(Y, mode = NULL, custom_gof = NULL, family = NULL)
 matrix where Y\[i,j\] represents the relationship from node i to node j.
 For bipartite networks, an nA x nB matrix where Y\[i,j\]
 represents the relationship from node i in set A to node j in set B.
-Missing values (NA) are allowed and will be handled appropriately.}
+Missing values (NA) are allowed: a statistic is computed from the observed
+cells, and a network without an observed cell returns \code{NA} for every statistic.}
 
 \item{mode}{character string specifying the network type: "unipartite" or "bipartite".
 If NULL (default), attempts to infer from matrix dimensions (rectangular = bipartite,
@@ -19,11 +20,12 @@ square = unipartite). Note: square bipartite networks must specify mode="biparti
 
 \item{custom_gof}{optional function or list of functions to compute custom GOF statistics.
 Each function should take Y as input and return a named numeric value or vector.
-Custom statistics will be added to the standard statistics.}
+Custom statistics will be added to the standard statistics. Anything else
+(a number, a name) is refused, as in the fits.}
 
 \item{family}{optional outcome family, passed to bipartite diagnostics.
 Gaussian outcomes use \code{four.cycle.dep}, the mean standardized
-product around fully observed rectangles; see \code{\link{gof_stats_bipartite}}.}
+product around fully observed rectangles; see Details.}
 }
 \value{
 A named numeric vector containing goodness-of-fit statistics.
@@ -41,7 +43,14 @@ For bipartite networks:
 \describe{
 \item{sd.rowmean}{Standard deviation of row means (sender heterogeneity).}
 \item{sd.colmean}{Standard deviation of column means (receiver heterogeneity).}
-\item{four.cycles}{Count of four-cycles in the bipartite network.}
+\item{four.cycles}{Count of four-cycles in the bipartite network of ties
+(nonzero cells; for an ordinal response, cells above the lowest category
+observed in that network (period)): two row nodes that both connect to the
+same two column nodes. The count does not depend on how ordinal
+categories are coded.}
+\item{four.cycle.dep}{For Gaussian outcomes (\code{family = "normal"}),
+weighted dependence over complete observed rectangles, as defined in
+Details. Replaces the count.}
 }
 
 If custom_gof is provided, additional statistics will be included with their
@@ -77,6 +86,15 @@ useful for:
 
 For bipartite networks with square dimensions (nA = nB), you must explicitly
 specify mode="bipartite" to ensure correct statistics are calculated.
+
+For Gaussian outcomes, \code{four.cycle.dep} is the mean product of
+four globally centered, sample-standardized values around each fully
+observed rectangle. It measures dependence among edge magnitudes.
+It returns \code{NA} when no complete rectangle is observed or the
+observed values have zero variance. Missing cells are not zeros.
+A nonzero-edge count is unsuitable for Gaussian predictive checks:
+continuous draws are nonzero almost surely, so fixing the observation
+mask fixes their four-cycle count regardless of model fit.
 
 Missing values in Y are handled by pairwise deletion for correlations and
 are excluded from matrix products in triadic calculations.

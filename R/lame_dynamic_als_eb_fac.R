@@ -117,10 +117,14 @@
 	list(qu = side(S$U, S$Sig), qv = side(S[["V"]], S$Om))
 }
 
+# shrinkage of the start of static factors (.lde_fac_start); a fit that falls into the null fixed point is run
+# once more at twice it (.lde_dynamic_fit)
+.lde_fac_start_scale <- 0.5
+
 # start: the rank-R weighted least-squares factors of the residual of the fit without factors
 # (.lde_pos_svd(..., mm = TRUE)), each shrunk by `scale`, with their implied covariances and prior.
 # a much smaller start can fall into the null fixed point on weak panels, a much larger one can diverge
-.lde_fac_start <- function(ctx, fit0, scale = if (is.null(ctx$fac_start)) 0.5 else ctx$fac_start, jitter = 0) {
+.lde_fac_start <- function(ctx, fit0, scale = if (is.null(ctx$fac_start)) .lde_fac_start_scale else ctx$fac_start, jitter = 0) {
 	R <- ctx$R; na <- ctx$na
 	sv <- .lde_pos_svd(ctx, fit0, scale, jitter, mm = TRUE)
 	U0 <- sv$U0; V0 <- sv$V0
@@ -509,10 +513,10 @@
 	extra <- NULL
 	if (identical(ctx$fscale, "cavity") && .ae_mf_uncertainty_on()) {
 		what <- "the uncertainty of the factor-prior scale in the standard errors"
-		su <- tryCatch(.lde_fac_scale_uncertainty(ctx, st), error = function(e) {
+		su <- tryCatch(.lde_fac_scale_uncertainty(ctx, st), error = .lame_halt_through(function(e) {
 			.ae_note_failure("fac_scale_uncertainty", what, e)
 			NULL
-		})
+		}))
 		if (!is.null(su) && is.finite(su$var) && all(is.finite(su$J)) && isTRUE(su$ok)) {
 			extra <- su
 		} else if (!is.null(su)) {

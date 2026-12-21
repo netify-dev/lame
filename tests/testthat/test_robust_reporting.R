@@ -16,7 +16,7 @@ rr_panel = function(n = 8, Tt = 3, binary = FALSE, seed = 1) {
 
 test_that('pooled diagnostics that cannot be computed warn with the error', {
 	skip_on_cran()
-	local_mocked_bindings(compute_mcmc_diagnostics = function(...) stop('injected diagnostics failure'), .package = 'lame')
+	local_mocked_bindings(.lame_chains_diagnose = function(...) stop('injected diagnostics failure'), .package = 'lame')
 	Y = rr_panel()[[1]]
 	w = expect_warning(
 		fit <- ame(Y, R = 0, family = 'normal', burn = 10, nscan = 20, odens = 2, verbose = FALSE, gof = FALSE, chains = 2),
@@ -128,15 +128,22 @@ test_that('lame_multi issues each panel\'s warnings once, under the panel name',
 	expect_length(panel_ws[[1]]$warnings, 2L)
 })
 
-test_that('dynamic_ab with an intercept dropped as redundant fits without the rule-added path', {
+test_that('a constant covariate is the intercept\'s and indicators of every period take its place', {
 	set.seed(11); n = 8; Tt = 3; rn = paste0('a', 1:n)
 	x1 = lapply(1:Tt, function(t) matrix(rnorm(n * n), n, n))
 	X = lapply(1:Tt, function(t) array(c(x1[[t]], rep(1, n * n)), c(n, n, 2), dimnames = list(rn, rn, c('x1', 'const'))))
 	Y = lapply(1:Tt, function(t) { y = 0.5 * x1[[t]] + matrix(rnorm(n * n), n, n); diag(y) = NA; dimnames(y) = list(rn, rn); y })
-	fit = suppressWarnings(lame(Y, Xdyad = X, family = 'normal', R = 0, dynamic_ab = TRUE, burn = 5, nscan = 10, odens = 1, verbose = FALSE, gof = FALSE, chains = 1))
+	# the constant covariate is the intercept's (dropped, its effect reported as `intercept`): the fit without it
+	one = function(x) suppressMessages(suppressWarnings(lame(Y, Xdyad = x, family = 'normal', R = 0, dynamic_ab = TRUE, burn = 5, nscan = 10, odens = 1, verbose = FALSE, gof = FALSE, chains = 1)))
+	fit = one(X); fit0 = one(lapply(X, function(x) x[, , 'x1', drop = FALSE]))
 	expect_s3_class(fit, 'lame')
-	expect_false(isTRUE(fit$dynamic_intercept_from_ab))
-	expect_false('intercept' %in% colnames(fit$BETA))
+	expect_identical(colnames(fit$BETA), c('intercept', 'x1_dyad'))
+	expect_identical(fit$BETA, fit0$BETA)
+	expect_identical(fit$dynamic_intercept_from_ab, fit0$dynamic_intercept_from_ab)
+	# indicators of every period span the constant and take the intercept's place, with the message
+	Xp = lapply(1:Tt, function(t) array(c(x1[[t]], sapply(1:Tt, function(k) rep(as.numeric(k == t), n * n))), c(n, n, 1 + Tt), dimnames = list(rn, rn, c('x1', paste0('p', 1:Tt)))))
+	expect_message(fp <- suppressWarnings(lame(Y, Xdyad = Xp, family = 'normal', R = 0, burn = 5, nscan = 10, odens = 1, verbose = FALSE, gof = FALSE, chains = 1)), class = 'lame_intercept_collinear')
+	expect_identical(colnames(fp$BETA), c('x1_dyad', paste0('p', 1:Tt, '_dyad')))
 })
 
 test_that('a design collinear beyond what the cross products resolve is refused, a nearly collinear one is fitted', {

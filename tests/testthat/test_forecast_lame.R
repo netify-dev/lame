@@ -126,6 +126,9 @@ test_that("symmetric forecasts carry the ULU' term at its posterior mean", {
 	x_T = d$X[[d$TT]][, , 1L]
 	expected = bm[["intercept"]] + bm[["x1_dyad"]] * (x_T + t(x_T)) / 2 +
 		outer(a_T, a_T, "+") + fit$ULUPM[, , d$TT]
+	# a one-mode network has no cell from an actor to itself: no forecast there
+	expect_true(all(is.na(diag(fc))))
+	diag(expected) = NA
 	expect_equal(fc, expected, tolerance = 1e-10, ignore_attr = TRUE)
 })
 
@@ -209,6 +212,9 @@ test_that("R = 0 fits forecast without a multiplicative term", {
 	}
 	expected = bm[["intercept"]] + bm[["x1_dyad"]] * d$X[[d$TT]][, , 1L] +
 		outer(fit$a_dynamic[, d$TT], fit$b_dynamic[, d$TT], "+")
+	# a one-mode network has no cell from an actor to itself: no forecast there
+	expect_true(all(is.na(diag(fc))))
+	diag(expected) = NA
 	expect_equal(fc, expected, tolerance = 1e-10, ignore_attr = TRUE)
 })
 
@@ -342,13 +348,13 @@ test_that("interval = \"credible\" still quantiles the by_draw mean path", {
 	slab = array(bd[, , 1L, ], c(dim(bd)[1L], dim(bd)[2L], dim(bd)[4L]))
 	expect_equal(
 		cr$lower,
-		apply(slab, c(1L, 2L), quantile, probs = 0.025),
+		apply(slab, c(1L, 2L), quantile, probs = 0.025, na.rm = TRUE),
 		tolerance = 1e-12,
 		ignore_attr = TRUE
 	)
 	expect_equal(
 		cr$upper,
-		apply(slab, c(1L, 2L), quantile, probs = 0.975),
+		apply(slab, c(1L, 2L), quantile, probs = 0.975, na.rm = TRUE),
 		tolerance = 1e-12,
 		ignore_attr = TRUE
 	)

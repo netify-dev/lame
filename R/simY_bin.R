@@ -13,7 +13,7 @@
 #' @return a binary matrix matching the dimensions of \code{EZ}
 #' @author lame authors
 #' @keywords internal
-#' @export simY_bin
+#' @noRd
 simY_bin <- function(EZ, rho, bipartite = FALSE) {
 	z_draw <- simZ(EZ, rho, bipartite = bipartite)
 	y_out <- 1 * (z_draw > 0)

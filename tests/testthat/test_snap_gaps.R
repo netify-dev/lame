@@ -129,7 +129,7 @@ test_that("forecasts, simulate() and summary() of a gapped snap fit step over th
 		real_fc(state, rho, sigma, kind, pi, kappa, nu, d)
 	}, .package = "lame")
 	fc = predict(fg, h = 2, n_draws = 1, by_draw = TRUE, type = "link", seed = 1)
-	expect_true(all(is.finite(fc)))
+	expect_true(all(is.finite(fc[rep(as.vector(diag(dim(fc)[1L]) == 0), length(fc) / dim(fc)[1L]^2)])))
 	i = attr(fc, "draw_index")
 	r = fg$rho_uv[i]; s = fg$sigma_uv[i]
 	# the last fitted gap (2) into each forecast period, the linked reset scale = the stationary sd

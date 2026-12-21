@@ -37,9 +37,22 @@
 
 # covariance of the factor block with the gauge directions projected out and, with `centre`,
 # each rank block centred over its actors, as the reported positions are
+# orthonormal basis of the gauge directions `Td` (NULL when there are none). the directions of a column
+# that carries no product can be small enough for the decomposition to underflow; then each direction
+# is scaled to unit size first and the null ones left out, which spans the same space
+.ae_gauge_basis <- function(Td) {
+	if (is.null(Td)) return(NULL)
+	Q <- tryCatch(qr.Q(qr(Td)), error = .lame_halt_through(function(e) NULL))
+	if (!is.null(Q) && all(is.finite(Q))) return(Q)
+	sz <- apply(abs(Td), 2L, max)
+	keep <- is.finite(sz) & sz > 0
+	if (!any(keep)) return(NULL)
+	qr.Q(qr(sweep(Td[, keep, drop = FALSE], 2L, sz[keep], "/")))
+}
+
 .ae_eb_factor_cov <- function(Sff, Td, sizes, centre = TRUE) {
-	if (!is.null(Td)) {
-		Q <- qr.Q(qr(Td))
+	Q <- .ae_gauge_basis(Td)
+	if (!is.null(Q)) {
 		SQ <- Sff %*% Q
 		Sff <- Sff - SQ %*% t(Q) - Q %*% t(SQ) + Q %*% (crossprod(Q, SQ) %*% t(Q))
 	}
@@ -98,9 +111,8 @@
 	ff <- function(x) dw * .ae_ji_mult(S, rbind(matrix(0, m0, ncol(x)), dw * x))[jf, , drop = FALSE]
 	ones <- outer(blk, seq_along(sizes), "==") * 1
 	Td <- .ae_eb_gauge_dirs(w[1L] * Fu, w[2L] * Fv, sg, FALSE)
-	Q <- NULL
-	if (!is.null(Td)) {
-		Q <- qr.Q(qr(Td))
+	Q <- .ae_gauge_basis(Td)
+	if (!is.null(Q)) {
 		Y <- ff(Q)
 		Hq <- crossprod(Q, Y)
 		Z <- ff(ones - Q %*% crossprod(Q, ones))
@@ -169,9 +181,8 @@
 .ae_eb_eigen_sd <- function(Fc, sg, Sfu, C, cov_uu = NULL, Sc = NULL) {
 	nr <- nrow(Fc); R <- ncol(Fc)
 	M <- Fc %*% (sg * t(Fc))
-	eg <- eigen((M + t(M)) / 2, symmetric = TRUE)
-	idx <- order(abs(eg$values), decreasing = TRUE)[seq_len(R)]
-	Ue <- eg$vectors[, idx, drop = FALSE]; lam <- eg$values[idx]
+	eg <- .ae_top_eigen(M, R)
+	Ue <- eg$vectors; lam <- eg$values
 	FS <- sweep(Fc, 2L, sg, "*")
 	U_sd <- matrix(NA_real_, nr, R)
 	L_sd <- L_shift <- rep(NA_real_, R)
@@ -306,15 +317,16 @@
 	back(dA - 2 * rA / sizes[blk] + tA[blk] / sizes[blk]^2)
 }
 
-# sds and intervals of the eigenvalues of a symmetric product: the linearised sds `L_sd`, the
-# interval centred on the posterior mean of each eigenvalue (L + L_shift, .ae_eb_eigen_sd()); for
-# rank one, and for a column of a higher rank whose eigenvalue or linearised sd vanishes, the
-# eigenvalue is +-|C f|^2 with the rows of f gaussian under the variational posterior (row
-# covariances `Sig`, R x R x n), a quadratic form whose mean and variance give a gamma interval.
+# sds and intervals of the eigenvalues of a symmetric product. each eigenvalue is +-|C f|^2 with the
+# rows of f gaussian under the variational posterior (row covariances `Sig`, R x R x n), a quadratic
+# form whose mean and variance give a gamma interval; this interval covers the eigenvalue behind
+# simulated networks at its level at every rank, where the linearised one (L + L_shift +- z L_sd,
+# .ae_eb_eigen_sd()) fell short for the leading eigenvalue of a rank above one. the linearised sd
+# and interval stay where the variational covariances are missing.
 # `centred`: the rows of f are centred over the actors (C the centring matrix), else C = I;
-# `every`: every column takes the gamma interval; `L_extra`: variance each eigenvalue takes from
-# the uncertainty of the scale of the factor prior, added to either
-.ae_eb_eigen_interval <- function(out, L_sd, L_shift = NULL, Sig = NULL, centred = TRUE, every = FALSE, L_extra = NULL) {
+# `L_extra`: variance each eigenvalue takes from the uncertainty of the scale of the factor prior,
+# added to either
+.ae_eb_eigen_interval <- function(out, L_sd, L_shift = NULL, Sig = NULL, centred = TRUE, L_extra = NULL) {
 	ex <- if (length(L_extra) == length(L_sd) && all(is.finite(L_extra))) pmax(L_extra, 0) else rep(0, length(L_sd))
 	L_sd <- sqrt(L_sd^2 + ex)
 	out$L_sd <- L_sd
@@ -328,11 +340,9 @@
 		n <- nrow(out$U)
 		if (is.null(out$L_ci)) out$L_ci <- cbind(lower = out$L - zq * out$L_sd, upper = out$L + zq * out$L_sd)
 		for (r in seq_len(R)) {
-			if (!every && R > 1L && !zero[r] && isTRUE(out$L_sd[r] > 0)) next
-			sv <- pmax(as.vector(Sig[r, r, ]), 0) * (if (centred) 1 - 1 / n else 1)
-			fc <- out$U[, r] * sqrt(abs(out$L[r]))
-			m <- abs(out$L[r]) + sum(sv)
-			v <- 2 * sum(sv^2) + 4 * sum(fc^2 * sv) + ex[r]
+			mv <- .fast_eigen_moments(Sig, r, out, n, centred, ex[r])
+			m <- mv$m
+			v <- mv$v
 			if (!is.finite(m) || !is.finite(v) || !(v > 0)) next
 			q <- stats::qgamma(c(0.025, 0.975), shape = m^2 / v, scale = v / m) * (if (out$L[r] < 0) -1 else 1)
 			out$L_sd[r] <- sqrt(v)
@@ -397,10 +407,10 @@
 	}
 	if (!is.null(out$L_ci) && !is.null(Sig) && identical(dim(Sig)[3L], n)) {
 		for (r in which(weak)) {
-			sv <- pmax(as.vector(Sig[r, r, ]), 0) * (if (centred) 1 - 1 / n else 1)
-			fc <- out$U[, r] * sqrt(abs(out$L[r]))
-			m <- abs(out$L[r]) + sum(sv)
-			v <- 2 * sum(sv^2) + 4 * sum(fc^2 * sv) + (if (length(L_extra) == length(out$L) && is.finite(L_extra[r])) max(L_extra[r], 0) else 0)
+			mv <- .fast_eigen_moments(Sig, r, out, n, centred,
+				if (length(L_extra) == length(out$L) && is.finite(L_extra[r])) max(L_extra[r], 0) else 0)
+			m <- mv$m
+			v <- mv$v
 			if (!is.finite(m) || !is.finite(v) || !(v > 0)) next
 			q <- stats::qgamma(0.95, shape = m^2 / v, scale = v / m)
 			out$L_sd[r] <- sqrt(v)
@@ -542,8 +552,8 @@
 	if (use_f) {
 		fc <- .ae_eb_factor_cols(m0, nr, nc, R, sym)
 		if (sym) {
-			Fu <- if (is.null(vb)) sweep(fit$U, 2L, sqrt(abs(fit$L)), "*") else vb$S$F
-			sg <- if (is.null(vb)) ifelse(fit$L < 0, -1, 1) else vb$S$sg
+			sf <- .ae_eb_sym_factors(fit, vb)
+			Fu <- sf$F; sg <- sf$sg
 			Fv <- Fu
 		} else {
 			Fu <- fit$U; Fv <- fit[["V"]]
@@ -601,7 +611,7 @@
 			stat <- .ae_product_statistic(ab$family, info)
 			if (is.finite(stat) && stat < info[["threshold"]] && !is.null(W) &&
 					identical(dim(fp$Sig), c(R, R, nr)) && identical(dim(fp$Om), c(R, R, nc))) {
-				vw <- tryCatch(.ae_eb_weak_row_var(Fu, Fv, fp$Sig, fp$Om, W, w = w), error = function(e) NULL)
+				vw <- tryCatch(.ae_eb_weak_row_var(Fu, Fv, fp$Sig, fp$Om, W, w = w), error = .lame_halt_through(function(e) NULL))
 				if (length(vw) == (nr + nc) * R && all(is.finite(vw))) {
 					dw <- sqrt(pmax(vw, 0))
 					out$U_weak <- matrix(dw[seq_len(nr * R)], nr, R)
@@ -614,9 +624,17 @@
 	if (!is.null(W)) {
 		Fu_s <- if (use_f) Fu else NULL
 		Fv_s <- if (use_f) Fv else NULL
-		out$df_eff <- .ae_eb_cell_df(S, ctx, ab, if (use_f) R else 0L, W, X, Fu_s, Fv_s, if (use_f) sg)
+		# the pairs of a normal fit (the sd of its noise variance and of its dyadic correlation read this df)
+		cross <- if (identical(ab$family, "normal")) { if (!is.null(vb$cross)) vb$cross else fit$eb_mf$cross }
+		if (!is.null(cross) && !identical(dim(cross), dim(W))) cross <- NULL
+		out$df_eff <- .ae_eb_cell_df(S, ctx, ab, if (use_f) R else 0L, W, X, Fu_s, Fv_s, if (use_f) sg, cross = cross)
 		# the coefficients and effects alone, beside which the product's own df is counted
-		out$df_linear <- if (use_f) .ae_eb_cell_df(S, ctx, ab, 0L, W, X) else out$df_eff
+		out$df_linear <- if (use_f) .ae_eb_cell_df(S, ctx, ab, 0L, W, X, cross = cross) else out$df_eff
+		# the covariance of the two product cells of a pair, which the pair statistics leave out
+		cross_pairs <- if (!is.null(vb$cross)) vb$cross else fit$eb_mf$cross
+		if (use_f && !sym && !is.null(cross_pairs) && identical(dim(cross_pairs), dim(W))) {
+			out$pair_cov_gap <- tryCatch(.ae_eb_pair_cov_gap(S, ctx, R, W, X, Fu, Fv, sg, cross_pairs), error = .lame_halt_through(function(e) NULL))
+		}
 	}
 	# variances of G theta and, for the observed rows, of (G - 1 m') theta
 	qa <- .ae_eb_grad_quad(S, Ga, ma, ab$act_a)
@@ -783,9 +801,28 @@
 	if (g$rows) list(aa = P11, ab = P12, bb = P22) else list(aa = P22, ab = t(P12), bb = P11)
 }
 
+# for the observed cells `ok` (rows I, columns J) of period t: where each parameter the cell's predictor
+# is linear in sits in the joint covariance (`pos`: intercept, covariates, the two effects, then the
+# factors of each dimension) and the derivative of the predictor with respect to it (`g`)
+.ae_eb_cell_grad <- function(ctx, ia, ib, fc, X, t, ok, I, J, R, Fu, Fv, sg) {
+	nr <- ctx$nr; nc <- ctx$nc
+	p <- ctx$pa - 1L
+	pos <- cbind(ctx$i_th[1L], if (p > 0L) matrix(ctx$i_th[-1L], length(ok), p, byrow = TRUE), ia[I], ib[J])
+	one <- rep(1, length(ok))
+	g <- cbind(one, if (p > 0L) matrix(X[, , , t], nr * nc, p)[ok, , drop = FALSE], one, one)
+	for (r in seq_len(R)) {
+		pos <- cbind(pos, fc$iu[[r]][I], fc$iv[[r]][J])
+		g <- cbind(g, sg[r] * Fv[J, r], sg[r] * Fu[I, r])
+	}
+	list(pos = pos, g = g)
+}
+
 # effective number of mean parameters, sum over observed cells of the information weight
-# times the posterior variance of the cell's predictor (the trace of the hat matrix)
-.ae_eb_cell_df <- function(S, ctx, ab, R, W, X, Fu = NULL, Fv = NULL, sg = NULL) {
+# times the posterior variance of the cell's predictor (the trace of the hat matrix). when dyads
+# are pairs (`cross`, the off-diagonal weight of a cell and its partner, .ae_gauss_pair_cells()) the
+# trace has the cross weight times the posterior covariance of the two predictors as well: without
+# it the df grows as 1 / (1 - rho^2) and passes the number of parameters
+.ae_eb_cell_df <- function(S, ctx, ab, R, W, X, Fu = NULL, Fv = NULL, sg = NULL, cross = NULL) {
 	nr <- ctx$nr; nc <- ctx$nc; m0 <- ctx$m
 	sym <- identical(ab$kind, "symmetric")
 	ia <- ctx$i_s[seq_len(nr)]
@@ -799,18 +836,63 @@
 		ok <- which(is.finite(wt) & wt > 0)
 		if (!length(ok)) next
 		I <- (ok - 1L) %% nr + 1L; J <- (ok - 1L) %/% nr + 1L
-		pos <- cbind(ctx$i_th[1L], if (p > 0L) matrix(ctx$i_th[-1L], length(ok), p, byrow = TRUE), ia[I], ib[J])
-		one <- rep(1, length(ok))
-		g <- cbind(one, if (p > 0L) matrix(X[, , , t], nr * nc, p)[ok, , drop = FALSE], one, one)
-		for (r in seq_len(R)) {
-			pos <- cbind(pos, fc$iu[[r]][I], fc$iv[[r]][J])
-			g <- cbind(g, sg[r] * Fv[J, r], sg[r] * Fu[I, r])
-		}
+		cg <- .ae_eb_cell_grad(ctx, ia, ib, fc, X, t, ok, I, J, R, Fu, Fv, sg)
+		pos <- cg$pos; g <- cg$g
 		v <- numeric(length(ok))
 		for (x in seq_len(ncol(g))) for (y in seq_len(ncol(g))) v <- v + g[, x] * g[, y] * .ae_ji_ent(S, pos[, x], pos[, y])
 		total <- total + sum(wt[ok] * pmax(v, 0))
+		if (!is.null(cross) && nr == nc) {
+			ct <- cross[, , t][ok]
+			m <- match((I - 1L) * nr + J, ok)
+			has <- which(!is.na(m) & is.finite(ct) & ct != 0)
+			if (length(has)) {
+				mh <- m[has]
+				cv <- numeric(length(has))
+				for (x in seq_len(ncol(g))) for (y in seq_len(ncol(g))) {
+					cv <- cv + g[has, x] * g[mh, y] * .ae_ji_ent(S, pos[has, x], pos[mh, y])
+				}
+				total <- total + sum(ct[has] * cv)
+			}
+		}
 	}
-	total
+	max(total, 0)
+}
+
+# mean over the pairs of a directed fit of the posterior covariance of the two predictors of a dyad that
+# involves the product, by the joint covariance `S` (first order in the factors). the mean-field fit holds
+# the factors of two actors, and the factors and the effects, independent (.ae_pair_cov() carries the
+# additive part alone), so its pair statistics leave this covariance out and its rho reads short by it
+# over the latent noise variance (.ae_eb_vc_se())
+.ae_eb_pair_cov_gap <- function(S, ctx, R, W, X, Fu, Fv, sg, cross) {
+	nr <- ctx$nr; nc <- ctx$nc; m0 <- ctx$m
+	if (nr != nc || R < 1L) return(NULL)
+	ia <- ctx$i_s[seq_len(nr)]
+	ib <- ctx$i_s[nr + seq_len(nc)]
+	fc <- .ae_eb_factor_cols(m0, nr, nc, R, FALSE)
+	p <- ctx$pa - 1L
+	na <- p + 3L
+	total <- 0; count <- 0
+	for (t in seq_len(dim(W)[3L])) {
+		ct <- cross[, , t]
+		ok <- which(is.finite(ct) & ct != 0 & is.finite(W[, , t]))
+		if (!length(ok)) next
+		I <- (ok - 1L) %% nr + 1L; J <- (ok - 1L) %/% nr + 1L
+		m <- match((I - 1L) * nr + J, ok)
+		keep <- which(!is.na(m) & I < J)
+		if (!length(keep)) next
+		cg <- .ae_eb_cell_grad(ctx, ia, ib, fc, X, t, ok, I, J, R, Fu, Fv, sg)
+		pos <- cg$pos; g <- cg$g
+		mk <- m[keep]
+		cv <- numeric(length(keep))
+		for (x in seq_len(ncol(g))) for (y in seq_len(ncol(g))) {
+			if (x <= na && y <= na) next
+			cv <- cv + g[keep, x] * g[mk, y] * .ae_ji_ent(S, pos[keep, x], pos[mk, y])
+		}
+		total <- total + sum(cv)
+		count <- count + length(keep)
+	}
+	if (!count || !is.finite(total)) return(NULL)
+	total / count
 }
 
 # sd and interval of each estimated variance component: the inverse fisher information of the
@@ -846,7 +928,7 @@
 	sab <- out$eb$sab
 	info <- rs$sab_info
 	if (!is.null(sab) && is.matrix(info)) {
-		V <- tryCatch(solve(info), error = function(e) NULL)
+		V <- tryCatch(solve(info), error = .lame_halt_through(function(e) NULL))
 		if (!is.null(V)) {
 			sd_of <- function(k) if (k %in% rownames(V) && V[k, k] > 0) sqrt(V[k, k]) else NA_real_
 			# the effect variances are inverse-wishart posterior means (.ae_eb_update_sab)
@@ -872,17 +954,41 @@
 	n_cell <- nu_cell * sum(is.finite(out$Y))
 	df <- nu_cell * .ae_default(rs$df_eff, 0)
 	ve <- if ("ve" %in% names(VC)) VC[["ve"]] else NA_real_
+	# a normal fit that estimates its dyadic correlation estimates it together with the noise variance:
+	# for a pair of errors with common variance ve and correlation rho the information is 1 / ve^2 for
+	# ve, (1 + rho^2) / (1 - rho^2)^2 for rho and -rho / (ve (1 - rho^2)) between them, so the sd of
+	# each is sqrt(1 + rho^2) times its sd with the other held at its estimate
+	joint <- 1
+	pairs <- identical(out$family, "normal") && "rho" %in% names(VC) && !is.null(out$eb$pair) && is.finite(VC[["rho"]])
+	if (pairs) joint <- sqrt(1 + VC[["rho"]]^2)
+	# df a product below the signal threshold takes up, by the spectral reading (.ae_gauss_ve_interval)
+	weak_df <- NA_real_
 	if (identical(out$family, "normal") && is.finite(ve) && !is.null(out$eb$ve_prior)) {
-		# a product below the signal threshold (.ae_withhold_product) takes up more noise than its
-		# variational posterior shows; a determined product is counted by the laplace df
+		nu <- n_cell + out$eb$ve_prior[["nu0"]] - df
+		s_log <- if (nu > 4) joint * sqrt(2 / (nu - 4)) else NA_real_
+		if (is.finite(s_log)) log_ci("ve", ve * s_log)
+		# a product below the signal threshold (.ae_product_threshold) takes up more noise than its
+		# variational posterior shows: the interval reaches as far as the second reading of the noise
+		# variance, the residual sum of squares over the df with the product's spectral df
 		info <- out$eb$variational$information
 		weak <- .ae_default(out$R, 0L) > 0L && !is.null(info) && isTRUE(info[["per_loading"]] < info[["threshold"]])
-		vi <- if (weak) .ae_gauss_ve_interval(out, z)
+		vi <- if (weak) .ae_gauss_ve_interval(out, z, joint)
 		if (!is.null(vi)) {
-			se[["ve"]] <- vi[["sd"]]; lo[["ve"]] <- vi[["lower"]]; hi[["ve"]] <- vi[["upper"]]
-		} else {
-			nu <- n_cell + out$eb$ve_prior[["nu0"]] - df
-			if (nu > 4) log_ci("ve", ve * sqrt(2 / (nu - 4)))
+			weak_df <- vi[["df_product"]]
+			if (is.finite(lo[["ve"]])) {
+				lo[["ve"]] <- min(lo[["ve"]], vi[["lower"]]); hi[["ve"]] <- max(hi[["ve"]], vi[["upper"]])
+			} else {
+				se[["ve"]] <- vi[["sd"]]; lo[["ve"]] <- vi[["lower"]]; hi[["ve"]] <- vi[["upper"]]
+			}
+			# with dyads as pairs that noise leaves the two parts of a pair unevenly: the difference
+			# e_ij - e_ji has precision 1 / (1 - rho), the sum 1 / (1 + rho), and a product fitted in that
+			# metric takes its df from each in proportion. the pair statistics then read rho too large
+			# by rho (1 - rho^2) df / n, and the whitened sum of squares, so ve, too large by the
+			# fraction rho^2 df / n: both intervals reach as far as the reading without it
+			if (pairs && is.finite(s_log) && is.finite(weak_df) && weak_df > 0) {
+				ve2 <- ve * (1 - VC[["rho"]]^2 * weak_df / n_cell)
+				if (is.finite(ve2) && ve2 > 0) lo[["ve"]] <- min(lo[["ve"]], ve2 * exp(-z * s_log))
+			}
 		}
 	}
 	if (identical(out$family, "poisson") && is.finite(ve) && !is.null(out$eb$ve_search)) {
@@ -890,7 +996,25 @@
 	}
 	rho_sd <- if (!is.null(out$rho_estimation$sd)) out$rho_estimation$sd else out$eb$pair$sd
 	if ("rho" %in% names(VC) && !is.null(out$eb$pair) && is.finite(VC[["rho"]]) && length(rho_sd)) {
-		z_ci("rho", VC[["rho"]], rho_sd * sqrt(n_cell / max(n_cell - df, 1)))
+		sd_rho <- joint * rho_sd * sqrt(n_cell / max(n_cell - df, 1))
+		z_ci("rho", VC[["rho"]], sd_rho)
+		# a second reading of rho at `r2` widens the interval to hold both
+		reach <- function(r2) {
+			r <- VC[["rho"]]
+			if (!is.finite(r2) || !is.finite(lo[["rho"]]) || abs(r) >= 1) return(invisible())
+			r2 <- max(min(r2, 0.9999), -0.9999)
+			sd_z <- sd_rho / (1 - r^2)
+			lo[["rho"]] <<- min(lo[["rho"]], tanh(atanh(r2) - z * sd_z))
+			hi[["rho"]] <<- max(hi[["rho"]], tanh(atanh(r2) + z * sd_z))
+		}
+		if (pairs && is.finite(weak_df) && weak_df > 0) reach(VC[["rho"]] * (1 - (1 - VC[["rho"]]^2) * weak_df / n_cell))
+		# the covariance of the two product cells of a pair that the fit holds at zero (.ae_eb_pair_cov_gap),
+		# over the latent noise variance
+		gap <- rs$pair_cov_gap
+		if (length(gap) == 1L && is.finite(gap)) {
+			v_lat <- if (identical(out$family, "binary")) 1 else ve
+			if (is.finite(v_lat) && v_lat > 0) reach(VC[["rho"]] + gap / v_lat)
+		}
 	}
 	list(se = se, ci = cbind(lower = lo, upper = hi))
 }
@@ -908,17 +1032,21 @@
 	c((c - sqrt(disc)) / A, (c + sqrt(disc)) / A)
 }
 
-# interval of a normal noise variance: the residual sum of squares over its degrees of freedom,
-# n - df_effects - df_product, with the inverse-gamma posterior of that variance. the variational
-# posterior of a product the data barely determine understates how much noise the product takes
-# up, so its df is the divergence of a spectral estimator of the double-centred partial residual
+# second reading of a normal noise variance, for a product the data barely determine: the residual sum
+# of squares of the response over its degrees of freedom, n - df_effects - df_product, with the
+# inverse-gamma posterior of that variance (`joint`: the factor of an estimated dyadic correlation,
+# .ae_eb_vc_se()). the variational posterior of such a product understates how much noise the product
+# takes up, so its df is the divergence of a spectral estimator of the double-centred partial residual
 # (candes, sing-long and trzasko 2013): sum_k (1 + |m - n|) psi_k / s_k + 2 sum_k sum_{j != k}
 # s_k psi_k / (s_k^2 - s_j^2), with s the singular values of the residual and psi those of the
 # fitted product. an undirected fit keeps the laplace df
-.ae_gauss_ve_interval <- function(out, z) {
-	res <- unlist(out$residuals, use.names = FALSE)
+.ae_gauss_ve_interval <- function(out, z, joint = 1) {
+	if (isTRUE(out$symmetric) || is.null(out$a_sd) || is.null(out$b_sd) || length(out$EZ) != dim(out$Y)[3L]) return(NULL)
+	# the response less its mean: with dyads as pairs the working residuals are whitened, on the scale
+	# ve (1 - rho^2)
+	res <- unlist(lapply(seq_along(out$EZ), function(t) out$Y[, , t] - out$EZ[[t]]), use.names = FALSE)
 	ok <- is.finite(res)
-	if (!any(ok) || isTRUE(out$symmetric) || is.null(out$a_sd) || is.null(out$b_sd)) return(NULL)
+	if (!any(ok)) return(NULL)
 	rss <- sum(res[ok]^2)
 	n_obs <- sum(ok)
 	# the coefficients and the reported effects, which carry the row and column means of the
@@ -951,7 +1079,7 @@
 	nu <- n_obs - df_lin - df_prod
 	if (!is.finite(nu) || nu <= 4) return(NULL)
 	v <- rss / nu
-	sd <- v * sqrt(2 / nu)
+	sd <- joint * v * sqrt(2 / nu)
 	c(sd = sd, lower = v * exp(-z * sd / v), upper = v * exp(z * sd / v), df_product = df_prod)
 }
 
@@ -987,7 +1115,7 @@
 					if (isTRUE(out$symmetric)) {
 						.ae_mf_prod_var_sym(sweep(out$U, 2L, sqrt(abs(out$L)), "*"), sign(out$L), fp$Sig)
 					} else .ae_mf_prod_var(out$U, out[["V"]], fp$Sig, fp$Om),
-					error = function(e) NULL
+					error = .lame_halt_through(function(e) NULL)
 				)
 				if (identical(dim(mf), dim(out$UVPM_sd))) out$UVPM_sd <- pmax(out$UVPM_sd, sqrt(pmax(mf, 0)))
 			}
@@ -1048,6 +1176,7 @@
 	vs <- .ae_eb_vc_se(out, rs)
 	out$eb$vc_information <- rs$sab_info
 	out$eb$df_effective <- rs$df_eff
+	out$eb$pair_cov_gap <- rs$pair_cov_gap
 	out$eb$df_linear <- rs$df_linear
 	out$VC_se <- vs$se
 	out$VC_ci <- vs$ci

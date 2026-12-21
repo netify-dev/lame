@@ -141,7 +141,8 @@ test_that("public panel fits keep reference-period intercepts in both modes", {
 		}
 		# all period indicators, in contrast, already span the constant
 		X = .panel_constant_design(diag(TT), n, m)
-		expect_warning({fit = suppressMessages(lame(
+		# the intercept is dropped with a message (the fit is sound), not a warning
+		expect_message({fit = identity(lame(
 			Y,
 			Xdyad = X,
 			family = "binary",
@@ -154,7 +155,7 @@ test_that("public panel fits keep reference-period intercepts in both modes", {
 			gof = FALSE,
 			plot = FALSE,
 			verbose = FALSE
-		))}, "collinear with the intercept")
+		))}, "collinear with the intercept", class = "lame_intercept_collinear")
 		expect_false("intercept" %in% colnames(fit$BETA))
 		expect_equal(ncol(fit$BETA), TT)
 	}

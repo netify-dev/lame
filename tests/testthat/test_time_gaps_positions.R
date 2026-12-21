@@ -101,8 +101,8 @@ test_that("the dynamic ALS start of moving positions takes the gaps", {
 	expect_identical(a1$U, a0$U)
 	expect_false(isTRUE(all.equal(ag$U, a0$U)))
 	expect_true(all(is.finite(ag$U)))
-	# the public dynamic ALS estimator treats periods as equally spaced and says so
-	expect_warning(
+	# the public dynamic ALS estimator moves its paths one step per period: unequal gaps are refused
+	expect_error(
 		lame(
 			Y,
 			R = 2,
@@ -112,7 +112,7 @@ test_that("the dynamic ALS start of moving positions takes the gaps", {
 			time_index = c(1, 2, 6, 7, 9),
 			verbose = FALSE
 		),
-		"equally spaced"
+		class = "lame_als_model_argument"
 	)
 })
 

@@ -19,7 +19,7 @@
 #' @return a square matrix
 #' @author lame authors
 #' @keywords internal
-#' @export simY_ord
+#' @noRd
 simY_ord <-
 	function(EZ, rho, Y, bipartite = FALSE) {
 		# observed ordinal categories, in increasing order (NA dropped)

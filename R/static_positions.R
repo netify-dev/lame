@@ -148,9 +148,10 @@
 }
 
 # strength and share of each reported dimension; dimensions j and j + 1 are tied
-# when the reported gap d_j - d_(j+1) is below tie_z draw-to-draw sds of that gap
-# (the data do not order the two strengths, so the axes within their plane are not
-# identified). symmetric dimensions of opposite sign are never tied: their
+# when the mean over the draws of the gap d_j - d_(j+1) is below tie_z draw-to-draw
+# sds of that gap (the data do not order the two strengths, so the axes within their
+# plane are not identified). the gap is that of the draws and not of the reported
+# product, whose strengths are on the smaller scale of a posterior mean. symmetric dimensions of opposite sign are never tied: their
 # eigenvectors are identified. tied_with_next is NA without draws
 .uv_strength_table <- function(d, d_draws = NULL, L = NULL, tie_z = 2) {
 	k <- length(d)
@@ -167,7 +168,7 @@
 				tied[j] <- NA
 				next
 			}
-			tied[j] <- d[j] - d[j + 1L] <= tie_z * stats::sd(g_s)
+			tied[j] <- mean(g_s) <= tie_z * stats::sd(g_s)
 		}
 	}
 	data.frame(

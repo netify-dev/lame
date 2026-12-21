@@ -4,14 +4,14 @@
 .poisson_fitted_mean <- function(EZ, s2, exposure = 1, drop_diagonal = FALSE) {
 	if (length(s2) != 1L || !is.finite(s2) || s2 < 0 ||
 			length(exposure) != 1L || !is.finite(exposure) || exposure < 0) {
-		cli::cli_abort(
+		.lame_abort(
 			"The Poisson fitted mean needs a finite non-negative residual variance and exposure.",
 			class = "lame_poisson_fitted"
 		)
 	}
 	out <- if (exposure == 0) EZ * 0 else exp(EZ + s2 / 2 + log(exposure))
 	if (any(!is.finite(out[!is.na(EZ)]))) {
-		cli::cli_abort(
+		.lame_abort(
 			"The Poisson fitted mean overflowed; no clipped mean was substituted.",
 			class = "lame_poisson_fitted"
 		)
@@ -29,7 +29,7 @@
 .poisson_residual_variance <- function(fit) {
 	VC <- fit[["VC", exact = TRUE]]
 	if (!is.matrix(VC) || !"ve" %in% colnames(VC) || !any(is.finite(VC[, "ve"]))) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"This Poisson fit stores no draws of the residual variance, so a mean count cannot be formed.",
 				"i" = "Refit with {.fn lame::ame} or {.fn lame::lame}, which keep {.code fit$VC}."

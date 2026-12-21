@@ -7,7 +7,7 @@
 	innovation <- !is.null(prior$sigma_uv_shape) || !is.null(prior$sigma_uv_scale)
 	stationary <- !is.null(prior$uv_var_shape) || !is.null(prior$uv_var_scale)
 	if (innovation && stationary) {
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"{.code prior} sets both the innovation prior and the stationary-variance prior of the positions.",
 				"i" = "Set {.code sigma_uv_shape} and {.code sigma_uv_scale} or {.code uv_var_shape} and {.code uv_var_scale}, not both."
@@ -25,7 +25,7 @@
 	for (nm in c("uv_var_shape", "uv_var_scale")) {
 		x <- prior[[nm]]
 		if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x <= 0) {
-			cli::cli_abort(
+			.lame_abort(
 				"{.code prior${nm}} must be a single positive number.",
 				class = "lame_uv_var_prior"
 			)

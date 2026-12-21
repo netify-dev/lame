@@ -13,7 +13,10 @@
 \item{object}{A fitted \code{ame} or \code{lame} object.}
 
 \item{...}{Named arguments to overwrite in the original call (e.g.
-\code{nscan = 5000}, \code{dynamic_beta = TRUE}, \code{R = 2}).}
+\code{nscan = 5000}, \code{dynamic_beta = TRUE}, \code{R = 2}). An
+argument given as \code{NULL} is taken out of the call, so that its default
+applies; \code{seed = NULL} is passed on (a seed is drawn and recorded in
+the call of the refit).}
 
 \item{evaluate}{Logical: if \code{TRUE} (default), evaluate the updated
 call and return the new fit; if \code{FALSE}, return the unevaluated
@@ -21,14 +24,36 @@ call.}
 }
 \value{
 A new fitted object, or (when \code{evaluate = FALSE}) the
-modified call.
+modified call. A saved call that holds arguments passed on through
+\code{...} by the function that made the fit is refused (class
+\code{lame_update_dots}); pass those arguments by name. When the fit
+wrote log-likelihood chunks (\code{save_log_lik = "chunked"}) to a
+directory named in its call and they are still there, the refit writes
+its own to \code{<log_lik_path>_update<k>}, so the original fit stays
+readable; a \code{log_lik_path} given anew is used as given.
 }
 \description{
 S3 method for \code{\link[stats]{update}} that re-fits the model with
 modified arguments. Reuses the original call recorded in \code{fit$call}.
 If the fit was produced with \code{freeze_call = TRUE}, the data snapshot
 on \code{fit$data_snapshot} is used in place of looking up names in the
-caller's environment.
+caller's environment. A fit made inside a function that passed its
+arguments on through \code{...} records them as \code{..1}, \code{..2},
+...; \code{update()} then asks for those arguments by name.
+}
+\details{
+The refit uses the data the fit was built on. An argument of the saved
+call whose names the session does not hold (a fit made inside a function,
+an \code{lapply()}, a loop or \code{\link{lame_multi}}) is taken from the
+arguments the fit carries (\code{fit$call_values}, its arguments as
+given). A data argument (\code{Y}, \code{Xdyad}, \code{Xrow},
+\code{Xcol}) not given anew whose name now holds other data (the index of a
+finished loop, data changed since) is taken from there too: the refit is on
+the data the fit was built on; pass new data by name, as in
+\code{update(fit, Y = Y_new)}. A fit that does not carry its arguments (one
+saved by an earlier version) is refused with an error of class
+\code{lame_update_data_changed} that asks for the data by name.
+\code{lame_resume()} follows the same rule.
 }
 \examples{
 \donttest{

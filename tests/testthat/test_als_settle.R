@@ -29,15 +29,17 @@ settle_fit = function(d, ...) {
 }
 
 test_that("a mode whose reweighting map cycles around its fixed point settles with the map relaxed", {
-	# the full map cycles along the separated female block until its budget ends (seed 11: under the
-	# coefficient prior at the sampler's weight the network of seed 63 settles without the relaxation)
-	r = settle_fit(settle_net(40, 11, -3))
+	# the full map cycles along the separated female block and stops as stalled, without a new low of its
+	# residual in .ae_irls_stall steps (seed 204, one network in 240: the networks of seeds 63, 11 and 24 settle
+	# without the relaxation, the first under the coefficient prior at the sampler's weight, the others once the
+	# objective that accepts a step reads the cells that hold an outcome alone)
+	r = settle_fit(settle_net(40, 204, -3))
 	f = r$fit
 	expect_true(f$converged)
 	expect_false("lame_als_unsettled" %in% r$warnings)
 	expect_true("lame_als_separation" %in% r$warnings)
 	rx = f$irls_diagnostics$relaxed
-	expect_identical(rx$first_termination, "iteration limit")
+	expect_identical(rx$first_termination, "stalled")
 	expect_lt(rx$omega, 1)
 	expect_true(isTRUE(f$irls_diagnostics$pass))
 	expect_true(all(is.finite(sqrt(diag(vcov(f))))))
@@ -107,12 +109,12 @@ test_that("a covariate that separates every cell gives a finite fit held by the 
 	expect_true("lame_als_separation" %in% w)
 	expect_true(f$eb$coef_separation$separated)
 	expect_true(all(is.finite(coef(f))))
-	# every observed cell a non-tie: the unpenalized intercept has no maximum
+	# every observed cell a non-tie: a constant network, refused on every route
 	Y0 = Y; Y0[!is.na(Y0)] = 0
 	expect_error(
 		suppressWarnings(ame_als(Y0, Xdyad = Xd, R = 0, family = "binary", verbose = FALSE)),
-		class = "lame_als_separation",
-		regexp = "every observed cell is a non-tie"
+		class = "lame_constant_network",
+		regexp = "is constant"
 	)
 })
 

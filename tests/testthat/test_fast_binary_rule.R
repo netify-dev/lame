@@ -97,16 +97,17 @@ test_that("a binary network inside the band and other families do not warn", {
 	expect_equal(count_density_warnings(ame_als(yp, R = 0, family = "poisson", verbose = FALSE))$n, 0)
 })
 
-test_that("bootstrap replicates, refits and update() of an existing fit do not warn", {
+test_that("bootstrap replicates and refits of an existing fit do not warn, and update() warns as its call", {
 	skip_on_cran()
 	d = rule_net(n = 16, seed = 6)
-	w = count_density_warnings(ame_als(d$y, R = 0, family = "binary", bootstrap = 30, verbose = FALSE))
+	w = count_density_warnings(ame_als(d$y, R = 0, family = "binary", bootstrap = 40, verbose = FALSE))
 	expect_equal(w$n, 1)
 	fit = w$value
 	expect_true(finite_se(fit))
-	expect_equal(count_density_warnings(ame_als_bootstrap(fit, R = 30, verbose = FALSE))$n, 0)
+	expect_equal(count_density_warnings(ame_als_bootstrap(fit, R = 40, verbose = FALSE))$n, 0)
 	expect_equal(count_density_warnings(ame_als_refit(fit, verbose = FALSE))$n, 0)
-	expect_equal(count_density_warnings(update(fit, max_iter = 50))$n, 0)
+	# update() is the evaluation of its call, which warns once as the fitting call did (R50)
+	expect_equal(count_density_warnings(update(fit, max_iter = 50))$n, 1)
 })
 
 test_that("the sampler does not warn, including the fast warm start of dynamic positions", {

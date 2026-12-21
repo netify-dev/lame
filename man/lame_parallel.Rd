@@ -29,6 +29,10 @@ array \code{[n, n, T]}.}
 \value{
 Same as \code{ame_parallel}: a combined \code{lame} fit (when
 \code{combine_method = "pool"}) or a list of fits.
+The pooled fit records the call as one of \code{lame()} and keeps the
+evaluated arguments in \code{fit$call_values}, so \code{update()} and
+\code{lame_resume()} work as on a \code{lame()} fit, also where the
+names of the data in the call are no longer reachable.
 }
 \description{
 Thin wrapper around \code{\link{ame_parallel}} that forces

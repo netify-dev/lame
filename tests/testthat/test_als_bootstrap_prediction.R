@@ -40,9 +40,9 @@ test_that("all bootstrap draw routes preserve square bipartite observed cells", 
 		g$non_normal_method = 'irls'
 		g$link = if (route == 'poisson') 'log' else 'probit'
 		captured = list()
-		b = ame_als_bootstrap(g, R = 12, type = 'parametric', seed = 782025L, verbose = FALSE)
-		expect_equal(b$n_valid, 12)
-		expect_length(captured, 12)
+		b = ame_als_bootstrap(g, R = 40, type = 'parametric', seed = 782025L, verbose = FALSE)
+		expect_equal(b$n_valid, 40)
+		expect_length(captured, 40)
 		for (z in captured) expect_identical(is.na(z), is.na(g$Y), ignore_attr = TRUE)
 	}
 })
@@ -51,5 +51,5 @@ test_that("a parametric bootstrap refuses unidentified binary reciprocity", {
 	set.seed(782026L);y = matrix(rnorm(144), 12, 12);diag(y) = NA_real_
 	f = ame_als(y, R = 0, family = 'normal', verbose = FALSE)
 	f$family = 'binary';f$rho_estimation = list(identified = FALSE);f$VC['rho'] = NA_real_
-	expect_error(ame_als_bootstrap(f, R = 12, verbose = FALSE), class = 'lame_als_prediction')
+	expect_error(ame_als_bootstrap(f, R = 40, verbose = FALSE), class = 'lame_als_prediction')
 })

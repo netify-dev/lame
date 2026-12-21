@@ -14,7 +14,7 @@ if (getRversion() >= "2.15.1") {
 	if (length(tolerance) != 1L || !is.finite(tolerance) || tolerance <= 0 || tolerance >= .01 ||
 			any(!is.finite(y) | y < 0 | y != floor(y)) || any(!is.finite(eta)) ||
 			any(!is.finite(ve) | ve < 0))
-		cli::cli_abort("Poisson predictive scoring requires finite counts, predictors, nonnegative variances and a valid accuracy tolerance.")
+		.lame_abort("Poisson predictive scoring requires finite counts, predictors, nonnegative variances and a valid accuracy tolerance.")
 	answer <- matrix(NA_real_, length(y), 2L, dimnames = list(NULL, c("lower", "mass")))
 	for (i in seq_along(y)) {
 		if (ve[i] == 0) {
@@ -36,7 +36,7 @@ if (getRversion() >= "2.15.1") {
 				stop.on.error = TRUE
 			)
 			if (!is.finite(res$value) || !is.finite(res$abs.error) || res$abs.error > tolerance / 32)
-				cli::cli_abort("Poisson predictive integration did not meet its accuracy tolerance.")
+				.lame_abort("Poisson predictive integration did not meet its accuracy tolerance.")
 			res$value
 		}
 		transition <- (log(max(y[i], 1)) - eta[i]) / sigma
@@ -84,78 +84,58 @@ if (getRversion() >= "2.15.1") {
 		answer[i, ] <- c(lower, mass)
 	}
 	if (any(!is.finite(answer)) || any(answer < 0) || any(rowSums(answer) > 1 + tolerance))
-		cli::cli_abort("Invalid integrated Poisson predictive CDF.")
+		.lame_abort("Invalid integrated Poisson predictive CDF.")
 	answer
 }
 
-.forecast_pit_robust <- function(fit, y_future, h, n_draws, newdata, newdesign, newexposure) {
-	if (!is.null(newdesign) || !is.null(newexposure))
-		cli::cli_abort("Robust PIT uses newdata dyadic covariates and has no exposure or prepared-design argument.")
-	z <- fit$draws; D <- fit$data
-	required <- c("mu", "A", "B", "a0", "b0", "U", "V", "beta", "lambda")
-	hyper_names <- c("ve", "rho_mu", "rho_ab", "rho_uv", "var_mu", "var_ab", "var_uv")
-	if (!is.list(D) || !is.list(z) || !is.matrix(z$hyper) || nrow(z$hyper) < 1L ||
-			!all(hyper_names %in% colnames(z$hyper)) || any(
-				vapply(required, function(nm) is.null(z[[nm]]), logical(1))
-			))
-		cli::cli_abort(
-			c(
-				"Robust PIT requires saved joint future-state draws and persistent pair precisions.",
-				"i" = "Refit with the current lame_robust() implementation retaining its complete draws."
-			),
-			class = "lame_forecast_robust_draws"
-		)
-	fc <- predict.lame_robust(
-		fit,
-		h = h,
-		newdata = newdata,
-		type = "link",
-		by_draw = TRUE,
-		nsim = n_draws
+# the held-out period k on the forecast grid and its scored cells (observed ones): a two-mode grid
+# keeps its diagonal, a one-mode grid must be square, drops its diagonal and, for a symmetric fit,
+# scores each pair once (upper triangle)
+.lame_pit_heldout <- function(y_k, fc, dm, k, fit) {
+	Y <- .lfo_align_heldout(y_k, dimnames(fc)[[1L]], dimnames(fc)[[2L]], dm[1L], dm[2L], k)
+	ok <- is.finite(Y)
+	if (!identical(fit$mode, "bipartite")) {
+		if (nrow(Y) != ncol(Y)) .lame_abort("Unipartite forecast grids must be square.", call = parent.frame())
+		diag(ok) <- FALSE
+		if (isTRUE(fit$symmetric)) ok[lower.tri(ok)] <- FALSE
+	}
+	list(Y = Y, ix = which(ok))
+}
+
+# the forecast predictors of period k on the scored cells ix: one row per cell, one column per
+# selected draw (n_draws of them)
+.lame_pit_eta <- function(fc, dm, k, n_draws, ix) {
+	matrix(fc[, , k, , drop = FALSE], prod(dm[1:2]), n_draws)[ix, , drop = FALSE]
+}
+
+# the period and actors of the scored cells ix of the held-out matrix Y
+.lame_pit_cell_ids <- function(k, ix, Y) {
+	ij <- arrayInd(ix, dim(Y))
+	data.frame(
+		period = k,
+		row_actor = (rownames(Y) %||% seq_len(nrow(Y)))[ij[, 1L]],
+		col_actor = (colnames(Y) %||% seq_len(ncol(Y)))[ij[, 2L]]
 	)
-	idx <- attr(fc, "draw_index"); dm <- dim(fc)
-	z <- fit$draws; df <- fit$observation_df %||% Inf
-	if (length(df) != 1L || is.na(df) || df <= 2 ||
-			length(dm) != 4L || dm[3L] != h || length(idx) != dm[4L] ||
-			!is.matrix(z$hyper) || !"ve" %in% colnames(z$hyper) ||
-			any(!is.finite(idx) | idx != floor(idx) | idx < 1 | idx > nrow(z$hyper)) ||
-			length(dim(z$lambda)) != 3L || !identical(dim(z$lambda)[1:2], dm[1:2]) ||
-			max(idx) > dim(z$lambda)[3L])
-		cli::cli_abort("Robust PIT requires matched future states, observation variances and persistent pair precisions.")
-	ve <- z$hyper[idx, "ve"]
-	if (any(!is.finite(ve) | ve <= 0)) cli::cli_abort("Robust observation variances must be finite and positive.")
-	pit <- numeric(0); ids <- list()
-	for (k in seq_len(h)) {
-		Y <- .lfo_align_heldout(y_future[[k]], dimnames(fc)[[1L]], dimnames(fc)[[2L]], dm[1L], dm[2L], k)
-		ok <- is.finite(Y); diag(ok) <- FALSE
-		ix <- which(ok); if (!length(ix)) next
-		eta <- matrix(fc[, , k, , drop = FALSE], prod(dm[1:2]), dm[4L])[ix, , drop = FALSE]
-		lambda <- matrix(z$lambda[, , idx, drop = FALSE], prod(dm[1:2]), dm[4L])[ix, , drop = FALSE]
-		if (any(!is.finite(eta)) || any(!is.finite(lambda) | lambda <= 0))
-			cli::cli_abort("Robust held-out cells require finite predictors and positive pair precisions.")
-		scale <- sqrt(matrix(rep(ve, each = length(ix)), length(ix)) / lambda)
-		if (any(
-			!is.finite(scale) | scale <= 0
-		)) cli::cli_abort("Robust predictive scales cannot be resolved numerically.")
-		standardized <- (Y[ix] - eta) / scale
-		cdf <- if (is.infinite(df)) stats::pnorm(standardized) else stats::pt(standardized, df)
-		pit <- c(pit, rowMeans(cdf))
-		ij <- arrayInd(ix, dim(Y))
-		ids[[length(ids) + 1L]] <- data.frame(
-			period = k,
-			row_actor = (rownames(Y) %||% seq_len(nrow(Y)))[ij[, 1L]],
-			col_actor = (colnames(Y) %||% seq_len(ncol(Y)))[ij[, 2L]]
+}
+
+.lame_pit_result <- function(pit, lower, upper, idx, ids, family, h) {
+	# nothing to score: no held-out cell is an observed dyad of the actors the fit forecasts
+	if (!length(pit)) {
+		.lame_abort(
+			c(
+				"{.arg y_future} holds no observed dyad of the actors of the fit, so there is nothing to score.",
+				"i" = "Held-out periods are matched to the fit by actor name: give {.arg y_future} the row and column names of the fitted network."
+			),
+			class = c("lame_pit_no_cells", "lame_bad_argument"),
+			call = NULL
 		)
 	}
-	.lame_pit_result(pit, pit, pit, idx, ids, fit$family, h)
-}
-.lame_pit_result <- function(pit, lower, upper, idx, ids, family, h) {
-	ks <- if (length(pit)) suppressWarnings(stats::ks.test(pit, "punif")) else NULL
+	ks <- suppressWarnings(stats::ks.test(pit, "punif"))
 	out <- list(
 		pit = pit,
-		ks_stat = if (is.null(ks)) NA_real_ else unname(ks$statistic),
+		ks_stat = unname(ks$statistic),
 		ks_p = NA_real_,
-		cover_95 = if (length(pit)) mean(pit >= .025 & pit <= .975) else NA_real_,
+		cover_95 = mean(pit >= .025 & pit <= .975),
 		family = family,
 		h = h,
 		n_obs = length(pit),
@@ -170,7 +150,8 @@ if (getRversion() >= "2.15.1") {
 
 #' Probability-integral-transform calibration check for h-step forecasts
 #'
-#' For a fit with at least one dynamic component, evaluates how well the
+#' For a panel fit (a fit without moving terms forecasts its last fitted
+#' period), evaluates how well the
 #' \code{h}-step posterior-predictive distribution covers the actually
 #' observed outcomes at the corresponding period(s). A well-calibrated
 #' forecast produces approximately Uniform(0, 1) PIT values.
@@ -193,15 +174,12 @@ if (getRversion() >= "2.15.1") {
 #' integrate the Gaussian observation effect and future exposure. Ordinal scoring
 #' requires saved explicit posterior cutpoints; data-induced joint rank simulation
 #' does not define a fixed future threshold law.
-#' Robust fits from \code{lame_robust()} use their genuine future latent states,
-#' matched persistent pair precisions and Gaussian or transient Student residual CDF.
-#' Fitted temporary observation precisions are never reused for future outcomes.
 #'
 #' \strong{Plotting.} The companion \code{plot()} method on the returned
 #' object renders a histogram with a uniform reference line. Use
 #' \code{ggplot2::ggplot(pit$pit) + geom_histogram()} for custom plots.
 #'
-#' @param fit A fitted \code{lame} or \code{lame_robust} object trained on the first
+#' @param fit A fitted \code{lame} object trained on the first
 #'   \code{T - h} periods (the function does not refit; the user is
 #'   responsible for the train/forecast split).
 #' @param y_future A list of length \code{h} of held-out observed
@@ -209,15 +187,22 @@ if (getRversion() >= "2.15.1") {
 #'   the fitted actor grid. Named periods are aligned to shared actors; unshared
 #'   actors and missing outcomes are excluded. Unipartite self cells are excluded
 #'   and symmetric networks score each unordered dyad once. Bipartite grids retain
-#'   cells whose row and column positions coincide.
+#'   cells whose row and column positions coincide. Held-out periods that leave no
+#'   cell to score (no shared actor, or no observed outcome) are refused (class
+#'   \code{lame_pit_no_cells}).
 #' @param h The forecast horizon (length of \code{y_future}). Inferred
 #'   from \code{length(y_future)} when not supplied.
 #' @param n_draws Number of posterior draws to use for the forecast.
-#'   Default uses all stored draws.
-#' @param newdata Future dyadic covariate arrays passed to the forecaster. Required
-#'   for robust fits that contain dyadic covariates, as in \code{predict.lame_robust()}.
-#' @param newdesign Full prepared future designs, including nodal roles. Supported
-#'   only by ordinary lame fits.
+#'   Default uses all stored draws. The forecast paths are drawn with R's
+#'   random numbers: call \code{set.seed()} first to repeat a result.
+#' @param newdata Future dyadic covariates passed to the forecaster: a list
+#'   of arrays, one per horizon (one array or matrix is used for every horizon).
+#'   Named arrays hold the actors scored in their period; a fitted actor in
+#'   neither a period's outcomes nor its covariates has left and is not scored.
+#' @param newdesign Full prepared future designs, including nodal roles: a list
+#'   of actor x actor x coefficient arrays, one per horizon (one array is used
+#'   for every horizon), with slices named as the fit's coefficients or unnamed
+#'   in their order.
 #' @param newexposure Future Poisson exposures, one per horizon. Defaults to the
 #'   last fitted exposure. Zero exposure defines a degenerate zero-count law.
 #' @return A list of class \code{forecast_pit} with components
@@ -257,30 +242,34 @@ forecast_pit <- function(
 	newdesign = NULL,
 	newexposure = NULL
 ) {
-	if (!inherits(fit, "lame") && !inherits(fit, "lame_robust"))
-		cli::cli_abort("PIT requires a fitted lame or lame_robust object.")
+	# argument checks (R/check_args.R)
+	.chk_present("y_future", "a list of held-out observed matrices, one per forecast period")
+	.chk_network(y_future)
+	.refuse_fast_fit(fit, "forecast_pit", "A fast fit makes no forecasts; refit with {.code method = \"mcmc\"} for forecast PIT values.")
+	if (!inherits(fit, "lame"))
+		.lame_abort("PIT requires a fitted lame object.")
 	if (!is.list(y_future)) y_future <- list(y_future)
+	# held-out ties given as TRUE / FALSE are read as 1 / 0, as the data were
+	y_future <- lapply(y_future, function(y) if (is.logical(y) && is.matrix(y)) { storage.mode(y) <- "double"; y } else y)
 	if (is.null(h)) h <- length(y_future)
 	if (length(h) != 1L || !is.finite(h) || h < 1 || h != floor(h) ||
 			length(y_future) != h)
-		cli::cli_abort("h must be a positive integer matching the held-out period list.")
+		.lame_abort("h must be a positive integer matching the held-out period list.")
 	if (!all(vapply(
 		y_future,
 		function(y) is.matrix(y) && is.numeric(y) &&
 			all(is.na(y) | is.finite(y)),
 		logical(1)
 	)))
-		cli::cli_abort("Held-out outcomes must be numeric matrices with finite values or NA.")
+		.lame_abort("Held-out outcomes must be numeric matrices with finite values or NA.")
 	for (y in y_future) for (nm in list(rownames(y), colnames(y)))
 		if (!is.null(nm) && (anyNA(nm) || any(!nzchar(nm)) || anyDuplicated(nm)))
-		cli::cli_abort("Held-out actor names must be nonmissing, nonempty and unique.")
-	if (inherits(fit, "lame_robust"))
-		return(.forecast_pit_robust(fit, y_future, h, n_draws, newdata, newdesign, newexposure))
+		.lame_abort("Held-out actor names must be nonmissing, nonempty and unique.")
 	family <- fit$family
 	if (length(family) != 1L || !family %in% c("normal", "binary", "poisson", "ordinal"))
-		cli::cli_abort("Unsupported PIT observation family.")
+		.lame_abort("Unsupported PIT observation family.")
 	if (family == "ordinal" && !identical(fit$ordinal_cutpoints, "explicit"))
-		cli::cli_abort(
+		.lame_abort(
 			c(
 				"Ordinal PIT requires saved explicit posterior cutpoints.",
 				"i" = "Refit with ordinal_cutpoints = 'explicit'. Data-induced ordinal simulation uses joint random network quantiles, not a saved future threshold law."
@@ -290,8 +279,8 @@ forecast_pit <- function(
 	if (family == "poisson") {
 		newexposure <- newexposure %||% rep(utils::tail(fit$period_exposure %||% 1, 1L), h)
 		if (length(newexposure) != h || any(!is.finite(newexposure) | newexposure < 0))
-			cli::cli_abort("Future exposures must be finite nonnegative values, one per horizon.")
-	} else if (!is.null(newexposure)) cli::cli_abort("newexposure is used only by Poisson forecasts.")
+			.lame_abort("Future exposures must be finite nonnegative values, one per horizon.")
+	} else if (!is.null(newexposure)) .lame_abort("newexposure is used only by Poisson forecasts.")
 	# forecast the latent mean states once; their posterior indices select observation
 	# variances and cutpoints from the same joint draws
 	fc <- .forecast_lame(
@@ -301,7 +290,8 @@ forecast_pit <- function(
 		by_draw = TRUE,
 		n_draws = n_draws,
 		newdata = newdata,
-		newdesign = newdesign
+		newdesign = newdesign,
+		scored = lapply(y_future, function(y) list(rows = rownames(y), cols = colnames(y)))
 	)
 	dm <- dim(fc); idx <- attr(fc, "draw_index")
 	if (length(dm) != 4L || dm[3L] != h || dm[4L] < 1L ||
@@ -309,43 +299,37 @@ forecast_pit <- function(
 				!is.finite(idx) | idx != floor(idx) |
 					idx < 1 | idx > nrow(fit$BETA)
 			))
-		cli::cli_abort("Forecast scoring requires matched joint posterior draw indices.")
+		.lame_abort("Forecast scoring requires matched joint posterior draw indices.")
 	S <- dm[4L]
 	ve <- rep(1, S)
 	if (family %in% c("normal", "poisson")) {
 		if (!is.matrix(fit$VC) || !"ve" %in% colnames(fit$VC) || max(idx) > nrow(fit$VC))
-			cli::cli_abort("Forecast scoring requires matched named observation variance draws.")
+			.lame_abort("Forecast scoring requires matched named observation variance draws.")
 		ve <- fit$VC[idx, "ve"]
 		if (any(!is.finite(ve) | if (family == "normal") ve <= 0 else ve < 0))
-			cli::cli_abort("Forecast observation variance draws are invalid.")
+			.lame_abort("Forecast observation variance draws are invalid.")
 	}
 	cuts <- NULL; levels <- NULL
 	if (family == "ordinal") {
 		levels <- fit$ordinal_levels
 		if (!is.numeric(levels) || length(levels) < 2L || any(!is.finite(levels)) ||
-				any(diff(levels) <= 0)) cli::cli_abort("Ordinal category levels are missing or invalid.")
+				any(diff(levels) <= 0)) .lame_abort("Ordinal category levels are missing or invalid.")
 		K <- length(levels)
 		if (K > 2L && (!is.matrix(fit$ALPHA) || ncol(fit$ALPHA) != K - 2L ||
-				max(idx) > nrow(fit$ALPHA))) cli::cli_abort("Ordinal PIT requires matched posterior cutpoint draws.")
+				max(idx) > nrow(fit$ALPHA))) .lame_abort("Ordinal PIT requires matched posterior cutpoint draws.")
 		cuts <- cbind(-Inf, 0, if (K > 2L) fit$ALPHA[idx, , drop = FALSE] else NULL, Inf)
 		if (nrow(cuts) != S) cuts <- cuts[rep(1L, S), , drop = FALSE]
 		if (any(!is.finite(cuts[, 2:K, drop = FALSE])) ||
 				any(apply(cuts, 1L, function(x) any(diff(x) <= 0))))
-			cli::cli_abort("Ordinal posterior cutpoints must be finite and strictly increasing.")
+			.lame_abort("Ordinal posterior cutpoints must be finite and strictly increasing.")
 	}
 	pit <- lower_all <- upper_all <- numeric(0); ids <- list()
 	for (k in seq_len(h)) {
-		Y <- .lfo_align_heldout(y_future[[k]], dimnames(fc)[[1L]], dimnames(fc)[[2L]], dm[1L], dm[2L], k)
-		ok <- is.finite(Y)
-		if (!identical(fit$mode, "bipartite")) {
-			if (nrow(Y) != ncol(Y)) cli::cli_abort("Unipartite forecast grids must be square.")
-			diag(ok) <- FALSE
-			if (isTRUE(fit$symmetric)) ok[lower.tri(ok)] <- FALSE
-		}
-		ix <- which(ok); if (!length(ix)) next
+		held <- .lame_pit_heldout(y_future[[k]], fc, dm, k, fit)
+		Y <- held$Y; ix <- held$ix; if (!length(ix)) next
 		y <- Y[ix]
-		eta <- matrix(fc[, , k, , drop = FALSE], prod(dm[1:2]), S)[ix, , drop = FALSE]
-		if (any(!is.finite(eta))) cli::cli_abort("Observed held-out cells require finite forecast predictors in every selected draw.")
+		eta <- .lame_pit_eta(fc, dm, k, S, ix)
+		if (any(!is.finite(eta))) .lame_abort("Observed held-out cells require finite forecast predictors in every selected draw.")
 		if (family == "normal") {
 			lower <- upper <- rowMeans(matrix(
 				stats::pnorm(
@@ -356,11 +340,11 @@ forecast_pit <- function(
 				S
 			))
 		} else if (family == "binary") {
-			if (any(!y %in% c(0, 1))) cli::cli_abort("Binary held-out outcomes must be zero or one.")
+			if (any(!y %in% c(0, 1))) .lame_abort("Binary held-out outcomes must be zero or one.")
 			p <- rowMeans(stats::pnorm(eta))
 			lower <- ifelse(y == 0, 0, 1 - p); upper <- ifelse(y == 0, 1 - p, 1)
 		} else if (family == "poisson") {
-			if (any(y < 0 | y != floor(y))) cli::cli_abort("Poisson held-out outcomes must be nonnegative integer counts.")
+			if (any(y < 0 | y != floor(y))) .lame_abort("Poisson held-out outcomes must be nonnegative integer counts.")
 			if (newexposure[k] == 0) {
 				lower <- ifelse(y == 0, 0, 1); upper <- rep(1, length(y))
 			} else {
@@ -374,7 +358,7 @@ forecast_pit <- function(
 			}
 		} else {
 			category <- match(y, levels)
-			if (anyNA(category)) cli::cli_abort("Held-out ordinal outcomes contain an unknown category label.")
+			if (anyNA(category)) .lame_abort("Held-out ordinal outcomes contain an unknown category label.")
 			L <- U <- matrix(NA_real_, length(ix), S)
 			for (s in seq_len(S)) {
 				L[, s] <- stats::pnorm(cuts[s, category] - eta[, s])
@@ -383,22 +367,20 @@ forecast_pit <- function(
 			lower <- rowMeans(L); upper <- rowMeans(U)
 		}
 		if (any(!is.finite(lower) | !is.finite(upper) | lower < 0 | upper > 1 + 1e-9 | lower > upper))
-			cli::cli_abort("Invalid posterior predictive CDF bounds.")
+			.lame_abort("Invalid posterior predictive CDF bounds.")
 		lower <- pmin(lower, 1); upper <- pmin(upper, 1) # bounded quadrature roundoff only
 		value <- if (family == "normal") lower else lower + stats::runif(length(ix)) * (upper - lower)
 		pit <- c(pit, value); lower_all <- c(lower_all, lower); upper_all <- c(upper_all, upper)
-		ij <- arrayInd(ix, dim(Y))
-		ids[[length(ids) + 1L]] <- data.frame(
-			period = k,
-			row_actor = (rownames(Y) %||% seq_len(nrow(Y)))[ij[, 1L]],
-			col_actor = (colnames(Y) %||% seq_len(ncol(Y)))[ij[, 2L]]
-		)
+		ids[[length(ids) + 1L]] <- .lame_pit_cell_ids(k, ix, Y)
 	}
 	.lame_pit_result(pit, lower_all, upper_all, idx, ids, family, h)
 }
 #' @method print forecast_pit
 #' @export
 print.forecast_pit <- function(x, digits = 3, ...) {
+	.lame_refuse_dots(list(...), "print")
+	# argument checks (R/check_args.R)
+	.chk_digits(digits)
 	.lame_cli_stdout({
 		cli::cli_h2("Forecast PIT calibration check")
 		cli::cli_ul(c(
@@ -416,10 +398,14 @@ print.forecast_pit <- function(x, digits = 3, ...) {
 
 #' @method plot forecast_pit
 #' @export
-plot.forecast_pit <- function(x, ...) {
-	if (!requireNamespace("ggplot2", quietly = TRUE)) {
-		cli::cli_abort("Package {.pkg ggplot2} is required for the PIT plot.")
-	}
+plot.forecast_pit <- function(x, ...) .plot_object_show(autoplot.forecast_pit(x, ...))
+
+#' @method autoplot forecast_pit
+#' @exportS3Method ggplot2::autoplot
+#' @noRd
+autoplot.forecast_pit <- function(object, ...) {
+	.lame_refuse_dots(list(...), "plot", class = "lame_plot_argument")
+	x <- object
 	df <- data.frame(pit = x$pit)
 	ggplot2::ggplot(df, ggplot2::aes(x = pit)) +
 		ggplot2::geom_histogram(bins = 20) +

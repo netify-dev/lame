@@ -4,12 +4,14 @@
 \alias{summary.lame.sim}
 \title{Summary method for LAME simulations}
 \usage{
-\method{summary}{lame.sim}(object, ...)
+\method{summary}{lame.sim}(object, digits = 4, ...)
 }
 \arguments{
 \item{object}{simulation object of class "lame.sim"}
 
-\item{...}{additional arguments (not used)}
+\item{digits}{number of digits of the printed statistics (default 4).}
+
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 summary statistics

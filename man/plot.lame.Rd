@@ -4,59 +4,54 @@
 \alias{plot.lame}
 \title{Plot diagnostics for a LAME model fit}
 \usage{
-\method{plot}{lame}(
-  x,
-  which = c(1, 2, 3, 4),
-  ask = FALSE,
-  pages = c("single", "multiple"),
-  ...
-)
+\method{plot}{lame}(x, which = c(1, 2, 3, 4), ask = FALSE, ...)
 }
 \arguments{
 \item{x}{an object of class "lame" from fitting a LAME model}
 
-\item{which}{numeric or character vector specifying which plots to produce:
-1 or "trace" = MCMC trace plots,
-2 or "density" = posterior density plots,
-3 or "gof" = longitudinal goodness-of-fit plots,
-4 or "effects" = additive and multiplicative effects.
-Default is c(1,2,3,4) to show main diagnostic plots.}
+\item{which}{the panels to draw, by number or by name:
+1 or "trace" and 2 or "density" (one figure, drawn once),
+3 or "gof", 4 or "effects". Default \code{c(1, 2, 3, 4)}: all of them.}
 
-\item{ask}{logical; if TRUE, user is prompted before each plot page}
+\item{ask}{logical; if TRUE, the user is asked before each new page (the
+trace pages included)}
 
-\item{pages}{character string specifying how to arrange plots:
-"single" = one combined page (default),
-"multiple" = separate pages for each plot type}
-
-\item{...}{additional arguments (currently not used)}
+\item{...}{not used; any argument is refused (class \code{lame_plot_argument})}
 }
 \value{
-NULL (invisibly). Plots are displayed as side effects.
+The ggplot2 object drawn (invisibly), or a list of them when several
+panels are drawn; \code{NULL} when the fit can supply none of the panels
+asked for.
 }
 \description{
-Creates diagnostic plots for a LAME (Longitudinal
-Additive and Multiplicative Effects) model, including MCMC diagnostics,
-parameter evolution over time, and longitudinal goodness-of-fit checks.
-This is the default plot method for LAME objects.
+Draws the diagnostic figures of a LAME (Longitudinal Additive and
+Multiplicative Effects) fit: the chains and posterior densities, the
+goodness-of-fit checks over time, and the additive effects and latent
+positions.
 }
 \details{
-The function produces a multi-panel plot containing:
+Each panel is the figure of the function that draws it alone, on a page of
+its own:
 \describe{
-\item{MCMC trace plots}{Shows mixing and convergence of key parameters}
-\item{Posterior distributions}{Density plots of regression coefficients
-and variance components}
-\item{Longitudinal GOF}{Time series of observed network statistics with
-posterior predictive intervals}
-\item{Effects over time}{Evolution of additive effects across time periods
-(if applicable)}
+\item{trace and density}{\code{\link{trace_plot}}: the chain of every
+coefficient and variance component, one line per chain, above its
+posterior density; nine parameters to a page}
+\item{gof}{\code{\link{gof_plot}}: observed network statistics against
+those of networks replicated from the fit, period by period}
+\item{effects}{\code{\link{ab_plot}} of the additive effects: the
+sender and receiver (two-mode: row and column) effects side by
+side, or, when the effects move over the periods
+(\code{dynamic_ab}), the trajectories of each side on a page of
+its own; and, for a fit with latent positions,
+\code{\link{uv_plot}}, which says the period it shows when the
+positions move}
 }
 
-The plot adapts to the longitudinal structure:
-\itemize{
-\item Shows temporal trends in network statistics
-\item Highlights composition changes if actors enter/exit
-\item Displays credible intervals for time-varying statistics
-}
+A panel the fit cannot supply is left out with a message that says why:
+the goodness-of-fit panel when no posterior-predictive draws were stored
+(\code{gof = FALSE}), the additive effects when both margins are switched
+off, the positions when the rank is zero. For another view of a panel
+(one period, a trajectory, chosen parameters) call its function.
 }
 \examples{
 \donttest{
@@ -73,8 +68,10 @@ diag(Y_list[[1]]) <- diag(Y_list[[2]]) <- NA
 fit <- lame(Y_list, family = "normal",
             nscan = 50, burn = 10, odens = 1, verbose = FALSE, plot = FALSE, chains = 1)
 
-# default combined plot
+# every panel, one page each
 plot(fit)
+# one panel
+plot(fit, which = "trace")
 }
 }
 \seealso{

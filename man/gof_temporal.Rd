@@ -6,22 +6,36 @@
 \usage{
 gof_temporal(
   fit,
-  stat = c("auto", "density", "mean", "reciprocity", "transitivity"),
+  stat = c("auto", "density", "mean", "reciprocity", "transitivity", "sd.rowmean",
+    "sd.colmean"),
   n_rep = 500,
   seed = NULL
 )
 }
 \arguments{
-\item{fit}{A fitted \code{lame} object.}
+\item{fit}{A fitted \code{lame} object, or a fast fit of a panel
+(\code{lame(method = "als")}), whose replicates are drawn by
+\code{simulate(fit, posterior = TRUE)}.}
 
-\item{stat}{One of \code{"auto"} (default: density for binary and
-ordinal fits, otherwise mean), \code{"density"}, \code{"mean"},
-\code{"reciprocity"}, or \code{"transitivity"}. Density is the fraction
-of nonzero observed cells. Mean is the mean observed value. Unipartite
+\item{stat}{One of \code{"auto"} (default), \code{"density"}, \code{"mean"},
+\code{"reciprocity"}, \code{"transitivity"}, \code{"sd.rowmean"} or
+\code{"sd.colmean"}. Density is the fraction
+of nonzero observed cells. Mean is the mean observed value. The last two
+are the standard deviation of the row (column) actors' mean values, as
+\code{gof()} reports them. Unipartite
 checks exclude self ties; square bipartite checks retain diagonal cells.
 Reciprocity requires directed unipartite data; transitivity requires
 unipartite data. Gaussian density and nonzero transitivity are refused;
-use mean or weighted reciprocity for continuous outcomes.}
+use mean or weighted reciprocity for continuous outcomes. The replicates of
+a data-induced ordinal fit keep each period's category counts, so mean and
+density are refused for it (class \code{lame_gof_uninformative}).
+\code{"auto"} picks a statistic whose replicates vary: density for
+binary fits; mean for normal, Poisson and explicit-cutpoint ordinal fits;
+for data-induced ordinal fits, whose replicates match the observed
+category counts of every period (so density and mean cannot vary),
+reciprocity on directed networks, transitivity on symmetric ones and
+the spread of the row actors' means (\code{"sd.rowmean"}) on two-mode
+ones.}
 
 \item{n_rep}{Number of posterior-predictive replicates to draw (each
 replicate is a full \eqn{T}-period network). Must be an integer at least 2.}
@@ -35,10 +49,13 @@ A list with
 \item \code{slope_obs} (observed slope of stat on period index),
 \item \code{slope_rep} (length-\code{n_rep} vector of replicate slopes),
 \item \code{p_pp} (two-sided posterior-predictive p-value),
-\item \code{stat_obs_by_t}, \code{stat_rep_by_t} (per-period statistics),
+\item \code{stat_obs_by_t}, \code{stat_rep_by_t} (per-period statistics, named by the
+fit's periods; \code{stat_rep_by_t} has one row per replicate),
 \item \code{n_rep} (number of replicate networks drawn),
 \item \code{degenerate} (\code{TRUE} when the replicate slopes have no
-spread or a statistic is undefined, in which case \code{p_pp} is \code{NA}),
+spread or fewer than two periods have the statistic defined, in which
+case \code{p_pp} is \code{NA}; a message of class
+\code{lame_gof_uninformative} says so),
 \item \code{reason} and \code{n_undefined} describe an unestimated check,
 \item \code{replication_method} and \code{draw_index} identify joint draws
 }
@@ -55,6 +72,10 @@ slope central in the predictive distribution).
 \details{
 Observed and replicated statistics use the same actor labels and observed
 cells in every period. Transitivity counts only fully observed triples.
+A period in which the statistic is undefined (reciprocity in a period
+with no tie, say) is \code{NA} in \code{stat_obs_by_t} and the slopes are
+taken over the other periods; a replicate undefined in one of those
+periods has an \code{NA} slope and is left out of \code{p_pp}.
 Joint posterior draws are required; missing storage is refused. Fit with
 \code{posterior_options(save_ab = TRUE, save_UV = TRUE, thin_ab = 1,
 thin_UV = 1)}, omitting latent storage at rank zero. A constant observed

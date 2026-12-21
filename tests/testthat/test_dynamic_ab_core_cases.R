@@ -194,13 +194,16 @@ test_that("ordinal moving effects with an intercept run on the core with the mov
 		expect_gt(sd(fit$BETA[, "intercept", 4] - fit$BETA[, "intercept", 1]), 0)
 		expect_true(all(fit$BETA[, "x_dyad", 1] == fit$BETA[, "x_dyad", 4]), info = cut)
 	}
-	# dynamic_beta cannot name an ordinal intercept, under either cutpoints and whatever intercept
-	# says, refused before any warning
+	# dynamic_beta can name the intercept of an explicit-cutpoint fit, which moves as any coefficient;
+	# a data-induced fit has none, refused before any warning whatever intercept says
 	refuse = function(...) lame(d$Y, Xdyad = d$X, family = "ordinal", dynamic_ab = TRUE, dynamic_beta = "intercept", R = 0, burn = 20, nscan = 40, odens = 2, verbose = FALSE, seed = 1, ...)
-	for (cut in c("data_induced", "explicit")) {
-		for (icpt in list(TRUE, FALSE, NULL)) {
-			args = c(list(ordinal_cutpoints = cut), if (!is.null(icpt)) list(intercept = icpt))
-			expect_no_warning(expect_error(do.call(refuse, args), "cannot include the intercept for family \"ordinal\"", class = "rlang_error"))
-		}
+	for (icpt in list(TRUE, FALSE, NULL)) {
+		args = c(list(ordinal_cutpoints = "data_induced"), if (!is.null(icpt)) list(intercept = icpt))
+		expect_no_warning(expect_error(do.call(refuse, args), "cannot include the intercept for family \"ordinal\"", class = "rlang_error"))
 	}
+	fit = suppressWarnings(refuse(ordinal_cutpoints = "explicit"))
+	expect_true(isTRUE(fit$beta_dynamic_mask[1]))
+	expect_true(all(is.finite(fit$BETA)))
+	# an explicit fit without an intercept has nothing to name: the request selects no coefficient
+	expect_error(suppressWarnings(refuse(ordinal_cutpoints = "explicit", intercept = FALSE)), "selected zero coefficients")
 })

@@ -25,7 +25,7 @@
 #'   (\code{conf.low}, \code{conf.high}). Default \code{TRUE}.
 #' @param conf.level Confidence level for the interval. Default
 #'   \code{0.95}.
-#' @param ... Ignored.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #'
 #' @return Data frame with columns \code{term}, \code{estimate},
 #'   \code{std.error}, \code{statistic}, \code{p.value},
@@ -44,13 +44,17 @@
 #' @export
 #' @exportS3Method generics::tidy
 tidy.ame <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
+	.lame_refuse_dots(list(...), "tidy")
+	# argument checks (R/check_args.R)
+	.chk_flag(conf.int)
+	.chk_prob(conf.level, lower_open = TRUE, upper_open = TRUE)
 	.lame_require_draws(x, "tidy")
 	alpha <- (1 - conf.level) / 2
 	probs <- c(alpha, 1 - alpha)
 
 	B <- x$BETA
 	if (is.null(B)) {
-		cli::cli_abort("Fit has no {.code $BETA} to tidy.")
+		.lame_abort("Fit has no {.code $BETA} to tidy.")
 	}
 	# no coefficients: an empty table
 	if (dim(B)[2L] == 0L) {
@@ -65,6 +69,11 @@ tidy.ame <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
 			stringsAsFactors = FALSE
 		)
 		if (length(dim(B)) == 3L) out$period <- character(0)
+		# the same columns and class as a table with rows
+		if (!isTRUE(conf.int)) {
+			out$conf.low <- NULL; out$conf.high <- NULL
+		}
+		if (.lame_has_pkg("tibble")) out <- tibble::as_tibble(out)
 		return(out)
 	}
 
@@ -112,7 +121,7 @@ tidy.ame <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
 		rownames(out) <- NULL
 	}
 	# a sparse panel leaves the intercept unfixed: withhold it
-	coef_hide <- .lame_ab_coef_hidden_rows(.lame_ab_coef_reason(x), unique(out$term))
+	coef_hide <- .lame_coef_withheld(x, unique(out$term))
 	if (length(coef_hide)) {
 		num_cols <- intersect(
 			c(
@@ -128,7 +137,7 @@ tidy.ame <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
 		out$conf.low <- NULL; out$conf.high <- NULL
 	}
 	# a tibble when tibble is installed
-	if (requireNamespace("tibble", quietly = TRUE)) {
+	if (.lame_has_pkg("tibble")) {
 		out <- tibble::as_tibble(out)
 	}
 	out
@@ -138,6 +147,9 @@ tidy.ame <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
 #' @export
 #' @exportS3Method generics::tidy
 tidy.lame <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
+	# argument checks (R/check_args.R)
+	.chk_flag(conf.int)
+	.chk_prob(conf.level, lower_open = TRUE, upper_open = TRUE)
 	.lame_require_draws(x, "tidy")
 	tidy.ame(x, conf.int = conf.int, conf.level = conf.level, ...)
 }
@@ -166,197 +178,13 @@ tidy.lame <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
 #' @export
 tidy <- function(x, ...) UseMethod("tidy")
 
-#' Long-format draws of the linear predictor for marginaleffects-style use
-#'
-#' Returns a long-format data frame with one row per
-#' \code{(draw, i, j, period)} combination, giving the per-draw linear
-#' predictor (or response-scale prediction) at each dyad and period.
-#' Only the regression coefficients vary across \code{.draw}: the
-#' additive (\code{a}, \code{b}) and multiplicative (\code{U}, \code{V})
-#' effects are held at their posterior means, so the spread across draws
-#' reflects coefficient uncertainty only, not the full posterior of the
-#' linear predictor.
-#' Intended for \pkg{marginaleffects}- / \pkg{tidybayes}-style
-#' downstream summarisation: column names follow the
-#' \code{.draw} / \code{.chain} / \code{.iteration} / \code{.value}
-#' convention so that \code{tidybayes::spread_draws()} and
-#' \code{marginaleffects::posterior_draws()} auto-dispatch on the
-#' returned data frame. Actor and period names from \code{fit$Y}'s
-#' dimnames are carried forward into the \code{actor_i},
-#' \code{actor_j}, \code{period_label} columns.
-#'
-#' @param object A fitted \code{lame} object.
-#' @param newdata Optional list of \code{T} dyadic covariate arrays for
-#'   counterfactual evaluation. Default \code{NULL} uses in-sample
-#'   covariates.
-#' @param type One of \code{"link"} (default) or \code{"response"}. For a
-#'   Poisson fit the response of a draw is its mean count,
-#'   \eqn{e_t \exp(\eta + \sigma^2 / 2)}, with the draw's own residual variance
-#'   and the exposure of the period.
-#' @param n_draws Number of posterior draws to use. Default 100.
-#' @param seed Optional RNG seed.
-#'
-#' @return A long-format data frame with columns \code{.chain},
-#'   \code{.iteration}, \code{.draw}, \code{period}, \code{period_label},
-#'   \code{i}, \code{j}, \code{actor_i}, \code{actor_j}, \code{.value}.
-#'   Returned as a tibble when the \pkg{tibble} package is available;
-#'   otherwise a plain data frame. The \code{.iteration} column identifies
-#'   the retained coefficient iteration; \code{.draw} numbers the requested
-#'   draws, including repeated selections.
-#'
-#' @examples
-#' set.seed(1)
-#' n <- 12; Tt <- 3
-#' Y <- lapply(seq_len(Tt), function(t) {
-#'   m <- matrix(rnorm(n * n), n, n); diag(m) <- NA; m
-#' })
-#' # chains = 1 keeps the example short; the default runs two chains and compares them
-#' fit <- lame(Y, R = 1, nscan = 20, burn = 5, odens = 1, verbose = FALSE, chains = 1)
-#' draws <- prediction_draws_long(fit, n_draws = 10, seed = 1)
-#' head(draws)
-#'
-#' @export
-prediction_draws_long <- function(
-	object,
-	newdata = NULL,
-	type = c("link", "response"),
-	n_draws = 100L,
-	seed = NULL
-) {
-	type <- match.arg(type)
-	if (!is.null(seed)) set.seed(seed)
-	if (!inherits(object, "lame")) {
-		cli::cli_abort("Only {.cls lame} fits are supported.")
-	}
-	if (is.null(object$EZ) || length(object$EZ) < 1L) {
-		cli::cli_abort("Fit has no per-period EZ; cannot draw predictions.")
-	}
-	T_per <- length(object$EZ)
-	n_a <- nrow(object$EZ[[1L]]); n_b <- ncol(object$EZ[[1L]])
-
-	n_iter <- dim(object$BETA)[1L]
-	idx <- sample.int(n_iter, n_draws, replace = (n_draws > n_iter))
-
-	beta_is_dyn <- length(dim(object$BETA)) == 3L
-
-	# coefficient names, used to rebuild a newdata design
-	beta_names <- if (beta_is_dyn) dimnames(object$BETA)[[2]] else colnames(object$BETA)
-
-	# covariates: newdata, else the stored design
-	X_src <- if (!is.null(newdata)) newdata else object$Xlist
-	if (is.null(X_src) || length(X_src) < T_per) {
-		# repeat the last period's covariates
-		X_src <- replicate(T_per, X_src[[length(X_src)]], simplify = FALSE)
-	}
-	# newdata carries dyadic slices only: rebuild the full design per period,
-	# with intercept and nodal terms from the fit
-	X_full <- lapply(seq_len(T_per), function(t) {
-		Xt <- X_src[[t]]
-		if (is.null(dim(Xt))) Xt <- array(Xt, c(n_a, n_b, 1L))
-		if (length(dim(Xt)) == 2L) Xt <- array(Xt, c(dim(Xt), 1L))
-		if (is.null(newdata)) return(Xt)
-		actor_order <- .fit_actor_order(object)
-		Xt <- .reorder_newdata_actors(Xt, actor_order$rows, actor_order$cols)
-		fd_t <- if (is.list(object$Xlist)) object$Xlist[[t]] else object$Xlist
-		.build_full_design(Xt, beta_names, fd_t, n_a, n_b)
-	})
-	# stored posterior-mean product (ULUPM on symmetric fits)
-	uv_pm <- object[["UVPM", exact = TRUE]] %||% object[["ULUPM", exact = TRUE]]
-
-	# actor and period labels from the dimnames of Y, else indices
-	actor_i_names <- NULL
-	actor_j_names <- NULL
-	period_names <- NULL
-	if (!is.null(object$Y)) {
-		if (is.array(object$Y) && length(dim(object$Y)) >= 2L) {
-			dn <- dimnames(object$Y)
-			if (!is.null(dn)) {
-				actor_i_names <- dn[[1L]]
-				actor_j_names <- dn[[2L]]
-				if (length(dn) >= 3L) period_names <- dn[[3L]]
-			}
-		} else if (is.list(object$Y) && length(object$Y) > 0L) {
-			dn1 <- dimnames(object$Y[[1L]])
-			if (!is.null(dn1)) {
-				actor_i_names <- dn1[[1L]]
-				actor_j_names <- dn1[[2L]]
-			}
-			period_names <- names(object$Y)
-		}
-	}
-	if (is.null(actor_i_names)) actor_i_names <- paste0("i", seq_len(n_a))
-	if (is.null(actor_j_names)) actor_j_names <- paste0("j", seq_len(n_b))
-	if (is.null(period_names)) period_names <- paste0("t", seq_len(T_per))
-
-	# a Poisson response draw is the mean count exp(eta + s2 / 2) with the
-	# draw's own residual variance
-	ve_draws <- if (type == "response" && identical(object$family, "poisson")) {
-		.poisson_residual_variance(object)
-		object$VC[, "ve"]
-	}
-
-	# linear predictor per draw and period
-	rows <- vector("list", n_draws * T_per)
-	rix <- 1L
-
-	for (s_idx in seq_along(idx)) {
-		i_draw <- idx[s_idx]
-		for (t_idx in seq_len(T_per)) {
-			if (beta_is_dyn) {
-				bt <- object$BETA[i_draw, , t_idx]
-			} else {
-				bt <- object$BETA[i_draw, ]
-			}
-			Xt <- X_full[[t_idx]]
-			# design slices follow the coefficient order, so the product is positional
-			eta <- matrix(0, n_a, n_b)
-			for (k in seq_len(min(length(bt), dim(Xt)[3L]))) {
-				eta <- eta + bt[k] * Xt[, , k]
-			}
-			# additive effects, per period under dynamic_ab
-			a_t <- if (!is.null(object$a_dynamic)) object$a_dynamic[, t_idx] else object$APM
-			b_t <- if (!is.null(object$b_dynamic)) object$b_dynamic[, t_idx] else object$BPM
-			# symmetric fits store one additive effect per actor and no BPM
-			if (is.null(b_t) && isTRUE(object$symmetric)) b_t <- a_t
-			if (!is.null(a_t)) eta <- eta + outer(a_t, rep(0, n_b), "+")
-			if (!is.null(b_t)) eta <- sweep(eta, 2L, b_t, "+")
-			# multiplicative term from the stored posterior-mean product, as in fit$EZ
-			if (!is.null(uv_pm)) {
-				eta <- eta + (if (length(dim(uv_pm)) == 3L) uv_pm[, , t_idx] else uv_pm)
-			}
-			if (isTRUE(object$symmetric) && n_a == n_b) eta <- (eta + t(eta)) / 2
-			if (type == "response") {
-				eta <- .fit_to_response(object, eta, t_idx, s2 = ve_draws[i_draw])
-			}
-			# long rows with tidybayes column names (.chain, .iteration, .draw, .value)
-			grid <- expand.grid(
-				i = seq_len(n_a),
-				j = seq_len(n_b),
-				KEEP.OUT.ATTRS = FALSE
-			)
-			rows[[rix]] <- data.frame(
-				.chain = 1L,
-				.iteration = i_draw,
-				.draw = s_idx,
-				period = t_idx,
-				period_label = period_names[t_idx],
-				i = grid$i,
-				j = grid$j,
-				actor_i = actor_i_names[grid$i],
-				actor_j = actor_j_names[grid$j],
-				.value = as.numeric(eta),
-				stringsAsFactors = FALSE
-			)
-			rix <- rix + 1L
-		}
-	}
-
-	out <- do.call(rbind, rows)
-	# a tibble when tibble is installed
-	if (requireNamespace("tibble", quietly = TRUE)) {
-		out <- tibble::as_tibble(out)
-	}
-	out
+# posterior-mean sender and receiver effects of period t: the period's column under dynamic_ab, else
+# APM and BPM; a symmetric fit stores no BPM and its receiver effects are its sender effects
+.lame_ab_period <- function(object, t) {
+	a_t <- if (!is.null(object$a_dynamic)) object$a_dynamic[, t] else object$APM
+	b_t <- if (!is.null(object$b_dynamic)) object$b_dynamic[, t] else object$BPM
+	if (is.null(b_t) && isTRUE(object$symmetric)) b_t <- a_t
+	list(a = a_t, b = b_t)
 }
 
 # glance: one-row model summary for broom and modelsummary
@@ -369,11 +197,11 @@ prediction_draws_long <- function(
 #' a regression table.
 #'
 #' @param x A fitted \code{ame} / \code{lame} object.
-#' @param ... Ignored.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #'
 #' @return A one-row data frame with columns:
 #' \itemize{
-#'   \item \code{nobs} -- number of observed dyads (NA cells excluded).
+#'   \item \code{nobs} -- number of observed dyads, as \code{nobs()} counts them.
 #'   \item \code{n_actors} -- number of distinct actors; for bipartite
 #'     fits this is the row-actor count (a 12 x 9 fit reports 12).
 #'   \item \code{n_row_actors}, \code{n_col_actors} -- row and column
@@ -392,6 +220,10 @@ prediction_draws_long <- function(
 #'     on the fit: fit with \code{save_log_lik = TRUE}, then attach it
 #'     via \code{fit$loo <- loo(fit)}. NA otherwise (calling
 #'     \code{loo(fit)} alone does not modify the fit object).
+#'     \code{loo(fit)} needs scores that factor over cells: a symmetric
+#'     or two-mode fit, or a directed fit with \code{dcor = FALSE}; it
+#'     refuses a directed fit with dyadic correlation (the default), class
+#'     \code{lame_loo_factorization_unsupported} (see \code{\link{loo.ame}}).
 #' }
 #' @examples
 #' \donttest{
@@ -404,14 +236,13 @@ prediction_draws_long <- function(
 #' @export
 #' @exportS3Method generics::glance
 glance.ame <- function(x, ...) {
+	.lame_refuse_dots(list(...), "glance")
 	.lame_require_draws(x, "glance")
 	# exact lookup, since `$Y` partial-matches `$YPM`
 	Y <- x[["Y", exact = TRUE]] %||% x$YPM
-	nobs <- if (is.list(Y)) {
-		sum(vapply(Y, function(yt) sum(is.finite(yt)), integer(1L)))
-	} else if (is.array(Y)) {
-		sum(is.finite(Y))
-	} else NA_integer_
+	# one count of observations everywhere: that of nobs()
+	nobs <- if (is.null(x[["Y", exact = TRUE]]) && is.null(x$Y_obs) &&
+			!identical(x$likelihood_unit, "unordered_dyad_period")) NA_integer_ else stats::nobs(x)
 
 	is_bip <- identical(x$mode, "bipartite")
 	nA_bip <- if (is_bip) length(x$APM %||% x$row_names %||% integer(0)) else NA_integer_
@@ -475,7 +306,7 @@ glance.ame <- function(x, ...) {
 		elpd_loo = elpd,
 		stringsAsFactors = FALSE
 	)
-	if (requireNamespace("tibble", quietly = TRUE)) {
+	if (.lame_has_pkg("tibble")) {
 		out <- tibble::as_tibble(out)
 	}
 	out
@@ -530,30 +361,39 @@ glance <- function(x, ...) UseMethod("glance")
 #' @param conf.int Logical; include \code{conf.low} / \code{conf.high}
 #'   columns. Default \code{TRUE}.
 #' @param conf.level Confidence level. Default \code{0.95}.
-#' @param ... Passed to \code{\link{vcov.ame_als}}.
+#' @param ... \code{ci_type} of a fit with a bootstrap (passed to its
+#'   \code{confint()}); any other argument is refused (class
+#'   \code{lame_unused_argument}).
 #' @return Data frame with columns \code{term}, \code{estimate},
 #'   \code{std.error}, \code{statistic}, \code{p.value},
 #'   \code{conf.low}, \code{conf.high}, plus a \code{se_source} column
 #'   recording \code{"bootstrap"} or \code{"laplace"} (the Laplace covariance,
 #'   which covers every coefficient, node-covariate coefficients included).
+#'   A fit whose \code{coef()} is a coefficient by period matrix gives one row
+#'   per coefficient and period, with a \code{period} column after \code{term},
+#'   as \code{\link{tidy.lame}} does for a sampler fit.
 #' @examples
 #' \donttest{
 #' data(YX_nrm)
-#' fit <- ame_als(Y = YX_nrm$Y, Xdyad = YX_nrm$X[, , 2:3],
+#' # the first 40 actors keep the example short
+#' keep <- 1:40
+#' fit <- ame_als(Y = YX_nrm$Y[keep, keep], Xdyad = YX_nrm$X[keep, keep, 2:3],
 #'                family = "normal", R = 1, verbose = FALSE)
 #' tidy(fit)
 #' }
 #' @export
 #' @exportS3Method generics::tidy
 tidy.ame_als <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
-	if (length(conf.level) != 1L || !is.finite(conf.level) ||
-			conf.level <= 0 || conf.level >= 1) {
-		cli::cli_abort("{.arg conf.level} must be a single number in (0, 1).")
-	}
+	.lame_refuse_dots(list(...), "tidy", if (!is.null(x$bootstrap)) "ci_type")
+	# argument checks (R/check_args.R)
+	.chk_flag(conf.int)
+	.chk_prob(conf.level, lower_open = TRUE, upper_open = TRUE)
 	# regression coefficients only, with bootstrap summaries when available,
 	# else the Laplace covariance
+	# a fit with coefficient paths reports one row per coefficient and period, as the sampler's tidy()
+	coefs <- .ae_coef_flat(x)
 	if (!is.null(x$bootstrap)) {
-		coef_nms <- names(x$coefficients)
+		coef_nms <- names(coefs)
 		boot_coefs <- x$bootstrap$coefs
 		# the coefficient columns of the bootstrap replicates
 		nms <- intersect(coef_nms, colnames(boot_coefs))
@@ -561,84 +401,59 @@ tidy.ame_als <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
 			nms <- coef_nms
 		}
 		# point estimates are the fit's coefficients, not the bootstrap mean
-		est <- x$coefficients[nms]
+		est <- coefs[nms]
 		if (!is.null(boot_coefs) && all(nms %in% colnames(boot_coefs))) {
-			se <- apply(
-				boot_coefs[, nms, drop = FALSE],
-				2L,
-				stats::sd,
-				na.rm = TRUE
-			)
-			pr <- .ae_boot_probs(x$bootstrap, conf.level)
-			ci_lo <- apply(
-				boot_coefs[, nms, drop = FALSE],
-				2L,
-				stats::quantile,
-				probs = pr[1],
-				na.rm = TRUE
-			)
-			ci_hi <- apply(
-				boot_coefs[, nms, drop = FALSE],
-				2L,
-				stats::quantile,
-				probs = pr[2],
-				na.rm = TRUE
-			)
-			ci <- cbind(ci_lo, ci_hi)
+			# the standard errors and intervals of the bootstrap object, as confint() and summary() of
+			# it give them: replicate end points, and for a coefficient the bootstrap gives no interval
+			# the analytic ones of the fit (.ae_boot_source_of() names those)
+			bt <- x$bootstrap
+			se <- stats::setNames(unname(bt$se[match(nms, bt$param_names %||% colnames(boot_coefs))]), nms)
+			.ae_boot_check_level(bt$n_valid, conf.level, "conf.level")
+			ci <- stats::confint(bt, level = conf.level, which = "beta")
+			ci <- ci[match(nms, rownames(ci)), , drop = FALSE]
 			rownames(ci) <- nms
-			# parameters the bootstrap withholds
-			w <- intersect(.ae_boot_withheld_names(x$bootstrap, "coefficient"), nms)
-			se[w] <- NA_real_
-			ci[w, ] <- NA_real_
+			se_source <- .ae_boot_source_of(bt, nms)
 		} else {
 			# standard errors from the confint() half-width
 			ci_all <- suppressMessages(stats::confint(x, level = conf.level, ...))
 			ci <- ci_all[intersect(rownames(ci_all), nms), , drop = FALSE]
 			nms <- rownames(ci)
-			est <- x$coefficients[nms]
+			est <- coefs[nms]
 			a <- (1 - conf.level) / 2
 			z <- stats::qnorm(1 - a)
 			se <- (ci[, 2L] - ci[, 1L]) / (2 * z)
+			se_source <- "bootstrap"
 		}
-		se_source <- "bootstrap"
 	} else {
 		V <- suppressMessages(stats::vcov(x, ...))
 		# terms outside the covariance (node covariates) get NA uncertainty
-		nms <- names(x$coefficients)
-		est <- x$coefficients
+		nms <- names(coefs)
+		est <- coefs
 		se <- stats::setNames(rep(NA_real_, length(nms)), nms)
 		se[rownames(V)] <- sqrt(diag(V))
-		a <- (1 - conf.level) / 2
-		zq <- stats::qnorm(c(a, 1 - a))
-		ci <- cbind(est + zq[1] * se, est + zq[2] * se)
+		ci <- .ae_wald_interval(est, se, conf.level)
 		rownames(ci) <- nms
 		se_source <- "laplace"
 	}
-	stat <- est / pmax(se, .Machine$double.eps)
-	out <- data.frame(
-		term = nms,
-		estimate = unname(est),
-		std.error = unname(se),
-		statistic = unname(stat),
-		p.value = 2 * (1 - stats::pnorm(abs(unname(stat)))),
-		conf.low = unname(ci[, 1L]),
-		conf.high = unname(ci[, 2L]),
-		se_source = se_source,
-		stringsAsFactors = FALSE
-	)
-	if (!isTRUE(conf.int)) {
-		out$conf.low <- NULL; out$conf.high <- NULL
+	out <- .tidy_coef_frame(nms, est, se, ci[, 1L], ci[, 2L], se_source)
+	cells <- stats::coef(x)
+	if (is.matrix(cells)) {
+		# term and period apart, as the sampler's tidy() gives them
+		key <- outer(rownames(cells), colnames(cells), function(a, b) paste0(a, "[", b, "]"))
+		at <- match(nms, key)
+		out$term <- rep(rownames(cells), ncol(cells))[at]
+		out <- cbind(out[1L], period = rep(colnames(cells), each = nrow(cells))[at], out[-1L], stringsAsFactors = FALSE)
 	}
-	if (requireNamespace("tibble", quietly = TRUE)) {
-		out <- tibble::as_tibble(out)
-	}
-	out
+	.tidy_finish(out, conf.int)
 }
 
 #' @rdname tidy.ame_als
 #' @export
 #' @exportS3Method generics::tidy
 tidy.lame_als <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
+	# argument checks (R/check_args.R)
+	.chk_flag(conf.int)
+	.chk_prob(conf.level, lower_open = TRUE, upper_open = TRUE)
 	tidy.ame_als(x, conf.int = conf.int, conf.level = conf.level, ...)
 }
 
@@ -650,26 +465,28 @@ tidy.lame_als <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
 #' iteration count.
 #'
 #' @param x A fitted \code{ame_als} / \code{lame_als} object.
-#' @param ... Ignored.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @return One-row data frame with columns \code{nobs},
-#'   \code{n_actors}, \code{n_periods}, \code{family}, \code{mode},
-#'   \code{R}, \code{converged}, \code{iterations}, \code{se_source}.
+#'   \code{n_actors}, \code{n_row_actors} and \code{n_col_actors} (the two
+#'   actor sets of a two-mode network, \code{NA} otherwise), \code{n_periods},
+#'   \code{family}, \code{mode}, \code{R}, \code{non_normal_method},
+#'   \code{converged}, \code{iterations}, \code{se_source}.
 #' @examples
 #' \donttest{
 #' data(YX_nrm)
-#' fit <- ame_als(Y = YX_nrm$Y, Xdyad = YX_nrm$X[, , 2:3],
+#' # the first 40 actors keep the example short
+#' keep <- 1:40
+#' fit <- ame_als(Y = YX_nrm$Y[keep, keep], Xdyad = YX_nrm$X[keep, keep, 2:3],
 #'                family = "normal", R = 1, verbose = FALSE)
 #' glance(fit)
 #' }
 #' @export
 #' @exportS3Method generics::glance
 glance.ame_als <- function(x, ...) {
+	.lame_refuse_dots(list(...), "glance")
 	Y <- x$Y
-	nobs <- if (is.list(Y)) {
-		sum(vapply(Y, function(yt) sum(is.finite(yt)), integer(1L)))
-	} else if (is.array(Y)) {
-		sum(is.finite(Y))
-	} else NA_integer_
+	# one definition of the number of observations on every route (nobs.ame_als)
+	nobs <- as.integer(stats::nobs(x))
 
 	is_bip <- identical(x$mode, "bipartite")
 	a_len <- length(x$a %||% x$a_row %||% integer(0))
@@ -707,7 +524,7 @@ glance.ame_als <- function(x, ...) {
 		se_source = se_src,
 		stringsAsFactors = FALSE
 	)
-	if (requireNamespace("tibble", quietly = TRUE)) {
+	if (.lame_has_pkg("tibble")) {
 		out <- tibble::as_tibble(out)
 	}
 	out
@@ -719,6 +536,32 @@ glance.ame_als <- function(x, ...) {
 glance.lame_als <- function(x, ...) glance.ame_als(x, ...)
 
 
+# where the standard error of each coefficient `nms` of a bootstrap comes from: "bootstrap", or
+# "laplace" for one the bootstrap gives no interval and the fit's analytic error fills (x$se_source)
+.ae_boot_source_of <- function(x, nms) {
+	src <- rep("bootstrap", length(nms))
+	filled <- x$se_source
+	if (!is.null(filled)) src[nms %in% filled$parameter[filled$kind == "coefficient"]] <- "laplace"
+	src
+}
+
+#' @rdname tidy.boot_ame
+#' @return \code{glance()}: a one-row data frame with the bootstrap's type,
+#'   the family, and the replicates run, used and dropped.
+#' @export
+#' @exportS3Method generics::glance
+glance.boot_ame <- function(x, ...) {
+	.lame_refuse_dots(list(...), "glance")
+	data.frame(
+		type = x$type %||% NA_character_,
+		family = x$family %||% NA_character_,
+		replicates = x$n_total %||% NA_integer_,
+		valid = x$n_valid %||% NA_integer_,
+		dropped = x$n_failed %||% 0L,
+		stringsAsFactors = FALSE
+	)
+}
+
 #' Tidy method for a standalone bootstrap object (`boot_ame`)
 #'
 #' `ame_als_bootstrap()` returns an object of class \code{"boot_ame"}
@@ -728,46 +571,56 @@ glance.lame_als <- function(x, ...) glance.ame_als(x, ...)
 #' \code{ame_als(..., bootstrap = N)} fit does.
 #'
 #' @param x A \code{boot_ame} object.
+#' @param conf.int Logical; include \code{conf.low} / \code{conf.high}
+#'   columns. Default \code{TRUE}.
 #' @param conf.level Confidence level. Default \code{0.95}.
-#' @param ... Ignored.
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @return Data frame with columns \code{term, estimate, std.error,
 #'   statistic, p.value, conf.low, conf.high, se_source}.
 #' @export
 #' @exportS3Method generics::tidy
-tidy.boot_ame <- function(x, conf.level = 0.95, ...) {
-	if (length(conf.level) != 1L || !is.finite(conf.level) ||
-			conf.level <= 0 || conf.level >= 1) {
-		cli::cli_abort("{.arg conf.level} must be a single number in (0, 1).")
-	}
+tidy.boot_ame <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
+	.lame_refuse_dots(list(...), "tidy")
+	# argument checks (R/check_args.R)
+	.chk_flag(conf.int)
+	.chk_prob(conf.level, lower_open = TRUE, upper_open = TRUE)
 	nms <- x$param_names %||% colnames(x$coefs)
 	est <- x$point_est
 	se <- x$se
-	# stored intervals are 95%; other levels come from the replicates
-	if (abs(conf.level - 0.95) < 1e-8 && !is.null(x$ci_lo)) {
-		ci_lo <- x$ci_lo; ci_hi <- x$ci_hi
-	} else {
-		pr <- .ae_boot_probs(x, conf.level)
-		ci_lo <- apply(x$coefs, 2L, stats::quantile, probs = pr[1], na.rm = TRUE)
-		ci_hi <- apply(x$coefs, 2L, stats::quantile, probs = pr[2], na.rm = TRUE)
-	}
-	# parameters the bootstrap withholds
-	w <- .ae_boot_withheld_names(x, "coefficient")
-	se[nms %in% w] <- NA_real_
-	ci_lo[nms %in% w] <- NA_real_
-	ci_hi[nms %in% w] <- NA_real_
+	# the intervals of confint(): the replicate end points, and for a coefficient the bootstrap gives
+	# no interval the analytic one of the fit, which x$se holds too (x$se_source names those)
+	.ae_boot_check_level(x$n_valid, conf.level, "conf.level")
+	ci <- stats::confint(x, level = conf.level, which = "beta")
+	ci <- ci[match(nms, rownames(ci)), , drop = FALSE]
+	ci_lo <- ci[, 1L]; ci_hi <- ci[, 2L]
+	src <- .ae_boot_source_of(x, nms)
+	out <- .tidy_coef_frame(nms, est, se, ci_lo, ci_hi, src)
+	.tidy_finish(out, conf.int)
+}
+
+# coefficient table of the fast-route tidy() methods: estimate, standard error, z statistic and its
+# two-sided p value, the interval ends and where the standard error came from
+.tidy_coef_frame <- function(nms, est, se, lo, hi, src) {
 	stat <- est / pmax(se, .Machine$double.eps)
-	out <- data.frame(
+	data.frame(
 		term = nms,
 		estimate = unname(est),
 		std.error = unname(se),
 		statistic = unname(stat),
 		p.value = 2 * (1 - stats::pnorm(abs(unname(stat)))),
-		conf.low = unname(ci_lo),
-		conf.high = unname(ci_hi),
-		se_source = "bootstrap",
+		conf.low = unname(lo),
+		conf.high = unname(hi),
+		se_source = src,
 		stringsAsFactors = FALSE
 	)
-	if (requireNamespace("tibble", quietly = TRUE)) {
+}
+
+# the interval columns left out when not asked for, a tibble when the package is there
+.tidy_finish <- function(out, conf.int) {
+	if (!isTRUE(conf.int)) {
+		out$conf.low <- NULL; out$conf.high <- NULL
+	}
+	if (.lame_has_pkg("tibble")) {
 		out <- tibble::as_tibble(out)
 	}
 	out

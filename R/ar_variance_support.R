@@ -10,11 +10,11 @@
 	valid <- is.finite(rho) && abs(rho) <= .99 && is.finite(sigma) && sigma > 0 &&
 		sigma <= sigma_max && (!is.finite(stat_var_cap) || sigma^2 <= stat_var_cap * (1 - rho^2))
 	if (valid) return(list(rho = rho, sigma = sigma))
-	if (resume) cli::cli_abort(
+	if (resume) .lame_abort(
 		"Checkpoint AR hyperparameters lie outside the configured joint prior support; start a new chain.", call = NULL
 	)
 	if (!is.finite(rho) || !is.finite(sigma) || sigma <= 0)
-		cli::cli_abort(
+		.lame_abort(
 			"Initial AR hyperparameters must have finite persistence and a positive innovation scale.", call = NULL
 		)
 	rho <- max(-.99, min(.99, rho))

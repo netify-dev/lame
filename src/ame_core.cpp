@@ -12,6 +12,7 @@
 #include "ame_core_common.h"
 #include "core_pool.h"
 #include "ae_kernels.h"
+#include "r_conditions.h"
 #include <algorithm>
 
 namespace {
@@ -99,7 +100,6 @@ inline double pair_v(const signed char* yc, const double* yn, size_t ij, size_t 
 
 struct cprior {
 	mat iV0;
-	vec m0;
 	bool beta_s2;                    // coefficient prior precision iV0 / s2 (two-mode panels)
 	bool center;                     // effects constrained to sum to zero (panels)
 	mat Sab0;
@@ -205,6 +205,9 @@ inline void ab_trans(const cdata& D, double r, vec& f, vec& q) {
 }
 
 // moving coefficient m: prior variance of its ar1 mean or of its rw2 / matern32 level
+// a prior precision of the coefficients (iV0, or iV0x of the static ones but the intercept), over s2 with beta_s2
+inline mat beta_prior_prec(const cprior& P, const mat& iV, double s2) { return P.beta_s2 ? mat(iV / s2) : iV; }
+
 inline double coef_v0(const cprior& P, const cstate& S, int m) { return P.v0(m) * (P.v0_s2 ? S.s2 : 1.0); }
 
 // moving coefficient m: prior precision of its path (T x T) at persistence r and variance s2b,
@@ -247,6 +250,8 @@ inline vec coef_dev(const cdata& D, const cstate& S, int m) {
 	return x;
 }
 
+inline void chol_psd(const mat& A, mat& L);
+
 #include "ame_core_families.h"
 
 struct cwork {
@@ -288,6 +293,38 @@ struct cwork {
 	mat E2;
 };
 
+// the arrays of period t that a latent pass reads: the product U V' (one slice if static), the offset (null without
+// one), Z, its mean and the observed codes; xq takes the period's slices of the covariates of the statistics
+struct latent_period {
+	const double* UV;
+	const double* OF;
+	double* Z;
+	const double* EZ;
+	const signed char* yc;
+};
+
+inline latent_period latent_at(const cdata& D, cstate& S, const cwork& W, int t, std::vector<const double*>& xq) {
+	for (int q = 0; q < (int) xq.size(); q++) xq[q] = D.xp(t, D.xk[q]);
+	return {W.UVm.slice(D.dyn_uv ? t : 0).memptr(), D.has_off ? S.OFF.slice(t).memptr() : nullptr, S.Z.slice(t).memptr(),
+	        W.EZ.slice(t).memptr(), D.yc.data() + (size_t) t * D.ncell};
+}
+
+// z less the product and the offset of cell c: the part of z that the statistics of the fixed terms take
+inline double uv_resid(double z, const double* UV, const double* OF, size_t c) { return z - UV[c] - (OF ? OF[c] : 0.0); }
+
+// the statistics of one cell c with latent z and mean ez (two-mode and symmetric passes): the squared residual into ss,
+// z less the product and the offset (uv_resid) into the row total rsi and the column's running total acc, and its
+// products with the covariates into ipx
+inline void cell_stats(double z, double ez, const double* UV, const double* OF, size_t c, const std::vector<const double*>& xq,
+                       std::vector<double>& ipx, double& ss, double& rsi, double& acc) {
+	const double r = z - ez;
+	ss += r * r;
+	const double tt = uv_resid(z, UV, OF, c);
+	rsi += tt;
+	acc += tt;
+	for (int q = 0; q < (int) xq.size(); q++) ipx[q] += xq[q][c] * tt;
+}
+
 // latent layer: the only family-specific step
 
 // one-mode latent step: dyad pairs with correlation rho, the diagonal from its own law;
@@ -320,17 +357,12 @@ void latent_one(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int
 			sdiag = std::sqrt(S.s2t(t) * (1.0 + rho));
 			p11 = p22 = p12 = p1 = p2 = pdg = 0.0;
 		}
-		// statistics of period t: row and column totals of Z - UV, covariate products (block accumulators)
-		const double* UV = W.UVm.slice(D.dyn_uv ? t : 0).memptr();
-		// the moving part of the predictor is left out of the statistics, as the product is
-		const double* OF = D.has_off ? S.OFF.slice(t).memptr() : nullptr;
+		// statistics of period t: row and column totals of Z - UV, covariate products (block accumulators); the moving
+		// part of the predictor is left out of the statistics, as the product is
+		const auto [UV, OF, Z, EZ, yc] = latent_at(D, S, W, t, xq);
 		double* rs = W.rs.colptr(blk) + (size_t) t * n;
 		double* cs = W.cs.colptr(blk) + (size_t) t * n;
 		for (int q = 0; q < nx; q++) ipx[q] = ipxt[q] = 0.0;
-		double* Z = S.Z.slice(t).memptr();
-		const double* EZ = W.EZ.slice(t).memptr();
-		const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
-		for (int q = 0; q < nx; q++) xq[q] = D.xp(t, D.xk[q]);
 		for (int j = j0; j < j1; j++) {
 			const size_t cj = (size_t) j * n;
 			double csj = 0.0, rsj = 0.0;
@@ -409,7 +441,7 @@ void latent_one(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int
 					p1 += r1;
 					p2 += r2;
 				}
-				const double t1 = z1 - UV[ij] - (OF ? OF[ij] : 0.0), t2 = z2 - UV[ji] - (OF ? OF[ji] : 0.0);
+				const double t1 = uv_resid(z1, UV, OF, ij), t2 = uv_resid(z2, UV, OF, ji);
 				rs[i] += t1;
 				csj += t1;
 				rsj += t2;
@@ -425,7 +457,7 @@ void latent_one(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int
 			Z[jj] = zd;
 			sdg += (zd - ezd) * (zd - ezd);
 			if (D.dyn_rho) pdg += (zd - ezd) * (zd - ezd);
-			const double td = zd - UV[jj] - (OF ? OF[jj] : 0.0);
+			const double td = uv_resid(zd, UV, OF, jj);
 			rs[j] += rsj + td;
 			cs[j] += csj + td;
 			for (int q = 0; q < nx; q++) {
@@ -465,15 +497,10 @@ void latent_two(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int
 	std::vector<double> ipx(nx);
 	std::vector<const double*> xq(nx);
 	for (int t = 0; t < D.T; t++) {
-		const double* UV = W.UVm.slice(D.dyn_uv ? t : 0).memptr();
-		const double* OF = D.has_off ? S.OFF.slice(t).memptr() : nullptr;
+		const auto [UV, OF, Z, EZ, yc] = latent_at(D, S, W, t, xq);
 		double* rs = W.rs.colptr(blk) + (size_t) t * nr;
 		double* cs = W.cs.colptr(blk) + (size_t) t * D.nc;
 		for (int q = 0; q < nx; q++) ipx[q] = 0.0;
-		double* Z = S.Z.slice(t).memptr();
-		const double* EZ = W.EZ.slice(t).memptr();
-		const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
-		for (int q = 0; q < nx; q++) xq[q] = D.xp(t, D.xk[q]);
 		for (int j = j0; j < j1; j++) {
 			const size_t cj = (size_t) j * nr;
 			double csj = 0.0;
@@ -496,12 +523,7 @@ void latent_two(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int
 					z = ez + sdn * g.norm();
 					Z[ij] = z;
 				}
-				const double r = z - ez;
-				ss += r * r;
-				const double tt = z - UV[ij] - (OF ? OF[ij] : 0.0);
-				rs[i] += tt;
-				csj += tt;
-				for (int q = 0; q < nx; q++) ipx[q] += xq[q][ij] * tt;
+				cell_stats(z, ez, UV, OF, ij, xq, ipx, ss, rs[i], csj);
 			}
 			cs[j] += csj;
 		}
@@ -521,17 +543,12 @@ void latent_sym(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int
 	std::vector<double> ipx(nx);
 	std::vector<const double*> xq(nx);
 	for (int t = 0; t < D.T; t++) {
-		const double* UV = W.UVm.slice(D.dyn_uv ? t : 0).memptr();
-		const double* OF = D.has_off ? S.OFF.slice(t).memptr() : nullptr;
+		const auto [UV, OF, Z, EZ, yc] = latent_at(D, S, W, t, xq);
 		double* rs = W.rs.colptr(blk) + (size_t) t * n;
 		for (int q = 0; q < nx; q++) ipx[q] = 0.0;
-		double* Z = S.Z.slice(t).memptr();
-		const double* EZ = W.EZ.slice(t).memptr();
-		const signed char* yc = D.yc.data() + (size_t) t * D.ncell;
 		const double* yn = D.yn.data() + (size_t) t * D.ncell;
 		const double o = FAM == 3 ? pois_off(D, t) : 0.0;
 		double* exz = FAM == 3 ? W.F.exz.data() + (size_t) t * D.ncell : nullptr;
-		for (int q = 0; q < nx; q++) xq[q] = D.xp(t, D.xk[q]);
 		for (int j = j0; j < j1; j++) {
 			const size_t cj = (size_t) j * n;
 			double rsj = 0.0;
@@ -553,12 +570,7 @@ void latent_sym(const cdata& D, cstate& S, cwork& W, RNG& g, int j0, int j1, int
 				}
 				Z[ij] = z;
 				Z[ji] = z;
-				const double r = z - ez;
-				ss += r * r;
-				const double tt = z - UV[ij] - (OF ? OF[ij] : 0.0);
-				rs[i] += tt;
-				rsj += tt;
-				for (int q = 0; q < nx; q++) ipx[q] += xq[q][ij] * tt;
+				cell_stats(z, ez, UV, OF, ij, xq, ipx, ss, rs[i], rsj);
 			}
 			rs[j] += rsj;
 			Z[cj + j] = EZ[cj + j];
@@ -703,7 +715,7 @@ template <class RNG> double rho_steps(const cprior& P, double s2v, double m, dou
 		const double rho = out;
 		const double lo = R::pnorm((-1.0 - rho) / sr, 0.0, 1.0, 1, 0), hi = R::pnorm((1.0 - rho) / sr, 0.0, 1.0, 1, 0);
 		const double rho1 = rho + sr * R::qnorm(lo + (hi - lo) * g.unif(), 0.0, 1.0, 1, 0);
-		if (!std::isfinite(rho1) || std::fabs(rho1) >= 1.0) continue;
+		if (!std::isfinite(rho1) || !rho_inside(rho1)) continue;
 		const double lhr = target(rho1) - target(rho) + logq(rho) - logq(rho1);
 		if (std::log(g.unif()) < lhr) out = rho1;
 	}
@@ -760,7 +772,7 @@ template <class RNG> void draw_mvn(RNG& g, const mat& Pr, const vec& h, vec& out
 	mat Vb = inv_spd(Pr);
 	vec mb = Vb * h;
 	mat L;
-	if (!chol_small(Vb, L)) L = arma::chol(Vb, "lower");
+	if (!chol_small(Vb, L)) chol_psd(Vb, L);
 	vec z(p);
 	for (int i = 0; i < p; i++) z(i) = g.norm();
 	out = mb + L * z;
@@ -773,12 +785,49 @@ template <class RNG> void draw_static(const cdata& D, const cprior& P, cstate& S
 	S.beta.zeros();
 	if (ps == 0) return;
 	const arma::uvec si = arma::conv_to<arma::uvec>::from(D.sk);
-	const mat Pr = P.beta_s2 ? mat(P.iVs / S.s2) : P.iVs;
+	const mat Pr = beta_prior_prec(P, P.iVs, S.s2);
 	mat Ps = Pd.submat(si, si) + Pr;
 	Ps = 0.5 * (Ps + Ps.t());
 	vec bx;
 	draw_mvn(g, Ps, vec(hd.elem(si)), bx);
 	for (int q = 0; q < ps; q++) S.beta(D.sk[q]) = bx(q);
+}
+
+// the prior precision of the coefficients' conditional (prior mean zero): beta_prior_prec(), zero with moving
+// coefficients (the static slices take theirs in draw_static())
+inline mat coef_prior_prec(const cdata& D, const cprior& P, double s2) {
+	return D.nd > 0 ? mat(D.p, D.p, arma::fill::zeros) : beta_prior_prec(P, P.iV0, s2);
+}
+
+// the coefficients from their conditional with precision Pb (symmetrised here) and linear term hb: the static slices
+// with moving coefficients, else all of beta
+template <class RNG> inline void draw_coef(const cdata& D, const cprior& P, cstate& S, RNG& g, mat& Pb, const vec& hb) {
+	Pb = 0.5 * (Pb + Pb.t());
+	if (D.nd > 0) draw_static(D, P, S, g, Pb, hb);
+	else draw_mvn(g, Pb, hb, S.beta);
+}
+
+// standard normal draws for n1 and n2 actors, each set centred on its mean
+template <class RNG> inline void centred_norms(RNG& g, int n1, int n2, vec& e1, vec& e2) {
+	e1.set_size(n1);
+	e2.set_size(n2);
+	for (int i = 0; i < n1; i++) e1(i) = g.norm();
+	for (int j = 0; j < n2; j++) e2(j) = g.norm();
+	e1 -= arma::mean(e1);
+	e2 -= arma::mean(e2);
+}
+
+// the means (ma, mb) of the two margins' effects from N(Q0i (l, l)', Q0i); when the 2 x 2 factor fails, Q0i is
+// factored as positive semi-definite
+template <class RNG> inline void draw_means2(RNG& g, const mat& Q0i, double l, double& ma, double& mb) {
+	vec l0(2);
+	l0.fill(l);
+	vec mu = Q0i * l0;
+	mat L0;
+	if (!chol_small(Q0i, L0)) chol_psd(Q0i, L0);
+	const double z1 = g.norm(), z2 = g.norm();
+	ma = mu(0) + L0(0, 0) * z1;
+	mb = mu(1) + L0(1, 0) * z1 + L0(1, 1) * z2;
 }
 
 // one-mode, both margins switched off: the coefficients given the rest (no effects). whitened cells
@@ -792,12 +841,10 @@ template <class RNG> void step_coef_one_off(const cdata& D, const cprior& P, cst
 	S.b.zeros();
 	if (p > 0) {
 		vec ipx = full_ip(D, W.ipx_t, W.rs_t), ipxt = full_ip(D, W.ipxt_t, W.rs_t);
-		mat iV0 = D.nd > 0 ? mat(p, p, arma::fill::zeros) : (P.beta_s2 ? mat(P.iV0 / S.s2) : P.iV0);
+		mat iV0 = coef_prior_prec(D, P, S.s2);
 		mat Pb = iV0 + c2 * D.XX + cx * D.XXt;
-		vec hb = (D.nd > 0 ? vec(p, arma::fill::zeros) : vec(iV0 * P.m0)) + c2 * ipx + cx * ipxt;
-		Pb = 0.5 * (Pb + Pb.t());
-		if (D.nd > 0) draw_static(D, P, S, g, Pb, hb);
-		else draw_mvn(g, Pb, hb, S.beta);
+		vec hb = c2 * ipx + cx * ipxt;
+		draw_coef(D, P, S, g, Pb, hb);
 	}
 }
 
@@ -816,7 +863,58 @@ inline mat sab_active(const cdata& D, const mat& Sab) {
 	return out;
 }
 
-inline void chol_psd(const mat& A, mat& L);
+// the posterior moments of the effects of a one-mode fit in the whitened scale iS (one margin switched off: its prior
+// covariance row and column are zero, sab_active): M = (T n I + Sabs^-1)^-1, computed as (T n Sabs + I)^-1 Sabs so a
+// singular Sabs needs no inverse, and with uncentred effects Q0i = (T n^2 J + n Sabs^-1)^-1 = (T n J Sabs + I)^-1 Sabs / n
+// and q0 = 1' Q0i 1 (left as they are with centred effects)
+inline void effect_moments_one(const cdata& D, const cprior& P, const cstate& S, const mat& iS, double T, double nn,
+                               mat& M, mat& Q0i, double& q0) {
+	mat Sabs = iS * sab_active(D, S.Sab) * iS;
+	mat Lsab, Sinv;
+	const bool sab_full = D.rvar && D.cvar && chol_small(Sabs, Lsab);
+	if (sab_full) {
+		Sinv = inv_spd(Sabs);
+		M = inv_spd(mat(T * nn * arma::eye(2, 2) + Sinv));
+	} else {
+		M = arma::solve(mat(T * nn * Sabs + arma::eye(2, 2)), Sabs);
+		M = 0.5 * (M + M.t());
+	}
+	if (!P.center) {
+		if (sab_full) {
+			mat Q0 = T * nn * nn * arma::ones(2, 2) + nn * Sinv;
+			Q0i = inv_spd(Q0);
+		} else {
+			Q0i = arma::solve(mat(T * nn * Sabs * arma::ones(2, 2) + arma::eye(2, 2)), Sabs) / nn;
+			Q0i = 0.5 * (Q0i + Q0i.t());
+		}
+		q0 = arma::accu(Q0i);
+	}
+}
+
+// the effects (a, b) of a one-mode fit given the coefficients, from the whitened residual sums K1, K2 (overwritten) and
+// their total Sr, with the moments of effect_moments_one()
+template <class RNG> inline void draw_effects_one(const cdata& D, const cprior& P, cstate& S, RNG& g, const mat& M,
+                                                  const mat& Q0i, const mat& iS, vec& K1, vec& K2, double Sr) {
+	const int n = D.nr;
+	mat L;
+	if (!chol_small(M, L)) chol_psd(M, L);
+	vec e1, e2;
+	centred_norms(g, n, n, e1, e2);
+	K1 -= arma::mean(K1);
+	K2 -= arma::mean(K2);
+	double ma = 0.0, mb = 0.0;
+	if (!P.center) draw_means2(g, Q0i, Sr, ma, mb);
+	mat iSi = inv_spd(iS);
+	for (int i = 0; i < n; i++) {
+		const double w1 = K1(i) * M(0, 0) + K2(i) * M(1, 0) + L(0, 0) * e1(i) + ma;
+		const double w2 = K1(i) * M(0, 1) + K2(i) * M(1, 1) + L(1, 0) * e1(i) + L(1, 1) * e2(i) + mb;
+		S.a(i) = w1 * iSi(0, 0) + w2 * iSi(1, 0);
+		S.b(i) = w1 * iSi(0, 1) + w2 * iSi(1, 1);
+	}
+	// a margin switched off: its effects are zero (the draw above gives zero up to rounding)
+	if (!D.rvar) S.a.zeros();
+	if (!D.cvar) S.b.zeros();
+}
 
 // dyn_rho: coefficients and effects of a directed one-mode fit with a correlation per period;
 // period t whitens a pair by (td_t, to_t); in the coordinates iS (a, b), iS the square root of
@@ -848,17 +946,14 @@ template <class RNG> void step_coef_one_dr(const cdata& D, const cprior& P, csta
 		Xrw += c2t(t) * D.Xr3.slice(t) + cxt(t) * D.Xc3.slice(t);
 		Xcw += cxt(t) * D.Xr3.slice(t) + c2t(t) * D.Xc3.slice(t);
 	}
-	mat iV0 = (p == 0 || D.nd > 0) ? mat(p, p, arma::fill::zeros) : (P.beta_s2 ? mat(P.iV0 / S.s2) : P.iV0);
-	const vec pm = (p == 0 || D.nd > 0) ? vec(p, arma::fill::zeros) : vec(P.iV0 * P.m0);
+	mat iV0 = (p == 0 || D.nd > 0) ? mat(p, p, arma::fill::zeros) : beta_prior_prec(P, P.iV0, S.s2);
 	if (!D.rvar && !D.cvar) {
 		S.a.zeros();
 		S.b.zeros();
 		if (p > 0) {
 			mat Pb = iV0 + Pd;
-			vec hbt = pm + hd;
-			Pb = 0.5 * (Pb + Pb.t());
-			if (D.nd > 0) draw_static(D, P, S, g, Pb, hbt);
-			else draw_mvn(g, Pb, hbt, S.beta);
+			vec hbt = hd;
+			draw_coef(D, P, S, g, Pb, hbt);
 		}
 		return;
 	}
@@ -869,30 +964,11 @@ template <class RNG> void step_coef_one_dr(const cdata& D, const cprior& P, csta
 	mat iS(2, 2);
 	iS(0, 0) = iS(1, 1) = te;
 	iS(0, 1) = iS(1, 0) = oe;
-	mat Sabs = iS * sab_active(D, S.Sab) * iS;
-	mat Lsab, Sinv, M;
-	const bool sab_full = D.rvar && D.cvar && chol_small(Sabs, Lsab);
-	if (sab_full) {
-		Sinv = inv_spd(Sabs);
-		M = inv_spd(mat(TT * nn * arma::eye(2, 2) + Sinv));
-	} else {
-		M = arma::solve(mat(TT * nn * Sabs + arma::eye(2, 2)), Sabs);
-		M = 0.5 * (M + M.t());
-	}
+	mat M, Q0i;
+	double q0 = 0.0;
+	effect_moments_one(D, P, S, iS, TT, nn, M, Q0i, q0);
 	vec zr = ie * ha + io * hb, zc = io * ha + ie * hb;
 	const double Stot = arma::accu(zr);
-	double q0 = 0.0;
-	mat Q0i;
-	if (!P.center) {
-		if (sab_full) {
-			mat Q0 = TT * nn * nn * arma::ones(2, 2) + nn * Sinv;
-			Q0i = inv_spd(Q0);
-		} else {
-			Q0i = arma::solve(mat(TT * nn * Sabs * arma::ones(2, 2) + arma::eye(2, 2)), Sabs) / nn;
-			Q0i = 0.5 * (Q0i + Q0i.t());
-		}
-		q0 = arma::accu(Q0i);
-	}
 	const mat Xrs = ie * Xrw + io * Xcw, Xcs = io * Xrw + ie * Xcw;
 	const vec sx = p > 0 ? vec(arma::sum(Xrs, 0).t()) : vec();
 	if (p > 0) {
@@ -902,10 +978,8 @@ template <class RNG> void step_coef_one_dr(const cdata& D, const cprior& P, csta
 		vec b11 = Xrs.t() * zr - sx * Stot / nn, b22 = Xcs.t() * zc - sx * Stot / nn;
 		vec b12 = Xrs.t() * zc - sx * Stot / nn, b21 = Xcs.t() * zr - sx * Stot / nn;
 		mat Pb = iV0 + Pd - (M(0, 0) * A11 + M(1, 1) * A22 + M(0, 1) * (A12 + A12.t())) - q0 * sx * sx.t();
-		vec hbt = pm + hd - (M(0, 0) * b11 + M(1, 1) * b22 + M(0, 1) * (b12 + b21)) - q0 * sx * Stot;
-		Pb = 0.5 * (Pb + Pb.t());
-		if (D.nd > 0) draw_static(D, P, S, g, Pb, hbt);
-		else draw_mvn(g, Pb, hbt, S.beta);
+		vec hbt = hd - (M(0, 0) * b11 + M(1, 1) * b22 + M(0, 1) * (b12 + b21)) - q0 * sx * Stot;
+		draw_coef(D, P, S, g, Pb, hbt);
 	}
 	// effects given the coefficients
 	vec K1 = zr, K2 = zc;
@@ -915,36 +989,7 @@ template <class RNG> void step_coef_one_dr(const cdata& D, const cprior& P, csta
 		K2 -= Xcs * S.beta;
 		Sr -= arma::dot(sx, S.beta);
 	}
-	mat L;
-	if (!chol_small(M, L)) chol_psd(M, L);
-	vec e1(n), e2(n);
-	for (int i = 0; i < n; i++) e1(i) = g.norm();
-	for (int i = 0; i < n; i++) e2(i) = g.norm();
-	K1 -= arma::mean(K1);
-	K2 -= arma::mean(K2);
-	e1 -= arma::mean(e1);
-	e2 -= arma::mean(e2);
-	double ma = 0.0, mb = 0.0;
-	if (!P.center) {
-		vec l0(2);
-		l0.fill(Sr);
-		vec mu = Q0i * l0;
-		mat L0;
-		if (!chol_small(Q0i, L0)) chol_psd(Q0i, L0);
-		const double z1 = g.norm(), z2 = g.norm();
-		ma = mu(0) + L0(0, 0) * z1;
-		mb = mu(1) + L0(1, 0) * z1 + L0(1, 1) * z2;
-	}
-	mat iSi = inv_spd(iS);
-	for (int i = 0; i < n; i++) {
-		const double w1 = K1(i) * M(0, 0) + K2(i) * M(1, 0) + L(0, 0) * e1(i) + ma;
-		const double w2 = K1(i) * M(0, 1) + K2(i) * M(1, 1) + L(1, 0) * e1(i) + L(1, 1) * e2(i) + mb;
-		S.a(i) = w1 * iSi(0, 0) + w2 * iSi(1, 0);
-		S.b(i) = w1 * iSi(0, 1) + w2 * iSi(1, 1);
-	}
-	// a margin switched off: its effects are zero (the draw above gives zero up to rounding)
-	if (!D.rvar) S.a.zeros();
-	if (!D.cvar) S.b.zeros();
+	draw_effects_one(D, P, S, g, M, Q0i, iS, K1, K2, Sr);
 }
 
 template <class RNG> void step_coef_one(const cdata& D, const cprior& P, cstate& S, cwork& W, RNG& g) {
@@ -963,34 +1008,12 @@ template <class RNG> void step_coef_one(const cdata& D, const cprior& P, cstate&
 	mat iS(2, 2);
 	iS(0, 0) = iS(1, 1) = td;
 	iS(0, 1) = iS(1, 0) = to;
-	// one margin switched off: its prior covariance row and column are zero (sab_active)
-	mat Sabs = iS * sab_active(D, S.Sab) * iS;
-	// M = (T n I + Sabs^-1)^-1, computed as (T n Sabs + I)^-1 Sabs so a singular Sabs needs no inverse
-	mat Lsab, Sinv, M;
-	const bool sab_full = D.rvar && D.cvar && chol_small(Sabs, Lsab);
-	if (sab_full) {
-		Sinv = inv_spd(Sabs);
-		M = inv_spd(mat(T * nn * arma::eye(2, 2) + Sinv));
-	} else {
-		M = arma::solve(mat(T * nn * Sabs + arma::eye(2, 2)), Sabs);
-		M = 0.5 * (M + M.t());
-	}
+	mat M, Q0i;
+	double q0 = 0.0;
+	effect_moments_one(D, P, S, iS, T, nn, M, Q0i, q0);
 	vec zr = td * W.rs_t + to * W.cs_t, zc = td * W.cs_t + to * W.rs_t;
 	const double Stot = arma::accu(zr);
 	const double c2 = td * td + to * to, cx = 2.0 * td * to;
-	double q0 = 0.0;
-	mat Q0i;
-	if (!P.center) {
-		if (sab_full) {
-			mat Q0 = T * nn * nn * arma::ones(2, 2) + nn * Sinv;
-			Q0i = inv_spd(Q0);
-		} else {
-			// (T n^2 J + n Sabs^-1)^-1 = (T n J Sabs + I)^-1 Sabs / n
-			Q0i = arma::solve(mat(T * nn * Sabs * arma::ones(2, 2) + arma::eye(2, 2)), Sabs) / nn;
-			Q0i = 0.5 * (Q0i + Q0i.t());
-		}
-		q0 = arma::accu(Q0i);
-	}
 	if (p > 0) {
 		vec ipx = full_ip(D, W.ipx_t, W.rs_t), ipxt = full_ip(D, W.ipxt_t, W.rs_t);
 		const vec sx = (td + to) * D.xtot;
@@ -1003,13 +1026,11 @@ template <class RNG> void step_coef_one(const cdata& D, const cprior& P, cstate&
 		vec b22 = td * xc_zc + to * xr_zc - sx * Stot / nn;   // Xcs'(I-J)zc
 		vec b12 = td * xr_zc + to * xc_zc - sx * Stot / nn;   // Xrs'(I-J)zc
 		vec b21 = td * xc_zr + to * xr_zr - sx * Stot / nn;   // Xcs'(I-J)zr
-		mat iV0 = D.nd > 0 ? mat(p, p, arma::fill::zeros) : (P.beta_s2 ? mat(P.iV0 / S.s2) : P.iV0);
+		mat iV0 = coef_prior_prec(D, P, S.s2);
 		mat Pb = iV0 + c2 * D.XX + cx * D.XXt - (M(0, 0) * A11 + M(1, 1) * A22 + M(0, 1) * (A12 + A12.t())) - q0 * sx * sx.t();
-		vec hb = (D.nd > 0 ? vec(p, arma::fill::zeros) : vec(iV0 * P.m0)) + c2 * ipx + cx * ipxt -
+		vec hb = c2 * ipx + cx * ipxt -
 			(M(0, 0) * b11 + M(1, 1) * b22 + M(0, 1) * (b12 + b21)) - q0 * sx * Stot;
-		Pb = 0.5 * (Pb + Pb.t());
-		if (D.nd > 0) draw_static(D, P, S, g, Pb, hb);
-		else draw_mvn(g, Pb, hb, S.beta);
+		draw_coef(D, P, S, g, Pb, hb);
 	}
 	// effects given the coefficients
 	vec K1 = zr, K2 = zc;
@@ -1024,36 +1045,7 @@ template <class RNG> void step_coef_one(const cdata& D, const cprior& P, cstate&
 		}
 		Sr -= bk * (td + to) * D.xtot(k);
 	}
-	mat L;
-	if (!chol_small(M, L)) chol_psd(M, L);
-	vec e1(n), e2(n);
-	for (int i = 0; i < n; i++) e1(i) = g.norm();
-	for (int i = 0; i < n; i++) e2(i) = g.norm();
-	K1 -= arma::mean(K1);
-	K2 -= arma::mean(K2);
-	e1 -= arma::mean(e1);
-	e2 -= arma::mean(e2);
-	double ma = 0.0, mb = 0.0;
-	if (!P.center) {
-		vec l0(2);
-		l0.fill(Sr);
-		vec mu = Q0i * l0;
-		mat L0;
-		if (!chol_small(Q0i, L0)) chol_psd(Q0i, L0);
-		const double z1 = g.norm(), z2 = g.norm();
-		ma = mu(0) + L0(0, 0) * z1;
-		mb = mu(1) + L0(1, 0) * z1 + L0(1, 1) * z2;
-	}
-	mat iSi = inv_spd(iS);
-	for (int i = 0; i < n; i++) {
-		const double w1 = K1(i) * M(0, 0) + K2(i) * M(1, 0) + L(0, 0) * e1(i) + ma;
-		const double w2 = K1(i) * M(0, 1) + K2(i) * M(1, 1) + L(1, 0) * e1(i) + L(1, 1) * e2(i) + mb;
-		S.a(i) = w1 * iSi(0, 0) + w2 * iSi(1, 0);
-		S.b(i) = w1 * iSi(0, 1) + w2 * iSi(1, 1);
-	}
-	// a margin switched off: its effects are zero (the draw above gives zero up to rounding)
-	if (!D.rvar) S.a.zeros();
-	if (!D.cvar) S.b.zeros();
+	draw_effects_one(D, P, S, g, M, Q0i, iS, K1, K2, Sr);
 }
 
 // symmetric one-mode, r_ij = z_ij - UV_ij = x*_ij' beta + a_i + a_j + e: coefficients with the
@@ -1071,9 +1063,9 @@ template <class RNG> void step_coef_sym(const cdata& D, const cprior& P, cstate&
 		vec ipx(p);
 		int q = 0;
 		for (int k = 0; k < p; k++) ipx(k) = D.one[k] ? 0.5 * zsum : W.ipx_t(q++);
-		const mat iV0 = D.nd > 0 ? mat(p, p, arma::fill::zeros) : (P.beta_s2 ? mat(P.iV0 / s2) : P.iV0);
+		const mat iV0 = coef_prior_prec(D, P, s2);
 		mat Pb = iV0 + D.XXs / s2;
-		vec hb = (D.nd > 0 ? vec(p, arma::fill::zeros) : vec(iV0 * P.m0)) + ipx / s2;
+		vec hb = ipx / s2;
 		if (act) {
 			const vec xsum = arma::sum(D.Xs, 0).t();
 			mat XtX = D.Xs.t() * D.Xs;
@@ -1084,9 +1076,7 @@ template <class RNG> void step_coef_sym(const cdata& D, const cprior& P, cstate&
 			Pb -= XtX / (alpha * s2 * s2);
 			hb -= Xtz / (alpha * s2 * s2);
 		}
-		Pb = 0.5 * (Pb + Pb.t());
-		if (D.nd > 0) draw_static(D, P, S, g, Pb, hb);
-		else draw_mvn(g, Pb, hb, S.beta);
+		draw_coef(D, P, S, g, Pb, hb);
 	}
 	S.a.zeros();
 	if (act) {
@@ -1130,10 +1120,10 @@ template <class RNG> void step_coef_two(const cdata& D, const cprior& P, cstate&
 		const vec& sx = D.xtot;
 		mat Arr = D.XrXr - sx * sx.t() / nr, Acc = D.XcXc - sx * sx.t() / nc;
 		vec br = D.Xr.t() * zr - sx * Stot / nr, bc = D.Xc.t() * zc - sx * Stot / nc;
-		mat iV0 = D.nd > 0 ? mat(p, p, arma::fill::zeros) : (P.beta_s2 ? mat(P.iV0 / s2) : P.iV0);
+		mat iV0 = coef_prior_prec(D, P, s2);
 		const double is4 = 1.0 / (s2 * s2);
 		mat Pb = iV0 + D.XX / s2 - q0 * is4 * sx * sx.t();
-		vec hb = (D.nd > 0 ? vec(p, arma::fill::zeros) : vec(iV0 * P.m0)) + ipx / s2 - q0 * is4 * sx * Stot;
+		vec hb = ipx / s2 - q0 * is4 * sx * Stot;
 		if (ra) {
 			Pb -= is4 * Arr / qa;
 			hb -= is4 * br / qa;
@@ -1142,9 +1132,7 @@ template <class RNG> void step_coef_two(const cdata& D, const cprior& P, cstate&
 			Pb -= is4 * Acc / qb;
 			hb -= is4 * bc / qb;
 		}
-		Pb = 0.5 * (Pb + Pb.t());
-		if (D.nd > 0) draw_static(D, P, S, g, Pb, hb);
-		else draw_mvn(g, Pb, hb, S.beta);
+		draw_coef(D, P, S, g, Pb, hb);
 	}
 	vec K1 = zr, K2 = zc;
 	double Sr = Stot;
@@ -1155,21 +1143,11 @@ template <class RNG> void step_coef_two(const cdata& D, const cprior& P, cstate&
 	}
 	K1 -= arma::mean(K1);
 	K2 -= arma::mean(K2);
-	vec e1(nr), e2(nc);
-	for (int i = 0; i < nr; i++) e1(i) = g.norm();
-	for (int j = 0; j < nc; j++) e2(j) = g.norm();
-	e1 -= arma::mean(e1);
-	e2 -= arma::mean(e2);
+	vec e1, e2;
+	centred_norms(g, nr, nc, e1, e2);
 	double ma = 0.0, mb = 0.0;
 	if (!P.center && na == 2) {
-		vec l0(2);
-		l0.fill(Sr / s2);
-		vec mu = Q0i * l0;
-		mat L0;
-		if (!chol_small(Q0i, L0)) L0 = arma::chol(Q0i, "lower");
-		const double z1 = g.norm(), z2 = g.norm();
-		ma = mu(0) + L0(0, 0) * z1;
-		mb = mu(1) + L0(1, 0) * z1 + L0(1, 1) * z2;
+		draw_means2(g, Q0i, Sr / s2, ma, mb);
 	} else if (!P.center && na == 1) {
 		const double m1 = Q0i(0, 0) * Sr / s2 + std::sqrt(Q0i(0, 0)) * g.norm();
 		if (ra) ma = m1; else mb = m1;
@@ -1181,9 +1159,38 @@ template <class RNG> void step_coef_two(const cdata& D, const cprior& P, cstate&
 
 // positions
 
+// the residual of column j of period t without the product term, Z - a - b - X beta - offset, over the n rows of the
+// column: written into out, or with kAcc added to it (each term then taken off the running sum, as the period means need)
+template <bool kAcc>
+inline void resid_col(const cdata& D, const cstate& S, int j, int t, int n, double* __restrict out) {
+	const size_t cj = (size_t) j * n;
+	const double* __restrict Zj = S.Z.slice(t).memptr() + cj;
+	const double bj = S.Beff(j, t) + (D.dyn_ab ? S.b0(t) : 0.0);
+	const double* __restrict at = S.Aeff.colptr(t);
+	if constexpr (kAcc) {
+		for (int i = 0; i < n; i++) out[i] += Zj[i] - at[i] - bj;
+	} else {
+		for (int i = 0; i < n; i++) out[i] = Zj[i] - at[i] - bj;
+	}
+	for (int k = 0; k < D.p; k++) {
+		if (D.dyn_ab && D.one[k]) continue;
+		const double bk = S.beta(k);
+		if (D.one[k]) {
+			for (int i = 0; i < n; i++) out[i] -= bk;
+		} else {
+			const double* __restrict xk = D.xp(t, k) + cj;
+			for (int i = 0; i < n; i++) out[i] -= bk * xk[i];
+		}
+	}
+	if (D.has_off) {
+		const double* __restrict oj = S.OFF.slice(t).memptr() + cj;
+		for (int i = 0; i < n; i++) out[i] -= oj[i];
+	}
+}
+
 // E (period mean, one-mode) of Z - X beta - a - b, with E V and E' V for the current V
 void pass_e_one(const cdata& D, cstate& S, cwork& W, int threads) {
-	const int n = D.nr, R = D.R1, nb = W.nb, p = D.p;
+	const int n = D.nr, R = D.R1, nb = W.nb;
 	const double iT = 1.0 / D.T;
 	W.ev.zeros();
 	core_for(nb, threads, [&](int blk) {
@@ -1192,26 +1199,7 @@ void pass_e_one(const cdata& D, cstate& S, cwork& W, int threads) {
 			const size_t cj = (size_t) j * n;
 			double* __restrict Ej = W.E.memptr() + cj;
 			for (int i = 0; i < n; i++) Ej[i] = 0.0;
-			for (int t = 0; t < D.T; t++) {
-				const double* __restrict Zj = S.Z.slice(t).memptr() + cj;
-				const double bj = S.Beff(j, t) + (D.dyn_ab ? S.b0(t) : 0.0);
-				const double* __restrict at = S.Aeff.colptr(t);
-				for (int i = 0; i < n; i++) Ej[i] += Zj[i] - at[i] - bj;
-				for (int k = 0; k < p; k++) {
-					if (D.dyn_ab && D.one[k]) continue;
-					const double bk = S.beta(k);
-					if (D.one[k]) {
-						for (int i = 0; i < n; i++) Ej[i] -= bk;
-					} else {
-						const double* __restrict xk = D.xp(t, k) + cj;
-						for (int i = 0; i < n; i++) Ej[i] -= bk * xk[i];
-					}
-				}
-				if (D.has_off) {
-					const double* __restrict oj = S.OFF.slice(t).memptr() + cj;
-					for (int i = 0; i < n; i++) Ej[i] -= oj[i];
-				}
-			}
+			for (int t = 0; t < D.T; t++) resid_col<true>(D, S, j, t, n, Ej);
 			for (int i = 0; i < n; i++) Ej[i] *= iT;
 			for (int r = 0; r < R; r++) {
 				const double* __restrict Vr = S.V.colptr(r);
@@ -1233,7 +1221,7 @@ void pass_e_one(const cdata& D, cstate& S, cwork& W, int threads) {
 // dyn_rho: period sums E = sum_t c2_t E_t and E2 = sum_t cx_t E_t of Z_t - X_t beta - a - b,
 // with E V and E2' V for the current V
 void pass_e_one_dr(const cdata& D, cstate& S, cwork& W, const vec& c2, const vec& cx, int threads) {
-	const int n = D.nr, R = D.R1, nb = W.nb, p = D.p;
+	const int n = D.nr, R = D.R1, nb = W.nb;
 	W.ev.zeros();
 	core_for(nb, threads, [&](int blk) {
 		double* evb = W.ev.slice(blk).memptr();
@@ -1244,24 +1232,7 @@ void pass_e_one_dr(const cdata& D, cstate& S, cwork& W, const vec& c2, const vec
 			double* __restrict Fj = W.E2.memptr() + cj;
 			for (int i = 0; i < n; i++) Ej[i] = Fj[i] = 0.0;
 			for (int t = 0; t < D.T; t++) {
-				const double* __restrict Zj = S.Z.slice(t).memptr() + cj;
-				const double bj = S.Beff(j, t) + (D.dyn_ab ? S.b0(t) : 0.0);
-				const double* __restrict at = S.Aeff.colptr(t);
-				for (int i = 0; i < n; i++) e[i] = Zj[i] - at[i] - bj;
-				for (int k = 0; k < p; k++) {
-					if (D.dyn_ab && D.one[k]) continue;
-					const double bk = S.beta(k);
-					if (D.one[k]) {
-						for (int i = 0; i < n; i++) e[i] -= bk;
-					} else {
-						const double* __restrict xk = D.xp(t, k) + cj;
-						for (int i = 0; i < n; i++) e[i] -= bk * xk[i];
-					}
-				}
-				if (D.has_off) {
-					const double* __restrict oj = S.OFF.slice(t).memptr() + cj;
-					for (int i = 0; i < n; i++) e[i] -= oj[i];
-				}
+				resid_col<false>(D, S, j, t, n, e.data());
 				const double w2 = c2(t), wx = cx(t);
 				for (int i = 0; i < n; i++) {
 					Ej[i] += w2 * e[i];
@@ -1423,12 +1394,7 @@ template <class RNG> void step_pos_one(const cdata& D, const cprior& P, cstate& 
 	if (dr) pass_e_one_dr(D, S, W, c2t, cxt, threads);
 	else pass_e_one(D, S, W, threads);
 	std::vector<int> ord(R);
-	for (int r = 0; r < R; r++) ord[r] = r;
-	for (int r = R - 1; r > 0; r--) {
-		int j = (int) std::floor(g.unif() * (r + 1));
-		if (j > r) j = r;
-		std::swap(ord[r], ord[j]);
-	}
+	shuffle_order(g, ord);
 	std::vector<double> b0(std::max(1, 2 * R - 1));
 	for (int oi = 0; oi < R; oi++) {
 		const int r = ord[oi];
@@ -1454,42 +1420,26 @@ template <class RNG> void step_pos_one(const cdata& D, const cprior& P, cstate& 
 			}
 			// the fixed side: v_r for the draw of u_r, u_r for the draw of v_r
 			const double* w = side == 0 ? S.V.colptr(r) : S.U.colptr(r);
-			if (dr) {
-				// with the period weights in E and E2: ew = ev_r + etv_r on both sides
-				if (side == 0) {
-					W.ev_r = W.ev.slice(0).col(r);
-					W.etv_r = W.etv.col(r);
-					for (int r2 = 0; r2 < R; r2++) {
-						if (r2 == r) continue;
-						W.ev_r -= gd2 * arma::dot(S.V.col(r2), S.V.col(r)) * S.U.col(r2);
-						W.etv_r -= gdx * arma::dot(S.U.col(r2), S.V.col(r)) * S.V.col(r2);
-					}
-				} else {
-					pass_eu_one_dr(D, W, w, threads);
-					W.ev_r = W.eu.col(0);
-					W.etv_r = W.etu;
-					for (int r2 = 0; r2 < R; r2++) {
-						if (r2 == r) continue;
-						W.ev_r -= gdx * arma::dot(S.V.col(r2), S.U.col(r)) * S.U.col(r2);
-						W.etv_r -= gd2 * arma::dot(S.U.col(r2), S.U.col(r)) * S.V.col(r2);
-					}
-				}
-			} else if (side == 0) {
+			// with dyn_rho the period weights are in E and E2 (ew = ev_r + etv_r on both sides) and the other columns'
+			// parts take theirs, gd2 and gdx; without, a factor of one leaves each part as it is
+			const double k2 = dr ? gd2 : 1.0, kx = dr ? gdx : 1.0;
+			if (side == 0) {
 				W.ev_r = W.ev.slice(0).col(r);
 				W.etv_r = W.etv.col(r);
 				for (int r2 = 0; r2 < R; r2++) {
 					if (r2 == r) continue;
-					W.ev_r -= arma::dot(S.V.col(r2), S.V.col(r)) * S.U.col(r2);
-					W.etv_r -= arma::dot(S.U.col(r2), S.V.col(r)) * S.V.col(r2);
+					W.ev_r -= k2 * arma::dot(S.V.col(r2), S.V.col(r)) * S.U.col(r2);
+					W.etv_r -= kx * arma::dot(S.U.col(r2), S.V.col(r)) * S.V.col(r2);
 				}
 			} else {
-				pass_eu_one(D, W, w, threads);
+				if (dr) pass_eu_one_dr(D, W, w, threads);
+				else pass_eu_one(D, W, w, threads);
 				W.ev_r = W.eu.col(0);
 				W.etv_r = W.etu;
 				for (int r2 = 0; r2 < R; r2++) {
 					if (r2 == r) continue;
-					W.ev_r -= arma::dot(S.V.col(r2), S.U.col(r)) * S.U.col(r2);
-					W.etv_r -= arma::dot(S.U.col(r2), S.U.col(r)) * S.V.col(r2);
+					W.ev_r -= kx * arma::dot(S.V.col(r2), S.U.col(r)) * S.U.col(r2);
+					W.etv_r -= k2 * arma::dot(S.U.col(r2), S.U.col(r)) * S.V.col(r2);
 				}
 			}
 			double ssw = 0.0;
@@ -1576,12 +1526,7 @@ template <class RNG> void step_pos_sym(const cdata& D, const cprior& P, cstate& 
 	mat Q(R, R), Lq;
 	vec ei(R), z(R);
 	for (int pass = 0; pass < 4; pass++) {
-		for (int i = 0; i < n; i++) ord[i] = i;
-		for (int i = n - 1; i > 0; i--) {
-			int j = (int) std::floor(g.unif() * (i + 1));
-			if (j > i) j = i;
-			std::swap(ord[i], ord[j]);
-		}
+		shuffle_order(g, ord);
 		for (int oi = 0; oi < n; oi++) {
 			const int i = ord[oi];
 			const arma::rowvec ui = S.U.row(i);
@@ -1631,10 +1576,10 @@ template <class RNG> bool joint_b0_rows(RNG& g, const cprior& P, cstate& S, int 
 	const mat Xs = arma::solve(arma::trimatu(L.t()), arma::solve(arma::trimatl(L), rhs));
 	const vec xg = Xs.col(n);
 	const vec hsum = arma::sum(Hr, 1);
-	// prior of the intercept given the other coefficients (precision iV0, or iV0 / s2; mean m0)
-	const mat iV0 = P.beta_s2 ? mat(P.iV0 / s2) : P.iV0;
+	// prior of the intercept given the other coefficients (precision iV0, or iV0 / s2; mean zero)
+	const mat iV0 = beta_prior_prec(P, P.iV0, s2);
 	double prec = N / s2 - n * arma::dot(gv, xg) + iV0(k0, k0);
-	double lin = (sumE + N * b0) / s2 - arma::dot(xg, hsum) + arma::dot(iV0.row(k0), P.m0);
+	double lin = (sumE + N * b0) / s2 - arma::dot(xg, hsum);
 	for (int k = 0; k < (int) S.beta.n_elem; k++) if (k != k0) lin -= iV0(k0, k) * S.beta(k);
 	const double bnew = lin / prec + g.norm() / std::sqrt(prec);
 	X = Xs.cols(0, n - 1);
@@ -1687,7 +1632,7 @@ template <class RNG> void step_pos_two(const cdata& D, const cprior& P, cstate& 
 		const int Rk = Wm.n_cols;
 		mat Qm = arma::eye(Rk, Rk) + T * (Wm.t() * Wm) / s2;
 		mat Qi = inv_spd(Qm), L;
-		if (!chol_small(Qi, L)) L = arma::chol(Qi, "lower");
+		if (!chol_small(Qi, L)) chol_psd(Qi, L);
 		mat mu = EWm * Qi / s2;      // rows: Qi W' e_i / s2 (Qi symmetric)
 		for (int i = 0; i < (int) out.n_rows; i++) {
 			vec z(Rk);
@@ -1788,11 +1733,17 @@ template <class RNG> mat draw_sab_iw(const cprior& P, const vec& a, const vec& b
 	return inv_spd(rwish(g, inv_spd(Sp), nu));
 }
 
+// the variance of one margin's effects x (n actors, c = 1 with centred effects) from its inverse gamma conditional, prior
+// scale s0
+template <class RNG> inline double margin_var(RNG& g, const cprior& P, int n, int c, double s0, const vec& x) {
+	return rinvgamma(g, (P.eta0 + n - c) / 2.0, (P.eta0 * s0 + arma::dot(x, x)) / 2.0);
+}
+
 template <class RNG> void step_var(const cdata& D, const cprior& P, cstate& S, cwork& W, RNG& g) {
 	const int c = P.center ? 1 : 0;
 	if (D.sym) {
 		// one effect per actor: va, reported for both margins, held at sab_tiny with nvar = FALSE
-		const double va = D.rvar ? rinvgamma(g, (P.eta0 + D.nr - c) / 2.0, (P.eta0 * P.Sab0(0, 0) + arma::dot(S.a, S.a)) / 2.0)
+		const double va = D.rvar ? margin_var(g, P, D.nr, c, P.Sab0(0, 0), S.a)
 			: P.sab_tiny;
 		S.Sab.zeros(2, 2);
 		S.Sab(0, 0) = S.Sab(1, 1) = va;
@@ -1800,11 +1751,11 @@ template <class RNG> void step_var(const cdata& D, const cprior& P, cstate& S, c
 		// one margin: inverse gamma for its variance, the other reported at sab_tiny; none: zero
 		S.Sab.zeros(2, 2);
 		if (D.rvar) {
-			S.Sab(0, 0) = rinvgamma(g, (P.eta0 + D.nr - c) / 2.0, (P.eta0 * P.Sab0(0, 0) + arma::dot(S.a, S.a)) / 2.0);
+			S.Sab(0, 0) = margin_var(g, P, D.nr, c, P.Sab0(0, 0), S.a);
 			S.Sab(1, 1) = P.sab_tiny;
 		} else if (D.cvar) {
 			S.Sab(0, 0) = P.sab_tiny;
-			S.Sab(1, 1) = rinvgamma(g, (P.eta0 + D.nr - c) / 2.0, (P.eta0 * P.Sab0(1, 1) + arma::dot(S.b, S.b)) / 2.0);
+			S.Sab(1, 1) = margin_var(g, P, D.nr, c, P.Sab0(1, 1), S.b);
 		}
 	} else if (!D.two) {
 		S.Sab = draw_sab_iw(P, S.a, S.b, P.eta0 + D.nr - c, g);
@@ -1828,8 +1779,8 @@ template <class RNG> void step_var(const cdata& D, const cprior& P, cstate& S, c
 		}
 	} else {
 		// a margin switched off keeps its variance (it enters nothing)
-		if (D.rvar) S.Sab(0, 0) = rinvgamma(g, (P.eta0 + D.nr - c) / 2.0, (P.eta0 * P.Sab0(0, 0) + arma::dot(S.a, S.a)) / 2.0);
-		if (D.cvar) S.Sab(1, 1) = rinvgamma(g, (P.eta0 + D.nc - c) / 2.0, (P.eta0 * P.Sab0(1, 1) + arma::dot(S.b, S.b)) / 2.0);
+		if (D.rvar) S.Sab(0, 0) = margin_var(g, P, D.nr, c, P.Sab0(0, 0), S.a);
+		if (D.cvar) S.Sab(1, 1) = margin_var(g, P, D.nc, c, P.Sab0(1, 1), S.b);
 		S.Sab(0, 1) = S.Sab(1, 0) = 0.0;
 	}
 }
@@ -2012,7 +1963,7 @@ template <class RNG> void step_scale(const cdata& D, const cprior& P, cstate& S,
 		if (D.dyn_b0) {
 			// moving effects with an intercept: the intercept path (held at 0 in beta) under its random walk,
 			// the other coefficients under iV0x
-			const mat iVx = P.beta_s2 ? mat(P.iV0x / S.s2) : P.iV0x;
+			const mat iVx = beta_prior_prec(P, P.iV0x, S.s2);
 			const int nx = (int) D.xk.size();
 			for (int q = 0; q < nx; q++)
 				for (int r = 0; r < nx; r++) A += S.beta(D.xk[q]) * iVx(q, r) * S.beta(D.xk[r]);
@@ -2024,7 +1975,7 @@ template <class RNG> void step_scale(const cdata& D, const cprior& P, cstate& S,
 			A += ss;
 			d = nx + D.T;
 		} else if (D.nd == 0) {
-			mat iV0 = P.beta_s2 ? mat(P.iV0 / S.s2) : P.iV0;
+			mat iV0 = beta_prior_prec(P, P.iV0, S.s2);
 			A += arma::as_scalar(S.beta.t() * iV0 * S.beta);
 		}
 		dyn_prior_form(D, P, S, A, d);
@@ -2232,7 +2183,7 @@ template <class RNG> void step_rho_coll(const cdata& D, const cprior& P, cstate&
 	});
 	std::vector<double> part(nb);
 	auto lf = [&](double r) {
-		if (!(std::fabs(r) < 1.0)) return -inf_d;
+		if (!rho_inside(r)) return -inf_d;
 		core_for(nb, threads, [&](int blk) {
 			lame_ae::PlanCache pc;
 			const std::vector<double>& A = ta[blk];
@@ -2343,16 +2294,16 @@ inline icpt_form icpt_shift_form(const cdata& D, const cprior& P, const cstate& 
 	}
 	if (D.dyn_ab) return f;
 	if (D.nd == 0) {
-		const mat Pr = P.beta_s2 ? mat(P.iV0 / S.s2) : P.iV0;
+		const mat Pr = beta_prior_prec(P, P.iV0, S.s2);
 		f.kind = 3;
 		f.q = Pr(0, 0);
-		f.l = arma::dot(Pr.row(0).t(), S.beta - P.m0);
+		f.l = arma::dot(Pr.row(0).t(), S.beta);
 		return f;
 	}
 	int q = -1;
 	for (int r = 0; r < (int) D.sk.size(); r++) if (D.sk[r] == 0) q = r;
 	if (q < 0) return f;
-	const mat Pr = P.beta_s2 ? mat(P.iVs / S.s2) : P.iVs;
+	const mat Pr = beta_prior_prec(P, P.iVs, S.s2);
 	vec bx(D.sk.size());
 	for (size_t r = 0; r < D.sk.size(); r++) bx(r) = S.beta(D.sk[r]);
 	f.kind = 3;
@@ -2396,6 +2347,43 @@ template <class RNG, class F> bool newton_mh(RNG& g, F lg, vec& x) {
 	return true;
 }
 
+// the prior precision Qb and linear term hb of the dyn_b0 intercept path: N(b0_mean, b0_var) in the first period, then a
+// random walk with variance sig_b^2 per unit of gap
+inline void b0_walk_prior(const cdata& D, const cprior& P, const cstate& S, mat& Qb, vec& hb) {
+	const int T = D.T;
+	Qb.zeros(T, T);
+	hb.zeros(T);
+	Qb(0, 0) = 1.0 / P.b0_var;
+	hb(0) = P.b0_mean / P.b0_var;
+	const double sb2 = S.sig_b * S.sig_b;
+	for (int t = 1; t < T; t++) {
+		const double w = 1.0 / (sb2 * D.gap[t - 1]);
+		Qb(t - 1, t - 1) += w;
+		Qb(t, t) += w;
+		Qb(t - 1, t) -= w;
+		Qb(t, t - 1) -= w;
+	}
+}
+
+// the shared factor of each pair i < j (column j outer) of one period with nrow rows: f = ((A_ij - B_ij) + sgr (A_ji -
+// B_ji)) / v / prec + sdf e, e standard normal, put in out_ij and sgr f in out_ji (added to them with kAdd)
+template <bool kAdd, class RNG>
+inline void pair_factor(RNG& g, int nrow, int ncol, const double* A, const double* B, double sgr, double v, double prec,
+                        double sdf, double* out) {
+	for (int j = 0; j < ncol; j++)
+		for (int i = 0; i < j; i++) {
+			const size_t ij = (size_t) j * nrow + i, ji = (size_t) i * nrow + j;
+			const double f = ((A[ij] - B[ij]) + sgr * (A[ji] - B[ji])) / v / prec + sdf * g.norm();
+			if constexpr (kAdd) {
+				out[ij] += f;
+				out[ji] += sgr * f;
+			} else {
+				out[ij] = f;
+				out[ji] = sgr * f;
+			}
+		}
+}
+
 template <class RNG> void step_actor_move(const cdata& D, const cprior& P, cstate& S, cwork& W, RNG& g, int threads) {
 	const int n = D.nr, nc = D.nc, T = D.T, R = D.R1;
 	const size_t ncell = D.ncell;
@@ -2426,18 +2414,9 @@ template <class RNG> void step_actor_move(const cdata& D, const cprior& P, cstat
 	W.sc_off.assign(ncell * T, 0.0);
 	if (rho != 0.0) {
 		const double prec = 1.0 / std::fabs(rho) + 2.0 / (sdc * sdc), sdf = 1.0 / std::sqrt(prec);
-		for (int t = 0; t < T; t++) {
-			const double* Z = S.Z.slice(t).memptr();
-			const double* EZ = W.EZ.slice(t).memptr();
-			double* off = W.sc_off.data() + (size_t) t * ncell;
-			for (int j = 0; j < n; j++)
-				for (int i = 0; i < j; i++) {
-					const size_t ij = (size_t) j * n + i, ji = (size_t) i * n + j;
-					const double f = ((Z[ij] - EZ[ij]) + sgr * (Z[ji] - EZ[ji])) / (sdc * sdc) / prec + sdf * g.norm();
-					off[ij] = f;
-					off[ji] = sgr * f;
-				}
-		}
+		for (int t = 0; t < T; t++)
+			pair_factor<false>(g, n, n, S.Z.slice(t).memptr(), W.EZ.slice(t).memptr(), sgr, sdc * sdc, prec, sdf,
+			                   W.sc_off.data() + (size_t) t * ncell);
 	}
 	double* EZa = W.EZ.memptr();
 	double* UVa = W.UVm.memptr();
@@ -2600,12 +2579,7 @@ template <class RNG> void step_actor_move(const cdata& D, const cprior& P, cstat
 	};
 	auto perm = [&](int m) {
 		std::vector<int> ord(m);
-		for (int i = 0; i < m; i++) ord[i] = i;
-		for (int i = m - 1; i > 0; i--) {
-			int j = (int) std::floor(g.unif() * (i + 1));
-			if (j > i) j = i;
-			std::swap(ord[i], ord[j]);
-		}
+		shuffle_order(g, ord);
 		return ord;
 	};
 	const int nmax = std::max(n, nc);
@@ -2723,18 +2697,9 @@ template <class RNG> void step_actor_move(const cdata& D, const cprior& P, cstat
 	// the intercept path of moving effects (dyn_b0) by one Newton-proposal step under its random walk,
 	// with the latent array integrated out given the factor
 	if (D.dyn_b0 && lev && !two) {
-		mat Qb(T, T, arma::fill::zeros);
-		vec hb(T, arma::fill::zeros);
-		Qb(0, 0) = 1.0 / P.b0_var;
-		hb(0) = P.b0_mean / P.b0_var;
-		const double sb2 = S.sig_b * S.sig_b;
-		for (int t = 1; t < T; t++) {
-			const double w = 1.0 / (sb2 * D.gap[t - 1]);
-			Qb(t - 1, t - 1) += w;
-			Qb(t, t) += w;
-			Qb(t - 1, t) -= w;
-			Qb(t, t - 1) -= w;
-		}
+		mat Qb;
+		vec hb;
+		b0_walk_prior(D, P, S, Qb, hb);
 		std::vector<std::vector<double>> pb(T), bl(T), bg(T), bh(T);
 		std::vector<std::vector<signed char>> ps(T);
 		for (int t = 0; t < T; t++) {
@@ -2997,6 +2962,52 @@ template <class RNG> void draw_b0_path(const cdata& D, const cprior& P, cstate& 
 	}
 }
 
+// the covariance recursion of a forward filter shared by every actor: transitions Fs, Qs into period t, first covariance
+// P1, observation matrix Hm; gain(Pp, t, K) sets the gain K of period t from the predicted covariance Pp. Fills the
+// filtered covariances Pf and the gains Kg
+template <class Gain>
+inline void ffbs_cov(const mat& P1, const std::vector<mat>& Fs, const std::vector<mat>& Qs, const mat& Hm, const Gain& gain,
+                     std::vector<mat>& Pf, std::vector<mat>& Kg) {
+	const int T = (int) Fs.size();
+	mat Pp = P1;
+	for (int t = 0; t < T; t++) {
+		if (t > 0) Pp = Fs[t] * Pf[t - 1] * Fs[t].t() + Qs[t];
+		gain(Pp, t, Kg[t]);
+		Pf[t] = Pp - Kg[t] * Hm * Pp;
+		Pf[t] = 0.5 * (Pf[t] + Pf[t].t());
+	}
+}
+
+// the smoother gains Jb and the Cholesky factors Lc of the backward draws, from the filtered covariances Pf and the
+// transitions Fs, Qs; inv(Pn) inverts the predicted covariance of the next period
+template <class Inv>
+inline void ffbs_gains(const std::vector<mat>& Pf, const std::vector<mat>& Fs, const std::vector<mat>& Qs, const Inv& inv,
+                       std::vector<mat>& Jb, std::vector<mat>& Lc) {
+	const int T = (int) Pf.size();
+	for (int t = 0; t < T - 1; t++) {
+		const mat Pn = Fs[t + 1] * Pf[t] * Fs[t + 1].t() + Qs[t + 1];
+		Jb[t] = Pf[t] * Fs[t + 1].t() * inv(Pn);
+		mat Cc = Pf[t] - Jb[t] * Fs[t + 1] * Pf[t];
+		chol_psd(0.5 * (Cc + Cc.t()), Lc[t]);
+	}
+	chol_psd(Pf[T - 1], Lc[T - 1]);
+}
+
+// one backward draw of a k-dimensional state path from the filtered means mf: keep(t, st) takes the state of each
+// period from the last to the first; returns the state of the first period
+template <class RNG, class Keep>
+inline vec ffbs_draw(RNG& g, int k, const std::vector<vec>& mf, const std::vector<mat>& Fs, const std::vector<mat>& Jb,
+                     const std::vector<mat>& Lc, const Keep& keep) {
+	const int T = (int) mf.size();
+	vec st = mf[T - 1] + Lc[T - 1] * rnormv(g, k);
+	keep(T - 1, st);
+	for (int t = T - 2; t >= 0; t--) {
+		st = mf[t] + Jb[t] * (st - Fs[t + 1] * mf[t]) + Lc[t] * rnormv(g, k);
+		keep(t, st);
+	}
+	return st;
+}
+
 // the effects of one margin, independent over actors: one FFBS draw per actor of (level, deviation)
 // observed by O(i, t) with variance ov; levels into lev, deviations into dev
 template <class RNG> void ffbs_lev_dev(const mat& O, double ov, double v_lev, double rab, double q, const vec& fv, const vec& qv,
@@ -3015,21 +3026,11 @@ template <class RNG> void ffbs_lev_dev(const mat& O, double ov, double v_lev, do
 	P1(0, 0) = v_lev;
 	P1(1, 1) = q / (1.0 - rab * rab);
 	std::vector<mat> Pf(T), Kg(T), Jb(T), Lc(T);
-	mat Pp = P1;
-	for (int t = 0; t < T; t++) {
-		if (t > 0) Pp = Fs[t] * Pf[t - 1] * Fs[t].t() + Qs[t];
+	ffbs_cov(P1, Fs, Qs, Hm, [&](const mat& Pp, int, mat& K) {
 		const double Sm = arma::as_scalar(Hm * Pp * Hm.t()) + ov;
-		Kg[t] = Pp * Hm.t() / Sm;
-		Pf[t] = Pp - Kg[t] * Hm * Pp;
-		Pf[t] = 0.5 * (Pf[t] + Pf[t].t());
-	}
-	for (int t = 0; t < T - 1; t++) {
-		const mat Pn = Fs[t + 1] * Pf[t] * Fs[t + 1].t() + Qs[t + 1];
-		Jb[t] = Pf[t] * Fs[t + 1].t() * inv_spd(Pn);
-		mat Cc = Pf[t] - Jb[t] * Fs[t + 1] * Pf[t];
-		chol_psd(0.5 * (Cc + Cc.t()), Lc[t]);
-	}
-	chol_psd(Pf[T - 1], Lc[T - 1]);
+		K = Pp * Hm.t() / Sm;
+	}, Pf, Kg);
+	ffbs_gains(Pf, Fs, Qs, [](const mat& Pn) { return inv_spd(Pn); }, Jb, Lc);
 	lev.set_size(n);
 	dev.set_size(n, T);
 	std::vector<vec> mf(T);
@@ -3039,12 +3040,7 @@ template <class RNG> void ffbs_lev_dev(const mat& O, double ov, double v_lev, do
 			if (t > 0) mp = Fs[t] * mf[t - 1];
 			mf[t] = mp + Kg[t] * (O(i, t) - mp(0) - mp(1));
 		}
-		vec st = mf[T - 1] + Lc[T - 1] * rnormv(g, 2);
-		dev(i, T - 1) = st(1);
-		for (int t = T - 2; t >= 0; t--) {
-			st = mf[t] + Jb[t] * (st - Fs[t + 1] * mf[t]) + Lc[t] * rnormv(g, 2);
-			dev(i, t) = st(1);
-		}
+		const vec st = ffbs_draw(g, 2, mf, Fs, Jb, Lc, [&](int t, const vec& x) { dev(i, t) = x(1); });
 		lev(i) = st(0);
 	}
 }
@@ -3056,10 +3052,55 @@ inline void set_means(vec& x, mat& dx, double ml, const arma::rowvec& md) {
 	dx.each_row() += md;
 }
 
+// row and column totals of Z - UV - x beta per period (static coefficients), from the totals of Z - UV
+inline void ab_totals(const cdata& D, const cstate& S, const cwork& W, mat& R0, mat& C0) {
+	const int T = D.T, nx = (int) D.xk.size();
+	R0 = W.RS;
+	C0 = W.CS;
+	for (int t = 0; t < T; t++)
+		for (int q = 0; q < nx; q++) {
+			const int k = D.xk[q];
+			R0.col(t) -= S.beta(k) * D.Xr3.slice(t).col(k);
+			C0.col(t) -= S.beta(k) * D.Xc3.slice(t).col(k);
+		}
+}
+
+// the part of the predictor shared by every cell of a period: the intercept path drawn from the residual's grand
+// means y (observation variance ov), zero with a moving intercept (a coefficient path, out of the totals; the effects
+// are centred), else the effects' means that means() draws
+template <class RNG, class Means>
+inline vec ab_shared_part(const cdata& D, const cprior& P, cstate& S, const vec& y, const vec& ov, RNG& g, const Means& means) {
+	if (D.dyn_b0) {
+		draw_b0_path(D, P, S, y, ov, g);
+		return S.b0;
+	}
+	if (D.dyn_icpt) return vec(D.T, arma::fill::zeros);
+	return means();
+}
+
+// the static coefficients other than the intercept (with moving coefficients, the static slices sk) from their
+// conditional: fill(xs, ns, Gm, h) forms the data precision Gm and the linear term h, prior() gives the prior precision;
+// totals() then refreshes the margins' totals
+template <class RNG, class Fill, class Prior, class Totals>
+inline void draw_static_x(const cdata& D, cstate& S, RNG& g, const Fill& fill, const Prior& prior, const Totals& totals) {
+	const std::vector<int>& xs = D.nd > 0 ? D.sk : D.xk;
+	const int ns = (int) xs.size();
+	if (ns == 0) return;
+	mat Gm(ns, ns);
+	vec h(ns, arma::fill::zeros);
+	fill(xs, ns, Gm, h);
+	const mat& Pr = prior();
+	mat Pb = 0.5 * (Gm + Pr + (Gm + Pr).t());
+	vec bx;
+	draw_mvn(g, Pb, h, bx);
+	for (int q = 0; q < ns; q++) S.beta(xs[q]) = bx(q);
+	totals();
+}
+
 // one-mode directed: the intercept path (or the effects' means), the static coefficients, then
 // each actor's levels and deviations by FFBS; centring by the mean over actors is exact
 template <class RNG> void step_dyn_ab(const cdata& D, const cprior& P, cstate& S, cwork& W, RNG& g) {
-	const int n = D.nr, T = D.T, nx = (int) D.xk.size();
+	const int n = D.nr, T = D.T;
 	const double nn = n;
 	double td, to;
 	ise2(S.s2, S.rho, td, to);
@@ -3080,16 +3121,7 @@ template <class RNG> void step_dyn_ab(const cdata& D, const cprior& P, cstate& S
 	vec fv, qv;
 	ab_trans(D, S.rho_ab, fv, qv);
 	// row and column totals of Z - UV - x beta (static coefficients)
-	auto totals = [&](mat& R0, mat& C0) {
-		R0 = W.RS;
-		C0 = W.CS;
-		for (int t = 0; t < T; t++)
-			for (int q = 0; q < nx; q++) {
-				const int k = D.xk[q];
-				R0.col(t) -= S.beta(k) * D.Xr3.slice(t).col(k);
-				C0.col(t) -= S.beta(k) * D.Xc3.slice(t).col(k);
-			}
-	};
+	auto totals = [&](mat& R0, mat& C0) { ab_totals(D, S, W, R0, C0); };
 	mat R0, C0;
 	totals(R0, C0);
 	// the part of the predictor shared by every cell of a period (intercept path or effects' means),
@@ -3099,30 +3131,21 @@ template <class RNG> void step_dyn_ab(const cdata& D, const cprior& P, cstate& S
 		y(t) = arma::accu(R0.col(t)) / (nn * nn);
 		ovm(t) = s2_at(D, S, t) * (1.0 + rht(t)) / (nn * nn);
 	}
-	vec m, ml(2, arma::fill::zeros);
+	vec ml(2, arma::fill::zeros);
 	mat md(2, T, arma::fill::zeros);
-	if (D.dyn_b0) {
-		draw_b0_path(D, P, S, y, ovm, g);
-		m = S.b0;
-	} else if (D.dyn_icpt) {
-		// the intercept is a moving coefficient (step_beta_paths), out of the totals; effects are centred
-		m.zeros(T);
-	} else {
+	const vec m = ab_shared_part(D, P, S, y, ovm, g, [&]() {
 		mat L0 = S.Sab / nn;
 		if (!ra) L0.row(0).zeros(), L0.col(0).zeros();
 		if (!ca) L0.row(1).zeros(), L0.col(1).zeros();
 		const double qm = S.sig_ab * S.sig_ab / nn;
-		m = draw_effect_means(y, ovm, 1.0, 1.0, L0, ra ? qm : 0.0, ca ? qm : 0.0, S.rho_ab, fv, qv, act, g, ml, md);
+		vec me = draw_effect_means(y, ovm, 1.0, 1.0, L0, ra ? qm : 0.0, ca ? qm : 0.0, S.rho_ab, fv, qv, act, g, ml, md);
 		set_means(S.a, S.da, ml(0), md.row(0));
 		set_means(S.b, S.db, ml(1), md.row(1));
 		refresh_eff(D, S);
-	}
+		return me;
+	});
 	// static coefficients other than the intercept (with moving coefficients, the static slices sk)
-	const std::vector<int>& xs = D.nd > 0 ? D.sk : D.xk;
-	const int ns = (int) xs.size();
-	if (ns > 0) {
-		mat Gm(ns, ns);
-		vec h(ns, arma::fill::zeros);
+	draw_static_x(D, S, g, [&](const std::vector<int>& xs, int ns, mat& Gm, vec& h) {
 		if (D.dyn_rho) {
 			Gm.zeros();
 			for (int t = 0; t < T; t++) {
@@ -3151,12 +3174,7 @@ template <class RNG> void step_dyn_ab(const cdata& D, const cprior& P, cstate& S
 			}
 			h(q) = D.dyn_rho ? hq : c2 * hq + cx * hqt;
 		}
-		mat Pb = 0.5 * (Gm + P.iV0x + (Gm + P.iV0x).t());
-		vec bx;
-		draw_mvn(g, Pb, h, bx);
-		for (int q = 0; q < ns; q++) S.beta(xs[q]) = bx(q);
-		totals(R0, C0);
-	}
+	}, [&]() -> const mat& { return P.iV0x; }, [&]() { totals(R0, C0); });
 	// effects: per-period observation of (a_it, b_it) from the whitened totals, covariance Rn = Se / n
 	// and o = Rn iS (K1, K2)' (one value for all periods without dyn_rho)
 	std::vector<mat> Rn(T), Mo(T);
@@ -3195,21 +3213,11 @@ template <class RNG> void step_dyn_ab(const cdata& D, const cprior& P, cstate& S
 	if (!ca) P1.row(1).zeros(), P1.col(1).zeros(), P1(3, 3) = 0.0;
 	// shared covariance recursion
 	std::vector<mat> Pf(T), Kg(T), Jb(T), Lc(T);
-	mat Pp = P1;
-	for (int t = 0; t < T; t++) {
-		if (t > 0) Pp = Fs[t] * Pf[t - 1] * Fs[t].t() + Qs[t];
+	ffbs_cov(P1, Fs, Qs, Hm, [&](const mat& Pp, int t, mat& K) {
 		const mat Sm = Hm * Pp * Hm.t() + Rn[t];
-		Kg[t] = Pp * Hm.t() * inv_spd(Sm);
-		Pf[t] = Pp - Kg[t] * Hm * Pp;
-		Pf[t] = 0.5 * (Pf[t] + Pf[t].t());
-	}
-	for (int t = 0; t < T - 1; t++) {
-		const mat Pn = Fs[t + 1] * Pf[t] * Fs[t + 1].t() + Qs[t + 1];
-		Jb[t] = Pf[t] * Fs[t + 1].t() * inv_act(Pn, act);
-		mat Cc = Pf[t] - Jb[t] * Fs[t + 1] * Pf[t];
-		chol_psd(0.5 * (Cc + Cc.t()), Lc[t]);
-	}
-	chol_psd(Pf[T - 1], Lc[T - 1]);
+		K = Pp * Hm.t() * inv_spd(Sm);
+	}, Pf, Kg);
+	ffbs_gains(Pf, Fs, Qs, [&](const mat& Pn) { return inv_act(Pn, act); }, Jb, Lc);
 	mat lev(n, 2), dev_a(n, T), dev_b(n, T);
 	std::vector<vec> mf(T);
 	for (int i = 0; i < n; i++) {
@@ -3223,14 +3231,10 @@ template <class RNG> void step_dyn_ab(const cdata& D, const cprior& P, cstate& S
 			const vec o = Mo[t] * K;
 			mf[t] = mp + Kg[t] * (o - Hm * mp);
 		}
-		vec st = mf[T - 1] + Lc[T - 1] * rnormv(g, 4);
-		dev_a(i, T - 1) = st(2);
-		dev_b(i, T - 1) = st(3);
-		for (int t = T - 2; t >= 0; t--) {
-			st = mf[t] + Jb[t] * (st - Fs[t + 1] * mf[t]) + Lc[t] * rnormv(g, 4);
-			dev_a(i, t) = st(2);
-			dev_b(i, t) = st(3);
-		}
+		const vec st = ffbs_draw(g, 4, mf, Fs, Jb, Lc, [&](int t, const vec& x) {
+			dev_a(i, t) = x(2);
+			dev_b(i, t) = x(3);
+		});
 		lev(i, 0) = st(0);
 		lev(i, 1) = st(1);
 	}
@@ -3247,56 +3251,59 @@ template <class RNG> void step_dyn_ab(const cdata& D, const cprior& P, cstate& S
 	refresh_eff(D, S);
 }
 
+// two-mode: the effects of one margin by FFBS, actor i observed by its totals Tot(i, t) / nother less the shared part
+// m_t (variance s2 / nother), then put on the means (ml, md); zero when the margin is switched off (on = false)
+template <class RNG> inline void two_margin_lev_dev(bool on, const mat& Tot, double nother, const vec& m, double s2,
+                                                    double v_lev, double rab, double q, const vec& fv, const vec& qv, RNG& g,
+                                                    vec& x, mat& dx, double ml, const arma::rowvec& md) {
+	if (!on) {
+		x.zeros();
+		dx.zeros();
+		return;
+	}
+	mat O = Tot / nother;
+	O.each_row() -= m.t();
+	vec lev;
+	mat dev;
+	ffbs_lev_dev(O, s2 / nother, v_lev, rab, q, fv, qv, g, lev, dev);
+	x = lev;
+	dx = dev;
+	set_means(x, dx, ml, md);
+}
+
 // two-mode: given the shared part m_t, centred row and column effects are independent; row actor i
 // observed by R_it / nc - m_t (variance s2 / nc), column actor j by C_jt / nr - m_t (s2 / nr)
 template <class RNG> void step_dyn_ab_two(const cdata& D, const cprior& P, cstate& S, cwork& W, RNG& g) {
-	const int nr = D.nr, nc = D.nc, T = D.T, nx = (int) D.xk.size();
+	const int nr = D.nr, nc = D.nc, T = D.T;
 	const double s2 = S.s2, N = (double) nr * nc;
 	const bool ra = D.rvar, ca = D.cvar;
 	// the deviations' transitions over the gaps
 	vec fv, qv;
 	ab_trans(D, S.rho_ab, fv, qv);
-	auto totals = [&](mat& R0, mat& C0) {
-		R0 = W.RS;
-		C0 = W.CS;
-		for (int t = 0; t < T; t++)
-			for (int q = 0; q < nx; q++) {
-				const int k = D.xk[q];
-				R0.col(t) -= S.beta(k) * D.Xr3.slice(t).col(k);
-				C0.col(t) -= S.beta(k) * D.Xc3.slice(t).col(k);
-			}
-	};
+	auto totals = [&](mat& R0, mat& C0) { ab_totals(D, S, W, R0, C0); };
 	mat R0, C0;
 	totals(R0, C0);
 	// intercept path or the effects' means, from the residual's grand mean (variance s2 / (nr nc))
 	vec y(T);
 	for (int t = 0; t < T; t++) y(t) = arma::accu(R0.col(t)) / N;
-	vec m, ml(2, arma::fill::zeros);
+	vec ml(2, arma::fill::zeros);
 	mat md(2, T, arma::fill::zeros);
 	vec ovv(T);
 	ovv.fill(s2 / N);
-	if (D.dyn_b0) {
-		draw_b0_path(D, P, S, y, ovv, g);
-		m = S.b0;
-	} else if (D.dyn_icpt) {
-		m.zeros(T);
-	} else {
+	const vec m = ab_shared_part(D, P, S, y, ovv, g, [&]() {
 		mat L0(2, 2, arma::fill::zeros);
 		L0(0, 0) = ra ? S.Sab(0, 0) / nr : 0.0;
 		L0(1, 1) = ca ? S.Sab(1, 1) / nc : 0.0;
 		const double q = S.sig_ab * S.sig_ab;
-		m = draw_effect_means(y, ovv, 1.0, 1.0, L0, ra ? q / nr : 0.0, ca ? q / nc : 0.0, S.rho_ab, fv, qv, ab_active(ra, ca), g, ml,
-			md);
+		vec me = draw_effect_means(y, ovv, 1.0, 1.0, L0, ra ? q / nr : 0.0, ca ? q / nc : 0.0, S.rho_ab, fv, qv, ab_active(ra, ca), g,
+			ml, md);
 		set_means(S.a, S.da, ml(0), md.row(0));
 		set_means(S.b, S.db, ml(1), md.row(1));
 		refresh_eff(D, S);
-	}
+		return me;
+	});
 	// static coefficients other than the intercept (prior N(0, g_k s2) on two-mode panels)
-	const std::vector<int>& xs = D.nd > 0 ? D.sk : D.xk;
-	const int ns = (int) xs.size();
-	if (ns > 0) {
-		mat Gm(ns, ns);
-		vec h(ns, arma::fill::zeros);
+	draw_static_x(D, S, g, [&](const std::vector<int>& xs, int ns, mat& Gm, vec& h) {
 		for (int q = 0; q < ns; q++)
 			for (int r = 0; r < ns; r++) Gm(q, r) = D.XX(xs[q], xs[r]) / s2;
 		for (int q = 0; q < ns; q++) {
@@ -3307,39 +3314,11 @@ template <class RNG> void step_dyn_ab_two(const cdata& D, const cprior& P, cstat
 					arma::dot(S.Beff.col(t), D.Xc3.slice(t).col(k));
 			h(q) = hq / s2;
 		}
-		const mat Pr = P.beta_s2 ? mat(P.iV0x / s2) : P.iV0x;
-		mat Pb = 0.5 * (Gm + Pr + (Gm + Pr).t());
-		vec bx;
-		draw_mvn(g, Pb, h, bx);
-		for (int q = 0; q < ns; q++) S.beta(xs[q]) = bx(q);
-		totals(R0, C0);
-	}
+	}, [&]() { return beta_prior_prec(P, P.iV0x, s2); }, [&]() { totals(R0, C0); });
 	// rows, then columns
 	const double rab = S.rho_ab, q = S.sig_ab * S.sig_ab;
-	vec lev;
-	mat dev;
-	if (ra) {
-		mat O = R0 / (double) nc;
-		O.each_row() -= m.t();
-		ffbs_lev_dev(O, s2 / nc, S.Sab(0, 0), rab, q, fv, qv, g, lev, dev);
-		S.a = lev;
-		S.da = dev;
-		set_means(S.a, S.da, ml(0), md.row(0));
-	} else {
-		S.a.zeros();
-		S.da.zeros();
-	}
-	if (ca) {
-		mat O = C0 / (double) nr;
-		O.each_row() -= m.t();
-		ffbs_lev_dev(O, s2 / nr, S.Sab(1, 1), rab, q, fv, qv, g, lev, dev);
-		S.b = lev;
-		S.db = dev;
-		set_means(S.b, S.db, ml(1), md.row(1));
-	} else {
-		S.b.zeros();
-		S.db.zeros();
-	}
+	two_margin_lev_dev(ra, R0, (double) nc, m, s2, S.Sab(0, 0), rab, q, fv, qv, g, S.a, S.da, ml(0), md.row(0));
+	two_margin_lev_dev(ca, C0, (double) nr, m, s2, S.Sab(1, 1), rab, q, fv, qv, g, S.b, S.db, ml(1), md.row(1));
 	refresh_eff(D, S);
 }
 
@@ -3636,18 +3615,9 @@ template <class RNG> void step_cov_ridge(const cdata& D, const cprior& P, cstate
 	}
 	// the dyn_b0 intercept path, less rb0 times the steps: its random walk
 	if (D.rb0_kind == 1) {
-		mat Qb(T, T, arma::fill::zeros);
-		vec h(T, arma::fill::zeros);
-		Qb(0, 0) = 1.0 / P.b0_var;
-		h(0) = P.b0_mean / P.b0_var;
-		const double q = S.sig_b * S.sig_b;
-		for (int t = 1; t < T; t++) {
-			const double w = 1.0 / (q * D.gap[t - 1]);
-			Qb(t, t) += w;
-			Qb(t - 1, t - 1) += w;
-			Qb(t, t - 1) -= w;
-			Qb(t - 1, t) -= w;
-		}
+		mat Qb;
+		vec h;
+		b0_walk_prior(D, P, S, Qb, h);
 		Q += D.rb0.t() * Qb * D.rb0;
 		C += D.rb0.t() * (Qb * S.b0 - h);
 	}
@@ -3702,25 +3672,7 @@ void pass_e3(const cdata& D, cstate& S, cwork& W, int threads) {
 	core_for(nc, threads, [&](int j) {
 		for (int t = 0; t < D.T; t++) {
 			const size_t cj = (size_t) j * nr;
-			const double* __restrict Zj = S.Z.slice(t).memptr() + cj;
-			double* __restrict Ej = W.E3.slice(t).memptr() + cj;
-			const double* __restrict at = S.Aeff.colptr(t);
-			const double bj = S.Beff(j, t) + (D.dyn_ab ? S.b0(t) : 0.0);
-			for (int i = 0; i < nr; i++) Ej[i] = Zj[i] - at[i] - bj;
-			for (int k = 0; k < D.p; k++) {
-				if (D.dyn_ab && D.one[k]) continue;
-				const double bk = S.beta(k);
-				if (D.one[k]) {
-					for (int i = 0; i < nr; i++) Ej[i] -= bk;
-				} else {
-					const double* __restrict xk = D.xp(t, k) + cj;
-					for (int i = 0; i < nr; i++) Ej[i] -= bk * xk[i];
-				}
-			}
-			if (D.has_off) {
-				const double* __restrict oj = S.OFF.slice(t).memptr() + cj;
-				for (int i = 0; i < nr; i++) Ej[i] -= oj[i];
-			}
+			resid_col<false>(D, S, j, t, nr, W.E3.slice(t).memptr() + cj);
 		}
 	});
 }
@@ -3936,6 +3888,29 @@ template <class RNG> void step_pos_dyn_one(const cdata& D, const cprior& P, csta
 	if (D.uvkind == 1) draw_lam(D, P, S, fa, qa, g);
 }
 
+// two-mode: the paths of the rows of one side given the other (vside false: U, n rows of rank R; true: V), one row at a
+// time: an FFBS draw (ar1) or kind_path(); a path outside the box is not taken (ar1) and sets the rail flag
+template <class RNG>
+inline void two_side_paths(const cdata& D, const cprior& P, cstate& S, RNG& g, bool vside, int n, int R, const vec& fa,
+                           const vec& qa, const std::vector<mat>& Lam, const std::vector<mat>& EW, double s2, mat& h,
+                           mat& path) {
+	const int T = D.T;
+	arma::cube& Xd = vside ? S.Vd : S.Ud;
+	h.set_size(R, T);
+	mat cur(R, T);
+	for (int i = 0; i < n; i++) {
+		for (int t = 0; t < T; t++) h.col(t) = EW[t].row(i).t() / s2;
+		if (D.uvkind == 0) {
+			ffbs_path(g, fa, qa, S.w_uv, Lam, h, path);
+			if (!in_box(path, P.box)) { S.uv_rail_now = true; continue; }
+		} else {
+			for (int t = 0; t < T; t++) cur.col(t) = Xd.slice(t).row(i).t();
+			if (!kind_path(D, P, S, vside, i, fa, qa, S.w_uv, Lam, h, cur, path, g)) continue;
+		}
+		for (int t = 0; t < T; t++) Xd.slice(t).row(i) = path.col(t).t();
+	}
+}
+
 // two-mode: rows of U_t given V_t G' (paths), rows of V_t given U_t G, then vec(G) (cut at G_cap)
 template <class RNG> void step_pos_dyn_two(const cdata& D, const cprior& P, cstate& S, cwork& W, RNG& g, int threads) {
 	const int nr = D.nr, nc = D.nc, R1 = D.R1, R2 = D.R2, T = D.T;
@@ -3975,19 +3950,7 @@ template <class RNG> void step_pos_dyn_two(const cdata& D, const cprior& P, csta
 			W.E3 -= S.beta(k0) - b0;
 		} else S.uv_rail_now = true;
 	} else {
-		h.set_size(R1, T);
-		mat cur(R1, T);
-		for (int i = 0; i < nr; i++) {
-			for (int t = 0; t < T; t++) h.col(t) = EW[t].row(i).t() / s2;
-			if (D.uvkind == 0) {
-				ffbs_path(g, fa, qa, S.w_uv, Lam, h, path);
-				if (!in_box(path, P.box)) { S.uv_rail_now = true; continue; }
-			} else {
-				for (int t = 0; t < T; t++) cur.col(t) = S.Ud.slice(t).row(i).t();
-				if (!kind_path(D, P, S, false, i, fa, qa, S.w_uv, Lam, h, cur, path, g)) continue;
-			}
-			for (int t = 0; t < T; t++) S.Ud.slice(t).row(i) = path.col(t).t();
-		}
+		two_side_paths(D, P, S, g, false, nr, R1, fa, qa, Lam, EW, s2, h, path);
 	}
 	std::vector<mat> EtU(T);
 	for (int t = 0; t < T; t++) {
@@ -3996,19 +3959,7 @@ template <class RNG> void step_pos_dyn_two(const cdata& D, const cprior& P, csta
 		EW[t] = EtU[t] * S.G;
 		Lam[t] = Wu.t() * Wu / s2;
 	}
-	h.set_size(R2, T);
-	mat curv(R2, T);
-	for (int j = 0; j < nc; j++) {
-		for (int t = 0; t < T; t++) h.col(t) = EW[t].row(j).t() / s2;
-		if (D.uvkind == 0) {
-			ffbs_path(g, fa, qa, S.w_uv, Lam, h, path);
-			if (!in_box(path, P.box)) { S.uv_rail_now = true; continue; }
-		} else {
-			for (int t = 0; t < T; t++) curv.col(t) = S.Vd.slice(t).row(j).t();
-			if (!kind_path(D, P, S, true, j, fa, qa, S.w_uv, Lam, h, curv, path, g)) continue;
-		}
-		for (int t = 0; t < T; t++) S.Vd.slice(t).row(j) = path.col(t).t();
-	}
+	two_side_paths(D, P, S, g, true, nc, R2, fa, qa, Lam, EW, s2, h, path);
 	mat Pg = arma::eye(R1 * R2, R1 * R2) / P.wG;
 	vec hg(R1 * R2, arma::fill::zeros);
 	for (int t = 0; t < T; t++) {
@@ -4063,6 +4014,19 @@ inline void mirror_paths(const cdata& D, cstate& S) {
 		if (D.gap_unit ? (t % 2 == 0) : (D.tpar[t] == 0)) continue;
 		S.Ud.slice(t) *= -1.0;
 		S.Vd.slice(t) *= -1.0;
+	}
+}
+
+// the gauge move of the sign of rho_uv (with gaps of integer length): rho_uv -> -rho_uv with the paths mirrored, a
+// Metropolis step under the prior of rho_uv
+template <class RNG> inline void gauge_flip_rho_uv(const cdata& D, const cprior& P, cstate& S, RNG& g) {
+	if (P.gauge_moves && D.gap_int) {
+		const double r = S.rho_uv;
+		const double zo = (r - P.ruv_mean) / P.ruv_sd, zn = (-r - P.ruv_mean) / P.ruv_sd;
+		if (std::log(g.unif()) < -0.5 * zn * zn + 0.5 * zo * zo) {
+			S.rho_uv = -r;
+			mirror_paths(D, S);
+		}
 	}
 }
 
@@ -4198,6 +4162,34 @@ template <class RNG> void step_snap_flip(const cdata& D, const cprior& P, cstate
 	if (D.sym) S.del_v = S.del_u;
 }
 
+// rho_uv by slice sampling with w integrated out (inverse gamma of shape `ash` and rate rate(r), cut at wmax(r), the cut
+// probability enters; ldet(r) the log of the paths' density factors), then w, then the gauge move of the sign of rho_uv;
+// under the innovation prior the inverse gamma is on v = w (1 - r^2)
+template <class RNG, class Rate, class Ldet>
+inline void draw_rho_w_uv(const cdata& D, const cprior& P, cstate& S, RNG& g, double ash, double w_cap, const Rate& rate,
+                          const Ldet& ldet) {
+	auto wmax = [&](double r) { return std::min(w_cap, (P.sig_cap < inf_d) ? P.sig_cap * P.sig_cap / (1.0 - r * r) : inf_d); };
+	// the cut on the variance the inverse gamma is on
+	auto vmax = [&](double r) { return P.innov ? wmax(r) * (1.0 - r * r) : wmax(r); };
+	auto lf = [&](double r) {
+		const double z = (r - P.ruv_mean) / P.ruv_sd, b = rate(r), vm = vmax(r);
+		double v = -0.5 * z * z + ldet(r) - ash * std::log(b);
+		if (vm < inf_d) v += R::pgamma(1.0 / vm, ash, 1.0 / b, 0, 1);   // log P(tau >= 1 / vmax)
+		return v;
+	};
+	S.rho_uv = slice1(g, lf, S.rho_uv, 0.2, D.gap_int ? -0.99 : 0.0, 0.99);
+	{
+		const double vm = vmax(S.rho_uv);
+		if (vm < inf_d) {
+			S.cap_draws += 1;
+			if (R::pgamma(1.0 / vm, ash, 1.0 / rate(S.rho_uv), 0, 1) < std::log(0.5)) S.cap_hits += 1;
+		}
+		const double v = 1.0 / rgamma_low(g, ash, rate(S.rho_uv), (vm < inf_d) ? 1.0 / vm : 0.0);
+		S.w_uv = P.innov ? v / (1.0 - S.rho_uv * S.rho_uv) : v;
+	}
+	gauge_flip_rho_uv(D, P, S, g);
+}
+
 // kinds t and snap: rho_uv with w integrated out, then w, then the mirror rho -> -rho
 // and, under snap, the reset probability
 template <class RNG> void step_uv_hyper_kind(const cdata& D, const cprior& P, cstate& S, RNG& g) {
@@ -4237,32 +4229,7 @@ template <class RNG> void step_uv_hyper_kind(const cdata& D, const cprior& P, cs
 		const double om = 1.0 - r * r;
 		return P.innov ? 0.5 * ntot * std::log(om) - 0.5 * gap_ld(r) : -0.5 * gap_ld(r);
 	};
-	auto wmax = [&](double r) { return std::min(w_cap, (P.sig_cap < inf_d) ? P.sig_cap * P.sig_cap / (1.0 - r * r) : inf_d); };
-	auto vmax = [&](double r) { return P.innov ? wmax(r) * (1.0 - r * r) : wmax(r); };
-	auto lf = [&](double r) {
-		const double z = (r - P.ruv_mean) / P.ruv_sd, b = rate(r), vm = vmax(r);
-		double v = -0.5 * z * z + ldet(r) - ash * std::log(b);
-		if (vm < inf_d) v += R::pgamma(1.0 / vm, ash, 1.0 / b, 0, 1);
-		return v;
-	};
-	S.rho_uv = slice1(g, lf, S.rho_uv, 0.2, D.gap_int ? -0.99 : 0.0, 0.99);
-	{
-		const double vm = vmax(S.rho_uv);
-		if (vm < inf_d) {
-			S.cap_draws += 1;
-			if (R::pgamma(1.0 / vm, ash, 1.0 / rate(S.rho_uv), 0, 1) < std::log(0.5)) S.cap_hits += 1;
-		}
-		const double v = 1.0 / rgamma_low(g, ash, rate(S.rho_uv), (vm < inf_d) ? 1.0 / vm : 0.0);
-		S.w_uv = P.innov ? v / (1.0 - S.rho_uv * S.rho_uv) : v;
-	}
-	if (P.gauge_moves && D.gap_int) {
-		const double r = S.rho_uv;
-		const double zo = (r - P.ruv_mean) / P.ruv_sd, zn = (-r - P.ruv_mean) / P.ruv_sd;
-		if (std::log(g.unif()) < -0.5 * zn * zn + 0.5 * zo * zo) {
-			S.rho_uv = -r;
-			mirror_paths(D, S);
-		}
-	}
+	draw_rho_w_uv(D, P, S, g, ash, w_cap, rate, ldet);
 	if (D.uvkind == 2) step_pi_snap(D, P, S, g);
 }
 
@@ -4311,67 +4278,45 @@ template <class RNG> void step_uv_hyper(const cdata& D, const cprior& P, cstate&
 		if (!D.gap_unit) return P.innov ? 0.5 * M * (T * std::log(om) - gap_ld(r)) : -0.5 * M * gap_ld(r);
 		return P.innov ? 0.5 * M * std::log(om) : -0.5 * M * (T - 1) * std::log(om);
 	};
-	auto wmax = [&](double r) { return std::min(w_cap, (P.sig_cap < inf_d) ? P.sig_cap * P.sig_cap / (1.0 - r * r) : inf_d); };
-	// the cut on the variance the inverse gamma is on
-	auto vmax = [&](double r) { return P.innov ? wmax(r) * (1.0 - r * r) : wmax(r); };
-	auto lf = [&](double r) {
-		const double z = (r - P.ruv_mean) / P.ruv_sd, b = rate(r), vm = vmax(r);
-		double v = -0.5 * z * z + ldet(r) - ash * std::log(b);
-		if (vm < inf_d) v += R::pgamma(1.0 / vm, ash, 1.0 / b, 0, 1);   // log P(tau >= 1 / vmax)
-		return v;
-	};
-	S.rho_uv = slice1(g, lf, S.rho_uv, 0.2, D.gap_int ? -0.99 : 0.0, 0.99);
-	{
-		const double vm = vmax(S.rho_uv);
-		if (vm < inf_d) {
-			S.cap_draws += 1;
-			if (R::pgamma(1.0 / vm, ash, 1.0 / rate(S.rho_uv), 0, 1) < std::log(0.5)) S.cap_hits += 1;
-		}
-		const double v = 1.0 / rgamma_low(g, ash, rate(S.rho_uv), (vm < inf_d) ? 1.0 / vm : 0.0);
-		S.w_uv = P.innov ? v / (1.0 - S.rho_uv * S.rho_uv) : v;
-	}
-	if (P.gauge_moves && D.gap_int) {
-		const double r = S.rho_uv;
-		const double zo = (r - P.ruv_mean) / P.ruv_sd, zn = (-r - P.ruv_mean) / P.ruv_sd;
-		if (std::log(g.unif()) < -0.5 * zn * zn + 0.5 * zo * zo) {
-			S.rho_uv = -r;
-			mirror_paths(D, S);
-		}
-	}
+	draw_rho_w_uv(D, P, S, g, ash, w_cap, rate, ldet);
 }
 
 // non-centred draws of rho_uv, then w, for moving positions with the standardised innovations held,
 // then the latent array given the new paths
 
-// standardised innovations of one side's paths at persistence r and variance w; uv_colour inverts
-inline void uv_whiten(const cdata& D, const cprior& P, const cstate& S, bool vside, double r, double w, const arma::cube& X,
-	arma::cube& E) {
+// the rows of one side's paths at persistence r and variance w: body(i, f, q, w0) with the transitions of row i
+template <class F>
+inline void uv_ar_rows(const cdata& D, const cprior& P, const cstate& S, bool vside, double r, double w, int nrow, const F& body) {
 	vec fa, qa, f, q;
 	double w0;
 	ar_trans(D, r, w, fa, qa);
-	E.set_size(arma::size(X));
-	for (int i = 0; i < (int) X.n_rows; i++) {
+	for (int i = 0; i < nrow; i++) {
 		kind_trans(D, P, S, vside, i, fa, qa, w, f, q, w0);
+		body(i, f, q, w0);
+	}
+}
+
+// standardised innovations of one side's paths at persistence r and variance w; uv_colour inverts
+inline void uv_whiten(const cdata& D, const cprior& P, const cstate& S, bool vside, double r, double w, const arma::cube& X,
+	arma::cube& E) {
+	E.set_size(arma::size(X));
+	uv_ar_rows(D, P, S, vside, r, w, (int) X.n_rows, [&](int i, const vec& f, const vec& q, double w0) {
 		for (int k = 0; k < (int) X.n_cols; k++) {
 			E(i, k, 0) = X(i, k, 0) / std::sqrt(w0);
 			for (int t = 1; t < D.T; t++) E(i, k, t) = (X(i, k, t) - f(t) * X(i, k, t - 1)) / std::sqrt(q(t));
 		}
-	}
+	});
 }
 
 inline void uv_colour(const cdata& D, const cprior& P, const cstate& S, bool vside, double r, double w, const arma::cube& E,
 	arma::cube& X) {
-	vec fa, qa, f, q;
-	double w0;
-	ar_trans(D, r, w, fa, qa);
 	X.set_size(arma::size(E));
-	for (int i = 0; i < (int) E.n_rows; i++) {
-		kind_trans(D, P, S, vside, i, fa, qa, w, f, q, w0);
+	uv_ar_rows(D, P, S, vside, r, w, (int) E.n_rows, [&](int i, const vec& f, const vec& q, double w0) {
 		for (int k = 0; k < (int) E.n_cols; k++) {
 			X(i, k, 0) = std::sqrt(w0) * E(i, k, 0);
 			for (int t = 1; t < D.T; t++) X(i, k, t) = f(t) * X(i, k, t - 1) + std::sqrt(q(t)) * E(i, k, t);
 		}
-	}
+	});
 }
 
 // the product of each period, U_t V_t' (one-mode) or U_t G V_t' (two-mode)
@@ -4430,18 +4375,9 @@ template <class RNG> void nc_setup(const cdata& D, cstate& S, cwork& W, RNG& g, 
 		V.isd = 1.0 / std::sqrt(1.0 - k);
 		if (k > 0.0) {
 			const double prec = 1.0 / k + 2.0 / (1.0 - k), sdf = 1.0 / std::sqrt(prec);
-			for (int t = 0; t < T; t++) {
-				const double* E = W.E3.slice(t).memptr();
-				const double* p0 = V.P0.slice(t).memptr();
-				double* b = V.B.slice(t).memptr();
-				for (int j = 0; j < nc; j++)
-					for (int i = 0; i < j; i++) {
-						const size_t ij = (size_t) j * nr + i, ji = (size_t) i * nr + j;
-						const double f = ((E[ij] - p0[ij]) + sgr * (E[ji] - p0[ji])) / (1.0 - k) / prec + sdf * g.norm();
-						b[ij] += f;
-						b[ji] += sgr * f;
-					}
-			}
+			for (int t = 0; t < T; t++)
+				pair_factor<true>(g, nr, nc, W.E3.slice(t).memptr(), V.P0.slice(t).memptr(), sgr, 1.0 - k, prec, sdf,
+				                  V.B.slice(t).memptr());
 		}
 	} else if (fam != 3) {
 		V.iq = 1.0 / (2.0 * S.s2 * (1.0 - V.rho * V.rho));
@@ -4863,18 +4799,9 @@ template <class RNG> void step_uv_size_path(const cdata& D, const cprior& P, cst
 			arma::cube P0;
 			uv_prod_cube(D, S, S.Ud, S.Vd, P0);
 			const double prec = 1.0 / k + 2.0 / (1.0 - k), sdf = 1.0 / std::sqrt(prec);
-			for (int t = 0; t < D.T; t++) {
-				const double* E = W.E3.slice(t).memptr();
-				const double* p0 = P0.slice(t).memptr();
-				double* off = W.sc_off.data() + (size_t) t * D.ncell;
-				for (int j = 0; j < n; j++)
-					for (int i = 0; i < j; i++) {
-						const size_t ij = (size_t) j * n + i, ji = (size_t) i * n + j;
-						const double f = ((E[ij] - p0[ij]) + sgr * (E[ji] - p0[ji])) / (1.0 - k) / prec + sdf * g.norm();
-						off[ij] = f;
-						off[ji] = sgr * f;
-					}
-			}
+			for (int t = 0; t < D.T; t++)
+				pair_factor<false>(g, n, n, W.E3.slice(t).memptr(), P0.slice(t).memptr(), sgr, 1.0 - k, prec, sdf,
+				                   W.sc_off.data() + (size_t) t * D.ncell);
 		}
 	}
 	uv_size_draws(D, P, S, W, g, threads);
@@ -4933,13 +4860,9 @@ inline vec ar_reach(const vec& f, const vec& q, double w0) {
 // gradient in the paths mapped to the standardised innovations (the transpose of uv_colour)
 inline void uv_colour_grad(const cdata& D, const cprior& P, const cstate& S, bool vside, double r, double w, const arma::cube& GX,
 	arma::cube& GE) {
-	vec fa, qa, f, q;
-	double w0;
-	ar_trans(D, r, w, fa, qa);
 	GE.set_size(arma::size(GX));
 	const int T = D.T;
-	for (int i = 0; i < (int) GX.n_rows; i++) {
-		kind_trans(D, P, S, vside, i, fa, qa, w, f, q, w0);
+	uv_ar_rows(D, P, S, vside, r, w, (int) GX.n_rows, [&](int i, const vec& f, const vec& q, double w0) {
 		for (int k = 0; k < (int) GX.n_cols; k++) {
 			double a = GX(i, k, T - 1);
 			for (int t = T - 1; t >= 0; t--) {
@@ -4947,7 +4870,7 @@ inline void uv_colour_grad(const cdata& D, const cprior& P, const cstate& S, boo
 				GE(i, k, t) = (t == 0 ? std::sqrt(w0) : std::sqrt(q(t))) * a;
 			}
 		}
-	}
+	});
 }
 
 template <class RNG> void step_joint_hmc(const cdata& D, const cprior& P, cstate& S, cwork& W, RNG& g, int threads) {
@@ -4974,22 +4897,21 @@ template <class RNG> void step_joint_hmc(const cdata& D, const cprior& P, cstate
 	const bool coef = D.nd == 0 && D.pa < 0 && !D.xk.empty() && D.has_off == false;
 	const int nx = coef ? (int) D.xk.size() : 0;
 	const bool dab = D.dyn_ab;
-	// coefficient prior: iV0x around 0 with moving effects, else N(m0, iV0^-1) given the intercept
+	// coefficient prior: iV0x around 0 with moving effects, else N(0, iV0^-1) given the intercept
 	mat Lc;
 	vec mx(nx, arma::fill::zeros);
 	if (coef) {
 		mat Pc;
-		if (dab) Pc = P.beta_s2 ? mat(P.iV0x / S.s2) : P.iV0x;
+		if (dab) Pc = beta_prior_prec(P, P.iV0x, S.s2);
 		else {
-			const mat P0 = P.beta_s2 ? mat(P.iV0 / S.s2) : P.iV0;
+			const mat P0 = beta_prior_prec(P, P.iV0, S.s2);
 			const arma::uvec ix = arma::conv_to<arma::uvec>::from(D.xk);
 			std::vector<int> one;
 			for (int k = 0; k < D.p; k++) if (D.one[k]) one.push_back(k);
 			Pc = P0.submat(ix, ix);
-			mx = P.m0.elem(ix);
 			if (!one.empty()) {
 				const arma::uvec io = arma::conv_to<arma::uvec>::from(one);
-				mx -= arma::solve(0.5 * (Pc + Pc.t()), mat(P0.submat(ix, io)) * vec(S.beta.elem(io) - P.m0.elem(io)));
+				mx -= arma::solve(0.5 * (Pc + Pc.t()), mat(P0.submat(ix, io)) * vec(S.beta.elem(io)));
 			}
 		}
 		if (!chol_small(0.5 * (Pc + Pc.t()), Lc)) return;
@@ -5248,9 +5170,42 @@ template <class RNG> void step_joint_hmc(const cdata& D, const cprior& P, cstate
 	if (acc) pass_e3(D, S, W, threads);
 }
 
+// the log scale u of the split U e^u, V e^-u under the density exp(-(au e^2u - 2 bu e^u + av e^-2u - 2 bv e^-u) / 2), by a
+// slice step from 0 within the range that keeps both sides in the box (largest magnitudes mu_, mv_); 0 when the range
+// excludes 0 or the step gives no finite move
+template <class RNG> inline double gauge_scale_draw(RNG& g, double au, double bu, double av, double bv, double mu_, double mv_,
+                                                    double box) {
+	const double hi = box < inf_d && mu_ > 0.0 ? std::log(box / mu_) : inf_d;
+	const double lo = box < inf_d && mv_ > 0.0 ? std::log(mv_ / box) : -inf_d;
+	if (lo > 0.0 || hi < 0.0) return 0.0;
+	auto lg = [&](double u) {
+		const double e = std::exp(u), ie = 1.0 / e;
+		return -0.5 * (au * e * e - 2.0 * bu * e + av * ie * ie - 2.0 * bv * ie);
+	};
+	const double u = slice1(g, lg, 0.0, 0.25, lo, hi);
+	return std::isfinite(u) ? u : 0.0;
+}
+
 // split of directed moving positions: U_t -> U_t A, V_t -> V_t A^-T keeps every U_t V_t', so only
 // the paths' prior sees A; exact draws of the overall split, each period's split, column scales
 // and shears, a draw past the box keeping the state
+// the shear of the paths over periods t0..T-1: column l of U plus h times column k, column k of V less h times column
+// l; false, and nothing moved, when a path would leave the box
+inline bool shear_paths(cstate& S, int t0, int T, int k, int l, double h, double box) {
+	if (box < inf_d) {
+		double m = 0.0;
+		for (int t = t0; t < T; t++)
+			m = std::max(m, std::max(arma::abs(S.Ud.slice(t).col(l) + h * S.Ud.slice(t).col(k)).max(),
+				arma::abs(S.Vd.slice(t).col(k) - h * S.Vd.slice(t).col(l)).max()));
+		if (m > box) return false;
+	}
+	for (int t = t0; t < T; t++) {
+		S.Ud.slice(t).col(l) += h * S.Ud.slice(t).col(k);
+		S.Vd.slice(t).col(k) -= h * S.Vd.slice(t).col(l);
+	}
+	return true;
+}
+
 template <class RNG> void step_uv_split_dyn(const cdata& D, const cprior& P, cstate& S, RNG& g) {
 	const int T = D.T, R = D.R1, n = D.nr;
 	const double box = P.box;
@@ -5330,15 +5285,8 @@ template <class RNG> void step_uv_split_dyn(const cdata& D, const cprior& P, cst
 		per(S.Vd, Fv, Qv, t, av, bv);
 		if (!(au > 0.0) || !(av > 0.0)) continue;
 		const double mu_ = amax(S.Ud, t, t + 1, -1), mv_ = amax(S.Vd, t, t + 1, -1);
-		const double hi = box < inf_d && mu_ > 0.0 ? std::log(box / mu_) : inf_d;
-		const double lo = box < inf_d && mv_ > 0.0 ? std::log(mv_ / box) : -inf_d;
-		if (lo > 0.0 || hi < 0.0) continue;
-		auto lg = [&](double u) {
-			const double e = std::exp(u), ie = 1.0 / e;
-			return -0.5 * (au * e * e - 2.0 * bu * e + av * ie * ie - 2.0 * bv * ie);
-		};
-		const double u = slice1(g, lg, 0.0, 0.25, lo, hi);
-		if (!std::isfinite(u) || u == 0.0) continue;
+		const double u = gauge_scale_draw(g, au, bu, av, bv, mu_, mv_, box);
+		if (u == 0.0) continue;
 		const double c = std::exp(u);
 		S.Ud.slice(t) *= c;
 		S.Vd.slice(t) /= c;
@@ -5367,17 +5315,7 @@ template <class RNG> void step_uv_split_dyn(const cdata& D, const cprior& P, cst
 			const double prec = Mu(k, k) + Mv(l, l);
 			if (!(prec > 0.0)) continue;
 			const double h = -(Mu(k, l) - Mv(k, l)) / prec + g.norm() / std::sqrt(prec);
-			if (box < inf_d) {
-				double m = 0.0;
-				for (int t = 0; t < T; t++)
-					m = std::max(m, std::max(arma::abs(S.Ud.slice(t).col(l) + h * S.Ud.slice(t).col(k)).max(),
-						arma::abs(S.Vd.slice(t).col(k) - h * S.Vd.slice(t).col(l)).max()));
-				if (m > box) continue;
-			}
-			for (int t = 0; t < T; t++) {
-				S.Ud.slice(t).col(l) += h * S.Ud.slice(t).col(k);
-				S.Vd.slice(t).col(k) -= h * S.Vd.slice(t).col(l);
-			}
+			if (!shear_paths(S, 0, T, k, l, h, box)) continue;
 			// M_U -> A' M_U A, A = I + h e_k e_l'; M_V -> B' M_V B, B = I - h e_l e_k'
 			Mu.col(l) += h * Mu.col(k);
 			Mu.row(l) += h * Mu.row(k);
@@ -5413,15 +5351,8 @@ template <class RNG> void step_uv_split_dyn(const cdata& D, const cprior& P, cst
 			const double au = Mu(k, k), bu = Cu(k, k), av = Mv(k, k), bv = Cv(k, k);
 			if (!(au > 0.0) || !(av > 0.0)) continue;
 			const double mu_ = amax(S.Ud, t0, T, k), mv_ = amax(S.Vd, t0, T, k);
-			const double hi = box < inf_d && mu_ > 0.0 ? std::log(box / mu_) : inf_d;
-			const double lo = box < inf_d && mv_ > 0.0 ? std::log(mv_ / box) : -inf_d;
-			if (lo > 0.0 || hi < 0.0) continue;
-			auto lg = [&](double u) {
-				const double e = std::exp(u), ie = 1.0 / e;
-				return -0.5 * (au * e * e - 2.0 * bu * e + av * ie * ie - 2.0 * bv * ie);
-			};
-			const double u = slice1(g, lg, 0.0, 0.25, lo, hi);
-			if (!std::isfinite(u) || u == 0.0) continue;
+			const double u = gauge_scale_draw(g, au, bu, av, bv, mu_, mv_, box);
+			if (u == 0.0) continue;
 			const double c = std::exp(u);
 			for (int t = t0; t < T; t++) {
 				S.Ud.slice(t).col(k) *= c;
@@ -5437,24 +5368,14 @@ template <class RNG> void step_uv_split_dyn(const cdata& D, const cprior& P, cst
 				const double prec = Mu(k, k) + Mv(l, l);
 				if (!(prec > 0.0)) continue;
 				const double h = -((Mu(k, l) - Cu(k, l)) - (Mv(l, k) - Cv(l, k))) / prec + g.norm() / std::sqrt(prec);
-				if (box < inf_d) {
-					double m = 0.0;
-					for (int t = t0; t < T; t++)
-						m = std::max(m, std::max(arma::abs(S.Ud.slice(t).col(l) + h * S.Ud.slice(t).col(k)).max(),
-							arma::abs(S.Vd.slice(t).col(k) - h * S.Vd.slice(t).col(l)).max()));
-					if (m > box) continue;
-				}
-				for (int t = t0; t < T; t++) {
-					S.Ud.slice(t).col(l) += h * S.Ud.slice(t).col(k);
-					S.Vd.slice(t).col(k) -= h * S.Vd.slice(t).col(l);
-				}
+				if (!shear_paths(S, t0, T, k, l, h, box)) continue;
 				S.split_now = true;
 			}
 	}
 }
 
-// tail gauge: from each period t on, rotate or reflect the paths (one-mode: O(2) on coordinate
-// pairs; two-mode: reflections along the singular vectors of G), drawn from the conditional of the
+// tail gauge: from each period t on, rotate or reflect the paths (one-mode: the sign at rank one, O(2) on
+// coordinate pairs above it; two-mode: reflections along the singular vectors of G), drawn from the conditional of the
 // transition into t; counted in split_visits and split_moved
 template <class RNG> void step_tail_gauge(const cdata& D, const cprior& P, cstate& S, RNG& g) {
 	const int T = D.T, R1 = D.R1, R2 = D.R2;
@@ -5463,6 +5384,22 @@ template <class RNG> void step_tail_gauge(const cdata& D, const cprior& P, cstat
 	ar_trans(D, S.rho_uv, S.w_uv, fa, qa);
 	bool drawn = false, moved = false;
 	if (!D.two) {
+		// rank one has no pair of coordinates to turn: the sign of the tail is drawn from its conditional,
+		// as for symmetric paths (step_tail_gauge_sym)
+		if (R1 == 1)
+			for (int t = 1; t < T; t++) {
+				const double b = D.uvkind == 0 ? arma::dot(S.Ud.slice(t).col(0), S.Ud.slice(t - 1).col(0)) + arma::dot(S.Vd.slice(t).col(0), S.Vd.slice(t - 1).col(0))
+					: arma::as_scalar(kind_cross(D, S, false, t) + kind_cross(D, S, true, t));
+				const double x = 2.0 * fa(t) / qa(t) * b;
+				const double pf = x > 0 ? std::exp(-x) / (1.0 + std::exp(-x)) : 1.0 / (1.0 + std::exp(x));
+				drawn = true;
+				if (!(g.unif() < pf)) continue;
+				for (int s = t; s < T; s++) {
+					S.Ud.slice(s) *= -1.0;
+					S.Vd.slice(s) *= -1.0;
+				}
+				moved = true;
+			}
 		for (int t = 1; t < T; t++)
 			for (int k = 0; k < R1; k++)
 				for (int l = k + 1; l < R1; l++) {
@@ -5603,14 +5540,7 @@ template <class RNG> void step_uv_hyper_sym(const cdata& D, const cprior& P, cst
 		};
 		if (D.T > 1) S.rho_uv = slice1(g, lf, S.rho_uv, 0.2, D.gap_int ? -0.99 : 0.0, 0.99);
 		S.w_uv = 1.0;
-		if (P.gauge_moves && D.gap_int) {
-			const double r = S.rho_uv;
-			const double zo = (r - P.ruv_mean) / P.ruv_sd, zn = (-r - P.ruv_mean) / P.ruv_sd;
-			if (std::log(g.unif()) < -0.5 * zn * zn + 0.5 * zo * zo) {
-				S.rho_uv = -r;
-				mirror_paths(D, S);
-			}
-		}
+		gauge_flip_rho_uv(D, P, S, g);
 		step_pi_snap(D, P, S, g);
 		return;
 	}
@@ -5640,14 +5570,7 @@ template <class RNG> void step_uv_hyper_sym(const cdata& D, const cprior& P, cst
 	};
 	if (T > 1) S.rho_uv = slice1(g, lf, S.rho_uv, 0.2, D.gap_int ? -0.99 : 0.0, 0.99);
 	S.w_uv = 1.0;
-	if (P.gauge_moves && D.gap_int) {
-		const double r = S.rho_uv;
-		const double zo = (r - P.ruv_mean) / P.ruv_sd, zn = (-r - P.ruv_mean) / P.ruv_sd;
-		if (std::log(g.unif()) < -0.5 * zn * zn + 0.5 * zo * zo) {
-			S.rho_uv = -r;
-			mirror_paths(D, S);
-		}
-	}
+	gauge_flip_rho_uv(D, P, S, g);
 }
 
 // tail gauge of symmetric paths: the sign of each column on each tail, drawn from its conditional
@@ -5807,31 +5730,23 @@ template <class RNG> void step_dyn_ab_sym(const cdata& D, const cprior& P, cstat
 	// the part of every pair's mean shared by the period: the intercept path or the effects' mean
 	vec y(T);
 	for (int t = 0; t < T; t++) y(t) = 0.5 * arma::accu(R0.col(t)) / np;
-	vec m, ml(2, arma::fill::zeros);
+	vec ml(2, arma::fill::zeros);
 	mat md(2, T, arma::fill::zeros);
 	vec ovv(T);
 	ovv.fill(s2 / np);
-	if (D.dyn_b0) {
-		draw_b0_path(D, P, S, y, ovv, g);
-		m = S.b0;
-	} else if (D.dyn_icpt) {
-		m.zeros(T);
-	} else {
+	const vec m = ab_shared_part(D, P, S, y, ovv, g, [&]() {
 		mat L0(2, 2, arma::fill::zeros);
 		L0(0, 0) = S.Sab(0, 0) / nn;
-		m = draw_effect_means(y, ovv, 2.0, 0.0, L0, S.sig_ab * S.sig_ab / nn, 0.0, S.rho_ab, fv, qv, std::vector<int>{0, 2}, g, ml,
-			md);
+		vec me = draw_effect_means(y, ovv, 2.0, 0.0, L0, S.sig_ab * S.sig_ab / nn, 0.0, S.rho_ab, fv, qv, std::vector<int>{0, 2}, g,
+			ml, md);
 		set_means(S.a, S.da, ml(0), md.row(0));
 		S.b = S.a;
 		S.db = S.da;
 		refresh_eff(D, S);
-	}
+		return me;
+	});
 	// static coefficients other than the intercept, given the path and the effects
-	const std::vector<int>& xs = D.nd > 0 ? D.sk : D.xk;
-	const int ns = (int) xs.size();
-	if (ns > 0) {
-		mat Gm(ns, ns);
-		vec h(ns, arma::fill::zeros);
+	draw_static_x(D, S, g, [&](const std::vector<int>& xs, int ns, mat& Gm, vec& h) {
 		for (int q = 0; q < ns; q++)
 			for (int r = 0; r < ns; r++) Gm(q, r) = D.XXs(xs[q], xs[r]) / s2;
 		for (int q = 0; q < ns; q++) {
@@ -5841,60 +5756,15 @@ template <class RNG> void step_dyn_ab_sym(const cdata& D, const cprior& P, cstat
 				hq += W.IPX(qx, t) - S.b0(t) * D.xs3(k, t) - arma::dot(S.Aeff.col(t), D.Xs3.slice(t).col(k));
 			h(q) = hq / s2;
 		}
-		mat Pb = 0.5 * (Gm + P.iV0x + (Gm + P.iV0x).t());
-		vec bx;
-		draw_mvn(g, Pb, h, bx);
-		for (int q = 0; q < ns; q++) S.beta(xs[q]) = bx(q);
-		totals(R0);
-	}
+	}, [&]() -> const mat& { return P.iV0x; }, [&]() { totals(R0); });
 	// effects: state (level, deviation), observation level + deviation with variance s2 / (n - 2)
 	const double rab = S.rho_ab, q = S.sig_ab * S.sig_ab, ov = s2 / (nn - 2.0);
-	// the transition into period t
-	std::vector<mat> Fs(T), Qs(T);
-	for (int t = 1; t < T; t++) {
-		Fs[t] = arma::eye(2, 2);
-		Fs[t](1, 1) = fv(t);
-		Qs[t].zeros(2, 2);
-		Qs[t](1, 1) = q * qv(t);
-	}
-	mat Hm(1, 2, arma::fill::ones);
-	mat P1(2, 2, arma::fill::zeros);
-	P1(0, 0) = S.Sab(0, 0);
-	P1(1, 1) = q / (1.0 - rab * rab);
-	std::vector<mat> Pf(T), Kg(T), Jb(T), Lc(T);
-	mat Pp = P1;
-	for (int t = 0; t < T; t++) {
-		if (t > 0) Pp = Fs[t] * Pf[t - 1] * Fs[t].t() + Qs[t];
-		const double Sm = arma::as_scalar(Hm * Pp * Hm.t()) + ov;
-		Kg[t] = Pp * Hm.t() / Sm;
-		Pf[t] = Pp - Kg[t] * Hm * Pp;
-		Pf[t] = 0.5 * (Pf[t] + Pf[t].t());
-	}
-	for (int t = 0; t < T - 1; t++) {
-		const mat Pn = Fs[t + 1] * Pf[t] * Fs[t + 1].t() + Qs[t + 1];
-		Jb[t] = Pf[t] * Fs[t + 1].t() * inv_spd(Pn);
-		mat Cc = Pf[t] - Jb[t] * Fs[t + 1] * Pf[t];
-		chol_psd(0.5 * (Cc + Cc.t()), Lc[t]);
-	}
-	chol_psd(Pf[T - 1], Lc[T - 1]);
-	vec lev(n);
-	mat dev(n, T);
-	std::vector<vec> mf(T);
-	for (int i = 0; i < n; i++) {
-		vec mp(2, arma::fill::zeros);
-		for (int t = 0; t < T; t++) {
-			if (t > 0) mp = Fs[t] * mf[t - 1];
-			const double o = (R0(i, t) - (nn - 1.0) * m(t)) / (nn - 2.0);
-			mf[t] = mp + Kg[t] * (o - mp(0) - mp(1));
-		}
-		vec st = mf[T - 1] + Lc[T - 1] * rnormv(g, 2);
-		dev(i, T - 1) = st(1);
-		for (int t = T - 2; t >= 0; t--) {
-			st = mf[t] + Jb[t] * (st - Fs[t + 1] * mf[t]) + Lc[t] * rnormv(g, 2);
-			dev(i, t) = st(1);
-		}
-		lev(i) = st(0);
-	}
+	mat O(n, T);
+	for (int i = 0; i < n; i++)
+		for (int t = 0; t < T; t++) O(i, t) = (R0(i, t) - (nn - 1.0) * m(t)) / (nn - 2.0);
+	vec lev;
+	mat dev;
+	ffbs_lev_dev(O, ov, S.Sab(0, 0), rab, q, fv, qv, g, lev, dev);
 	S.a = lev;
 	S.da = dev;
 	set_means(S.a, S.da, ml(0), md.row(0));
@@ -6094,8 +5964,23 @@ void pass_resid(const cdata& D, cstate& S, cwork& W, int threads) {
 }
 
 // products of the moving slices with the residual per period (one-mode directed: also transposed)
+// the inner product s of two cell arrays x and y of one period (symmetric: over the pairs i < j) and, one-mode
+// directed, st, the sum over the cells of x_ji y_ij
+inline void cell_dots(const cdata& D, const double* x, const double* y, double& s, double& st) {
+	const int nr = D.nr;
+	if (D.sym) {
+		for (int j = 0; j < nr; j++)
+			for (int i = 0; i < j; i++) s += x[(size_t) j * nr + i] * y[(size_t) j * nr + i];
+	} else {
+		for (size_t c = 0; c < D.ncell; c++) s += x[c] * y[c];
+		if (!D.two)
+			for (int j = 0; j < nr; j++)
+				for (int i = 0; i < nr; i++) st += x[(size_t) i * nr + j] * y[(size_t) j * nr + i];
+	}
+}
+
 void proj_moving(const cdata& D, cwork& W, int threads) {
-	const int nr = D.nr, nd = D.nd;
+	const int nd = D.nd;
 	const bool tr = !D.two && !D.sym;
 	W.PD.set_size(nd, D.T);
 	W.PDT.set_size(tr ? nd : 0, D.T);
@@ -6104,15 +5989,7 @@ void proj_moving(const cdata& D, cwork& W, int threads) {
 		for (int m = 0; m < nd; m++) {
 			const double* x = D.xp(t, D.dk[m]);
 			double s = 0.0, st = 0.0;
-			if (D.sym) {
-				for (int j = 0; j < nr; j++)
-					for (int i = 0; i < j; i++) s += x[(size_t) j * nr + i] * R[(size_t) j * nr + i];
-			} else {
-				for (size_t c = 0; c < D.ncell; c++) s += x[c] * R[c];
-				if (tr)
-					for (int j = 0; j < nr; j++)
-						for (int i = 0; i < nr; i++) st += x[(size_t) i * nr + j] * R[(size_t) j * nr + i];
-			}
+			cell_dots(D, x, R, s, st);
 			W.PD(m, t) = s;
 			if (tr) W.PDT(m, t) = st;
 		}
@@ -6492,6 +6369,12 @@ template <class RNG> void redraw_data(cdata& D, cstate& S, cwork& W, RNG& g) {
 
 // set-up
 
+
+// element nm of a list as a T, dflt when the list has no element of that name
+template <class T> inline T list_or(const Rcpp::List& L, const char* nm, T dflt) {
+	return L.containsElementNamed(nm) ? Rcpp::as<T>(L[nm]) : dflt;
+}
+
 void parse_data(Rcpp::List dat, cdata& D) {
 	D.two = Rcpp::as<int>(dat["two"]);
 	D.fam = Rcpp::as<int>(dat["fam"]);
@@ -6555,8 +6438,8 @@ void parse_data(Rcpp::List dat, cdata& D) {
 				D.XXt(l, k) = D.XXt(k, l);
 			}
 		}
-	D.dyn_ab = dat.containsElementNamed("dyn_ab") && Rcpp::as<bool>(dat["dyn_ab"]);
-	D.dyn_uv = dat.containsElementNamed("dyn_uv") && Rcpp::as<bool>(dat["dyn_uv"]);
+	D.dyn_ab = list_or<bool>(dat, "dyn_ab", false);
+	D.dyn_uv = list_or<bool>(dat, "dyn_uv", false);
 	// time gaps (default: every gap 1)
 	D.gap.assign(std::max(D.T - 1, 0), 1.0);
 	if (dat.containsElementNamed("gaps")) {
@@ -6589,19 +6472,19 @@ void parse_data(Rcpp::List dat, cdata& D) {
 			D.gidx[t] = gi;
 		}
 	}
-	D.uvkind = dat.containsElementNamed("uvkind") ? Rcpp::as<int>(dat["uvkind"]) : 0;
+	D.uvkind = list_or<int>(dat, "uvkind", 0);
 	if (D.uvkind < 0 || D.uvkind > 2) Rcpp::stop("unknown kind of moving positions");
-	D.rvar = !dat.containsElementNamed("rvar") || Rcpp::as<bool>(dat["rvar"]);
-	D.cvar = !dat.containsElementNamed("cvar") || Rcpp::as<bool>(dat["cvar"]);
+	D.rvar = list_or<bool>(dat, "rvar", true);
+	D.cvar = list_or<bool>(dat, "cvar", true);
 	// moving effects: the intercept, if any, is slice 0 and moves with them
 	D.dyn_b0 = D.dyn_ab && D.p > 0 && D.one[0];
 	if (D.dyn_ab)
 		for (int k = 1; k < D.p; k++)
 			if (D.one[k]) Rcpp::stop("moving effects take the intercept as slice 0 only");
 	// moving effects need a margin of effects in the model
-	const bool sym_in = !D.two && dat.containsElementNamed("sym") && Rcpp::as<bool>(dat["sym"]);
+	const bool sym_in = !D.two && list_or<bool>(dat, "sym", false);
 	if (D.dyn_ab && !(D.rvar || (!sym_in && D.cvar))) Rcpp::stop("moving effects need a margin of effects in the model");
-	D.dcor = !D.two && (!dat.containsElementNamed("dcor") || Rcpp::as<bool>(dat["dcor"]));
+	D.dcor = !D.two && (list_or<bool>(dat, "dcor", true));
 	D.Xr3.zeros(nr, p, D.T);
 	D.Xc3.zeros(nc, p, D.T);
 	D.xtot3.zeros(p, D.T);
@@ -6615,7 +6498,7 @@ void parse_data(Rcpp::List dat, cdata& D) {
 				}
 			D.xtot3(k, t) = arma::accu(D.Xr3.slice(t).col(k));
 		}
-	D.sym = !D.two && dat.containsElementNamed("sym") && Rcpp::as<bool>(dat["sym"]);
+	D.sym = !D.two && list_or<bool>(dat, "sym", false);
 	if (D.dyn_uv && D.uvkind == 1 && (D.two || D.sym)) Rcpp::stop("t positions are carried for directed one-mode fits only");
 	if (D.sym) {
 		// summaries over the pairs i < j of the symmetrised design
@@ -6675,7 +6558,7 @@ void parse_data(Rcpp::List dat, cdata& D) {
 	D.xq.assign(p, -1);
 	for (int q = 0; q < (int) D.xk.size(); q++) D.xq[D.xk[q]] = q;
 	// a correlation per period
-	D.dyn_rho = dat.containsElementNamed("dyn_rho") && Rcpp::as<bool>(dat["dyn_rho"]);
+	D.dyn_rho = list_or<bool>(dat, "dyn_rho", false);
 	if (D.dyn_rho && (D.fam != 0 || D.two || D.sym || !D.dcor || D.dyn_uv))
 		Rcpp::stop("a correlation per period is carried for directed one-mode normal fits with dcor and static positions only");
 	if (D.nd > 0) {
@@ -6683,9 +6566,9 @@ void parse_data(Rcpp::List dat, cdata& D) {
 		D.dyn_b0 = false;
 		D.dyn_icpt = p > 0 && D.one[0] && D.dpos[0] >= 0;
 	}
-	D.ord_ex = dat.containsElementNamed("ord_ex") && Rcpp::as<bool>(dat["ord_ex"]);
+	D.ord_ex = list_or<bool>(dat, "ord_ex", false);
 	if (D.ord_ex && (D.fam != 2 || D.two)) Rcpp::stop("explicit cutpoints are carried for one-mode ordinal fits only");
-	D.alpha_box = dat.containsElementNamed("alpha_box") ? Rcpp::as<double>(dat["alpha_box"]) : 0.0;
+	D.alpha_box = list_or<double>(dat, "alpha_box", 0.0);
 	if (D.nd > 0 || D.dyn_rho) {
 		// cross products of the slices per period (symmetric: over the pairs of the symmetrised design)
 		D.XX3.zeros(p, p, D.T);
@@ -6696,21 +6579,13 @@ void parse_data(Rcpp::List dat, cdata& D) {
 					const double* xk = D.xp(t, k);
 					const double* xl = D.xp(t, l);
 					double v = 0.0, vt = 0.0;
-					if (D.sym) {
-						for (int j = 0; j < nr; j++)
-							for (int i = 0; i < j; i++) v += xk[(size_t) j * nr + i] * xl[(size_t) j * nr + i];
-					} else {
-						for (size_t c = 0; c < D.ncell; c++) v += xk[c] * xl[c];
-						if (!D.two)
-							for (int j = 0; j < nc; j++)
-								for (int i = 0; i < nr; i++) vt += xk[(size_t) j * nr + i] * xl[(size_t) i * nr + j];
-					}
+					cell_dots(D, xl, xk, v, vt);
 					D.XX3(k, l, t) = D.XX3(l, k, t) = v;
 					D.XXt3(k, l, t) = D.XXt3(l, k, t) = vt;
 				}
 	}
 	// actor-specific slopes of slice pa: one path per row actor (pa_row) or column actor
-	D.pa = dat.containsElementNamed("pa") ? Rcpp::as<int>(dat["pa"]) : -1;
+	D.pa = list_or<int>(dat, "pa", -1);
 	if (D.pa >= 0) {
 		if (D.pa >= p || D.one[D.pa] || D.sym) Rcpp::stop("actor-specific slopes: invalid slice");
 		D.pa_row = Rcpp::as<bool>(dat["pa_row"]);
@@ -6748,7 +6623,6 @@ void parse_data(Rcpp::List dat, cdata& D) {
 
 void parse_prior(Rcpp::List pr, cprior& P) {
 	P.iV0 = Rcpp::as<mat>(pr["iV0"]);
-	P.m0 = Rcpp::as<vec>(pr["m0"]);
 	P.beta_s2 = Rcpp::as<bool>(pr["beta_s2"]);
 	P.center = Rcpp::as<bool>(pr["center"]);
 	P.Sab0 = Rcpp::as<mat>(pr["Sab0"]);
@@ -6758,16 +6632,16 @@ void parse_prior(Rcpp::List pr, cprior& P) {
 	P.rho_power = Rcpp::as<double>(pr["rho_power"]);
 	P.rho_steps = Rcpp::as<int>(pr["rho_steps"]);
 	// symmetric fits have no factor wishart prior (none is passed)
-	P.Suv0 = pr.containsElementNamed("Suv0") ? Rcpp::as<mat>(pr["Suv0"]) : mat();
-	P.kappa0 = pr.containsElementNamed("kappa0") ? Rcpp::as<double>(pr["kappa0"]) : 0.0;
+	P.Suv0 = list_or<mat>(pr, "Suv0", mat());
+	P.kappa0 = list_or<double>(pr, "kappa0", 0.0);
 	P.wG = Rcpp::as<double>(pr["wG"]);
 	P.G_cap = Rcpp::as<double>(pr["G_cap"]);
 	P.rasab = Rcpp::as<bool>(pr["rasab"]);
 	P.SS = Rcpp::as<int>(pr["SS"]);
-	P.sab_tiny = pr.containsElementNamed("sab_tiny") ? Rcpp::as<double>(pr["sab_tiny"]) : 1e-8;
-	P.scale_every = pr.containsElementNamed("scale_every") ? Rcpp::as<int>(pr["scale_every"]) : 0;
-	auto num = [&](const char* nm, double dflt) { return pr.containsElementNamed(nm) ? Rcpp::as<double>(pr[nm]) : dflt; };
-	P.iV0x = pr.containsElementNamed("iV0x") ? Rcpp::as<mat>(pr["iV0x"]) : mat();
+	P.sab_tiny = list_or<double>(pr, "sab_tiny", 1e-8);
+	P.scale_every = list_or<int>(pr, "scale_every", 0);
+	auto num = [&](const char* nm, double dflt) { return list_or<double>(pr, nm, dflt); };
+	P.iV0x = list_or<mat>(pr, "iV0x", mat());
 	P.b0_mean = num("b0_mean", 0.0);
 	P.b0_var = num("b0_var", 10.0);
 	P.sb_shape = num("sb_shape", 2.0);
@@ -6777,8 +6651,8 @@ void parse_prior(Rcpp::List pr, cprior& P) {
 	P.sab_shape = num("sab_shape", 2.0);
 	P.sab_scale = num("sab_scale", 1.0);
 	P.ab_cap = num("ab_cap", inf_d);
-	P.innov = pr.containsElementNamed("uv_innov") && Rcpp::as<bool>(pr["uv_innov"]);
-	P.cap_s2 = pr.containsElementNamed("cap_s2") && Rcpp::as<bool>(pr["cap_s2"]);
+	P.innov = list_or<bool>(pr, "uv_innov", false);
+	P.cap_s2 = list_or<bool>(pr, "cap_s2", false);
 	P.ruv_mean = num("ruv_mean", 0.7);
 	P.ruv_sd = num("ruv_sd", 0.3);
 	P.w_shape = num("w_shape", 2.0);
@@ -6790,11 +6664,11 @@ void parse_prior(Rcpp::List pr, cprior& P) {
 	P.kap2 = num("kap2", 0.0);
 	P.pi_a = num("pi_a", 1.0);
 	P.pi_b = num("pi_b", 9.0);
-	P.gauge_moves = !pr.containsElementNamed("gauge_moves") || Rcpp::as<bool>(pr["gauge_moves"]);
-	P.uv_gauge_static = pr.containsElementNamed("uv_gauge_static") && Rcpp::as<bool>(pr["uv_gauge_static"]);
+	P.gauge_moves = list_or<bool>(pr, "gauge_moves", true);
+	P.uv_gauge_static = list_or<bool>(pr, "uv_gauge_static", false);
 	P.l_var = num("l_var", 1.0);
-	P.shrink_after = pr.containsElementNamed("shrink_after") ? Rcpp::as<int>(pr["shrink_after"]) : 0;
-	P.uv_split_sym = pr.containsElementNamed("uv_split_sym") && Rcpp::as<bool>(pr["uv_split_sym"]);
+	P.shrink_after = list_or<int>(pr, "shrink_after", 0);
+	P.uv_split_sym = list_or<bool>(pr, "uv_split_sym", false);
 	// moving coefficients and actor-specific slopes
 	if (pr.containsElementNamed("iVs")) {
 		P.iVs = Rcpp::as<mat>(pr["iVs"]);
@@ -6820,10 +6694,14 @@ void parse_prior(Rcpp::List pr, cprior& P) {
 void parse_init(Rcpp::List in, const cdata& D, cstate& S) {
 	Rcpp::NumericVector z = in["Z"];
 	S.Z.set_size(D.nr, D.nc, D.T);
-	std::copy(z.begin(), z.end(), S.Z.memptr());
-	S.beta = Rcpp::as<vec>(in["beta"]);
 	S.a = Rcpp::as<vec>(in["a"]);
 	S.b = Rcpp::as<vec>(in["b"]);
+	// the starts are checked in r (.lame_start_vals_model); a size that slips through stops here, before
+	// anything is copied into the sampler's arrays
+	if ((arma::uword) z.size() != S.Z.n_elem || S.a.n_elem != (arma::uword) D.nr || S.b.n_elem != (arma::uword) D.nc)
+		Rcpp::stop("start values: Z, a or b does not have the size of the model");
+	std::copy(z.begin(), z.end(), S.Z.memptr());
+	S.beta = Rcpp::as<vec>(in["beta"]);
 	S.Sab = Rcpp::as<mat>(in["Sab"]);
 	if (D.dyn_rho) {
 		// one start per period (a single value is recycled); rho and s2 hold their means
@@ -6849,6 +6727,8 @@ void parse_init(Rcpp::List in, const cdata& D, cstate& S) {
 	S.U = Rcpp::as<mat>(in["U"]);
 	S.V = Rcpp::as<mat>(in["V"]);
 	S.G = Rcpp::as<mat>(in["G"]);
+	if (D.R1 > 0 && (S.U.n_rows != (arma::uword) D.nr || S.U.n_cols != (arma::uword) D.R1 || S.V.n_rows != (arma::uword) D.nc))
+		Rcpp::stop("start values: U or V does not have the size of the model");
 	if (D.R1 == 0) {
 		S.U.set_size(D.nr, 0);
 		S.V.set_size(D.nc, 0);
@@ -6856,14 +6736,14 @@ void parse_init(Rcpp::List in, const cdata& D, cstate& S) {
 	S.Puv = arma::eye(2 * D.R1, 2 * D.R1);
 	if (D.sym) {
 		// one effect per actor, V = U diag(L), no dyadic correlation
-		S.L = in.containsElementNamed("L") ? Rcpp::as<vec>(in["L"]) : vec(D.R1, arma::fill::ones);
+		S.L = list_or<vec>(in, "L", vec(D.R1, arma::fill::ones));
 		if ((int) S.L.n_elem != D.R1) S.L.ones(D.R1);
 		S.b = S.a;
 		S.rho = 0.0;
 		S.V = S.U * arma::diagmat(S.L);
 	}
-	auto num = [&](const char* nm, double dflt) { return in.containsElementNamed(nm) ? Rcpp::as<double>(in[nm]) : dflt; };
-	S.b0 = in.containsElementNamed("b0") ? Rcpp::as<vec>(in["b0"]) : vec(D.T, arma::fill::zeros);
+	auto num = [&](const char* nm, double dflt) { return list_or<double>(in, nm, dflt); };
+	S.b0 = list_or<vec>(in, "b0", vec(D.T, arma::fill::zeros));
 	S.da.zeros(D.nr, D.T);
 	S.db.zeros(D.nc, D.T);
 	S.rho_ab = num("rho_ab", 0.8);
@@ -7037,6 +6917,7 @@ struct cstore {
 	mat LLA;
 	Rcpp::RObject cg; // ame(): user GOF function of a replicate, or NULL
 	int ncg = 0;
+	bool interrupted = false; // the user interrupted the GOF function
 	mat CG;
 	std::vector<double> zbuf;
 	gof_cache gcache;
@@ -7165,6 +7046,31 @@ template <class RNG> void draw_rep(const cdata& D, const cstate& S, const mat& E
 	}
 }
 
+// a posterior predictive replicate (into O.ys) and its mean term: ordinal with exact means the exact mean, ordinal the
+// average of the replicate and n_rep - 1 further ones, binary pnorm(EZ) (the binary latent draw has unit variance),
+// normal EZ, poisson the replicate itself
+template <class RNG> inline void rep_mean_term(const cdata& D, const cstate& S, const mat& EZ, cstore& O, mat& term, RNG& g) {
+	draw_rep(D, S, EZ, O, O.ys, g);
+	term = O.ys;
+	if (D.fam == 2 && D.ord_ex) {
+		ex_mean_term(D, S, O, EZ, term);
+	} else if (D.fam != 3) {
+		if (D.fam == 2) {
+			// ordinal: the average of the replicate and n_rep - 1 further ones
+			for (int r = 1; r < O.n_rep; r++) {
+				draw_rep(D, S, EZ, O, O.ys2, g);
+				for (size_t c = 0; c < D.ncell; c++) term[c] += std::isnan(O.ys2[c]) ? O.ys[c] : O.ys2[c];
+			}
+			term /= (double) O.n_rep;
+		} else {
+			for (size_t c = 0; c < D.ncell; c++) {
+				if (!std::isfinite(EZ[c]) || std::isnan(O.ys[c])) continue;
+				term[c] = D.fam == 1 ? R::pnorm(EZ[c], 0.0, 1.0, 1, 0) : EZ[c];
+			}
+		}
+	}
+}
+
 // one-mode goodness-of-fit statistics of y (missing cells NaN); the cycle and transitivity
 // denominators depend only on the missing pattern and are cached in C
 // sym: E E' equals E E, so one product serves both dependence statistics
@@ -7246,8 +7152,9 @@ inline double sd_finite(const vec& x) {
 }
 
 // two-mode goodness-of-fit statistics: sd of row and column means, then four-cycle dependence
-// (normal) or the four-cycle count of ties
-vec gof_two(const mat& Y, bool normal) {
+// (normal) or the four-cycle count of ties: nonzero cells, or for an ordinal response (ord) the
+// cells above `lowest`, the lowest category observed in the network (period)
+vec gof_two(const mat& Y, bool normal, bool ord, double lowest) {
 	vec st(3);
 	const int nr = Y.n_rows, nc = Y.n_cols;
 	vec rm(nr), cm(nc);
@@ -7267,7 +7174,7 @@ vec gof_two(const mat& Y, bool normal) {
 	st(1) = sd_finite(cm);
 	if (!normal) {
 		mat B(nr, nc);
-		for (size_t c = 0; c < Y.n_elem; c++) B[c] = std::fabs(Y[c]) > 0.0 ? 1.0 : 0.0;
+		for (size_t c = 0; c < Y.n_elem; c++) B[c] = (ord ? Y[c] > lowest : std::fabs(Y[c]) > 0.0) ? 1.0 : 0.0;
 		mat C = B * B.t();
 		double tot = 0.0;
 		for (int k = 1; k < nr; k++)
@@ -7396,35 +7303,20 @@ template <class RNG> void store_draw(const cdata& D, const cstate& S, cwork& W, 
 	}
 	// posterior predictive replicate, its mean term and its goodness-of-fit row
 	const mat& EZ = W.EZ.slice(0);
-	draw_rep(D, S, EZ, O, O.ys, g);
-	mat term = O.ys;
-	if (D.fam == 2 && D.ord_ex) {
-		ex_mean_term(D, S, O, EZ, term);
-	} else if (D.fam != 3) {
-		if (D.fam == 2) {
-			// ordinal: the average of the replicate and n_rep - 1 further ones
-			for (int r = 1; r < O.n_rep; r++) {
-				draw_rep(D, S, EZ, O, O.ys2, g);
-				for (size_t c = 0; c < D.ncell; c++) term[c] += std::isnan(O.ys2[c]) ? O.ys[c] : O.ys2[c];
-			}
-			term /= (double) O.n_rep;
-		} else {
-			const double isd = 1.0 / std::sqrt(two ? S.s2 : 1.0);
-			for (size_t c = 0; c < D.ncell; c++) {
-				if (!std::isfinite(EZ[c]) || std::isnan(O.ys[c])) continue;
-				term[c] = D.fam == 1 ? R::pnorm(EZ[c] * isd, 0.0, 1.0, 1, 0) : EZ[c];
-			}
-		}
-	}
+	mat term;
+	rep_mean_term(D, S, EZ, O, term, g);
 	O.YPS += term;
 	if (O.gof) {
 		mat ym = O.ys;
 		for (size_t c = 0; c < D.ncell; c++) if (D.yc[c] < 0) ym[c] = NAN;
-		O.GOF.row(k) = (two ? gof_two(ym, D.fam == 0) : gof_one(ym, O.gcache, D.sym)).t();
+		O.GOF.row(k) = (two ? gof_two(ym, D.fam == 0, D.fam == 2, D.fam == 2 ? O.ord_levels[0] : 0.0) : gof_one(ym, O.gcache, D.sym)).t();
 		if (O.ncg > 0) {
 			// called between sweeps, on this thread only
-			Rcpp::Function f(O.cg);
-			Rcpp::NumericVector v = f(Rcpp::wrap(ym));
+			Rcpp::RObject ymr = Rcpp::wrap(ym);
+			Rcpp::Shield<SEXP> call(Rf_lang2(O.cg, ymr));
+			Rcpp::RObject r = lame_r::call_guarded(call, O.interrupted);
+			if (O.interrupted) return;
+			Rcpp::NumericVector v(r);
 			for (int q = 0; q < O.ncg; q++) O.CG(k, q) = q < (int) v.size() ? v[q] : NA_REAL;
 		}
 	}
@@ -7525,24 +7417,8 @@ template <class RNG> void store_draw_panel(const cdata& D, const cstate& S, cwor
 			O.ord_levels = O.ord_levels_t[t];
 			O.ord_cum = O.ord_cum_t[t];
 		}
-		draw_rep(D, S, EZ, O, O.ys, g);
-		mat term = O.ys;
-		if (D.fam == 2 && D.ord_ex) {
-			ex_mean_term(D, S, O, EZ, term);
-		} else if (D.fam != 3) {
-			if (D.fam == 2) {
-				for (int r = 1; r < O.n_rep; r++) {
-					draw_rep(D, S, EZ, O, O.ys2, g);
-					for (size_t c = 0; c < D.ncell; c++) term[c] += std::isnan(O.ys2[c]) ? O.ys[c] : O.ys2[c];
-				}
-				term /= (double) O.n_rep;
-			} else {
-				for (size_t c = 0; c < D.ncell; c++) {
-					if (!std::isfinite(EZ[c]) || std::isnan(O.ys[c])) continue;
-					term[c] = D.fam == 1 ? R::pnorm(EZ[c], 0.0, 1.0, 1, 0) : EZ[c];
-				}
-			}
-		}
+		mat term;
+		rep_mean_term(D, S, EZ, O, term, g);
 		O.YPS3.slice(t) += term;
 		if (O.gof) {
 			mat& ym = O.ys_t[t];
@@ -7554,14 +7430,10 @@ template <class RNG> void store_draw_panel(const cdata& D, const cstate& S, cwor
 	// each period's replicate statistics on the call's threads (no random draws, own caches)
 	if (O.gof)
 		core_for(T, threads, [&](int t) {
-			const vec st = two ? gof_two(O.ys_t[t], D.fam == 0) : gof_one(O.ys_t[t], O.gcache_t[t], D.sym);
+			const vec st = two ? gof_two(O.ys_t[t], D.fam == 0, D.fam == 2, D.fam == 2 ? O.ord_levels_t[t][0] : 0.0) : gof_one(O.ys_t[t], O.gcache_t[t], D.sym);
 			for (int q = 0; q < (int) st.n_elem; q++) O.GOF3(k, q, t) = st(q);
 		});
 }
-
-// checks between blocks: a user interrupt, without leaving the sweep by a long jump
-void chk_int(void*) { R_CheckUserInterrupt(); }
-inline bool user_interrupt() { return !R_ToplevelExec(chk_int, nullptr); }
 
 // ordinal fits with data-induced cutpoints and a moving intercept: the likelihood is invariant
 // to period shifts of z, so the intercept path is redrawn from its prior and z and the predictor
@@ -7629,18 +7501,7 @@ template <class RNG> void step_empty_sides(const cdata& D, const cprior& P, csta
 			Qd(t, t - 1) -= fv(t) * w;
 		}
 		if (cen) {
-			Qb.zeros(T, T);
-			hb.zeros(T);
-			Qb(0, 0) = 1.0 / P.b0_var;
-			hb(0) = P.b0_mean / P.b0_var;
-			const double sb2 = S.sig_b * S.sig_b;
-			for (int t = 1; t < T; t++) {
-				const double w = 1.0 / (sb2 * D.gap[t - 1]);
-				Qb(t - 1, t - 1) += w;
-				Qb(t, t) += w;
-				Qb(t - 1, t) -= w;
-				Qb(t, t - 1) -= w;
-			}
+			b0_walk_prior(D, P, S, Qb, hb);
 		}
 	}
 	// static positions: the precision of (u_i, v_i) from its conditional; moving: the transitions
@@ -7889,7 +7750,7 @@ Rcpp::List ame_core_run(Rcpp::List dat, Rcpp::List prior, Rcpp::List init, Rcpp:
 	if (D.dyn_b0 && P.b0_mean != 0.0) D.orbit_ok = false;
 	cstate S;
 	parse_init(init, D, S);
-	const bool panel = ctl.containsElementNamed("panel") && Rcpp::as<bool>(ctl["panel"]);
+	const bool panel = list_or<bool>(ctl, "panel", false);
 	if (!panel && (D.T != 1 || D.dyn_ab || D.dyn_uv)) Rcpp::stop("the stored output of ame() covers one period with fixed terms");
 	const int burn = Rcpp::as<int>(ctl["burn"]), nscan = Rcpp::as<int>(ctl["nscan"]);
 	const int threads = Rcpp::as<int>(ctl["threads"]);
@@ -7897,16 +7758,20 @@ Rcpp::List ame_core_run(Rcpp::List dat, Rcpp::List prior, Rcpp::List init, Rcpp:
 	core_pool_scope pool_scope(threads);
 	// ctl$geweke: 1 redraws the data after every sweep (joint-distribution test);
 	// 2 also takes the joint step every sweep
-	const int geweke_mode = ctl.containsElementNamed("geweke") ? Rcpp::as<int>(ctl["geweke"]) : 0;
+	const int geweke_mode = list_or<int>(ctl, "geweke", 0);
 	const bool geweke = geweke_mode > 0;
 	const double block_seconds = Rcpp::as<double>(ctl["block_seconds"]);
+	// seconds r spends on each stored draw after the run (lame()'s pointwise log-likelihood): a block ends
+	// when its sweeps and that later work together reach block_seconds
+	const double store_seconds = list_or<double>(ctl, "store_seconds", 0.0);
+	int stored_in_block = 0;
 	Rcpp::RObject progress = ctl["progress"];
-	const bool progress_state = ctl.containsElementNamed("progress_state") && Rcpp::as<bool>(ctl["progress_state"]);
+	const bool progress_state = list_or<bool>(ctl, "progress_state", false);
 	const int total = burn + nscan;
 	cwork W;
 	setup_cwork(D, W, Rcpp::as<int>(ctl["blocks"]));
 	W.burn = burn;
-	W.lean = ctl.containsElementNamed("lean") && Rcpp::as<bool>(ctl["lean"]) && lean_on(D);
+	W.lean = list_or<bool>(ctl, "lean", false) && lean_on(D);
 	W.hmc_each = geweke_mode == 2;
 	if (D.fam == 2) {
 		// explicit cutpoints: the ordinal orbit carries them; the affine and location moves are off
@@ -7933,7 +7798,7 @@ Rcpp::List ame_core_run(Rcpp::List dat, Rcpp::List prior, Rcpp::List init, Rcpp:
 	}
 	O.icpt = Rcpp::as<bool>(ctl["intercept"]);
 	O.center_rep = Rcpp::as<bool>(ctl["center_rep"]);
-	O.uv_mean = ctl.containsElementNamed("uv_mean") && Rcpp::as<bool>(ctl["uv_mean"]);
+	O.uv_mean = list_or<bool>(ctl, "uv_mean", false);
 	O.gof = Rcpp::as<bool>(ctl["gof"]);
 	O.sum_a = Rcpp::as<bool>(ctl["sum_a"]);
 	O.sum_b = Rcpp::as<bool>(ctl["sum_b"]);
@@ -7956,10 +7821,14 @@ Rcpp::List ame_core_run(Rcpp::List dat, Rcpp::List prior, Rcpp::List init, Rcpp:
 			for (int t = 0; t < D.T; t++) {
 				O.ord_levels_t.push_back(Rcpp::as<std::vector<double>>(lv[t]));
 				O.ord_cum_t.push_back(Rcpp::as<std::vector<double>>(cu[t]));
+				if (O.ord_levels_t[t].empty() || O.ord_cum_t[t].size() != O.ord_levels_t[t].size())
+					Rcpp::stop("ordinal replicate: a period carries no category levels");
 			}
 		} else {
 			O.ord_levels = Rcpp::as<std::vector<double>>(ctl["ord_levels"]);
 			O.ord_cum = Rcpp::as<std::vector<double>>(ctl["ord_cum"]);
+			if (O.ord_levels.empty() || O.ord_cum.size() != O.ord_levels.size())
+				Rcpp::stop("ordinal replicate: the network carries no category levels");
 		}
 	}
 	if (ctl.containsElementNamed("tie_r")) {
@@ -7973,7 +7842,7 @@ Rcpp::List ame_core_run(Rcpp::List dat, Rcpp::List prior, Rcpp::List init, Rcpp:
 	}
 	const bool uv = D.two ? (R1 > 0 && R2 > 0) : R1 > 0;
 	const int ncs = (Rcpp::as<bool>(ctl["chain"]) ? 1 : 0) * ((O.chain_a ? 2 : 0) + (O.chain_b ? 2 : 0) + (uv ? 2 + (O.chain_g ? 1 : 0) : 0));
-	O.ll_aug = ctl.containsElementNamed("ll_aug") && Rcpp::as<bool>(ctl["ll_aug"]);
+	O.ll_aug = list_or<bool>(ctl, "ll_aug", false);
 	size_t nobs = 0;
 	if (O.ll_aug) {
 		for (int t = 0; t < D.T; t++)
@@ -8205,23 +8074,34 @@ Rcpp::List ame_core_run(Rcpp::List dat, Rcpp::List prior, Rcpp::List init, Rcpp:
 				store_draw_panel(D, S, W, O, g, threads);
 			else
 				store_draw(D, S, W, O, g);
+			stored_in_block++;
+			if (O.interrupted) {
+				interrupted = true;
+				break;
+			}
 		}
 		done = s;
 		bool save_now = false;
 		while (save_next < save_at.size() && save_at[save_next] <= s) { save_now = save_now || save_at[save_next] == s; save_next++; }
 		if (save_now) {
-			Rcpp::Function f(save_fn);
-			f(make_out());
+			Rcpp::List o = make_out();
+			Rcpp::Shield<SEXP> call(Rf_lang2(save_fn, o));
+			lame_r::call_guarded(call, interrupted);
+			if (interrupted) break;
 		}
-		if (secs(t_block, clk::now()) >= block_seconds && s < total) {
+		if (secs(t_block, clk::now()) + store_seconds * stored_in_block >= block_seconds && s < total) {
 			t_block = clk::now();
-			if (user_interrupt()) {
+			stored_in_block = 0;
+			if (lame_r::user_interrupt()) {
 				interrupted = true;
 				break;
 			}
 			if (!Rf_isNull(progress)) {
-				Rcpp::Function f(progress);
-				Rcpp::RObject r = progress_state ? f(s, state_list()) : f(s);
+				Rcpp::RObject si = Rcpp::wrap(s);
+				Rcpp::RObject st = progress_state ? Rcpp::RObject(state_list()) : Rcpp::RObject(R_NilValue);
+				Rcpp::Shield<SEXP> call(progress_state ? Rf_lang3(progress, si, st) : Rf_lang2(progress, si));
+				Rcpp::RObject r = lame_r::call_guarded(call, interrupted);
+				if (interrupted) break;
 				if (Rf_isLogical(r) && !Rcpp::as<bool>(r)) {
 					stopped = true;
 					break;

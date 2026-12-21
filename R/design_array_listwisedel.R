@@ -3,17 +3,16 @@
 #' Computes the design socioarray of covariate values for an AME fit
 #'
 #'
-#' @usage design_array_listwisedel(Xrow=NULL,Xcol=NULL,Xdyad=NULL,intercept=TRUE,n)
+#' @usage design_array_listwisedel(Xrow=NULL,Xcol=NULL,Xdyad=NULL,n)
 #' @param Xrow an n x pr matrix of row covariates
 #' @param Xcol an n x pc matrix of column covariates
 #' @param Xdyad an n x n x pd array of dyadic covariates
-#' @param intercept logical
 #' @param n number of rows/columns
-#' @return an n x n x (pr+pc+pd+intercept) 3-way array
+#' @return an n x n x (pr+pc+pd) 3-way array
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
 #' @keywords internal
-#' @export design_array_listwisedel
-design_array_listwisedel <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, intercept = TRUE, n) {
+#' @noRd
+design_array_listwisedel <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, n) {
 
 	# covariate array
 	pr <- length(Xrow) / n
@@ -24,24 +23,16 @@ design_array_listwisedel <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, int
 
 	# row covariates
 	if (pr > 0) {
-		Xrow <- as.matrix(Xrow)
-		Xrowa <- array(dim = c(n, n, pr))
-		for (j in 1:pr) { Xrowa[, , j] <- matrix(Xrow[, j], n, n) }
-		X[, , 1:pr] <- Xrowa
-		row_nms <- colnames(Xrow)
-		if (is.null(row_nms)) row_nms <- paste0("Xrow", seq_len(pr))
-		dnX <- c(dnX, .lame_apply_suffix(row_nms, "row"))
+		node <- .lame_node_layers(Xrow, n, "row")
+		X[, , 1:pr] <- array(unlist(node$layers, use.names = FALSE), c(n, n, pr))
+		dnX <- c(dnX, node$labels)
 	}
 
 	# column covariates
 	if (pc > 0) {
-		Xcol <- as.matrix(Xcol)
-		Xcola <- array(dim = c(n, n, pc))
-		for (j in 1:pc) { Xcola[, , j] <- t(matrix(Xcol[, j], n, n)) }
-		X[, , pr + 1:pc] <- Xcola
-		col_nms <- colnames(Xcol)
-		if (is.null(col_nms)) col_nms <- paste0("Xcol", seq_len(pc))
-		dnX <- c(dnX, .lame_apply_suffix(col_nms, "col"))
+		node <- .lame_node_layers(Xcol, n, "col")
+		X[, , pr + 1:pc] <- array(unlist(node$layers, use.names = FALSE), c(n, n, pc))
+		dnX <- c(dnX, node$labels)
 	}
 
 	# dyadic covariates
@@ -49,16 +40,8 @@ design_array_listwisedel <- function(Xrow = NULL, Xcol = NULL, Xdyad = NULL, int
 		dyad_names <- dimnames(Xdyad)[[3]]
 		if (pd == 1) { Xdyad <- array(Xdyad, dim = c(n, n, pd)) }
 		X[, , pr + pc + 1:pd] <- Xdyad
-		if (is.null(dyad_names)) dyad_names <- paste0("Xdyad", 1:pd)
+		if (is.null(dyad_names)) dyad_names <- .lame_default_cov_names(pd, "dyad")
 		dnX <- c(dnX, .lame_apply_suffix(dyad_names, "dyad"))
-	}
-
-	# intercept, unless a covariate is already constant
-	if (!any(apply(X, 3, function(x) {var(c(x), na.rm = TRUE)}) == 0) & intercept) {
-		X1 <- array(dim = c(0, 0, 1) + dim(X))
-		X1[, , 1] <- 1 ; X1[, , -1] <- X
-		X <- X1
-		dnX <- c("intercept", dnX)
 	}
 
 	# set variable names

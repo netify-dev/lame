@@ -80,15 +80,15 @@ test_that('the fast route leaves out an actor with no observed cell and fits the
 	d = side_panel()
 	for (t in 1:3) { d$Y[[t]][3, ] = NA; d$Y[[t]][, 3] = NA }
 	keep = function(l) lapply(l, function(x) if (length(dim(x)) == 3L) x[-3, -3, , drop = FALSE] else x[-3, -3, drop = FALSE])
-	# the panel is noise, so the rank-1 column carries no product and is retired with a warning
-	expect_warning(
+	# the panel is noise, so the rank-1 column carries no product and is retired with a message
+	expect_message(
 		expect_message(
 			{ with_empty = lame_als(d$Y, Xdyad = d$X, R = 1, verbose = FALSE) },
 			'1 actor with no observed cell in any period left out of the fit'
 		),
 		class = 'lame_als_retirement'
 	)
-	expect_warning(
+	expect_message(
 		{ reduced = lame_als(keep(d$Y), Xdyad = keep(d$X), R = 1, verbose = FALSE) },
 		class = 'lame_als_retirement'
 	)
@@ -97,7 +97,7 @@ test_that('the fast route leaves out an actor with no observed cell and fits the
 	expect_identical(vcov(with_empty), vcov(reduced))
 	expect_false('a03' %in% names(with_empty$a))
 	expect_output(print(with_empty), 'Left out \\(no observed cell\\): a03')
-	expect_warning(
+	expect_message(
 		expect_message(
 			{ one = ame_als(d$Y[[1]], Xdyad = d$X[[1]], R = 1, verbose = FALSE) },
 			'left out of the fit: a03'

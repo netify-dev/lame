@@ -5,16 +5,12 @@ align_over_time_unip <- function(U) {
 	Tn <- dim(U)[3]
 	if (Tn < 2L) return(U)
 	U_al <- U
+	n <- dim(U)[1]
 	for (t in 2:Tn) {
-		M <- crossprod(U_al[, , t], U_al[, , t - 1])
-		if (!all(is.finite(M))) {
-			next
-		}
-		sv <- tryCatch(base::svd(M), error = function(e) NULL)
-		if (!is.null(sv)) {
-			Ropt <- sv$u %*% t(sv$v)
-			U_al[, , t] <- U_al[, , t] %*% Ropt
-		}
+		# matrix() keeps a rank-1 slice a column
+		U_t <- matrix(U_al[, , t], n)
+		# the rotation from the actors present in both periods; an absent actor (NA row) stays NA
+		U_al[, , t] <- U_t %*% .lame_orient_procrustes(U_t, matrix(U_al[, , t - 1], n))
 	}
 	U_al
 }
@@ -44,14 +40,15 @@ align_over_time_unip_pair <- function(U, V) {
 	Tn <- dim(U)[3]
 	if (Tn < 2L) return(list(U = U, V = V))
 	U_al <- U; V_al <- V
+	nu <- dim(U)[1]; nv <- dim(V)[1]
 	for (t in 2:Tn) {
-		M <- crossprod(rbind(U_al[, , t], V_al[, , t]), rbind(U_al[, , t - 1], V_al[, , t - 1]))
-		if (!all(is.finite(M))) next
-		sv <- tryCatch(base::svd(M), error = function(e) NULL)
-		if (is.null(sv)) next
-		Q <- sv$u %*% t(sv$v)
-		U_al[, , t] <- U_al[, , t] %*% Q
-		V_al[, , t] <- V_al[, , t] %*% Q
+		# matrix() keeps a rank-1 slice a column, so rbind() stacks actors, not U over V
+		U_t <- matrix(U_al[, , t], nu)
+		V_t <- matrix(V_al[, , t], nv)
+		# the rotation from the actors present in both periods; an absent actor (NA row) stays NA
+		Q <- .lame_orient_procrustes(rbind(U_t, V_t), rbind(matrix(U_al[, , t - 1], nu), matrix(V_al[, , t - 1], nv)))
+		U_al[, , t] <- U_t %*% Q
+		V_al[, , t] <- V_t %*% Q
 	}
 	list(U = U_al, V = V_al)
 }
@@ -80,8 +77,9 @@ align_over_time_bip <- function(U, V, G) {
 		U_t <- matrix(U_al[, , t], nA)
 		V_t <- matrix(V_al[, , t], nB)
 		# agreement of each singular direction with the previous period
-		agree <- colSums((U_t %*% P) * (matrix(U_al[, , t - 1L], nA) %*% P)) +
-			colSums((V_t %*% Q) * (matrix(V_al[, , t - 1L], nB) %*% Q))
+		# an actor absent in either period (a row not finite) does not vote
+		agree <- colSums((U_t %*% P) * (matrix(U_al[, , t - 1L], nA) %*% P), na.rm = TRUE) +
+			colSums((V_t %*% Q) * (matrix(V_al[, , t - 1L], nB) %*% Q), na.rm = TRUE)
 		if (!all(is.finite(agree))) next
 		flip <- which(agree < 0)
 		if (length(flip) == 0L) next

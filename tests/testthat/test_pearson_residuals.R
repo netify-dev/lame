@@ -6,7 +6,7 @@ library(lame)
 # deviation the family assigns to a response with that fitted value: the
 # residual variance for normal, mu (1 - mu) for binary,
 # mu + mu^2 (exp(ve) - 1) for the Poisson-lognormal count, the variance of the
-# category distribution for ordinal
+# category distribution with that mean for ordinal
 
 quick = list(nscan = 60, burn = 20, odens = 2, verbose = FALSE, plot = FALSE, gof = FALSE)
 fit_ame = function(d, family, ...) {
@@ -22,6 +22,27 @@ fit_lame = function(d, family, ...) {
 	)))
 }
 pearson_variance = function(...) lame:::.pearson_variance(...)
+# variance of the category distribution with mean m, one cell at a time by root search
+var_at_mean = function(m, cuts, lev) {
+	mom = function(e) {
+		p = diff(c(0, pnorm(cuts - e), 1))
+		c(sum(lev * p), sum(lev^2 * p))
+	}
+	if (is.na(m)) return(NA_real_)
+	if (m <= lev[1] || m >= lev[length(lev)]) return(0)
+	e = uniroot(function(e) mom(e)[1] - m, c(min(cuts) - 40, max(cuts) + 40), tol = 1e-13)$root
+	mom(e)[2] - mom(e)[1]^2
+}
+# the residual scaled by it: zero for an observation at a fitted value without spread, none for another
+scaled_by = function(y, mu, v) {
+	r = (y - mu) / sqrt(ifelse(v > 0, v, NA))
+	r[which(v == 0 & y == mu)] = 0
+	r
+}
+# cells with a residual: observed at the fitted value, or fitted inside the range of the levels
+has_residual = function(y, mu) {
+	!is.na(y) & (y == mu | (mu > min(y, na.rm = TRUE) & mu < max(y, na.rm = TRUE)))
+}
 # the observed panel of a lame fit, as a list of period matrices
 ylist = function(f) if (is.list(f$Y)) f$Y else lapply(seq_len(dim(f$Y)[3]), function(t) f$Y[, , t])
 
@@ -86,6 +107,47 @@ test_that("ame() Pearson residuals use each family's variance", {
 	expect_true(all(is.na(diag(residuals(f, "pearson")))))
 })
 
+test_that("the ordinal scale is the spread of the category distribution with the fitted mean", {
+	# two levels: the Bernoulli variance
+	mu = c(0.001, 0.2, 0.5, 0.93)
+	expect_equal(lame:::.ordinal_variance_at_mean(mu, 0, c(0, 1)), mu * (1 - mu), tolerance = 1e-10)
+	# several levels: the predictor found gives the mean back, and the variance is that of the categories there
+	alpha = c(-0.4, 0.7, 1.5); lev = c(1, 2, 4, 5)
+	eta = c(-6, -1, 0.3, 1.2, 7)
+	m = vapply(eta, function(e) sum(lev * diff(c(0, pnorm(alpha - e), 1))), 0)
+	expect_equal(lame:::.ordinal_predictor_at_mean(m, alpha, lev), eta, tolerance = 1e-6)
+	expect_equal(
+		lame:::.ordinal_variance_at_mean(m, alpha, lev), lame:::.ordinal_response_variance(eta, alpha, lev),
+		tolerance = 1e-8
+	)
+	expect_equal(lame:::.ordinal_variance_at_mean(m, alpha, lev), vapply(m, var_at_mean, 0, alpha, lev), tolerance = 1e-8)
+	# the lowest and the highest level have no spread
+	expect_equal(lame:::.ordinal_variance_at_mean(c(1, 5, NA), alpha, lev), c(0, 0, NA))
+})
+
+test_that("an ordinal fit with a far predictor keeps its residuals on the scale of its fitted values", {
+	# the fitted value of a cell is an average over draws and sits off the edge where the posterior-mean
+	# predictor leaves no spread at all: the scale is that of the fitted value
+	fit = list(
+		family = "ordinal", mode = "bipartite", ordinal_cutpoints = "explicit", ordinal_levels = 0:3,
+		ALPHA = matrix(c(1, 2), 1)
+	)
+	y = matrix(c(0, 0, 3, 3, 1, 2), 1)
+	mu = matrix(c(0.01, 0, 2.9, 3, 0, 1.4), 1)
+	eta = matrix(c(-12, -12, 12, 12, -12, 0.6), 1)
+	r = lame:::.pearson_residual(fit, y, mu, eta)
+	v = vapply(mu, var_at_mean, 0, c(0, 1, 2), 0:3)
+	expect_equal(as.vector(r), as.vector(scaled_by(y, mu, v)), tolerance = 1e-7)
+	# an observation a hundredth from its fitted value is a tenth of a standard deviation away
+	expect_lt(abs(r[1]), 0.2)
+	expect_lt(abs(r[3]), 0.5)
+	# observed at a fitted value on the edge: zero; observed elsewhere: none
+	expect_equal(r[c(2, 4)], c(0, 0))
+	expect_true(is.na(r[5]))
+	# the predictor enters through the data-induced cutpoints alone: with explicit ones it moves nothing
+	expect_equal(lame:::.pearson_residual(fit, y, mu, eta * 0), r)
+})
+
 test_that("ame() ordinal Pearson residuals use the variance of the category distribution", {
 	skip_on_cran()
 	d = simulate_test_network(n = 12, family = "ordinal", seed = 8)
@@ -102,23 +164,19 @@ test_that("ame() ordinal Pearson residuals use the variance of the category dist
 			uniroot(function(c) mean(pnorm(c - eta), na.rm = TRUE) - s, c(-15, 15), tol = 1e-12)$root,
 		0
 	)
-	cdf = c(lapply(cuts, function(c) pnorm(c - eta)), list(eta * 0 + 1))
-	prob = lapply(seq_along(cdf), function(j) if (j == 1L) cdf[[1L]] else cdf[[j]] - cdf[[j - 1L]])
-	m1 = Reduce(`+`, Map(function(l, p) l * p, lev, prob))
-	m2 = Reduce(`+`, Map(function(l, p) l^2 * p, lev, prob))
-	expect_equal(residuals(f, "pearson"), (y - f$YPM) / sqrt(m2 - m1^2))
-	expect_true(all(is.finite(residuals(f, "pearson")[!is.na(y)])))
+	v = f$YPM
+	v[] = vapply(f$YPM, var_at_mean, 0, cuts, lev)
+	expect_equal(residuals(f, "pearson"), scaled_by(y, f$YPM, v), tolerance = 1e-6)
+	# every cell observed at or beside its fitted value has a residual
+	r = residuals(f, "pearson")
+	expect_true(all(is.finite(r[has_residual(y, f$YPM)])))
 	# explicit cutpoints: the posterior-mean cutpoints
 	fe = fit_ame(d, "ordinal", ordinal_cutpoints = "explicit")
 	alpha = c(0, colMeans(fe$ALPHA))
-	eta = lame:::reconstruct_EZ(fe)
-	diag(eta) = NA
 	lev = fe$ordinal_levels
-	cdf = c(lapply(alpha, function(a) pnorm(a - eta)), list(eta * 0 + 1))
-	prob = lapply(seq_along(cdf), function(j) if (j == 1L) cdf[[1L]] else cdf[[j]] - cdf[[j - 1L]])
-	m1 = Reduce(`+`, Map(function(l, p) l * p, lev, prob))
-	m2 = Reduce(`+`, Map(function(l, p) l^2 * p, lev, prob))
-	expect_equal(residuals(fe, "pearson"), (fe$Y - fe$YPM) / sqrt(m2 - m1^2))
+	v = fe$YPM
+	v[] = vapply(fe$YPM, var_at_mean, 0, alpha, lev)
+	expect_equal(residuals(fe, "pearson"), scaled_by(fe$Y, fe$YPM, v), tolerance = 1e-6)
 })
 
 test_that("lame() Pearson residuals use each family's variance in every period", {
@@ -143,11 +201,13 @@ test_that("lame() Pearson residuals use each family's variance in every period",
 		mu = f$YPM[[t]]
 		expect_equal(r[[t]], (ylist(f)[[t]] - mu) / sqrt(mu + mu^2 * (exp(ve) - 1)))
 	}
-	# a period with zero exposure has a zero fitted mean, so no standardised residual
+	# a period with zero exposure has a zero fitted mean: its zero counts sit at it, residual zero
 	d$Y[[3]][!is.na(d$Y[[3]])] = 0
 	f0 = fit_lame(d, "poisson", period_exposure = c(1, 2, 0))
 	r0 = residuals(f0, "pearson")
-	expect_true(all(is.na(r0[[3]])))
+	seen = !is.na(ylist(f0)[[3]])
+	expect_true(all(r0[[3]][seen] == 0))
+	expect_true(all(is.na(r0[[3]][!seen])))
 	expect_true(any(is.finite(r0[[1]])))
 	# normal
 	d = simulate_test_network(n = n, n_time = 2, family = "normal", seed = 11)
@@ -161,7 +221,7 @@ test_that("lame() Pearson residuals use each family's variance in every period",
 	r = residuals(f, "pearson")
 	for (t in 1:2) {
 		ok = !is.na(ylist(f)[[t]])
-		expect_true(all(is.finite(r[[t]][ok])))
+		expect_true(all(is.finite(r[[t]][has_residual(ylist(f)[[t]], f$YPM[[t]])])))
 		expect_equal(sign(r[[t]][ok]), sign((ylist(f)[[t]] - f$YPM[[t]])[ok]))
 	}
 	expect_equal(residuals(f)[[1]], ylist(f)[[1]] - f$YPM[[1]])
@@ -202,18 +262,25 @@ test_that("bipartite fits have Pearson residuals on the rectangular matrix", {
 	)))
 	ro = residuals(fo, "pearson")
 	expect_equal(dim(ro), c(10, 7))
-	expect_true(all(is.finite(ro[!is.na(fo$Y)])))
+	expect_true(all(is.finite(ro[has_residual(fo$Y, fo$YPM)])))
 })
 
-test_that("a cell with no variance has no standardised residual", {
+test_that("a fitted value on the edge of the response gives zero to an observation there and none to another", {
 	fit = structure(
-		list(family = "binary", Y = matrix(c(1, 0, NA, 1), 2), YPM = matrix(c(1, 0, .5, .4), 2)),
+		list(
+			family = "binary",
+			Y = matrix(c(1, 0, NA, 1, 0, 1), 2),
+			YPM = matrix(c(1, 0, .5, .4, 1, 0), 2)
+		),
 		class = "ame"
 	)
 	r = residuals(fit, "pearson")
-	# fitted probabilities of exactly one and zero, and the missing cell
-	expect_true(all(is.na(r[1:3])))
+	# observed at a fitted probability of exactly one and zero, the missing cell, a cell inside
+	expect_equal(r[1:2], c(0, 0))
+	expect_true(is.na(r[3]))
 	expect_equal(r[4], (1 - .4) / sqrt(.4 * .6))
+	# observed against a fitted probability of exactly one and zero
+	expect_true(all(is.na(r[5:6])))
 	# a fit that stores no residual variance cannot be standardised for the normal and Poisson families
 	nofit = structure(list(family = "normal", Y = matrix(1, 2, 2), YPM = matrix(0, 2, 2)), class = "ame")
 	expect_error(residuals(nofit, "pearson"), class = "lame_pearson_residuals")
@@ -260,4 +327,29 @@ test_that("standardised residuals of fits to data from the model have unit scale
 	r = residuals(f, "pearson")
 	expect_gt(sd(r, na.rm = TRUE), 0.8)
 	expect_lt(sd(r, na.rm = TRUE), 1.25)
+	# ordered categories cut from a latent normal field, with both kinds of cutpoints
+	set.seed(21)
+	a = rnorm(n, 0, 0.6); b = rnorm(n, 0, 0.6); x = matrix(rnorm(n * n), n)
+	z = 0.3 + 0.8 * x + outer(a, b, "+") + matrix(rnorm(n * n), n)
+	Y = matrix(findInterval(z, c(-0.5, 0.6, 1.6)), n); diag(Y) = NA
+	dimnames(Y) = dimnames(x) = list(sprintf("a%02d", 1:n), sprintf("a%02d", 1:n))
+	for (cuts in c("data_induced", "explicit")) {
+		f = suppressWarnings(suppressMessages(ame(
+			Y,
+			Xdyad = x,
+			family = "ordinal",
+			ordinal_cutpoints = cuts,
+			R = 0,
+			nscan = 600,
+			burn = 200,
+			odens = 4,
+			verbose = FALSE,
+			plot = FALSE,
+			gof = FALSE
+		)))
+		r = residuals(f, "pearson")
+		expect_false(anyNA(r[!is.na(Y)]))
+		expect_gt(sd(r, na.rm = TRUE), 0.8)
+		expect_lt(sd(r, na.rm = TRUE), 1.15)
+	}
 })

@@ -34,17 +34,17 @@ test_that("a multistart fit is the same on one worker and on two", {
 
 test_that("a bootstrap is the same on one worker and on two", {
 	y = fork_fixture()
-	one = fit_with_cores(1L, y, R = 0, family = "binary", bootstrap = 30L)
-	two = fit_with_cores(2L, y, R = 0, family = "binary", bootstrap = 30L)
+	one = fit_with_cores(1L, y, R = 0, family = "binary", bootstrap = 40L)
+	two = fit_with_cores(2L, y, R = 0, family = "binary", bootstrap = 40L)
 	expect_identical(two$fit, one$fit)
 	expect_identical(two$rng, one$rng)
 })
 
 test_that("a fit inside parallel::mclapply() is the fit run directly", {
 	y = fork_fixture()
-	direct = fit_with_cores(2L, y, R = 0, family = "binary", bootstrap = 30L)
+	direct = fit_with_cores(2L, y, R = 0, family = "binary", bootstrap = 40L)
 	inside = parallel::mclapply(1:2, function(i) {
-		fit_with_cores(2L, y, R = 0, family = "binary", bootstrap = 30L)
+		fit_with_cores(2L, y, R = 0, family = "binary", bootstrap = 40L)
 	}, mc.cores = 2)
 	expect_identical(inside[[1]]$fit, direct$fit)
 	expect_identical(inside[[2]]$fit, direct$fit)

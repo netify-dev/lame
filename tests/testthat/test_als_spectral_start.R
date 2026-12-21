@@ -1,8 +1,8 @@
 # a binary rank of a directed one-mode fit starts from the rank-0 mode with its factors at the leading singular pairs
 # of the weighted working residual (.ae_spectral_start); the cold start shrank a product of moderate strength to an
 # exact zero, which the iteration keeps, and the fit then reported the rank asked for. a settled column that keeps no
-# product (every cell below 1e-4 on the predictor scale, .ae_zero_columns) leaves the report only: the estimates are
-# those of the rank asked for, with no refit (.ae_retire_columns, .ae_drop_empty_columns)
+# product (every cell below 1e-4 on the predictor scale, .ae_zero_columns) is dropped and the rank that is left is
+# fitted (.ae_retire_columns)
 
 # a directed binary panel of n actors and Tt periods: sender and receiver effects (variance 0.5, correlation 0.5), one
 # dyadic covariate (slope 3, so the cells carry little information each) and a rank-2 product scaled to the off-diagonal sd `sd_uv` (0 for none)
@@ -45,7 +45,7 @@ test_that("the spectral start takes the rank-0 mode and the singular pairs of it
 	expect_identical(got2$U, st$U); expect_identical(got2[["V"]], st$V); expect_identical(got2$mu, 0.3)
 })
 
-test_that("a settled column without product is recorded and dropped from the report, with no refit", {
+test_that("a settled rank with a column without product is recorded and the next rank down is fitted", {
 	mk = function(Rr, zero) {
 		U = matrix(1, 6, Rr); if (length(zero)) U[, zero] = 0
 		list(
@@ -57,26 +57,42 @@ test_that("a settled column without product is recorded and dropped from the rep
 	expect_identical(lame:::.ae_zero_columns(mk(3L, 2L)$fit, FALSE), c(FALSE, TRUE, FALSE))
 	expect_identical(lame:::.ae_zero_columns(list(U = matrix(1e-3, 4, 1), V = matrix(1e-2, 4, 1)), FALSE), TRUE)
 	expect_identical(lame:::.ae_zero_columns(list(U = matrix(0.1, 4, 1), V = matrix(0.1, 4, 1)), FALSE), FALSE)
-	seen = integer(0)
-	run = function(init, Rr) { seen <<- c(seen, Rr); mk(Rr, if (Rr == 3L) c(1L, 3L) else integer(0)) }
-	ir = lame:::.ae_retire_columns(run, NULL, 3L, FALSE, TRUE)
-	# the rank asked for is the only one fitted
-	expect_identical(seen, 3L); expect_identical(ir$retained, 3L)
+	seen = integer(0); starts = list()
+	run = function(init, Rr) { seen <<- c(seen, Rr); starts[[length(starts) + 1L]] <<- init; mk(Rr, if (Rr == 3L) c(1L, 3L) else integer(0)) }
+	init = list(U = matrix(1:18, 6, 3), V = matrix(19:36, 6, 3))
+	ir = lame:::.ae_retire_columns(run, init, 3L, FALSE, TRUE)
+	# the rank asked for, then the next rank down (not the number of columns left: a rank above what the data
+	# support can lose columns a lower rank holds), started from the strongest columns of the start given
+	expect_identical(seen, c(3L, 2L)); expect_identical(ir$retained, 2L)
+	expect_identical(starts[[2L]]$U, init$U[, 1:2, drop = FALSE]); expect_identical(starts[[2L]][["V"]], init[["V"]][, 1:2, drop = FALSE])
 	ret = ir$retirement
-	expect_identical(ret$requested_rank, 3L); expect_identical(ret$fitted_rank, 3L); expect_identical(ret$effective_rank, 1L)
-	expect_identical(ret$empty_columns, c(1L, 3L)); expect_true(ret$settled)
-	expect_identical(ret$steps[[1L]]$reason, "no product"); expect_false(ret$steps[[1L]]$refit)
+	expect_identical(ret$requested_rank, 3L); expect_identical(ret$effective_rank, 2L); expect_true(ret$settled)
+	expect_null(ret$fitted_rank); expect_null(ret$empty_columns); expect_null(ret$dropped)
+	expect_length(ret$steps, 1L)
+	expect_identical(ret$steps[[1L]]$reason, "no product"); expect_identical(ret$steps[[1L]]$column, c(1L, 3L))
+	expect_identical(ret$steps[[1L]]$rank, 3L); expect_identical(ret$steps[[1L]]$to, 2L); expect_null(ret$steps[[1L]]$refit)
 	tx = lame:::.ae_retirement_text(ret, "binary")
-	expect_match(tx$head, "Rank 3 was requested; 2 of its factor columns retained no product, so the fit reports rank 1")
-	expect_match(tx$why, "no refit at a lower rank")
-	# the report drops the empty columns; the fitted state keeps them
-	out = list(U = cbind(0, 1:4, 0), V = cbind(0, 4:1, 0), U_sd = matrix(1, 4, 3), V_sd = matrix(1, 4, 3), UVPM = tcrossprod(1:4, 4:1), R = 3L, eb = list(retirement = ret))
-	rep = lame:::.ae_drop_empty_columns(out, c(1L, 3L))
-	expect_identical(rep$R, 1L); expect_identical(dim(rep$U), c(4L, 1L)); expect_identical(dim(rep$V_sd), c(4L, 1L))
-	back = lame:::.ae_product_restore(rep, state = FALSE)
-	expect_identical(back$U, out$U); expect_identical(back$R, 3L)
-	none = lame:::.ae_drop_empty_columns(out, 1:3)
-	expect_identical(none$R, 0L); expect_null(none$U); expect_null(none$UVPM)
+	expect_match(tx$head, "Rank 3 was requested; the data support 2. 1 factor column not supported by the data was retired, and the fit is the rank-2 fit.", fixed = TRUE)
+	expect_match(tx$why, "At rank 3, 2 factor columns retained no product", fixed = TRUE)
+	expect_match(tx$why, "so rank 2 was fitted.", fixed = TRUE)
+	expect_false(any(grepl("no refit|dropped from the report", c(tx$head, tx$why))))
+	# every column empty at every rank: one rank down at a time to the rank-0 fit, from the cold start
+	seen = integer(0); cold = logical(0)
+	run0 = function(init, Rr) { seen <<- c(seen, Rr); cold <<- c(cold, is.null(init)); mk(Rr, seq_len(Rr)) }
+	ir0 = lame:::.ae_retire_columns(run0, init, 2L, FALSE, TRUE)
+	expect_identical(seen, c(2L, 1L, 0L)); expect_identical(cold, c(FALSE, FALSE, TRUE))
+	expect_identical(ir0$retirement$effective_rank, 0L)
+	why0 = lame:::.ae_retirement_text(ir0$retirement, "poisson")$why
+	expect_length(why0, 2L)
+	expect_match(why0[1L], "At rank 2, 2 factor columns retained no product", fixed = TRUE); expect_match(why0[1L], "so rank 1 was fitted.", fixed = TRUE)
+	expect_match(why0[2L], "At rank 1, one factor column retained no product", fixed = TRUE)
+	expect_match(why0[2L], "so rank 0 was fitted (no latent factors).", fixed = TRUE)
+	# a lower rank that holds its columns ends the steps: asking for more never returns fewer factors
+	seen = integer(0)
+	run2 = function(init, Rr) { seen <<- c(seen, Rr); mk(Rr, if (Rr > 2L) seq_len(Rr) else integer(0)) }
+	ir2 = lame:::.ae_retire_columns(run2, NULL, 4L, FALSE, TRUE)
+	expect_identical(seen, c(4L, 3L, 2L)); expect_identical(ir2$retirement$effective_rank, 2L)
+	expect_identical(vapply(ir2$retirement$steps, function(z) z$to, 1L), c(3L, 2L))
 })
 
 test_that("a binary rank-2 product of moderate strength is kept by the fast route", {
@@ -91,14 +107,14 @@ test_that("a binary rank-2 product of moderate strength is kept by the fast rout
 	expect_equal(unname(coef(fit)[2]), 3, tolerance = 0.1)
 })
 
-test_that("a binary rank-2 fit of a network without a product reports rank 0 and keeps the rank-2 estimates", {
+test_that("a binary rank-2 fit of a network without a product is the rank-0 fit", {
 	skip_on_cran()
 	d = spec_sim(40L, 3L, 0, 101L)
 	w = NULL
 	fit2 = withCallingHandlers(lame_als(d$Y, Xdyad = d$X, R = 2, family = "binary", verbose = FALSE),
-		lame_als_retirement = function(x) { w <<- x; invokeRestart("muffleWarning") })
-	# a warning that says how many dimensions were requested and kept, and that a weaker product may remain
-	expect_s3_class(w, "warning")
+		lame_als_retirement = function(x) { w <<- x; invokeRestart("muffleMessage") })
+	# a message that says how many dimensions were requested and kept, and that a weaker product may remain
+	expect_s3_class(w, "message")
 	expect_match(conditionMessage(w), "Rank 2 was requested; the fit kept 0 multiplicative dimensions.", fixed = TRUE)
 	expect_match(conditionMessage(w), "standard errors do not account for it", fixed = TRUE)
 	expect_match(conditionMessage(w), "method = \"mcmc\" resolves weaker structure", fixed = TRUE)
@@ -107,30 +123,35 @@ test_that("a binary rank-2 fit of a network without a product reports rank 0 and
 	expect_match(pr, "resolves weaker structure", fixed = TRUE)
 	expect_identical(fit2$R, 0L); expect_identical(fit2$R_requested, 2L)
 	ret = fit2$eb$retirement
-	expect_identical(ret$fitted_rank, 2L); expect_identical(ret$steps[[1L]]$reason, "no product"); expect_false(ret$steps[[1L]]$refit)
-	expect_null(fit2$U); expect_null(fit2$UVPM)
-	# the estimates are those of the rank-2 fit: its state has two columns, without product
+	expect_identical(as.integer(ret$effective_rank), 0L); expect_null(ret$fitted_rank)
+	expect_identical(ret$steps[[1L]]$reason, "no product"); expect_null(ret$steps[[1L]]$refit)
+	expect_null(fit2$U); expect_true(all(fit2$UVPM == 0))
+	# the estimates are those of the rank-0 fit
+	fit0 = suppressMessages(lame_als(d$Y, Xdyad = d$X, R = 0, family = "binary", verbose = FALSE))
+	expect_equal(coef(fit2), coef(fit0), tolerance = 1e-10)
+	expect_equal(vcov(fit2), vcov(fit0), tolerance = 1e-10)
 	st = lame:::.ae_product_restore(fit2)
-	expect_identical(st$R, 2L); expect_lt(max(abs(tcrossprod(st$U, st[["V"]]))), 1e-4)
+	expect_identical(st$R, 0L); expect_null(st$U)
 	expect_true(all(is.finite(stats::confint(fit2)))); expect_true(lame:::.ae_fit_formed(fit2))
 	expect_false(any(grepl("latent factors: the fitted product", utils::capture.output(print(summary(fit2))))))
 })
 
 test_that("the statement of a fit that kept fewer dimensions has the weak-structure sentence for binary fits only", {
-	ret = list(requested_rank = 2L, effective_rank = 1L, fitted_rank = 2L, steps = list(list(reason = "no product", column = 2L, rank = 2L)))
+	ret = list(requested_rank = 2L, effective_rank = 1L, steps = list(list(reason = "no product", column = 2L, rank = 2L)))
 	b = lame:::.ae_retirement_statement(ret, "binary")
 	expect_identical(b$head, "Rank 2 was requested; the fit kept 1 multiplicative dimension.")
-	expect_match(b$why[1L], "^One of its factor columns retained no product")
+	expect_match(b$why[1L], "^The data support 1\\. 1 factor column not supported by the data was retired, and the fit is the rank-1 fit\\.$")
+	expect_match(b$why[2L], "^At rank 2, one factor column retained no product .*, so rank 1 was fitted\\.$")
 	expect_match(b$binary, "too weak for the fast route to resolve may remain; the standard errors do not account for it")
 	for (fam in c("normal", "poisson")) {
 		s = lame:::.ae_retirement_statement(ret, fam)
 		expect_identical(s$head, b$head)
 		expect_null(s$binary)
-		w = tryCatch(lame:::.ae_inform_retirement(ret, fam), warning = function(x) x)
+		w = tryCatch(lame:::.ae_inform_retirement(ret, fam), message = function(x) x)
 		expect_s3_class(w, "lame_als_retirement")
 		expect_false(grepl("mcmc", conditionMessage(w), fixed = TRUE))
 	}
-	w = tryCatch(lame:::.ae_inform_retirement(ret, "binary"), warning = function(x) x)
+	w = tryCatch(lame:::.ae_inform_retirement(ret, "binary"), message = function(x) x)
 	expect_s3_class(w, "lame_als_retirement")
 	expect_match(conditionMessage(w), "resolves weaker structure", fixed = TRUE)
 })

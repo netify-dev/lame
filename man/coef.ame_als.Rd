@@ -9,7 +9,7 @@
 \arguments{
 \item{object}{an \code{ame_als} object.}
 
-\item{...}{ignored.}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 A named numeric vector of coefficients.

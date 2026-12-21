@@ -127,7 +127,7 @@ test_that("every dynamic_uv route takes the same default and explicit settings a
 test_that("the default fit is the fit that states the default prior", {
 	Y = rup_panel()
 	implicit = rup_fit(Y, nscan = 200)
-	stated = rup_fit(Y, prior = as.list(rup_default), nscan = 200)
+	stated = rup_fit(Y, prior = list(rho_uv_mean = rup_default[["mean"]], rho_uv_sd = rup_default[["sd"]]), nscan = 200)
 	for (nm in c("BETA", "VC", "rho_uv", "sigma_uv", "UVPM", "U", "V")) {
 		expect_identical(implicit[[nm]], stated[[nm]], info = nm)
 	}

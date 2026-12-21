@@ -4,14 +4,14 @@
 \alias{print.summary.lame}
 \title{Print method for summary.lame objects}
 \usage{
-\method{print}{summary.lame}(x, digits = 3, ...)
+\method{print}{summary.lame}(x, digits = attr(x, "digits") \%||\% 3, ...)
 }
 \arguments{
 \item{x}{a summary.lame object}
 
 \item{digits}{number of digits to display (default: 3)}
 
-\item{...}{additional arguments (not used)}
+\item{...}{not used; any argument is refused (class \code{lame_unused_argument}).}
 }
 \value{
 the summary.lame object invisibly

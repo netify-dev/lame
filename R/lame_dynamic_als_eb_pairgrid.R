@@ -61,6 +61,33 @@
 # in the direct kernel; a narrower one by its Gauss-Hermite rule
 .lde_axis_sd <- 1
 
+# the pairs a grid (cc, du) resolves: each predictor's window m +- cutoff sd, whether its sd is at
+# least `ratio` times the grid spacing there (e1, e2), and the pairs a table of kind `kd` would
+# serve (tab; none for the direct kernel)
+.lde_pair_classify <- function(a1, a2, b1, b2, fin, cc, du, kd, cutoff, ratio, sd_min) {
+	lo1 <- a1 - cutoff * b1; hi1 <- a1 + cutoff * b1; lo2 <- a2 - cutoff * b2; hi2 <- a2 + cutoff * b2
+	sp1 <- du * sqrt(cc^2 + (abs(a1) + 2 * b1)^2); sp2 <- du * sqrt(cc^2 + (abs(a2) + 2 * b2)^2)
+	e1 <- b1 >= ratio * sp1; e2 <- b2 >= ratio * sp2
+	tab <- if (kd == "direct") rep(FALSE, length(a1)) else fin & b1 >= sd_min & b2 >= sd_min & e1 & e2
+	list(lo1 = lo1, hi1 = hi1, lo2 = lo2, hi2 = hi2, e1 = e1, e2 = e2, tab = tab)
+}
+
+# the pairs whose two windows lie inside the grid of the cached family
+.lde_pair_inside <- function(pc, cached) {
+	pc$lo1 >= cached$xlo & pc$hi1 <= cached$xhi & pc$lo2 >= cached$xlo & pc$hi2 <= cached$xhi
+}
+
+# the node range of a fresh grid that covers the windows of the pairs `tab`, padded by `pad`
+.lde_pair_krange <- function(pc, tab, cc, du, pad) {
+	c(
+		floor(asinh(min(c(pc$lo1[tab], pc$lo2[tab])) / cc) / du) - pad,
+		ceiling(asinh(max(c(pc$hi1[tab], pc$hi2[tab])) / cc) / du) + pad
+	)
+}
+
+# the grid nodes a window [lo, hi] spans
+.lde_axis_nodes <- function(lo, hi, cc, du) (asinh(hi / cc) - asinh(lo / cc)) / du + 1
+
 # the plan of a call: NULL when no predictor has an sd of `sd_min` or more (the shared
 # rule throughout); otherwise pairs whose two predictors the grid (cc, du) resolves use
 # its table and the rest the direct kernel. the grid is the menu entry with the smallest
@@ -125,14 +152,12 @@
 		if (nfam > 1L) N^2 * (c_tab * nfam / life + .lde_pair_tab_cols * nfam * c_blend) else N^2 * c_tab
 	}
 	cost_of <- function(cc, du, kd, ix) {
-		a1 <- m1[ix]; a2 <- m2[ix]; b1 <- sd1[ix]; b2 <- sd2[ix]
-		lo1 <- a1 - cutoff * b1; hi1 <- a1 + cutoff * b1; lo2 <- a2 - cutoff * b2; hi2 <- a2 + cutoff * b2
-		sp1 <- du * sqrt(cc^2 + (abs(a1) + 2 * b1)^2); sp2 <- du * sqrt(cc^2 + (abs(a2) + 2 * b2)^2)
-		e1 <- b1 >= ratio * sp1; e2 <- b2 >= ratio * sp2
-		tab <- if (kd == "direct") rep(FALSE, length(ix)) else fin[ix] & b1 >= sd_min & b2 >= sd_min & e1 & e2
+		b1 <- sd1[ix]; b2 <- sd2[ix]
+		pc <- .lde_pair_classify(m1[ix], m2[ix], b1, b2, fin[ix], cc, du, kd, cutoff, ratio, sd_min)
+		tab <- pc$tab
 		outside <- 0
 		if (kd == "cached") {
-			inside <- lo1 >= cached$xlo & hi1 <= cached$xhi & lo2 >= cached$xlo & hi2 <= cached$xhi
+			inside <- .lde_pair_inside(pc, cached)
 			outside <- sum(tab & !inside) / length(ix)
 			tab <- tab & inside
 		}
@@ -141,19 +166,18 @@
 			if (kd == "cached") {
 				N <- cached$N
 			} else {
-				klo <- floor(asinh(min(c(lo1[tab], lo2[tab])) / cc) / du) - pad
-				khi <- ceiling(asinh(max(c(hi1[tab], hi2[tab])) / cc) / du) + pad
-				N <- khi - klo + 1
+				kr <- .lde_pair_krange(pc, tab, cc, du, pad)
+				N <- kr[2L] - kr[1L] + 1
 			}
-			n1 <- (asinh(hi1[tab] / cc) - asinh(lo1[tab] / cc)) / du + 1
-			n2 <- (asinh(hi2[tab] / cc) - asinh(lo2[tab] / cc)) / du + 1
+			n1 <- .lde_axis_nodes(pc$lo1[tab], pc$hi1[tab], cc, du)
+			n2 <- .lde_axis_nodes(pc$lo2[tab], pc$hi2[tab], cc, du)
 			cost <- table_cost(N, kd) + sum(ncol * n1 * n2 * c_mac + (n1 + n2) * c_exp) * scale
 		}
 		dr <- !tab
 		if (any(dr)) {
-			ax1 <- e1[dr] & b1[dr] > .lde_axis_sd; ax2 <- e2[dr] & b2[dr] > .lde_axis_sd
-			nn1 <- ifelse(ax1, (asinh(hi1[dr] / cc) - asinh(lo1[dr] / cc)) / du + 1, .lde_gh_rung(b1[dr]))
-			nn2 <- ifelse(ax2, (asinh(hi2[dr] / cc) - asinh(lo2[dr] / cc)) / du + 1, .lde_gh_rung(b2[dr]))
+			ax1 <- pc$e1[dr] & b1[dr] > .lde_axis_sd; ax2 <- pc$e2[dr] & b2[dr] > .lde_axis_sd
+			nn1 <- ifelse(ax1, .lde_axis_nodes(pc$lo1[dr], pc$hi1[dr], cc, du), .lde_gh_rung(b1[dr]))
+			nn2 <- ifelse(ax2, .lde_axis_nodes(pc$lo2[dr], pc$hi2[dr], cc, du), .lde_gh_rung(b2[dr]))
 			cost <- cost + sum(nn1 * nn2) * c_node * scale
 		}
 		attr(cost, "outside") <- outside
@@ -180,13 +204,9 @@
 	g <- which.min(adj)
 	cc <- cc_e[g]; du <- du_e[g]; kd <- kind[g]
 	# the classification of every pair at the chosen grid
-	lo1 <- m1 - cutoff * sd1; hi1 <- m1 + cutoff * sd1; lo2 <- m2 - cutoff * sd2; hi2 <- m2 + cutoff * sd2
-	sp1 <- du * sqrt(cc^2 + (abs(m1) + 2 * sd1)^2); sp2 <- du * sqrt(cc^2 + (abs(m2) + 2 * sd2)^2)
-	e1 <- sd1 >= ratio * sp1; e2 <- sd2 >= ratio * sp2
-	tab <- if (kd == "direct") rep(FALSE, n) else fin & sd1 >= sd_min & sd2 >= sd_min & e1 & e2
-	if (kd == "cached") {
-		tab <- tab & lo1 >= cached$xlo & hi1 <= cached$xhi & lo2 >= cached$xlo & hi2 <= cached$xhi
-	}
+	pc <- .lde_pair_classify(m1, m2, sd1, sd2, fin, cc, du, kd, cutoff, ratio, sd_min)
+	tab <- pc$tab
+	if (kd == "cached") tab <- tab & .lde_pair_inside(pc, cached)
 	plan <- list(
 		cc = cc,
 		du = du,
@@ -201,8 +221,9 @@
 		if (plan$cached) {
 			plan$klo <- cached$klo; plan$khi <- cached$khi
 		} else {
-			plan$klo <- floor(asinh(min(c(lo1[tab], lo2[tab])) / cc) / du) - pad
-			plan$khi <- ceiling(asinh(max(c(hi1[tab], hi2[tab])) / cc) / du) + pad
+			kr <- .lde_pair_krange(pc, tab, cc, du, pad)
+			plan$klo <- kr[1L]
+			plan$khi <- kr[2L]
 		}
 		plan$N <- plan$khi - plan$klo + 1
 	} else {
@@ -210,7 +231,7 @@
 	}
 	dr <- which(!tab)
 	if (length(dr)) {
-		ax1 <- e1[dr] & sd1[dr] > .lde_axis_sd & is.finite(m1[dr]); ax2 <- e2[dr] & sd2[dr] > .lde_axis_sd & is.finite(m2[dr])
+		ax1 <- pc$e1[dr] & sd1[dr] > .lde_axis_sd & is.finite(m1[dr]); ax2 <- pc$e2[dr] & sd2[dr] > .lde_axis_sd & is.finite(m2[dr])
 		plan$direct <- dr
 		plan$type1 <- as.integer(ax1); plan$type2 <- as.integer(ax2)
 		plan$K1 <- ifelse(ax1, 1L, .lde_gh_rung(sd1[dr]))

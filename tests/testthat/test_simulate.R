@@ -338,9 +338,11 @@ test_that("the approximation follows a dynamic_beta intercept per period and sto
 		simulate(fit, nsim = 2, type = "approximate", n_time = Tn + 2, seed = 1),
 		class = "lame_simulate_periods"
 	)
-	# a two-dimensional covariate slice falls back to the intercept, which is the period's own
+	# a dyadic covariate given to a fit without one is refused, as predict() refuses it
 	nd = list(Xdyad = lapply(seq_len(Tn), function(t) matrix(0, n, n)))
-	sims = simulate(fit, nsim = 20, type = "approximate", newdata = nd, seed = 2)
+	expect_error(simulate(fit, nsim = 2, type = "approximate", newdata = nd, seed = 2), class = "lame_newdata_covariates")
+	# the intercept is the period's own
+	sims = simulate(fit, nsim = 20, type = "approximate", seed = 2)
 	period_mean = sapply(seq_len(Tn), function(t) {
 		mean(sapply(sims$Y, function(y) mean(y[[t]], na.rm = TRUE)))
 	})

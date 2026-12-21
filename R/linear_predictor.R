@@ -28,7 +28,7 @@
 	hit <- .lame_node_match(design_names, names(beta))
 	ok <- !is.na(hit)
 	if (!any(ok)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"None of the design slices match the coefficient names.",
 			"i" = "Design slices: {.val {design_names}}; coefficients: {.val {names(beta)}}."
 		))
@@ -55,8 +55,10 @@
 #'   slices held at their fitted values (intercept = 1).
 #' @noRd
 .build_full_design <- function(newdata, model_names, fitted_design, n, m) {
+	# a fit without coefficients (every covariate left out, no intercept) has no names to carry
+	if (is.null(model_names) && (is.null(fitted_design) || isTRUE(dim(fitted_design)[3L] == 0L))) model_names <- character(0)
 	if (is.null(model_names)) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"Cannot reconcile {.arg newdata} against an unnamed coefficient vector.",
 			"i" = "The fit must carry {.code colnames(BETA)} so dyadic vs nodal covariates can be told apart."
 		))
@@ -67,12 +69,8 @@
 	dyad_pos <- which(is_dyad)
 	n_dyad <- length(dyad_pos)
 
-	if (dim(newdata)[3] != n_dyad) {
-		cli::cli_abort(c(
-			"{.arg newdata} has {dim(newdata)[3]} dyadic slice{?s} but the model has {n_dyad} dyadic coefficient{?s}{if (n_dyad > 0) paste0(' (', paste(model_names[dyad_pos], collapse = ', '), ')') else ''}.",
-			"i" = "Supply one slice per dyadic covariate; the intercept and any row/col effects are held at their fitted values."
-		))
-	}
+	# one slice per dyadic coefficient, placed by covariate name where it has them (R96, R107)
+	dyad_src <- .lame_newdata_cov_index(dimnames(newdata)[[3]], dim(newdata)[3], model_names[dyad_pos])
 
 	out <- array(0, dim = c(n, m, p), dimnames = list(NULL, NULL, model_names))
 
@@ -85,7 +83,7 @@
 		!is.null(design_names)
 	nodal_pos <- nondyad_pos[model_names[nondyad_pos] != "intercept"]
 	if (length(nodal_pos) > 0L && !has_design) {
-		cli::cli_abort(c(
+		.lame_abort(c(
 			"Cannot apply {.arg newdata} to a fit with nodal (row/col) covariates without the stored design.",
 			"i" = "The intercept + nodal contributions must be held at their fitted values, which requires the named design array stored on the fit.",
 			"i" = "Refit without dropping the design (avoid compaction / {.code use_sparse_matrices}), or predict without {.arg newdata}."
@@ -98,7 +96,7 @@
 		} else {
 			src <- which(slice_coef == k)
 			if (length(src) == 0L) {
-				cli::cli_abort(c(
+				.lame_abort(c(
 					"No design slice matches the coefficient {.val {model_names[k]}}.",
 					"i" = "The stored design's slice names are {.val {design_names}}."
 				))
@@ -107,16 +105,9 @@
 		}
 	}
 
-	# dyadic slices: from newdata, mapped by name when possible
+	# dyadic slices: from newdata, in the places found above
 	if (n_dyad > 0L) {
-		nd_names <- dimnames(newdata)[[3]]
-		dyad_names <- model_names[dyad_pos]
-		if (!is.null(nd_names) && all(dyad_names %in% nd_names)) {
-			for (k in dyad_pos) out[, , k] <- newdata[, , match(model_names[k], nd_names)]
-		} else {
-			# positional: newdata dyad slices taken in the model's dyad order
-			for (jj in seq_along(dyad_pos)) out[, , dyad_pos[jj]] <- newdata[, , jj]
-		}
+		for (jj in seq_along(dyad_pos)) out[, , dyad_pos[jj]] <- newdata[, , dyad_src[jj]]
 	}
 	out
 }
@@ -145,7 +136,7 @@
 
 #' The fit's internal (canonical) actor order
 #'
-#' \code{lame()} sorts actors alphabetically when it ingests a list of \code{Y}
+#' \code{lame()} sorts actors by name (alphabetically without regard to case, the same on every machine) when it ingests a list of \code{Y}
 #' matrices (via \code{list_to_array}), so the stored additive / multiplicative
 #' effects and design slices are in sorted actor order, which need not match the
 #' order a user later supplies in \code{newdata}. This returns the row and column

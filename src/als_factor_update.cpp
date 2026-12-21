@@ -5,6 +5,7 @@
 #pragma GCC optimize("fp-contract=off")
 #endif
 #include <RcppArmadillo.h>
+#include "r_conditions.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -211,6 +212,58 @@ inline bool factors_settled(const arma::mat& u, const arma::mat& u_old, double t
 	return arma::abs(u - u_old).max() < tol * std::max(unit, arma::abs(u).max());
 }
 
+// the sum over the `count` units of the diagonal of the inverse of each unit's ridged gram (the posterior-variance trace
+// terms of the factors)
+inline void gram_inverse_diag_sum(const std::vector<double>& gram, int count, int r, const double* ridge, double* g,
+	double* dg, std::vector<double>& total) {
+	total.assign(r, 0.0);
+	for (int i = 0; i < count; ++i) {
+		expand_gram(gram, count, i, r, ridge, g);
+		inverse_diag_small(g, r, dg);
+		for (int k = 0; k < r; ++k) total[k] += dg[k];
+	}
+}
+
+// the posterior variance of each factor column from the accumulated sums of its units (gram, `count` units, ridged by
+// `ridge`) and the factors f: (prior_scale + sum of squares + trace term) / (count + prior_df)
+inline void factor_scale(const std::vector<double>& gram, int count, int r, const double* ridge, double* g, double* dg,
+	const arma::mat& f, double prior_scale, double prior_df, arma::vec& s) {
+	std::vector<double> total;
+	gram_inverse_diag_sum(gram, count, r, ridge, g, dg, total);
+	arma::vec fss = arma::sum(arma::square(f), 0).t();
+	for (int k = 0; k < r; ++k) s[k] = (prior_scale + fss[k] + total[k]) / (count + prior_df);
+}
+
+// each unit's factors from its accumulated sums, (gram + diag(ridge))^+ rhs, into row `unit` of f
+inline void solve_units(const std::vector<double>& gram, const std::vector<double>& rhs, int count, int r,
+	const double* ridge, double* g, double* b, double* x, arma::mat& f) {
+	for (int i = 0; i < count; ++i) {
+		expand_gram(gram, count, i, r, ridge, g);
+		for (int k = 0; k < r; ++k) b[k] = rhs[(std::size_t) k * count + i];
+		solve_small(g, b, r, x);
+		for (int k = 0; k < r; ++k) f(i, k) = x[k];
+	}
+}
+
+// the stopping rule of the sweeps (factors_settled with the receiver scale fixed, else the relative change of the
+// objective); old_objective takes the new objective
+inline bool sweeps_done(bool fixed_receiver, const arma::mat& u, const arma::mat& u_old, double tol, double unit,
+	double objective, double& old_objective) {
+	bool done = fixed_receiver ? factors_settled(u, u_old, tol, unit) : (std::isfinite(old_objective) &&
+		std::abs(old_objective - objective) / std::max(1.0, std::abs(old_objective)) < tol);
+	old_objective = objective;
+	return done;
+}
+
+inline Rcpp::List factor_update_result(const arma::mat& u, const arma::mat& v, const arma::mat& product,
+	const arma::vec& su, const arma::vec& sv, double old_objective, int iterations) {
+	return Rcpp::List::create(Rcpp::Named("U") = u, Rcpp::Named("V") = v,
+		Rcpp::Named("L") = R_NilValue, Rcpp::Named("Omat") = product,
+		Rcpp::Named("sig2_u") = Rcpp::NumericVector(su.begin(), su.end()),
+		Rcpp::Named("sig2_v") = Rcpp::NumericVector(sv.begin(), sv.end()),
+		Rcpp::Named("obj") = old_objective, Rcpp::Named("iters") = iterations);
+}
+
 Rcpp::List als_factor_update_small(const arma::mat& response, const arma::mat& weights,
 	const arma::mat& u_init, const arma::mat& v_init, const arma::vec& su_init,
 	const arma::vec& sv_init, double prior_scale, double prior_df, int maxit, double tol,
@@ -234,28 +287,14 @@ Rcpp::List als_factor_update_small(const arma::mat& response, const arma::mat& w
 	{
 		for (int k = 0; k < r; ++k) ridge[k] = 1.0 / clamped_scale(su_init[k], floor_u);
 		accumulate_rows(w, nullptr, v.memptr(), nr, nc, r, gram_r, rhs_r);
-		std::vector<double> total(r, 0.0);
-		for (int i = 0; i < nr; ++i) {
-			expand_gram(gram_r, nr, i, r, ridge, g);
-			inverse_diag_small(g, r, dg);
-			for (int k = 0; k < r; ++k) total[k] += dg[k];
-		}
-		arma::vec uss = arma::sum(arma::square(u), 0).t();
-		for (int k = 0; k < r; ++k) su[k] = (prior_scale + uss[k] + total[k]) / (nr + prior_df);
+		factor_scale(gram_r, nr, r, ridge, g, dg, u, prior_scale, prior_df, su);
 	}
 	if (fixed_receiver) {
 		for (int k = 0; k < r; ++k) sv[k] = 1.0;
 	} else {
 		for (int k = 0; k < r; ++k) ridge[k] = 1.0 / clamped_scale(sv_init[k]);
 		accumulate_cols(w, nullptr, u.memptr(), nr, nc, r, gram_c, rhs_c);
-		std::vector<double> total(r, 0.0);
-		for (int j = 0; j < nc; ++j) {
-			expand_gram(gram_c, nc, j, r, ridge, g);
-			inverse_diag_small(g, r, dg);
-			for (int k = 0; k < r; ++k) total[k] += dg[k];
-		}
-		arma::vec vss = arma::sum(arma::square(v), 0).t();
-		for (int k = 0; k < r; ++k) sv[k] = (prior_scale + vss[k] + total[k]) / (nc + prior_df);
+		factor_scale(gram_c, nc, r, ridge, g, dg, v, prior_scale, prior_df, sv);
 	}
 	double lu[kFastRank], lv[kFastRank];
 	for (int k = 0; k < r; ++k) {
@@ -266,25 +305,16 @@ Rcpp::List als_factor_update_small(const arma::mat& response, const arma::mat& w
 	arma::mat product(nr, nc, arma::fill::zeros);
 	double old_objective = arma::datum::inf;
 	int iterations = 0;
+	lame_r::spaced_check check_interrupt;
 	for (int it = 0; it < maxit; ++it) {
-		Rcpp::checkUserInterrupt();
+		check_interrupt();
 		const arma::mat u_old = u;
 		// rows: u_i = (v' diag(w_i) v + ridge)^+ v' (w_i y_i)
 		accumulate_rows(w, y, v.memptr(), nr, nc, r, gram_r, rhs_r);
-		for (int i = 0; i < nr; ++i) {
-			expand_gram(gram_r, nr, i, r, lu, g);
-			for (int k = 0; k < r; ++k) b[k] = rhs_r[(std::size_t) k * nr + i];
-			solve_small(g, b, r, x);
-			for (int k = 0; k < r; ++k) u(i, k) = x[k];
-		}
+		solve_units(gram_r, rhs_r, nr, r, lu, g, b, x, u);
 		// columns, from the updated rows
 		accumulate_cols(w, y, u.memptr(), nr, nc, r, gram_c, rhs_c);
-		for (int j = 0; j < nc; ++j) {
-			expand_gram(gram_c, nc, j, r, lv, g);
-			for (int k = 0; k < r; ++k) b[k] = rhs_c[(std::size_t) k * nc + j];
-			solve_small(g, b, r, x);
-			for (int k = 0; k < r; ++k) v(j, k) = x[k];
-		}
+		solve_units(gram_c, rhs_c, nc, r, lv, g, b, x, v);
 		product = u * v.t();
 		double data_term = 0.0;
 		{
@@ -304,16 +334,9 @@ Rcpp::List als_factor_update_small(const arma::mat& response, const arma::mat& w
 		}
 		const double objective = data_term + penalty;
 		++iterations;
-		bool done = fixed_receiver ? factors_settled(u, u_old, tol, unit) : (std::isfinite(old_objective) &&
-			std::abs(old_objective - objective) / std::max(1.0, std::abs(old_objective)) < tol);
-		old_objective = objective;
-		if (done) break;
+		if (sweeps_done(fixed_receiver, u, u_old, tol, unit, objective, old_objective)) break;
 	}
-	return Rcpp::List::create(Rcpp::Named("U") = u, Rcpp::Named("V") = v,
-		Rcpp::Named("L") = R_NilValue, Rcpp::Named("Omat") = product,
-		Rcpp::Named("sig2_u") = Rcpp::NumericVector(su.begin(), su.end()),
-		Rcpp::Named("sig2_v") = Rcpp::NumericVector(sv.begin(), sv.end()),
-		Rcpp::Named("obj") = old_objective, Rcpp::Named("iters") = iterations);
+	return factor_update_result(u, v, product, su, sv, old_objective, iterations);
 }
 }
 
@@ -344,8 +367,9 @@ Rcpp::List als_factor_update_core(const arma::mat& response, const arma::mat& we
 	arma::mat product(nr, nc, arma::fill::zeros);
 	double old_objective = arma::datum::inf;
 	int iterations = 0;
+	lame_r::spaced_check check_interrupt;
 	for (int it = 0; it < maxit; ++it) {
-		Rcpp::checkUserInterrupt();
+		check_interrupt();
 		const arma::mat u_old = u;
 		for (arma::uword i = 0; i < nr; ++i) {
 			arma::vec w = weights.row(i).t();
@@ -362,16 +386,9 @@ Rcpp::List als_factor_update_core(const arma::mat& response, const arma::mat& we
 			arma::dot(arma::sum(arma::square(u), 0).t(), 1.0 / arma::clamp(su, floor_u, arma::datum::inf)) +
 			arma::dot(arma::sum(arma::square(v), 0).t(), 1.0 / arma::clamp(sv, 1e-8, arma::datum::inf));
 		++iterations;
-		bool done = fixed_receiver ? factors_settled(u, u_old, tol, unit) : (std::isfinite(old_objective) &&
-			std::abs(old_objective - objective) / std::max(1.0, std::abs(old_objective)) < tol);
-		old_objective = objective;
-		if (done) break;
+		if (sweeps_done(fixed_receiver, u, u_old, tol, unit, objective, old_objective)) break;
 	}
-	return Rcpp::List::create(Rcpp::Named("U") = u, Rcpp::Named("V") = v,
-		Rcpp::Named("L") = R_NilValue, Rcpp::Named("Omat") = product,
-		Rcpp::Named("sig2_u") = Rcpp::NumericVector(su.begin(), su.end()),
-		Rcpp::Named("sig2_v") = Rcpp::NumericVector(sv.begin(), sv.end()),
-		Rcpp::Named("obj") = old_objective, Rcpp::Named("iters") = iterations);
+	return factor_update_result(u, v, product, su, sv, old_objective, iterations);
 }
 }
 
@@ -557,11 +574,7 @@ Rcpp::List als_factor_balanced_cpp(const arma::mat& response, const arma::mat& w
 	const arma::vec& sv_init, double prior_scale, double prior_df,
 	int maxit = 15, double tol = 1e-6, bool fixed_receiver = false, double unit = 1.0) {
 	const arma::uword nr = response.n_rows, nc = response.n_cols, rank = u_init.n_cols;
-	if (weights.n_rows != nr || weights.n_cols != nc || u_init.n_rows != nr ||
-		v_init.n_rows != nc || v_init.n_cols != rank || su_init.n_elem != rank ||
-		sv_init.n_elem != rank || rank == 0 || maxit < 1) {
-		Rcpp::stop("Incompatible dimensions for the ALS factor update.");
-	}
+	// als_factor_update_core() checks the dimensions
 	Rcpp::List out = als_factor_update_core(response, weights, u_init, v_init, su_init,
 		sv_init, prior_scale, prior_df, maxit, tol, fixed_receiver, unit);
 	out["balanced"] = false;

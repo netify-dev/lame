@@ -16,7 +16,13 @@
 \item{object}{an \code{ame_als} object.}
 
 \item{newdata}{optional dyadic covariate array matching \code{object$X}
-(\code{[n_row, n_col, p, T]}); a matrix or 3D array is coerced.}
+(\code{[n_row, n_col, p, T]}); a matrix or 3D array is coerced. Rows,
+columns, covariates and periods that carry names are placed by name (a
+dynamic fit too); unnamed newdata on all the actors of the data loses, by
+position, the actors the fit left out (\code{fit$dropped_actors}).
+A matrix, data frame or \code{Matrix} matrix (and on a panel fit, one covariate given
+once for every period) is read as the fit reads \code{Xdyad}; named actors the data did not
+hold are dropped and an actor of the data they lack is refused (class \code{lame_covariate_actors}).}
 
 \item{type}{\code{"response"} (default) or \code{"link"}.}
 
@@ -26,7 +32,10 @@ or the predictive ones that integrate the link over the uncertainty of the
 predictor (\code{FALSE}). The default is \code{TRUE} for a Poisson fit and
 \code{FALSE} for a binary fit.}
 
-\item{...}{ignored.}
+\item{...}{\code{h = 0} (a horizon above 0 is refused: a fast fit predicts on its
+fitted periods); the sampler's \code{interval}, \code{by_draw} and
+\code{newexposure} are ignored with a warning; any other argument is
+refused (class \code{lame_unused_argument}).}
 }
 \value{
 A matrix (cross-sectional) or list of matrices (longitudinal).
@@ -43,7 +52,12 @@ Supplying \code{newdata} -- a dyadic covariate array with the \emph{same}
 actors and dimensions as the fitted design -- substitutes the dyadic
 covariate contribution while holding the intercept, additive effects and
 multiplicative term fixed; it predicts counterfactual dyadic covariates for
-the same network, not out-of-sample actors.
+the same network, not out-of-sample actors. A longitudinal \code{newdata}
+may be a list with one slice per period; a slice on fewer actors than the
+fitted grid (a panel whose actors enter and leave) is placed in the fitted
+design by its row and column names, and the cells it does not give keep the
+fitted design. A slice must hold every actor the data hold in its period:
+one that lacks such an actor is refused (see \code{newdata}).
 
 For a binary fit the response-scale
 predictions are predictive probabilities: the response integrated over the

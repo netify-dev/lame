@@ -85,10 +85,11 @@ test_that("capped IRLS increments retain the family likelihood score", {
 })
 
 test_that("Poisson fitted means and predictions can exceed one million", {
-	y = matrix(2e6, 10, 10);diag(y) = NA_real_
+	set.seed(927114)
+	y = matrix(rpois(100, 2e6), 10, 10);diag(y) = NA_real_
 	f = ame_als(y, R = 0, family = 'poisson', verbose = FALSE)
 	expect_true(f$converged)
 	sim = unlist(simulate(f, nsim = 20, seed = 927114L)$Y);sim = sim[is.finite(sim)]
-	expect_lt(abs(mean(sim) - 2e6) / sqrt(2e6 / length(sim)), 6)
+	expect_lt(abs(mean(sim) - mean(y, na.rm = TRUE)) / sqrt(2e6 / length(sim)), 6)
 	expect_error(get('.als_pois_rate', asNamespace('lame'))(1000), class = 'lame_als_prediction')
 })

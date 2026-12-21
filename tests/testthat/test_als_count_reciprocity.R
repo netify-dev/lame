@@ -34,7 +34,7 @@ test_that("count prediction distinguishes zero variance from missing dependence"
 	expect_no_error(simulate(f, nsim = 2, seed = 1))
 	f$VC['ve'] = 1
 	expect_error(simulate(f, nsim = 2, seed = 1), class = 'lame_als_prediction')
-	expect_error(ame_als_bootstrap(f, R = 12, seed = 1, verbose = FALSE), class = 'lame_als_prediction')
+	expect_error(ame_als_bootstrap(f, R = 40, seed = 1, verbose = FALSE), class = 'lame_als_prediction')
 })
 
 test_that("dynamic count and binary dependence use reported predictors", {
@@ -64,7 +64,8 @@ test_that("dynamic count and binary dependence use reported predictors", {
 		eta = array(unlist(f$EZ), dim(f$Y))
 		if (family == 'binary') {
 			# the binary empirical-Bayes fit of a directed network models the dyadic correlation (lame()'s default): the reported value is the model's,
-			# and dcor = FALSE is the independent-cell fit, which reports the correlation of the pairs of cells at the fitted predictor
+			# and dcor = FALSE is the independent-cell fit, with no dyadic correlation (rho 0, the residual correlation of the
+			# pairs in rho_working)
 			expect_false(is.null(f$eb$pair))
 			expect_equal(unname(f$VC['rho']), f$eb$pair$rho, tolerance = 1e-12)
 			f0 = lame(
@@ -79,8 +80,9 @@ test_that("dynamic count and binary dependence use reported predictors", {
 				als_tol = 1e-6,
 				verbose = FALSE
 			)
-			direct = lame:::.ae_binary_pair_rho(f0$Y, array(unlist(f0$EZ), dim(f0$Y)), f0$link)
-			expect_equal(unname(f0$VC['rho']), direct$rho, tolerance = 1e-12)
+			expect_equal(unname(f0$VC['rho']), 0)
+			expect_true(is.finite(f0$rho_working))
+			expect_null(f0$rho_estimation)
 		} else {
 			direct = lame:::.ae_poisson_pair_rho(
 				f$Y,

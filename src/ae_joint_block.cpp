@@ -14,7 +14,7 @@
 // Cholesky factor of every block D_i (k x k x n, the upper triangle read) and, for the border rows
 // `Bt` (n k x ns, the k rows of actor i together), Gt_i = D_i^-1 Bt_i. `bad` is the first actor
 // (1-based) whose block is not positive definite, 0 when all are; `ld` the sum of log |D_i|
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 Rcpp::List ae_jb_blocks_cpp(const arma::cube& D, const arma::mat& Bt) {
 	const arma::uword k = D.n_rows, n = D.n_slices;
 	arma::cube Di(k, k, n);
@@ -50,7 +50,7 @@ Rcpp::List ae_jb_blocks_cpp(const arma::cube& D, const arma::mat& Bt) {
 // with s = h - d' D^-1 d and f = e - B' D^-1 d (d, e its couplings to the block and to the border); its
 // pivot is s - f' Si f, and Si takes the rank-one update of the Sherman-Morrison formula. the
 // recurrence stops at the first pivot that is not positive; the later entries are NA
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 Rcpp::NumericVector ae_jb_pivots_cpp(const arma::cube& D, const arma::mat& Bt, arma::mat Si, int R) {
 	const arma::uword k = D.n_rows, n = D.n_slices;
 	Rcpp::NumericVector out(n * static_cast<arma::uword>(R), NA_REAL);

@@ -9,14 +9,19 @@ posterior_options(save_UV = FALSE, save_ab = FALSE, thin_UV = 10, thin_ab = 10)
 \arguments{
 \item{save_UV}{Logical; whether to save samples of U and V matrices (default FALSE)}
 
-\item{save_ab}{Logical; whether to save samples of additive effects a and b (default FALSE)}
+\item{save_ab}{Logical; whether to save samples of additive effects a and b (default FALSE).
+The stored draws of the effects and of the positions are in the reported form of a fit with
+\code{R > 0} ("Identifiability" in \code{\link{ame}}), the one \code{summary()} and the
+posterior means use}
 
-\item{thin_UV}{Integer; thinning interval for U/V samples (default 10)}
+\item{thin_UV}{Integer; \code{\link{ame}} keeps the positions of every
+\code{thin_UV}-th kept draw (default 10). \code{\link{lame}} stores the
+positions of every kept draw, in step with its coefficient draws.}
 
 \item{thin_ab}{Integer; thinning interval for a/b samples (default 10)}
 }
 \value{
-List of posterior saving options, to be passed to the
+List of posterior saving options (class \code{c("lame_posterior_options", "lame_list")}, whose \code{$} matches names exactly), to be passed to the
 \code{posterior_opts} argument of \code{\link{ame}} or \code{\link{lame}}:
 \code{ame(Y, ..., posterior_opts = posterior_options(save_UV = TRUE))} or
 \code{lame(Y, ..., posterior_opts = posterior_options(save_UV = TRUE))}.
@@ -24,7 +29,7 @@ With \code{save_UV = TRUE}, static fits store \code{U_samples} /
 \code{V_samples} (plus \code{G_samples} for bipartite fits) and
 \code{dynamic_uv} fits store the per-period trajectory in
 \code{U_draws} / \code{V_draws}; see \code{\link{latent_positions}} and
-\code{\link{simulate_posterior}} for summarising them. With
+\code{\link{as_draws}} for summarising them. With
 \code{save_ab = TRUE}, static effects use \code{a_samples} /
 \code{b_samples} (the same draws in both for a symmetric fit, which has
 one effect per actor); longitudinal dynamic effects use

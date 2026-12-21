@@ -17,7 +17,9 @@ columns. Default \code{TRUE}.}
 
 \item{conf.level}{Confidence level. Default \code{0.95}.}
 
-\item{...}{Passed to \code{\link{vcov.ame_als}}.}
+\item{...}{\code{ci_type} of a fit with a bootstrap (passed to its
+\code{confint()}); any other argument is refused (class
+\code{lame_unused_argument}).}
 }
 \value{
 Data frame with columns \code{term}, \code{estimate},
@@ -25,6 +27,9 @@ Data frame with columns \code{term}, \code{estimate},
 \code{conf.low}, \code{conf.high}, plus a \code{se_source} column
 recording \code{"bootstrap"} or \code{"laplace"} (the Laplace covariance,
 which covers every coefficient, node-covariate coefficients included).
+A fit whose \code{coef()} is a coefficient by period matrix gives one row
+per coefficient and period, with a \code{period} column after \code{term},
+as \code{\link{tidy.lame}} does for a sampler fit.
 }
 \description{
 Returns a data frame with one row per regression coefficient,
@@ -49,7 +54,9 @@ not included; their posterior standard deviations are \code{fit$a_sd},
 \examples{
 \donttest{
 data(YX_nrm)
-fit <- ame_als(Y = YX_nrm$Y, Xdyad = YX_nrm$X[, , 2:3],
+# the first 40 actors keep the example short
+keep <- 1:40
+fit <- ame_als(Y = YX_nrm$Y[keep, keep], Xdyad = YX_nrm$X[keep, keep, 2:3],
                family = "normal", R = 1, verbose = FALSE)
 tidy(fit)
 }

@@ -27,7 +27,9 @@
 #'     (fixed at 1), \code{rho} of a fit with \code{dcor = FALSE}, \code{cab}
 #'     and \code{rho} of a bipartite model.}
 #'   \item{Rhat, Threshold and ESS}{A fit of two or more chains adds the
-#'     columns \code{Rhat}, \code{Threshold} and \code{ESS} to both tables.
+#'     columns \code{Rhat}, \code{Threshold} and \code{ESS} to both tables
+#'     (\code{Threshold} when the chains were compared: 60 stored draws a chain
+#'     or more).
 #'     \code{Rhat} is the split rank-normalised R-hat of Vehtari et al. (2021)
 #'     on the draws the fit holds (the last block of every chain); for a
 #'     monitored quantity it is the value in \code{fit$rhat}, and for a
@@ -45,7 +47,8 @@
 #'
 #' @param object an object of class "ame", typically the result of fitting an
 #'        AME model using the \code{ame} function
-#' @param ... additional parameters (currently not used)
+#' @param digits digits of the printed summary, kept in the summary for its print method (whose own \code{digits} overrides it).
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @return A list of class "summary.ame" containing:
 #'   \item{call}{The original function call}
 #'   \item{beta}{Matrix of regression coefficient estimates and statistics}
@@ -57,11 +60,17 @@
 #'   \item{prior_supplied}{\code{TRUE} when the fit's \code{prior} carried
 #'     \code{Sab0}, \code{eta0} or \code{etaab}; the print method names the
 #'     prior}
+#'   \item{cutpoints}{for an ordinal fit with explicit cutpoints, their posterior
+#'     means, standard deviations and 95\% intervals, one row per pair of
+#'     neighbouring categories (the first fixed at 0); \code{NULL} otherwise}
 #' @author Cassy Dorff, Shahryar Minhas, Tosin Salau
 #' @seealso \code{\link{ame}}, \code{\link{print.summary.ame}}
 #' @method summary ame
 #' @export
-summary.ame <- function(object, ...) {
+summary.ame <- function(object, digits = NULL, ...) {
+	# a fit made by amen (same class) goes to amen's own method, which lame's registration replaced
+	if (!is.null(m <- .lame_amen_method("summary", object))) return(m(object, ...))
+	.lame_refuse_dots(list(...), "summary")
 	.lame_require_draws(object, "summary")
 	fit <- object
 
@@ -111,9 +120,9 @@ summary.ame <- function(object, ...) {
 
 	display_call <- tryCatch({
 		format_ame_call(fit)
-	}, error = function(e) {
+	}, error = .lame_halt_through(function(e) {
 		fit$call
-	})
+	}))
 
 	# multi-chain diagnostics (R-hat, threshold, ESS) when the fit carries them
 	diag_block <- .lame_summary_diag(fit)
@@ -126,46 +135,48 @@ summary.ame <- function(object, ...) {
 	ab_data_reason <- .lame_ab_data_reason(fit)
 	ab_prior_supplied <- isTRUE(fit$prior_supplied)
 	ab_unident <- !is.na(ab_reason)
-	if (ab_unident) {
-		hide <- intersect(rownames(vc_table), .lame_ab_var_hidden_rows(ab_reason))
-		if (length(hide)) vc_table[hide, ] <- NA_real_
-	}
+	vc_table <- .lame_summary_hide_ab(vc_table, ab_reason)
 	# the intercept and row-covariate coefficients go with the sender effects;
 	# an effects prior does not identify the level of a row
-	coef_hide <- .lame_ab_coef_hidden_rows(.lame_ab_coef_reason(fit), rownames(beta_table))
+	coef_hide <- .lame_coef_withheld(fit, rownames(beta_table))
 	if (length(coef_hide)) beta_table[coef_hide, ] <- NA_real_
 
 	# `coefficients` aliases `beta`, as in summary(lm())$coefficients
-	sum_obj <- list(
-		call = display_call,
-		beta = beta_table,
-		coefficients = beta_table,
-		variance = vc_table,
-		ab_var_unidentified = ab_unident,
-		ab_var_unidentified_reason = ab_reason,
-		ab_data_reason = ab_data_reason,
-		prior_supplied = ab_prior_supplied,
-		ab_prior_text = if (ab_prior_supplied) .lame_ab_prior_text(fit) else NULL,
-		events_per_actor_period = fit$events_per_actor_period,
-		events_per_actor = fit$events_per_actor,
-		ab_coef_reason = .lame_ab_coef_reason(fit),
-		R = fit$R,
-		dynamic_ab = fit$dynamic_ab,
-		symmetric = isTRUE(fit$symmetric),
-		mode = fit$mode %||% "unipartite",
-		family = fit$family,
-		dcor = fit$dcor,
-		dynamic_uv = isTRUE(fit$dynamic_uv),
-		dynamic_ab = isTRUE(fit$dynamic_ab),
-		diagnostics = diag_block,
-		unsettled_line = .lame_chain_unsettled_line(fit$auto_extend),
-		dropped_line = .lame_dropped_line(fit$dropped_actors),
-		latent_strength = .lame_dim_strength(fit),
-		rank_text = .lame_rank_text(fit)
+	sum_obj <- c(
+		list(
+			call = display_call,
+			beta = beta_table,
+			coefficients = beta_table,
+			variance = vc_table,
+			ab_var_unidentified = ab_unident,
+			ab_var_unidentified_reason = ab_reason,
+			ab_data_reason = ab_data_reason
+		),
+		.lame_summary_ab_fields(fit, ab_prior_supplied),
+		.lame_summary_model_fields(fit),
+		list(
+			diagnostics = diag_block,
+			unsettled_line = .lame_chain_unsettled_line(fit$auto_extend, fit),
+			dropped_line = .lame_dropped_line(fit$dropped_actors),
+			latent_strength = .lame_dim_strength(fit),
+			rank_text = .lame_rank_text(fit),
+			intercept_level = .lame_intercept_level(fit),
+			cutpoints = .lame_summary_cutpoints(fit)
+		)
 	)
 
 	class(sum_obj) <- "summary.ame"
-	return(sum_obj)
+	.lame_summary_digits(sum_obj, digits)
+}
+
+# summary(object, digits = ) carries digits to the print method of the summary: the one place every
+# summary class keeps it (an attribute), which each print method's digits argument defaults to
+.lame_summary_digits <- function(s, digits) {
+	if (!is.null(digits)) {
+		.chk_count(digits, "digits", call = parent.frame())
+		attr(s, "digits") <- digits
+	}
+	s
 }
 
 #' Print method for summary.ame objects
@@ -174,53 +185,139 @@ summary.ame <- function(object, ...) {
 #'
 #' @param x a summary.ame object
 #' @param digits number of digits to display (default: 3)
-#' @param ... additional arguments (not used)
+#' @param ... not used; any argument is refused (class \code{lame_unused_argument}).
 #' @return the summary.ame object invisibly
 #' @method print summary.ame
 #' @export
-print.summary.ame <- function(x, digits = 3, ...) {
+print.summary.ame <- function(x, digits = attr(x, "digits") %||% 3, ...) {
+	.lame_refuse_dots(list(...), "print")
+	# argument checks (R/check_args.R)
+	.chk_digits(digits)
 	.lame_cli_stdout({
 		cli::cli_h1("AME model summary")
-		cli::cli_h3("Call")
-		# a formatted call is one string; anything else prints as R would show it
-		call_lines <- if (is.character(x$call)) x$call else utils::capture.output(print(x$call))
-		cli::cli_verbatim(call_lines)
+		.lame_print_call(x)
+		.lame_print_fit_lines(x)
 
 		cli::cli_h3("Regression coefficients")
 		if (nrow(x$beta) > 0L) {
-			coef_table <- x$beta
-			coef_table <- round(coef_table, digits)
-			stars <- symnum(
-				x$beta[, "p_value"],
-				corr = FALSE,
-				na = FALSE,
-				cutpoints = c(0, 0.001, 0.01, 0.05, 0.1, 1),
-				symbols = c("***", "**", "*", ".", " ")
-			)
-			coef_table <- cbind(coef_table, " " = stars)
-			cli::cli_verbatim(utils::capture.output(print(coef_table, quote = FALSE, right = TRUE)))
-			cli::cli_verbatim(
-				"---",
-				"Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1"
-			)
-			cli::cli_bullets(c(
-				"i" = "Stars are a visual hint from the posterior mean / SD only; for inference use the credible intervals."
-			))
+			.lame_print_coef_stars(x$beta, digits)
 		} else cli::cli_bullets(c(" " = .lame_no_coef_text))
+		if (!is.null(s <- .lame_intercept_sentence(x))) cli::cli_bullets(c(" " = s))
+		.lame_print_cutpoints(x, digits)
 
-		cli::cli_h3("Variance components")
-		vc_print <- .lame_vc_print(x)
-		var_table <- round(vc_print$table, digits)
-		cli::cli_verbatim(utils::capture.output(print(var_table, quote = FALSE, right = TRUE)))
-		cli::cli_bullets(c(" " = vc_print$legend))
+		.lame_print_vc_table(x, digits)
 		.lame_print_latent_lines(x)
 		# why va and cab are not estimated, or the prior they are reported under
 		for (st_ in .lame_ab_statements(x)) cli::cli_alert_info("{st_}", wrap = TRUE)
-		if (!is.null(x$dropped_line)) cli::cli_alert_info("{x$dropped_line}", wrap = TRUE)
-		if (!is.null(x$unsettled_line)) cli::cli_alert_warning("{x$unsettled_line}", wrap = TRUE)
 		.lame_print_gate_verdict(x$diagnostics)
 	})
 	invisible(x)
+}
+
+# the explicit cutpoints of an ordinal fit (fit$ALPHA, the first fixed at 0): posterior mean, sd and the
+# 95% quantile interval of each, named by the categories it separates as MASS::polr() names them; NULL
+# for any other fit
+.lame_summary_cutpoints <- function(fit) {
+	A <- fit[["ALPHA", exact = TRUE]]
+	lv <- fit$ordinal_levels
+	if (!identical(fit$ordinal_cutpoints, "explicit") || length(lv) < 2L) return(NULL)
+	k <- length(lv) - 1L
+	A <- if (is.matrix(A) && ncol(A) == k - 1L) cbind(0, A) else matrix(0, max(nrow(A) %||% 1L, 1L), 1L)
+	if (ncol(A) != k) return(NULL)
+	out <- cbind(
+		Estimate = colMeans(A),
+		StdError = apply(A, 2, stats::sd),
+		CI_lower = apply(A, 2, stats::quantile, probs = 0.025),
+		CI_upper = apply(A, 2, stats::quantile, probs = 0.975)
+	)
+	out[1L, -1L] <- c(0, 0, 0)
+	rownames(out) <- paste0(lv[-length(lv)], "|", lv[-1L])
+	out
+}
+
+.lame_print_cutpoints <- function(x, digits) {
+	if (is.null(x$cutpoints)) return(invisible())
+	cli::cli_h3("Cutpoints")
+	cli::cli_verbatim(utils::capture.output(print(round(x$cutpoints, digits), quote = FALSE, right = TRUE)))
+	cli::cli_bullets(c(" " = "The first cutpoint is fixed at 0; the intercept sets the level."))
+}
+
+# the dropped-actor and unsettled-chain lines of a summary, printed with the model, before the
+# coefficients
+.lame_print_fit_lines <- function(x) {
+	if (!is.null(x$dropped_line)) cli::cli_alert_info("{x$dropped_line}", wrap = TRUE)
+	if (!is.null(x$unsettled_line)) cli::cli_alert_warning("{x$unsettled_line}", wrap = TRUE)
+}
+
+# the call of a summary: a formatted call is one string; anything else prints as R would show it
+.lame_print_call <- function(x) {
+	cli::cli_h3("Call")
+	call_lines <- if (is.character(x$call)) x$call else utils::capture.output(print(x$call))
+	cli::cli_verbatim(call_lines)
+}
+
+# a coefficient table rounded to digits with significance stars, the codes and the note on them
+.lame_print_coef_stars <- function(coef_table, digits) {
+	stars <- symnum(
+		coef_table[, "p_value"],
+		corr = FALSE,
+		na = FALSE,
+		cutpoints = c(0, 0.001, 0.01, 0.05, 0.1, 1),
+		symbols = c("***", "**", "*", ".", " ")
+	)
+	coef_table <- cbind(round(coef_table, digits), " " = stars)
+	cli::cli_verbatim(utils::capture.output(print(coef_table, quote = FALSE, right = TRUE)))
+	cli::cli_verbatim(
+		"---",
+		"Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1"
+	)
+	cli::cli_bullets(c(
+		"i" = "Stars are a visual hint from the posterior mean / SD only; for inference use the credible intervals."
+	))
+}
+
+# the variance-components block of a summary: the printed rows rounded to digits, and their legend
+.lame_print_vc_table <- function(x, digits) {
+	cli::cli_h3("Variance components")
+	vc_print <- .lame_vc_print(x)
+	var_table <- round(vc_print$table, digits)
+	cli::cli_verbatim(utils::capture.output(print(var_table, quote = FALSE, right = TRUE)))
+	cli::cli_bullets(c(" " = vc_print$legend))
+	if (isTRUE(x$rho_no_pairs)) cli::cli_bullets(c(" " = .lame_rho_no_pairs_text))
+}
+
+# the variance table with the effect variances withheld for the reason given (none when NA)
+.lame_summary_hide_ab <- function(vc_table, ab_reason) {
+	if (!is.na(ab_reason)) {
+		hide <- intersect(rownames(vc_table), .lame_ab_var_hidden_rows(ab_reason))
+		if (length(hide)) vc_table[hide, ] <- NA_real_
+	}
+	vc_table
+}
+
+# summary fields on the effects prior, the event counts, the coefficients withheld and the rank
+.lame_summary_ab_fields <- function(fit, ab_prior_supplied) {
+	list(
+		prior_supplied = ab_prior_supplied,
+		ab_prior_text = if (ab_prior_supplied) .lame_ab_prior_text(fit) else NULL,
+		events_per_actor_period = fit$events_per_actor_period,
+		events_per_actor = fit$events_per_actor,
+		ab_coef_reason = .lame_ab_coef_reason(fit),
+		R = fit$R
+	)
+}
+
+# summary fields describing the model
+.lame_summary_model_fields <- function(fit) {
+	list(
+		symmetric = isTRUE(fit$symmetric),
+		mode = fit$mode %||% "unipartite",
+		family = fit$family,
+		dcor = fit$dcor,
+		rho_no_pairs = isTRUE(fit$rho_no_pairs),
+		dynamic_uv = isTRUE(fit$dynamic_uv),
+		dynamic_ab = isTRUE(fit$dynamic_ab)
+	)
 }
 
 # rows of the variance table that a summary prints, and their legend: the rows the model does not
@@ -251,6 +348,17 @@ print.summary.ame <- function(x, digits = 3, ...) {
 	)
 }
 
+# the entries of the named vector `x` for the rows `rn`; a row that `x` holds per period ("name[t]") is
+# given `pick` (max or min) of its periods
+.lame_over_periods <- function(x, rn, pick) {
+	out <- unname(x[rn])
+	for (r in which(is.na(out))) {
+		per <- x[startsWith(names(x), paste0(rn[r], "["))]
+		if (length(per) && any(is.finite(per))) out[r] <- pick(per, na.rm = TRUE)
+	}
+	out
+}
+
 # Rhat, Threshold and ESS columns of a summary table: the R-hat and threshold of the between-chain
 # gate (fit$rhat) for a monitored quantity, a quantity monitored per period showing its period with the
 # largest R-hat, and the total effective draws over the chains (fit$diagnostics$ess)
@@ -270,19 +378,16 @@ print.summary.ame <- function(x, digits = 3, ...) {
 		idx[r] <- i
 	}
 	if (!is.null(dg$rhat) || any(!is.na(idx))) {
-		rh <- if (is.null(dg$rhat)) rep(NA_real_, length(rn)) else unname(dg$rhat[rn])
+		# a coefficient monitored per period shows its largest, compared by the gate or not
+		rh <- if (is.null(dg$rhat)) rep(NA_real_, length(rn)) else .lame_over_periods(dg$rhat, rn, max)
 		rh[!is.na(idx)] <- gate$rhat[idx[!is.na(idx)]]
 		tab <- cbind(tab, Rhat = rh)
-		if (is.data.frame(gate) && !is.null(gate$threshold)) tab <- cbind(tab, Threshold = gate$threshold[idx])
+		# the threshold of the gate, when the chains were compared (they are not below 60 stored draws a chain)
+		if (is.data.frame(gate) && !is.null(gate$threshold) && any(!is.na(idx))) tab <- cbind(tab, Threshold = gate$threshold[idx])
 	}
 	if (!is.null(dg$ess)) {
 		# total effective draws over the chains; a coefficient monitored per period shows its fewest
-		ess <- unname(dg$ess[rn])
-		for (r in which(is.na(ess))) {
-			per <- dg$ess[startsWith(names(dg$ess), paste0(rn[r], "["))]
-			if (length(per) && any(is.finite(per))) ess[r] <- min(per, na.rm = TRUE)
-		}
-		tab <- cbind(tab, ESS = ess)
+		tab <- cbind(tab, ESS = .lame_over_periods(dg$ess, rn, min))
 	}
 	tab
 }

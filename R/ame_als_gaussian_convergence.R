@@ -219,7 +219,7 @@
 						pgtol = threshold * 0.1 * start$sigma
 					)
 				),
-				error = identity
+				error = .lame_halt_through(identity)
 			)
 			if (inherits(opt, "error")) {
 				rounds[[round]] <- list(accepted = FALSE, message = conditionMessage(opt))
@@ -242,7 +242,7 @@
 			check <- .ae_gaussian_eval(.ae_gaussian_encode(canonical, cx), cx)
 			if (!is.finite(check$value) ||
 					abs(check$value - end$value) > 1e-9 * max(cx$unit^2, end$value)) {
-				cli::cli_abort("Gaussian factor refactoring changed the fitted objective.")
+				.lame_abort("Gaussian factor refactoring changed the fitted objective.")
 			}
 			rounds[[round]]$score <- check$score
 			for (name in c("mu", "beta", "a", "b", "U", "V", "L", "Omat")) {

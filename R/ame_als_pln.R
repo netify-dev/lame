@@ -146,6 +146,9 @@
 # smallest ve searched: the log density of the prior already holds the maximum off zero, and
 # lognormal noise of this variance is not distinguishable from none in any count network
 .ae_pln_ve_min <- 1e-6
+# largest ve searched: a sparse count network can raise the evidence without bound as ve grows (the
+# bracket's steps then overflow), and lognormal noise of this variance already leaves no count informative
+.ae_pln_ve_max <- 1000
 .ae_pln_mode_init <- function(fit, ve) {
 	init <- list(
 		mu = fit$mu,
@@ -207,7 +210,7 @@
 		irs[[cand[which.min(abs(xs[cand] - x))]]]
 	}
 	ev <- function(x, from) {
-		x <- max(as.numeric(x), log(.ae_pln_ve_min))
+		x <- min(max(as.numeric(x), log(.ae_pln_ve_min)), log(.ae_pln_ve_max))
 		ir <- run(exp(x), from)
 		# a warm solve that misses the certificate is repeated from the nearest solved point
 		if (!isTRUE(ir$stationarity$pass) && any(pass)) {
@@ -233,6 +236,8 @@
 			if (length(xs) >= max_eval) break
 			step <- step * 1.5
 			edge <- if (dir > 0) which.max(xs) else which.min(xs)
+			# the bracket ends at the largest variance searched
+			if (dir > 0 && xs[edge] >= log(.ae_pln_ve_max)) break
 			j <- ev(xs[edge] + dir * step, irs[[edge]])
 			if (!(Js[j] > max(Js[-j]))) break
 		}

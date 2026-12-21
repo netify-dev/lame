@@ -9,22 +9,21 @@
 \usage{
 latent_positions(object, ...)
 
-\method{latent_positions}{ame}(object, align = FALSE, ...)
+\method{latent_positions}{ame}(object, ...)
 
-\method{latent_positions}{lame}(object, align = TRUE, ...)
+\method{latent_positions}{lame}(object, ...)
 
-\method{latent_positions}{ame_als}(object, align = FALSE, ...)
+\method{latent_positions}{ame_als}(object, ...)
 }
 \arguments{
 \item{object}{A fitted \code{ame}, \code{lame} or \code{ame_als} model
 object with R > 0.}
 
-\item{...}{Additional arguments (currently unused).}
-
-\item{align}{Logical. For dynamic \code{ame_als} fits, apply Procrustes
-alignment across the time periods of the fit. It has no effect on
-\code{ame} fits (a single period) or on \code{lame} fits, whose dynamic
-positions are aligned when the model is fitted (see Details).}
+\item{...}{Not used. An \code{align} argument is refused (class
+\code{"lame_latent_align"}): an \code{ame()} fit has one network, and the
+moving positions of a \code{lame()} fit, sampled or fast, are aligned when
+the model is fitted (see Details). Any other argument is refused for a fast
+fit (class \code{lame_unused_argument}).}
 }
 \value{
 A data frame with columns:
@@ -50,7 +49,13 @@ left out.}
 only \code{"U"}.}
 }
 
-Returns a zero-row data frame with correct column names if R = 0.
+A fit with \code{R = 0} has no latent positions: the function returns a
+zero-row data frame with these columns, and a message says so. When the
+posterior standard deviations cannot be had (a sampler fit that stored no
+draws of the positions, or an \code{ame_als} fit whose standard errors
+could not be formed), \code{posterior_sd} is \code{NA} and a message, shown
+once per session, says why and, for a sampler fit, which
+\code{posterior_opts} stores the draws.
 
 For a fit with static positions (\code{ame}, \code{lame} without
 \code{dynamic_uv}, and static \code{ame_als} fits) the data frame carries
@@ -76,7 +81,10 @@ deviations when posterior draws of the positions are available.
 \details{
 The latent product of each period is identified, the positions only up to a
 rotation or sign change that leaves the product unchanged. The positions of
-a static \code{ame} or \code{lame} fit therefore factor the posterior mean
+a fast fit (\code{ame_als}, \code{lame_als}, \code{method = "als"}) are the
+means of its variational posterior in the form its estimator fixes
+(\code{\link{ame_als}}, Details), reported as estimated. The positions of
+a static \code{ame} or \code{lame} fit of the sampler factor the posterior mean
 product at the fitted rank, with columns in decreasing order of its singular
 values and the sign of each column set so that its positive entries carry
 more of its squared length than its negative ones: \eqn{U V'} with the scale split evenly between \eqn{U} and

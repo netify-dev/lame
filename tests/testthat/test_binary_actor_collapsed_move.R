@@ -41,7 +41,7 @@ test_that('lame() runs binary fits on incomplete and symmetric panels', {
 	}
 })
 
-test_that('ame() runs binary fits, directed and symmetric, and warns on an unknown prior name', {
+test_that('ame() runs binary fits, directed and symmetric, and refuses an unknown prior name', {
 	skip_on_cran()
 	set.seed(6012); n = 10; nm = sprintf('a%02d', 1:n)
 	for (sym in c(FALSE, TRUE)) {
@@ -72,7 +72,7 @@ test_that('ame() runs binary fits, directed and symmetric, and warns on an unkno
 		}
 	}
 	# the prior names are checked
-	expect_warning(fit(list(actor_moves = TRUE), 0), 'Unknown')
+	expect_error(fit(list(actor_moves = TRUE), 0), 'Unknown', class = 'lame_prior_unknown')
 })
 
 test_that('a default symmetric fit recovers a heterophilous dimension', {

@@ -15,7 +15,7 @@
 #' @return a simulated value of Z
 #' @author lame authors
 #' @keywords internal
-#' @export simZ
+#' @noRd
 simZ <- function(EZ, rho, s2 = 1, bipartite = FALSE) {
 	nr <- nrow(EZ)
 	nc <- ncol(EZ)

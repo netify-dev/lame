@@ -8,6 +8,7 @@
 // The state carries a random-walk intercept path: icpt_t = sigma_b sqrt(lam0) (w_2 + ... + w_t), w ~ N(0, 1),
 // added to the static intercept, because the shared actor effects sum to zero in every period.
 #include <RcppArmadillo.h>
+#include "r_conditions.h"
 // [[Rcpp::depends(RcppArmadillo)]]
 using namespace Rcpp;
 struct TemperedBinaryContext {
@@ -55,6 +56,11 @@ arma::vec tempered_binary_scale_density(double theta) {
  }
  return arma::vec({lp,grad});
 }
+// the AR(1) deviations from their innovations (stationary start) and their derivatives in rho
+inline void ar_dev_paths(const arma::mat& innov,double sigma,double rho,int tt,arma::mat& dev,arma::mat& dd){
+ dev.col(0)=sigma/std::sqrt(1-rho*rho)*innov.col(0);dd.col(0)=dev.col(0)*rho/(1-rho*rho);
+ for(int t=1;t<tt;t++){dev.col(t)=rho*dev.col(t-1)+sigma*innov.col(t);dd.col(t)=dev.col(t-1)+rho*dd.col(t-1);}
+}
 TemperedBinaryEvaluation tempered_binary_target(const arma::vec& q,const TemperedBinaryContext& c,double temp,const TemperedBinaryEvaluation* lik=nullptr){
  TemperedBinaryEvaluation e;e.ll=0;e.lp=R_NegInf;e.g.zeros(q.n_elem);e.valid=false;
  if(q.n_elem!=(unsigned)(c.base+4)||!q.is_finite()||!R_finite(temp)||temp<0||temp>1)return e;
@@ -66,8 +72,7 @@ TemperedBinaryEvaluation tempered_binary_target(const arma::vec& q,const Tempere
  arma::mat innov=arma::reshape(q.subvec(k,k+(c.n-1)*c.tt-1),c.n-1,c.tt),dev=innov,dd=innov;
  int kw=k+(c.n-1)*c.tt;double kap=sb*std::sqrt(c.lam0);
  arma::vec cw(c.tt,arma::fill::zeros);cw.subvec(1,c.tt-1)=c.A*q.subvec(kw,kw+c.tt-2);
- dev.col(0)=sigma/std::sqrt(1-rho*rho)*innov.col(0);dd.col(0)=dev.col(0)*rho/(1-rho*rho);
- for(int t=1;t<c.tt;t++){dev.col(t)=rho*dev.col(t-1)+sigma*innov.col(t);dd.col(t)=dev.col(t-1)+rho*dd.col(t-1);}
+ ar_dev_paths(innov,sigma,rho,c.tt,dev,dd);
  arma::mat path=c.H*dev;path.each_col()+=level;
  arma::vec sc(c.r,arma::fill::ones);if(c.hierarchical)sc=arma::exp(q.subvec(c.base+4,c.base+3+c.r));
  arma::mat U=Uw;U.each_row()%=sc.t();
@@ -113,8 +118,7 @@ arma::vec tempered_binary_precision(const arma::vec& q,const TemperedBinaryConte
  arma::vec level=std::sqrt(va)*c.H*q.subvec(levpos,ip-1);
  int kw=ip+(c.n-1)*c.tt;double kap2=sb*sb*c.lam0;
  arma::mat innov=arma::reshape(q.subvec(ip,kw-1),c.n-1,c.tt),dev=innov,dd=innov;
- dev.col(0)=sigma/std::sqrt(1-rho*rho)*innov.col(0);dd.col(0)=dev.col(0)*rho/(1-rho*rho);
- for(int t=1;t<c.tt;t++){dev.col(t)=rho*dev.col(t-1)+sigma*innov.col(t);dd.col(t)=dev.col(t-1)+rho*dd.col(t-1);}
+ ar_dev_paths(innov,sigma,rho,c.tt,dev,dd);
  arma::mat path=c.H*dev,dpath=c.H*dd;
  arma::mat uu=arma::square(U);
  for(int k=0;k<c.r;k++){arma::vec cu=c.counts*uu.col(k);prec.subvec(k*c.n,(k+1)*c.n-1)+=temperature*L[k]*L[k]*cu;prec[c.n*c.r+k]+=temperature*.5*arma::dot(uu.col(k),cu);}
@@ -226,8 +230,9 @@ List tempered_binary_block(arma::mat q,List context,arma::vec temperatures,arma:
  arma::vec reflection_acc(K,arma::fill::zeros),reflection_att(K,arma::fill::zeros);int prior_refreshes=0;
  std::vector<arma::vec> draws,mode_trace;arma::vec ll(K);std::vector<TemperedBinaryEvaluation> ev;
  for(int j=0;j<K;j++){ev.push_back(tempered_binary_target(q.col(j),c,temperatures[j]));if(!ev.back().valid)stop("invalid initial tempered state");ll[j]=ev.back().ll;}
+ lame_r::spaced_check check_interrupt;
  for(int s=start+1;s<=start+count;s++){
-  if(s%10==0)checkUserInterrupt();
+  check_interrupt();
   for(int j=0;j<K;j++){
    if(temperatures[j]==0){arma::vec qp=tempered_binary_prior(c);TemperedBinaryEvaluation en=tempered_binary_target(qp,c,0);if(!en.valid)stop("Nonfinite exact prior refresh");q.col(j)=qp;ev[j]=en;ll[j]=en.ll;prior_refreshes++;continue;}
    // the replica at power one, whose states are stored, makes cold_steps transitions per sweep

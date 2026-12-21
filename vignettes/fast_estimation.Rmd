@@ -140,16 +140,11 @@ boot <- ame_als(
 	bootstrap_seed = 1
 )
 se <- sqrt(diag(vcov(fit)))
-boot_sd <- apply(boot$bootstrap$coefs, 2, sd)
-labels <- c(
-	"Intercept",
-	dimnames(X_dyad)[[3]],
-	paste(colnames(X_node), "(exporter)"),
-	paste(colnames(X_node), "(importer)")
-)
+# the replicates' columns carry the coefficient names, so they are matched by name
+boot_sd <- apply(boot$bootstrap$coefs, 2, sd)[names(se)]
 knitr::kable(
 	data.frame(
-		Coefficient = labels,
+		Coefficient = names(se),
 		`Default SE` = se,
 		`Bootstrap SD` = boot_sd,
 		check.names = FALSE
