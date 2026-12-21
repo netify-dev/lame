@@ -57,13 +57,13 @@ deviations when posterior draws of the positions are available.</p>
     <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">latent_positions</span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># S3 method for class 'ame'</span></span>
-<span><span class="fu">latent_positions</span><span class="op">(</span><span class="va">object</span>, align <span class="op">=</span> <span class="cn">FALSE</span>, <span class="va">...</span><span class="op">)</span></span>
+<span><span class="fu">latent_positions</span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># S3 method for class 'lame'</span></span>
-<span><span class="fu">latent_positions</span><span class="op">(</span><span class="va">object</span>, align <span class="op">=</span> <span class="cn">TRUE</span>, <span class="va">...</span><span class="op">)</span></span>
+<span><span class="fu">latent_positions</span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># S3 method for class 'ame_als'</span></span>
-<span><span class="fu">latent_positions</span><span class="op">(</span><span class="va">object</span>, align <span class="op">=</span> <span class="cn">FALSE</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu">latent_positions</span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -76,14 +76,11 @@ object with R &gt; 0.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Additional arguments (currently unused).</p></dd>
-
-
-<dt id="arg-align">align<a class="anchor" aria-label="anchor" href="#arg-align"></a></dt>
-<dd><p>Logical. For dynamic <code>ame_als</code> fits, apply Procrustes
-alignment across the time periods of the fit. It has no effect on
-<code>ame</code> fits (a single period) or on <code>lame</code> fits, whose dynamic
-positions are aligned when the model is fitted (see Details).</p></dd>
+<dd><p>Not used. An <code>align</code> argument is refused (class
+<code>"lame_latent_align"</code>): an <code><a href="ame.html">ame()</a></code> fit has one network, and the
+moving positions of a <code><a href="lame.html">lame()</a></code> fit, sampled or fast, are aligned when
+the model is fitted (see Details). Any other argument is refused for a fast
+fit (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -120,7 +117,13 @@ left out.</p></dd>
 only <code>"U"</code>.</p></dd>
 
 
-</dl><p>Returns a zero-row data frame with correct column names if R = 0.</p>
+</dl><p>A fit with <code>R = 0</code> has no latent positions: the function returns a
+zero-row data frame with these columns, and a message says so. When the
+posterior standard deviations cannot be had (a sampler fit that stored no
+draws of the positions, or an <code>ame_als</code> fit whose standard errors
+could not be formed), <code>posterior_sd</code> is <code>NA</code> and a message, shown
+once per session, says why and, for a sampler fit, which
+<code>posterior_opts</code> stores the draws.</p>
 <p>For a fit with static positions (<code>ame</code>, <code>lame</code> without
 <code>dynamic_uv</code>, and static <code>ame_als</code> fits) the data frame carries
 an attribute <code>"strength"</code>: a data frame with one row per dimension and
@@ -140,7 +143,10 @@ the period before, so a column is not one dimension of each period's product.</p
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>The latent product of each period is identified, the positions only up to a
 rotation or sign change that leaves the product unchanged. The positions of
-a static <code>ame</code> or <code>lame</code> fit therefore factor the posterior mean
+a fast fit (<code>ame_als</code>, <code>lame_als</code>, <code>method = "als"</code>) are the
+means of its variational posterior in the form its estimator fixes
+(<code><a href="ame_als.html">ame_als</a></code>, Details), reported as estimated. The positions of
+a static <code>ame</code> or <code>lame</code> fit of the sampler factor the posterior mean
 product at the fitted rank, with columns in decreasing order of its singular
 values and the sign of each column set so that its positive entries carry
 more of its squared length than its negative ones: \(U V'\) with the scale split evenly between \(U\) and
@@ -190,13 +196,13 @@ same <code>R</code>) and call <code>procrustes_align(U = that_array)</code> on i
 <span class="r-in"><span>           burn <span class="op">=</span> <span class="fl">5</span>, nscan <span class="op">=</span> <span class="fl">5</span>, odens <span class="op">=</span> <span class="fl">1</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, chains <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">lp</span> <span class="op">&lt;-</span> <span class="fu">latent_positions</span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">head</a></span><span class="op">(</span><span class="va">lp</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   actor dimension time       value posterior_sd type</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 1 node1         1    1  0.23848567   0.06496527    U</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 2 node2         1    1 -0.14760778   0.07323960    U</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 3 node3         1    1 -0.42565501   0.07047424    U</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 4 node4         1    1  0.20579926   0.07830625    U</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 5 node5         1    1  0.02046994   0.16320828    U</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 6 node6         1    1 -0.21959113   0.08628173    U</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   actor dimension time        value posterior_sd type</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 1  a001         1    1  0.283529271   0.07097142    U</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 2  a002         1    1 -0.372112698   0.14331911    U</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 3  a003         1    1 -0.264567202   0.12538060    U</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 4  a004         1    1  0.383210047   0.09199315    U</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 5  a005         1    1 -0.454078632   0.14821272    U</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 6  a006         1    1  0.003845171   0.08959832    U</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 </code></pre></div>

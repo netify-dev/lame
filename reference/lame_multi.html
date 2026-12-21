@@ -54,7 +54,7 @@ beta posterior, and the panel-specific deviations.</p>
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">lame_multi</span><span class="op">(</span><span class="va">Y_list</span>, <span class="va">Xdyad_list</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">lame_multi</span><span class="op">(</span><span class="va">Y_list</span>, Xdyad_list <span class="op">=</span> <span class="cn">NULL</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -68,24 +68,45 @@ of T per-panel network observations.</p></dd>
 
 <dt id="arg-xdyad-list">Xdyad_list<a class="anchor" aria-label="anchor" href="#arg-xdyad-list"></a></dt>
 <dd><p>A list of length K, each element a list of T
-dyadic covariate arrays.</p></dd>
+dyadic covariate arrays, or <code>NULL</code> (the default) for panels without
+dyadic covariates. Where <code>Y_list</code> and <code>Xdyad_list</code> carry the same
+names, each panel takes the covariates of its name; where they share no name
+they are paired by position, and names that agree only in part are refused.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>Arguments forwarded to <code><a href="lame.html">lame()</a></code> (e.g. family,
-R, mode, nscan, burn, odens, dynamic_beta, dynamic_beta_kind).
+R, mode, nscan, burn, odens, dynamic_beta, dynamic_beta_kind); the pooling
+reads posterior draws, so <code>method = "als"</code> is refused (class <code>lame_multi_method</code>).
 The pooled beta posterior is always returned, per-period when
-<code>dynamic_beta</code> is active (detected from the panel fits).</p></dd>
+<code>dynamic_beta</code> is active (detected from the panel fits).
+<code>seed</code> (default that of <code><a href="lame.html">lame()</a></code>) seeds every panel fit and
+the joint draws; <code>seed = NULL</code> draws one and records it in the call.
+With several panels, a file or directory a fit writes
+(<code>checkpoint_path</code>, <code>out_file</code>, <code>log_lik_path</code>) is named
+for its panel, with <code>_panel1</code>, <code>_panel2</code>, ... before the
+extension (and before a chain's <code>_chain1</code>, ...); the chain of one
+panel is continued from its checkpoint with
+<code>lame_resume(file, Y = Y_list[[k]], Xdyad = Xdyad_list[[k]])</code>, and
+<code>resume_from</code> is refused (class <code>lame_bad_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>A list with</p><ul><li><p><code>fits</code>: list of K per-panel <code>lame</code> fits.</p></li>
+    <p>A list with</p><ul><li><p><code>fits</code>: list of K per-panel <code>lame</code> fits, under the
+names of <code>Y_list</code>.</p></li>
 <li><p><code>beta_shared</code>: pooled posterior mean of beta
 (per-period when dynamic).</p></li>
 <li><p><code>beta_deviations</code>: list of K panel-specific deviations
 from <code>beta_shared</code>.</p></li>
 <li><p><code>K</code>: number of panels.</p></li>
+<li><p><code>pooled</code>: one logical per panel, named as the panels, <code>TRUE</code> when the panel
+enters the pooled coefficients. A panel that stored fewer than
+two draws (a <code>max_seconds</code> reached early) is left out with
+a warning (class <code>lame_multi_not_pooled</code>); its fit stays in
+<code>fits</code>.</p></li>
+<li><p><code>call</code>, <code>call_values</code>: the call and the arguments it was
+given, for <code><a href="https://rdrr.io/r/stats/update.html" class="external-link">update()</a></code>.</p></li>
 </ul><p>Class <code>"lame_multi"</code>.</p>
     </div>
     <div class="section level2">

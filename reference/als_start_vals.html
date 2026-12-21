@@ -79,7 +79,7 @@ for multiple MCMC chains.</p></dd>
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>A list that can be passed to <code>start_vals</code>. For a dynamic ALS
+    <p>A list (class <code>c("lame_start_vals", "lame_list")</code>, whose <code>$</code> matches names exactly) that can be passed to <code>start_vals</code>. For a dynamic ALS
 fit it also carries <code>rho_uv</code>, <code>sigma_uv</code>, <code>rho_ab</code>, and
 <code>sigma_ab</code>, so the MCMC run starts its AR(1) hyperparameters at the
 values the fast route's search ended with
@@ -98,6 +98,16 @@ that the implied tie rate, <code>mean(pnorm(EZ))</code>, equals the observed
 one, with everything else held at the ALS values; the shift is stored in
 <code>attr(, "level_shift")</code>. The ALS intercept sits within a few
 hundredths of the level the sampler has to reach.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
+    <p>The start values have the rank <code>fit$R</code> of the fit (the rank it kept,
+which may be below the rank asked for, <code>fit$eb$retirement</code>), so
+<code><a href="ame.html">ame()</a></code> or <code><a href="lame.html">lame()</a></code> with <code>R = fit$R</code> takes them as they are.</p>
+<p>The sampler started from these values checks the data as for any call, and
+its messages concern the data, not the start: a sparse binary panel may
+report that <code>va</code> and <code>vb</code> are not estimated (or are reported
+under the supplied prior), with the events per actor-period it carries.</p>
     </div>
 
     <div class="section level2">

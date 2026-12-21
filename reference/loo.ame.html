@@ -103,26 +103,28 @@ session, supply an explicit persistent <code>log_lik_path</code> (e.g.
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="co"># \donttest{</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/utils/data.html" class="external-link">data</a></span><span class="op">(</span><span class="va">YX_nrm</span><span class="op">)</span></span></span>
-<span class="r-in"><span><span class="co"># chains = 1 keeps the example short; the default runs two chains and compares them</span></span></span>
-<span class="r-in"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="ame.html">ame</a></span><span class="op">(</span><span class="va">YX_nrm</span><span class="op">$</span><span class="va">Y</span>, Xdyad <span class="op">=</span> <span class="va">YX_nrm</span><span class="op">$</span><span class="va">X</span>, R <span class="op">=</span> <span class="fl">0</span>, dcor <span class="op">=</span> <span class="cn">FALSE</span>,</span></span>
-<span class="r-in"><span>           nscan <span class="op">=</span> <span class="fl">400</span>, burn <span class="op">=</span> <span class="fl">50</span>, odens <span class="op">=</span> <span class="fl">1</span>,</span></span>
+<span class="r-in"><span><span class="co"># the first 40 actors and one chain keep the example short; the default runs</span></span></span>
+<span class="r-in"><span><span class="co"># two chains and compares them</span></span></span>
+<span class="r-in"><span><span class="va">keep</span> <span class="op">&lt;-</span> <span class="fl">1</span><span class="op">:</span><span class="fl">40</span></span></span>
+<span class="r-in"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="ame.html">ame</a></span><span class="op">(</span><span class="va">YX_nrm</span><span class="op">$</span><span class="va">Y</span><span class="op">[</span><span class="va">keep</span>, <span class="va">keep</span><span class="op">]</span>, Xdyad <span class="op">=</span> <span class="va">YX_nrm</span><span class="op">$</span><span class="va">X</span><span class="op">[</span><span class="va">keep</span>, <span class="va">keep</span>, <span class="op">]</span>, R <span class="op">=</span> <span class="fl">0</span>,</span></span>
+<span class="r-in"><span>           dcor <span class="op">=</span> <span class="cn">FALSE</span>, nscan <span class="op">=</span> <span class="fl">1000</span>, burn <span class="op">=</span> <span class="fl">200</span>, odens <span class="op">=</span> <span class="fl">1</span>,</span></span>
 <span class="r-in"><span>           save_log_lik <span class="op">=</span> <span class="cn">TRUE</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, chains <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/ns-load.html" class="external-link">requireNamespace</a></span><span class="op">(</span><span class="st">"loo"</span>, quietly <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span></span>
 <span class="r-in"><span>  <span class="va">loo_res</span> <span class="op">&lt;-</span> <span class="fu">loo</span><span class="fu">::</span><span class="fu"><a href="https://mc-stan.org/loo/reference/loo.html" class="external-link">loo</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-in"><span>  <span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">loo_res</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="op">}</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Computed from 400 by 9900 log-likelihood matrix.</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Computed from 1000 by 1560 log-likelihood matrix.</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>          Estimate    SE</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> elpd_loo -14414.5  70.7</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> p_loo       189.2   2.7</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> looic     28829.0 141.4</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>          Estimate   SE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> elpd_loo  -2286.2 27.3</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> p_loo        74.2  2.6</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> looic      4572.3 54.6</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ------</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> MCSE of elpd_loo is 0.7.</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> MCSE of elpd_loo is 0.3.</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> MCSE and ESS estimates assume independent draws (r_eff=1).</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> All Pareto k estimates are good (k &lt; 0.62).</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> All Pareto k estimates are good (k &lt; 0.67).</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> See help('pareto-k-diagnostic') for details.</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>

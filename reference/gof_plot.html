@@ -66,12 +66,18 @@ distributions to assess model fit.</p>
 
 
 <dl><dt id="arg-fit">fit<a class="anchor" aria-label="anchor" href="#arg-fit"></a></dt>
-<dd><p>An object of class "ame" or "lame" containing GOF statistics</p></dd>
+<dd><p>An object of class "ame" or "lame" containing GOF statistics.
+A fit made with <code>gof = FALSE</code> holds no replicated statistics; the
+call stops and points to <code>gof(fit)</code>.</p></dd>
 
 
 <dt id="arg-type">type<a class="anchor" aria-label="anchor" href="#arg-type"></a></dt>
 <dd><p>Character string: "auto" (default), "static", or "longitudinal".
-If "auto", determined by model class.</p></dd>
+If "auto", determined by model class. "longitudinal" needs
+goodness-of-fit draws indexed by period (a <code><a href="lame.html">lame()</a></code> fit) and is
+refused for draws without periods, such as those of an <code><a href="ame.html">ame()</a></code> fit
+(class <code>lame_gof_plot_type</code>). Its x axis is labelled by the
+fit's period names when the periods have them.</p></dd>
 
 
 <dt id="arg-statistics">statistics<a class="anchor" aria-label="anchor" href="#arg-statistics"></a></dt>
@@ -82,8 +88,10 @@ Unipartite names: "sd.row", "sd.col", "dyad.dep", "triad.dep",
 "four.cycle.dep" for Gaussian outcomes or "four.cycles" otherwise.
 The internal GOF column names reported by <code>names(fit$GOF)</code>
 ("sd.rowmean", "sd.colmean", "cycle.dep") are accepted as
-equivalents; custom GOF columns may also be named. Unknown names
-are dropped with a warning.</p></dd>
+equivalents; custom GOF columns may also be named. An unknown name,
+or a statistic the fit does not hold, stops with a message that
+lists the statistics the fit has. A fast-route fit
+(<code>ame_als</code>) takes the same names.</p></dd>
 
 
 <dt id="arg-credible-level">credible.level<a class="anchor" aria-label="anchor" href="#arg-credible-level"></a></dt>
@@ -108,9 +116,10 @@ longitudinal plots (default 0.95)</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Additional arguments forwarded to the ALS-specific
-<code><a href="gof_plot.ame_als.html">gof_plot.ame_als</a></code> when <code>fit</code> inherits from
-<code>ame_als</code> (<code>nsim</code>, <code>seed</code>). Its replicates draw the
+<dd><p>A sampler fit takes no further argument (an extra one is
+refused). For a fast fit (class <code>ame_als</code>): <code>nsim</code>, the number of
+replicated networks (default 100), and <code>seed</code>, an optional RNG seed;
+<code>statistics</code> selects its panels as for the other fits. Its replicates draw the
 estimates from the fit's approximate posterior and then the noise (see
 <code><a href="simulate.ame_als.html">simulate.ame_als</a></code>); a fit with moving terms is simulated at
 its estimates.</p></dd>
@@ -118,7 +127,9 @@ its estimates.</p></dd>
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>A ggplot2 object that can be further customized</p>
+    <p>A ggplot2 object that can be further customized. A fit made with
+<code>gof = FALSE</code> holds no replicated statistics and is refused (class
+<code>lame_gof_plot_no_draws</code>), pointing to <code>gof(fit)</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -166,7 +177,9 @@ often the column nodes are connected to by the row nodes.</p></dd>
 <dt><code>four.cycles</code> (Bipartite clustering)</dt>
 <dd><p>Count of 4-cycles (rectangular paths A1-B1-A2-B2-A1). High values indicate
 that pairs of Type A nodes tend to connect to the same Type B nodes.
-Used for families with structural zeros, including binary outcomes.</p></dd>
+Used for families with structural zeros, including binary outcomes.
+A tie is a nonzero cell; for an ordinal response, a cell above the
+lowest category observed in that network (period).</p></dd>
 
 <dt><code>four.cycle.dep</code> (Weighted bipartite dependence)</dt>
 <dd><p>For Gaussian outcomes, averages products of centered, standardized cell

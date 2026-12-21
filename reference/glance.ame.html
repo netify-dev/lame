@@ -70,12 +70,12 @@ a regression table.</p>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Ignored.</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>A one-row data frame with columns:</p><ul><li><p><code>nobs</code> – number of observed dyads (NA cells excluded).</p></li>
+    <p>A one-row data frame with columns:</p><ul><li><p><code>nobs</code> – number of observed dyads, as <code><a href="https://rdrr.io/r/stats/nobs.html" class="external-link">nobs()</a></code> counts them.</p></li>
 <li><p><code>n_actors</code> – number of distinct actors; for bipartite
 fits this is the row-actor count (a 12 x 9 fit reports 12).</p></li>
 <li><p><code>n_row_actors</code>, <code>n_col_actors</code> – row and column
@@ -93,7 +93,11 @@ logicals; whether each component is time-varying.</p></li>
 density. Populated only when a <code>loo</code> object has been cached
 on the fit: fit with <code>save_log_lik = TRUE</code>, then attach it
 via <code>fit$loo &lt;- loo(fit)</code>. NA otherwise (calling
-<code>loo(fit)</code> alone does not modify the fit object).</p></li>
+<code>loo(fit)</code> alone does not modify the fit object).
+<code>loo(fit)</code> needs scores that factor over cells: a symmetric
+or two-mode fit, or a directed fit with <code>dcor = FALSE</code>; it
+refuses a directed fit with dyadic correlation (the default), class
+<code>lame_loo_factorization_unsupported</code> (see <code><a href="loo.ame.html">loo.ame</a></code>).</p></li>
 </ul></div>
 
     <div class="section level2">

@@ -73,7 +73,7 @@ object has class
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="co"># S3 method for class 'ame_als'</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate</a></span><span class="op">(</span><span class="va">object</span>, nsim <span class="op">=</span> <span class="fl">1</span>, seed <span class="op">=</span> <span class="cn">NULL</span>, posterior <span class="op">=</span> <span class="cn">FALSE</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate</a></span><span class="op">(</span><span class="va">object</span>, nsim <span class="op">=</span> <span class="fl">1</span>, seed <span class="op">=</span> <span class="cn">NULL</span>, posterior <span class="op">=</span> <span class="cn">FALSE</span>, newdata <span class="op">=</span> <span class="cn">NULL</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -98,8 +98,18 @@ approximate posterior of the estimates (<code>TRUE</code>) or hold it at the
 estimates (<code>FALSE</code>, the default).</p></dd>
 
 
+<dt id="arg-newdata">newdata<a class="anchor" aria-label="anchor" href="#arg-newdata"></a></dt>
+<dd><p>optional dyadic covariates to simulate at, in the forms
+<code><a href="predict.ame_als.html">predict.ame_als</a></code> takes, or as <code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code> of a
+sampler fit takes them, a list with element <code>Xdyad</code> (read as the
+bare array is read); new <code>Xrow</code> or <code>Xcol</code> are refused (class
+<code>lame_newdata_covariates</code>). <code>NULL</code> (the default) for the
+fitted design.</p></dd>
+
+
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>ignored.</p></dd>
+<dd><p>not used; any argument is refused (class
+<code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -134,6 +144,22 @@ says which (<code>"approximate posterior"</code> or <code>"point estimate"</code
 The parameter draws take a random number stream of their own, started
 from <code>seed</code>, so for the same seed the noise is the noise of
 <code>posterior = FALSE</code>.</p>
+<p>A binary replicate at the estimates (and every binary replicate of a fit
+with moving terms) draws each cell with the probability <code><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted()</a></code>
+gives (the predictive probability of an empirical-Bayes fit), so the
+replicates' mean agrees with the fitted values; the dyadic correlation
+enters through the latent draw.</p>
+<p>With <code>newdata</code> the replicates are drawn at the linear predictor that
+<code>predict(object, newdata, type = "link")</code> returns (a binary replicate
+at the estimates at the probability of <code>type = "response"</code>), and with
+<code>posterior = TRUE</code> the coefficient draws enter through the new
+covariates. <code>newdata</code> is read as <code><a href="predict.ame_als.html">predict.ame_als</a></code> reads
+it, with the same refusals.</p>
+<p>Replicates are complete networks: cells missing in the data are simulated
+as well (the diagonal of a one-mode network stays <code>NA</code>). The periods of
+a longitudinal replicate carry the data's period names, and a panel whose
+actors enter and leave gives each period on the actors present in it, as
+<code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code> of a sampler fit of the same panel does.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

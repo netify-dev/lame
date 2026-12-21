@@ -53,7 +53,12 @@
 
 
 <dl><dt id="arg-actors">actors<a class="anchor" aria-label="anchor" href="#arg-actors"></a></dt>
-<dd><p>vector of actors</p></dd>
+<dd><p>vector of actors. Names are matched as they are written: a
+name in two Unicode forms (a composed accented letter, or the letter and a
+combining accent) is two actors. A message (class
+<code>lame_unicode_forms</code>) says so when the actor set holds both forms, and
+the refusal of a network name not in the set shows the code points of a
+set name it differs from only in Unicode form.</p></dd>
 
 
 <dt id="arg-y">Y<a class="anchor" aria-label="anchor" href="#arg-y"></a></dt>
@@ -61,20 +66,28 @@
 
 
 <dt id="arg-xdyad">Xdyad<a class="anchor" aria-label="anchor" href="#arg-xdyad"></a></dt>
-<dd><p>dyadic covariates in list format</p></dd>
+<dd><p>dyadic covariates in list format, or <code>NULL</code> (the default) for none.
+The covariates of <code>Xdyad</code>, <code>Xrow</code> and <code>Xcol</code> take their names and their order from
+the first period. A period that names the same covariates in another order is matched by name; a
+period without covariate names is read by position; a period with names of its own is read by
+position with a warning (class <code>lame_covariate_renamed</code>), unless a name it shares with the
+first period sits at another place, which is refused (class <code>lame_covariate_names</code>). A
+covariate list named by period is matched to the periods of <code>Y</code> by name (names that are
+not its periods are refused, class <code>lame_covariate_periods</code>); an unnamed list is read by
+position</p></dd>
 
 
 <dt id="arg-xrow">Xrow<a class="anchor" aria-label="anchor" href="#arg-xrow"></a></dt>
-<dd><p>sender covariates in list format</p></dd>
+<dd><p>sender covariates in list format, or <code>NULL</code> (the default) for none</p></dd>
 
 
 <dt id="arg-xcol">Xcol<a class="anchor" aria-label="anchor" href="#arg-xcol"></a></dt>
-<dd><p>receiver covariates in list format</p></dd>
+<dd><p>receiver covariates in list format, or <code>NULL</code> (the default) for none</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>transforms Y, Xdyad, Xrow, and Xcol to arrays</p>
+    <p>transforms Y, Xdyad, Xrow, and Xcol to arrays, returned as a list (class <code>c("lame_panel_arrays", "lame_list")</code>, whose <code>$</code> matches names exactly)</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>

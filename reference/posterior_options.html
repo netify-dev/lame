@@ -57,11 +57,16 @@
 
 
 <dt id="arg-save-ab">save_ab<a class="anchor" aria-label="anchor" href="#arg-save-ab"></a></dt>
-<dd><p>Logical; whether to save samples of additive effects a and b (default FALSE)</p></dd>
+<dd><p>Logical; whether to save samples of additive effects a and b (default FALSE).
+The stored draws of the effects and of the positions are in the reported form of a fit with
+<code>R &gt; 0</code> ("Identifiability" in <code><a href="ame.html">ame</a></code>), the one <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> and the
+posterior means use</p></dd>
 
 
 <dt id="arg-thin-uv">thin_UV<a class="anchor" aria-label="anchor" href="#arg-thin-uv"></a></dt>
-<dd><p>Integer; thinning interval for U/V samples (default 10)</p></dd>
+<dd><p>Integer; <code><a href="ame.html">ame</a></code> keeps the positions of every
+<code>thin_UV</code>-th kept draw (default 10). <code><a href="lame.html">lame</a></code> stores the
+positions of every kept draw, in step with its coefficient draws.</p></dd>
 
 
 <dt id="arg-thin-ab">thin_ab<a class="anchor" aria-label="anchor" href="#arg-thin-ab"></a></dt>
@@ -70,7 +75,7 @@
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>List of posterior saving options, to be passed to the
+    <p>List of posterior saving options (class <code>c("lame_posterior_options", "lame_list")</code>, whose <code>$</code> matches names exactly), to be passed to the
 <code>posterior_opts</code> argument of <code><a href="ame.html">ame</a></code> or <code><a href="lame.html">lame</a></code>:
 <code>ame(Y, ..., posterior_opts = posterior_options(save_UV = TRUE))</code> or
 <code>lame(Y, ..., posterior_opts = posterior_options(save_UV = TRUE))</code>.
@@ -78,7 +83,7 @@ With <code>save_UV = TRUE</code>, static fits store <code>U_samples</code> /
 <code>V_samples</code> (plus <code>G_samples</code> for bipartite fits) and
 <code>dynamic_uv</code> fits store the per-period trajectory in
 <code>U_draws</code> / <code>V_draws</code>; see <code><a href="latent_positions.html">latent_positions</a></code> and
-<code><a href="simulate_posterior.html">simulate_posterior</a></code> for summarising them. With
+<code><a href="as_draws.html">as_draws</a></code> for summarising them. With
 <code>save_ab = TRUE</code>, static effects use <code>a_samples</code> /
 <code>b_samples</code> (the same draws in both for a symmetric fit, which has
 one effect per actor); longitudinal dynamic effects use

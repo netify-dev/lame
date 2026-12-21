@@ -61,7 +61,7 @@
                         <h4 data-toc-skip class="author">Cassy Dorff,
 Shahryar Minhas, and Tosin Salau</h4>
             
-            <h4 data-toc-skip class="date">2026-12-11</h4>
+            <h4 data-toc-skip class="date">2026-12-21</h4>
       
       <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/vignettes/fast_estimation.Rmd" class="external-link"><code>vignettes/fast_estimation.Rmd</code></a></small>
       <div class="d-none name"><code>fast_estimation.Rmd</code></div>
@@ -129,11 +129,15 @@ country covariates enter as <code>Xrow</code> for exporters and
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; ── <span style="font-weight: bold;">AME exploration summary</span> ──</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; Algorithm: iterative block coordinate descent (Hoff &amp; Minhas SIR estimator)</span></span>
+<span><span class="co">#&gt; Algorithm: iterative block coordinate descent (Minhas &amp; Hoff SIR estimator)</span></span>
 <span><span class="co">#&gt; Family: <span style="color: #00BB00;">normal</span> | Mode: <span style="color: #00BB00;">unipartite</span> | R = 2</span></span>
+<span><span class="co">#&gt; Model: Y ~ intercept + dyad(Conflicts, Log distance, Shared IGOs, Polity</span></span>
+<span><span class="co">#&gt; interaction (per 100)) + row(Log population, Log GDP, Polity) + col(Log</span></span>
+<span><span class="co">#&gt; population, Log GDP, Polity) + a[i] + b[j] + rho*e[ji] + U[i,1:2] %*% V[j,1:2],</span></span>
+<span><span class="co">#&gt; family = 'normal'</span></span>
 <span><span class="co">#&gt; Network: 30 x 30, 1 time slice, 10 covariates</span></span>
 <span><span class="co">#&gt; Converged: <span style="color: #0000BB;">TRUE</span> (27 iterations); deviance = 19.6318 (optimiser objective</span></span>
-<span><span class="co">#&gt; 278.1799)</span></span>
+<span><span class="co">#&gt; 278.1798)</span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Latent dimensions: 86%, 14% of the latent product</span></span>
 <span><span class="co">#&gt; Estimator: empirical Bayes (exact Gaussian cell with the variance of the noise</span></span>
 <span><span class="co">#&gt; by EM, Gaussian prior on the actor effects, covariance by EM, variational</span></span>
@@ -143,24 +147,24 @@ country covariates enter as <code>Xrow</code> for exporters and
 <span><span class="co">#&gt; <span style="font-weight: bold;">Regression coefficients</span></span></span>
 <span><span class="co">#&gt;                                   Estimate Std.Error CI 2.5% CI 97.5%</span></span>
 <span><span class="co">#&gt; intercept                          -4.1625    0.7203 -5.5742  -2.7508</span></span>
-<span><span class="co">#&gt; Conflicts_dyad                     -0.0315    0.0374 -0.1049   0.0418</span></span>
-<span><span class="co">#&gt; Log distance_dyad                  -0.2828    0.0293 -0.3402  -0.2253</span></span>
-<span><span class="co">#&gt; Shared IGOs_dyad                    0.0151    0.0021  0.0109   0.0193</span></span>
-<span><span class="co">#&gt; Polity interaction (per 100)_dyad  -0.1318    0.0413 -0.2128  -0.0507</span></span>
 <span><span class="co">#&gt; Log population_row                 -0.2632    0.0751 -0.4103  -0.1160</span></span>
 <span><span class="co">#&gt; Log GDP_row                         0.5623    0.0893  0.3872   0.7374</span></span>
 <span><span class="co">#&gt; Polity_row                         -0.0080    0.0117 -0.0309   0.0148</span></span>
 <span><span class="co">#&gt; Log population_col                 -0.2300    0.0711 -0.3694  -0.0906</span></span>
 <span><span class="co">#&gt; Log GDP_col                         0.5244    0.0857  0.3565   0.6923</span></span>
 <span><span class="co">#&gt; Polity_col                          0.0007    0.0110 -0.0208   0.0222</span></span>
+<span><span class="co">#&gt; Conflicts_dyad                     -0.0315    0.0374 -0.1049   0.0418</span></span>
+<span><span class="co">#&gt; Log distance_dyad                  -0.2828    0.0293 -0.3402  -0.2253</span></span>
+<span><span class="co">#&gt; Shared IGOs_dyad                    0.0151    0.0021  0.0109   0.0193</span></span>
+<span><span class="co">#&gt; Polity interaction (per 100)_dyad  -0.1318    0.0413 -0.2128  -0.0507</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">Variance components</span></span></span>
 <span><span class="co">#&gt;     Estimate Std.Error CI 2.5% CI 97.5%</span></span>
 <span><span class="co">#&gt; va    0.0880    0.0247  0.0488   0.1467</span></span>
 <span><span class="co">#&gt; cab   0.0689    0.0214  0.0340   0.0829</span></span>
 <span><span class="co">#&gt; vb    0.0781    0.0220  0.0432   0.1304</span></span>
-<span><span class="co">#&gt; rho   0.7025    0.0241  0.6521   0.7467</span></span>
-<span><span class="co">#&gt; ve    0.0612    0.0035  0.0546   0.0685</span></span>
+<span><span class="co">#&gt; rho   0.7025    0.0271  0.6453   0.7760</span></span>
+<span><span class="co">#&gt; ve    0.0612    0.0040  0.0539   0.0695</span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">va/vb: variances of the sender/receiver effects | cab: their covariance | rho:</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">dyadic residual reciprocity | ve: residual variance.</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">va, cab and vb are the fitted covariance of the actor effects (the model's</span></span></span>
@@ -186,7 +190,7 @@ country covariates enter as <code>Xrow</code> for exporters and
 <span><span class="co">#&gt; <span style="color: #555555;">Posterior sds of the reported actor effects, positions and product cells (delta</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">method under the joint Laplace covariance): `fit$a_sd`, `fit$b_sd`, `fit$U_sd`,</span></span></span>
 <span><span class="co">#&gt; <span style="color: #555555;">`fit$V_sd`, `fit$UVPM_sd`; `latent_positions()` reports them as `posterior_sd`.</span></span></span></code></pre></div>
-<p>The fit took 3.4 seconds. The coefficient table gives each estimate
+<p>The fit took 5.6 seconds. The coefficient table gives each estimate
 with its standard error and 95% interval. Exports fall with distance and
 rise with the GDP of the exporter and of the importer.
 <code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code>, <code><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov()</a></code> and <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code>
@@ -274,16 +278,11 @@ default standard errors.</p>
 <span>    bootstrap_seed <span class="op">=</span> <span class="fl">1</span></span>
 <span><span class="op">)</span></span>
 <span><span class="va">se</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="va">boot_sd</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/apply.html" class="external-link">apply</a></span><span class="op">(</span><span class="va">boot</span><span class="op">$</span><span class="va">bootstrap</span><span class="op">$</span><span class="va">coefs</span>, <span class="fl">2</span>, <span class="va">sd</span><span class="op">)</span></span>
-<span><span class="va">labels</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
-<span>    <span class="st">"Intercept"</span>,</span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/dimnames.html" class="external-link">dimnames</a></span><span class="op">(</span><span class="va">X_dyad</span><span class="op">)</span><span class="op">[[</span><span class="fl">3</span><span class="op">]</span><span class="op">]</span>,</span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">X_node</span><span class="op">)</span>, <span class="st">"(exporter)"</span><span class="op">)</span>,</span>
-<span>    <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">X_node</span><span class="op">)</span>, <span class="st">"(importer)"</span><span class="op">)</span></span>
-<span><span class="op">)</span></span>
+<span><span class="co"># the replicates' columns carry the coefficient names, so they are matched by name</span></span>
+<span><span class="va">boot_sd</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/apply.html" class="external-link">apply</a></span><span class="op">(</span><span class="va">boot</span><span class="op">$</span><span class="va">bootstrap</span><span class="op">$</span><span class="va">coefs</span>, <span class="fl">2</span>, <span class="va">sd</span><span class="op">)</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">se</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="fu">knitr</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/knitr/man/kable.html" class="external-link">kable</a></span><span class="op">(</span></span>
 <span>    <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
-<span>        Coefficient <span class="op">=</span> <span class="va">labels</span>,</span>
+<span>        Coefficient <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">se</span><span class="op">)</span>,</span>
 <span>        `Default SE` <span class="op">=</span> <span class="va">se</span>,</span>
 <span>        `Bootstrap SD` <span class="op">=</span> <span class="va">boot_sd</span>,</span>
 <span>        check.names <span class="op">=</span> <span class="cn">FALSE</span></span>
@@ -300,59 +299,59 @@ default standard errors.</p>
 </tr></thead>
 <tbody>
 <tr class="odd">
-<td align="left">Intercept</td>
+<td align="left">intercept</td>
 <td align="center">0.720</td>
 <td align="center">0.670</td>
 </tr>
 <tr class="even">
-<td align="left">Conflicts</td>
-<td align="center">0.037</td>
-<td align="center">0.036</td>
-</tr>
-<tr class="odd">
-<td align="left">Log distance</td>
-<td align="center">0.029</td>
-<td align="center">0.029</td>
-</tr>
-<tr class="even">
-<td align="left">Shared IGOs</td>
-<td align="center">0.002</td>
-<td align="center">0.002</td>
-</tr>
-<tr class="odd">
-<td align="left">Polity interaction (per 100)</td>
-<td align="center">0.041</td>
-<td align="center">0.041</td>
-</tr>
-<tr class="even">
-<td align="left">Log population (exporter)</td>
+<td align="left">Log population_row</td>
 <td align="center">0.075</td>
 <td align="center">0.074</td>
 </tr>
 <tr class="odd">
-<td align="left">Log GDP (exporter)</td>
+<td align="left">Log GDP_row</td>
 <td align="center">0.089</td>
 <td align="center">0.086</td>
 </tr>
 <tr class="even">
-<td align="left">Polity (exporter)</td>
+<td align="left">Polity_row</td>
 <td align="center">0.012</td>
 <td align="center">0.011</td>
 </tr>
 <tr class="odd">
-<td align="left">Log population (importer)</td>
+<td align="left">Log population_col</td>
 <td align="center">0.071</td>
 <td align="center">0.070</td>
 </tr>
 <tr class="even">
-<td align="left">Log GDP (importer)</td>
+<td align="left">Log GDP_col</td>
 <td align="center">0.086</td>
 <td align="center">0.083</td>
 </tr>
 <tr class="odd">
-<td align="left">Polity (importer)</td>
+<td align="left">Polity_col</td>
 <td align="center">0.011</td>
 <td align="center">0.011</td>
+</tr>
+<tr class="even">
+<td align="left">Conflicts_dyad</td>
+<td align="center">0.037</td>
+<td align="center">0.036</td>
+</tr>
+<tr class="odd">
+<td align="left">Log distance_dyad</td>
+<td align="center">0.029</td>
+<td align="center">0.029</td>
+</tr>
+<tr class="even">
+<td align="left">Shared IGOs_dyad</td>
+<td align="center">0.002</td>
+<td align="center">0.002</td>
+</tr>
+<tr class="odd">
+<td align="left">Polity interaction (per 100)_dyad</td>
+<td align="center">0.041</td>
+<td align="center">0.041</td>
 </tr>
 </tbody>
 </table>

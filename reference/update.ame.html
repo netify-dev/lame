@@ -3,11 +3,15 @@
 modified arguments. Reuses the original call recorded in fit$call.
 If the fit was produced with freeze_call = TRUE, the data snapshot
 on fit$data_snapshot is used in place of looking up names in the
-caller's environment."><meta property="og:description" content="S3 method for update that re-fits the model with
+caller's environment. A fit made inside a function that passed its
+arguments on through ... records them as ..1, ..2,
+...; update() then asks for those arguments by name."><meta property="og:description" content="S3 method for update that re-fits the model with
 modified arguments. Reuses the original call recorded in fit$call.
 If the fit was produced with freeze_call = TRUE, the data snapshot
 on fit$data_snapshot is used in place of looking up names in the
-caller's environment."></head><body>
+caller's environment. A fit made inside a function that passed its
+arguments on through ... records them as ..1, ..2,
+...; update() then asks for those arguments by name."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -52,7 +56,9 @@ caller's environment."></head><body>
 modified arguments. Reuses the original call recorded in <code>fit$call</code>.
 If the fit was produced with <code>freeze_call = TRUE</code>, the data snapshot
 on <code>fit$data_snapshot</code> is used in place of looking up names in the
-caller's environment.</p>
+caller's environment. A fit made inside a function that passed its
+arguments on through <code>...</code> records them as <code>..1</code>, <code>..2</code>,
+...; <code><a href="https://rdrr.io/r/stats/update.html" class="external-link">update()</a></code> then asks for those arguments by name.</p>
     </div>
 
     <div class="section level2">
@@ -74,7 +80,10 @@ caller's environment.</p>
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>Named arguments to overwrite in the original call (e.g.
-<code>nscan = 5000</code>, <code>dynamic_beta = TRUE</code>, <code>R = 2</code>).</p></dd>
+<code>nscan = 5000</code>, <code>dynamic_beta = TRUE</code>, <code>R = 2</code>). An
+argument given as <code>NULL</code> is taken out of the call, so that its default
+applies; <code>seed = NULL</code> is passed on (a seed is drawn and recorded in
+the call of the refit).</p></dd>
 
 
 <dt id="arg-evaluate">evaluate<a class="anchor" aria-label="anchor" href="#arg-evaluate"></a></dt>
@@ -86,7 +95,28 @@ call.</p></dd>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A new fitted object, or (when <code>evaluate = FALSE</code>) the
-modified call.</p>
+modified call. A saved call that holds arguments passed on through
+<code>...</code> by the function that made the fit is refused (class
+<code>lame_update_dots</code>); pass those arguments by name. When the fit
+wrote log-likelihood chunks (<code>save_log_lik = "chunked"</code>) to a
+directory named in its call and they are still there, the refit writes
+its own to <code>&lt;log_lik_path&gt;_update&lt;k&gt;</code>, so the original fit stays
+readable; a <code>log_lik_path</code> given anew is used as given.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
+    <p>The refit uses the data the fit was built on. An argument of the saved
+call whose names the session does not hold (a fit made inside a function,
+an <code><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply()</a></code>, a loop or <code><a href="lame_multi.html">lame_multi</a></code>) is taken from the
+arguments the fit carries (<code>fit$call_values</code>, its arguments as
+given). A data argument (<code>Y</code>, <code>Xdyad</code>, <code>Xrow</code>,
+<code>Xcol</code>) not given anew whose name now holds other data (the index of a
+finished loop, data changed since) is taken from there too: the refit is on
+the data the fit was built on; pass new data by name, as in
+<code>update(fit, Y = Y_new)</code>. A fit that does not carry its arguments (one
+saved by an earlier version) is refused with an error of class
+<code>lame_update_data_changed</code> that asks for the data by name.
+<code><a href="lame_resume.html">lame_resume()</a></code> follows the same rule.</p>
     </div>
 
     <div class="section level2">

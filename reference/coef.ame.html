@@ -64,13 +64,16 @@ LAME model.</p>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Additional arguments (ignored).</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>Named numeric vector (static fit) or <code>p x T</code> matrix
-(<code>dynamic_beta</code> fit) of posterior mean coefficients.</p>
+(<code>dynamic_beta</code> fit) of posterior mean coefficients. A coefficient
+the fit withholds (the intercept of a sparse binary panel, see
+<code><a href="summary.lame.html">summary.lame</a></code>) is <code>NA</code> here as in <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code>,
+<code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code> and <code><a href="tidy.html">tidy()</a></code>; its draws stay in <code>fit$BETA</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>

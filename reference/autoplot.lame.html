@@ -91,10 +91,12 @@ type.</p>
 
 
 <dt id="arg-which">which<a class="anchor" aria-label="anchor" href="#arg-which"></a></dt>
-<dd><p>One of <code>"beta"</code> (default; coefficient plot –
+<dd><p>One of <code>"beta"</code> (coefficient plot –
 ribbon when dynamic, coefplot when static), <code>"ab"</code> (sender /
 receiver effects when <code>dynamic_ab</code>), <code>"uv"</code> (latent
-positions when <code>dynamic_uv</code>).</p></dd>
+positions when <code>dynamic_uv</code>). Not given, the first of these the fit
+has: <code>"beta"</code> when it reports a coefficient, else <code>"ab"</code>, else
+<code>"uv"</code>; a fit with none of them, the traces <code>plot(fit)</code> draws.</p></dd>
 
 
 <dt id="arg-probs">probs<a class="anchor" aria-label="anchor" href="#arg-probs"></a></dt>
@@ -107,7 +109,7 @@ positions when <code>dynamic_uv</code>).</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Ignored.</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">

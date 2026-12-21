@@ -39,7 +39,7 @@ alongside density plots to visualize posterior distributions."></head><body>
   <main id="main" class="col-md-9"><div class="page-header">
 
       <h1>MCMC trace plots and density plots for AME/LAME model parameters</h1>
-      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/trace_plot.R" class="external-link"><code>R/trace_plot.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/fast_fit_refusal.R" class="external-link"><code>R/fast_fit_refusal.R</code></a>, <a href="https://github.com/netify-dev/lame/blob/main/R/trace_plot.R" class="external-link"><code>R/trace_plot.R</code></a></small>
       <div class="d-none name"><code>trace_plot.Rd</code></div>
     </div>
 
@@ -75,7 +75,9 @@ alongside density plots to visualize posterior distributions.</p>
 <dt id="arg-params">params<a class="anchor" aria-label="anchor" href="#arg-params"></a></dt>
 <dd><p>Character vector specifying which parameters to plot:
 "beta" for regression coefficients, "variance" for variance components,
-"dynamic" for the dynamic hyperparameters, or "all" (default) for all three</p></dd>
+"dynamic" for the dynamic hyperparameters, or "all" (default) for all three.
+A selection the fit has nothing for (<code>"beta"</code> on a fit with no
+regression coefficient) stops and names the selection to use instead.</p></dd>
 
 
 <dt id="arg-include">include<a class="anchor" aria-label="anchor" href="#arg-include"></a></dt>
@@ -98,7 +100,9 @@ Base names match all per-period traces, as with <code>include</code></p></dd>
 
 
 <dt id="arg-nrow">nrow<a class="anchor" aria-label="anchor" href="#arg-nrow"></a></dt>
-<dd><p>Number of rows for plot layout (default NULL, determined automatically)</p></dd>
+<dd><p>Number of rows for plot layout (default NULL, determined automatically).
+When <code>nrow * ncol</code> is less than the number of panels, the
+layout takes as many columns as the panels need.</p></dd>
 
 
 <dt id="arg-burn-in">burn.in<a class="anchor" aria-label="anchor" href="#arg-burn-in"></a></dt>
@@ -116,7 +120,13 @@ burn-in (default 0, assumes burn-in already removed)</p></dd>
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>A ggplot2 object that can be further customized</p>
+    <p>A ggplot2 object that can be further customized: the traces above
+their posterior densities. A selection of more than nine parameters is
+drawn nine to a page: the result is then a list of such figures, one per
+page (class <code>"lame_figure_pages"</code>), which <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> draws in
+turn; <code>+</code> and <code>&amp;</code> act on every page as on one figure, a part of
+the list (<code>pages[1:2]</code>) is again such a list, and <code>ggsave()</code> of the
+list draws every page (a pdf holds them all).</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -145,11 +155,16 @@ per-period dyadic correlation and error variance of <code>dynamic_rho</code> fit
 </ul><p>A quantity the model fixes draws no panel: the error variance of the
 binary and ordinal families (fixed at 1), the dyadic correlation
 and sender-receiver covariance of bipartite fits, the dyadic correlation of
-a fit with <code>dcor = FALSE</code> and the receiver terms of a symmetric fit.
+a fit with <code>dcor = FALSE</code>, the variances of additive effects the fit
+was made without (<code>rvar</code>, <code>cvar</code> or <code>nvar = FALSE</code>) and the
+receiver terms of a symmetric fit.
 Such a quantity is left out only when its draws are constant, so a stuck
 chain on an estimated quantity always shows. A quantity that
 <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> reports as not estimated (for example the effect
-variances of a sparse panel) is left out as well, with a message naming it.</p>
+variances of a sparse panel) is left out as well, with a message naming it.
+A fit that estimates nothing of what <code>params</code> asks for stops and says
+so (class <code>lame_no_trace</code> when it has neither a coefficient nor a
+variance component).</p>
 <p>For a fit with several chains, <code>burn.in</code> and <code>thin</code> apply within
 each chain.</p>
 <p>A quantity with one value per period (a coefficient under
@@ -162,6 +177,15 @@ the trace and above the peak of the density. A single period is selected
 with <code>include</code>, e.g. <code>include = "intercept[t3]"</code>. A coefficient
 that a <code>dynamic_beta</code> fit holds static draws one panel, as in a
 static fit.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="fast-fits">Fast fits<a class="anchor" aria-label="anchor" href="#fast-fits"></a></h2>
+
+
+<p>A fast fit (<code>method = "als"</code>) stores estimates and standard errors but no
+posterior draws, so <code>trace_plot()</code> stops on it with an error of class
+<code>"lame_fast_fit_refused"</code>: <code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> draws the convergence path of a fast fit and <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> reports its estimates; refit with <code>method = "mcmc"</code> for the
+draws this function reads.</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>
@@ -180,21 +204,22 @@ static fit.</p>
 <span class="r-in"><span><span class="co"># Basic trace plots for all parameters</span></span></span>
 <span class="r-in"><span><span class="fu">trace_plot</span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-plt img"><img src="trace_plot-1.png" alt="" width="700" height="433"></span>
+<span class="r-plt img"><img src="trace_plot-2.png" alt="" width="700" height="433"></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Only regression coefficients</span></span></span>
 <span class="r-in"><span><span class="fu">trace_plot</span><span class="op">(</span><span class="va">fit</span>, params <span class="op">=</span> <span class="st">"beta"</span><span class="op">)</span></span></span>
-<span class="r-plt img"><img src="trace_plot-2.png" alt="" width="700" height="433"></span>
+<span class="r-plt img"><img src="trace_plot-3.png" alt="" width="700" height="433"></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Only variance components</span></span></span>
 <span class="r-in"><span><span class="fu">trace_plot</span><span class="op">(</span><span class="va">fit</span>, params <span class="op">=</span> <span class="st">"variance"</span><span class="op">)</span></span></span>
-<span class="r-plt img"><img src="trace_plot-3.png" alt="" width="700" height="433"></span>
+<span class="r-plt img"><img src="trace_plot-4.png" alt="" width="700" height="433"></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># The persistence and innovation of dynamic actor effects</span></span></span>
 <span class="r-in"><span><span class="va">Y</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">3</span>, <span class="kw">function</span><span class="op">(</span><span class="va">t</span><span class="op">)</span> <span class="va">YX_nrm</span><span class="op">$</span><span class="va">Y</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">20</span>, <span class="fl">1</span><span class="op">:</span><span class="fl">20</span><span class="op">]</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">fit_dyn</span> <span class="op">&lt;-</span> <span class="fu"><a href="lame.html">lame</a></span><span class="op">(</span><span class="va">Y</span>, R <span class="op">=</span> <span class="fl">0</span>, dynamic_ab <span class="op">=</span> <span class="cn">TRUE</span>, nscan <span class="op">=</span> <span class="fl">100</span>, burn <span class="op">=</span> <span class="fl">20</span>, odens <span class="op">=</span> <span class="fl">2</span>,</span></span>
 <span class="r-in"><span>                verbose <span class="op">=</span> <span class="cn">FALSE</span>, chains <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">trace_plot</span><span class="op">(</span><span class="va">fit_dyn</span>, params <span class="op">=</span> <span class="st">"dynamic"</span><span class="op">)</span></span></span>
-<span class="r-plt img"><img src="trace_plot-4.png" alt="" width="700" height="433"></span>
+<span class="r-plt img"><img src="trace_plot-5.png" alt="" width="700" height="433"></span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 </code></pre></div>
     </div>

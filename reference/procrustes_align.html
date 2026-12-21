@@ -4,14 +4,16 @@ rotational indeterminacy. This is essential for interpreting temporal
 trajectories of latent positions, since the latent space is only identified
 up to rotation at each time point.
 Uses Procrustes rotation: at each time step, finds the orthogonal rotation
-matrix that best aligns the current sender coordinates to the preceding
-period, then applies it sequentially through the series."><meta property="og:description" content="Aligns dynamic latent positions across time periods to remove arbitrary
+matrix that best aligns the current coordinates (senders and receivers
+stacked, where both are given) to the preceding period, then applies it
+sequentially through the series."><meta property="og:description" content="Aligns dynamic latent positions across time periods to remove arbitrary
 rotational indeterminacy. This is essential for interpreting temporal
 trajectories of latent positions, since the latent space is only identified
 up to rotation at each time point.
 Uses Procrustes rotation: at each time step, finds the orthogonal rotation
-matrix that best aligns the current sender coordinates to the preceding
-period, then applies it sequentially through the series."></head><body>
+matrix that best aligns the current coordinates (senders and receivers
+stacked, where both are given) to the preceding period, then applies it
+sequentially through the series."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -57,8 +59,9 @@ rotational indeterminacy. This is essential for interpreting temporal
 trajectories of latent positions, since the latent space is only identified
 up to rotation at each time point.</p>
 <p>Uses Procrustes rotation: at each time step, finds the orthogonal rotation
-matrix that best aligns the current sender coordinates to the preceding
-period, then applies it sequentially through the series.</p>
+matrix that best aligns the current coordinates (senders and receivers
+stacked, where both are given) to the preceding period, then applies it
+sequentially through the series.</p>
     </div>
 
     <div class="section level2">
@@ -108,12 +111,14 @@ Default FALSE.</p></dd>
 
 <dt id="arg-per-draw">per_draw<a class="anchor" aria-label="anchor" href="#arg-per-draw"></a></dt>
 <dd><p>Logical. When TRUE, run Procrustes alignment per
-posterior draw rather than on the posterior-mean trajectory. This
-uses <code>object$U_draws</code> / <code>object$V_draws</code> on a dynamic fit,
-or <code>object$U_samples</code> on a static one (populated by
+posterior draw rather than on the posterior-mean trajectory of a fit
+with moving positions. This uses <code>object$U_draws</code> /
+<code>object$V_draws</code> (populated by
 <code>posterior_opts = list(save_UV_draws = TRUE)</code>) when present;
 otherwise falls back to mean-trajectory
-alignment and emits an informational note. On a bipartite fit each draw
+alignment and emits an informational note. A fit with static positions
+has nothing to align over time, and <code>per_draw = TRUE</code> on it is refused
+(class <code>lame_procrustes_per_draw</code>). On a bipartite fit each draw
 is aligned with its own interaction-matrix draw from
 <code>object$G_samples</code>, so every draw's U G V' is unchanged; without
 those draws per-draw alignment is an error. Per-draw alignment is the
@@ -123,12 +128,12 @@ Default FALSE.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Additional arguments (currently unused).</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>If <code>return_fit = FALSE</code> (default): a list with components
+    <p>If <code>return_fit = FALSE</code> (default): a list (class <code>c("lame_procrustes", "lame_list")</code>, whose <code>$</code> matches names exactly) with components
 <code>U</code> (aligned sender positions), <code>V</code> (aligned receiver positions,
 if applicable), and <code>G</code> (the interaction matrix, for bipartite).</p>
 <p>If <code>return_fit = TRUE</code>: a copy of <code>object</code> with aligned latent
@@ -140,13 +145,18 @@ positions replacing the originals.</p>
 period, found from the stacked positions, so the product U V' is unchanged.
 For symmetric networks the product is \(U L U'\) with a diagonal L, which
 only a sign change of a column of U leaves unchanged; each period takes the
-column signs that best match the period before it.</p>
+column signs that best match the period before it (a stored V takes the same
+signs).</p>
 <p>For bipartite networks, one G serves every period, so a period's product
 <code>U %*% G %*% t(V)</code> is unchanged only by transformations
 <code>R_U</code>, <code>R_V</code> with <code>t(R_U) %*% G %*% R_V = G</code>. In the
 singular-vector bases of G these are sign changes of a singular direction,
 applied to U and V together; each period takes the sign changes that best
 match the period before it, and G is returned unchanged.</p>
+<p>An actor absent in a period (a row of <code>NA</code>) does not enter the
+rotation of that period or the next; the rotation is found from the actors
+present in both periods, applied to every row, and the absent row stays
+<code>NA</code>.</p>
 <p>If U is a 2D matrix (static model with a single time point), it is returned
 unchanged with an informational message.</p>
 <p>Alignment is within one fit: each period of a single dynamic trajectory is
@@ -180,7 +190,7 @@ a tidy data frame, <code><a href="uv_plot.html">uv_plot</a></code> for visualizi
 <span class="r-in"><span>            verbose <span class="op">=</span> <span class="cn">FALSE</span>, chains <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">aligned</span> <span class="op">&lt;-</span> <span class="fu">procrustes_align</span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/utils/str.html" class="external-link">str</a></span><span class="op">(</span><span class="va">aligned</span><span class="op">$</span><span class="va">U</span><span class="op">)</span>  <span class="co"># aligned 3D array [n, R, T]</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  num [1:50, 1:2, 1:4] -0.0515 -0.2792 0.293 -0.4614 -0.0653 ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  num [1:50, 1:2, 1:4] -0.725 0.31 -0.19 -0.195 1.172 ...</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>  - attr(*, "dimnames")=List of 3</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ : chr [1:50] "303" "304" "317" "321" ...</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ : NULL</span>

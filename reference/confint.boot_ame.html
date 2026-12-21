@@ -54,7 +54,7 @@ coefficients of a fast AME fit.</p>
 <span>  parm <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  level <span class="op">=</span> <span class="fl">0.95</span>,</span>
 <span>  ci_type <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"percentile"</span>, <span class="st">"basic"</span><span class="op">)</span>,</span>
-<span>  which <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"all"</span>, <span class="st">"beta"</span>, <span class="st">"vc"</span>, <span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"U"</span>, <span class="st">"V"</span><span class="op">)</span>,</span>
+<span>  which <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"all"</span>, <span class="st">"beta"</span>, <span class="st">"vc"</span>, <span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"U"</span>, <span class="st">"V"</span>, <span class="st">"L"</span><span class="op">)</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
@@ -91,12 +91,16 @@ preferable for binary and Poisson fits on small samples.</p></dd>
 <dd><p>which uncertainty channel to return: <code>"all"</code> (default,
 intercept + regression coefficients + variance components + sender effects</p><ul><li><p>receiver effects + multiplicative U/V), or a single channel:
 <code>"beta"</code>, <code>"vc"</code>, <code>"a"</code>, <code>"b"</code>, <code>"U"</code>,
-<code>"V"</code>.</p></li>
+<code>"V"</code>, <code>"L"</code>. A symmetric model has the channels
+<code>"beta"</code>, <code>"vc"</code>, <code>"a"</code>, <code>"U"</code> and <code>"L"</code> (its
+eigenvalues, rows <code>L_d1</code>, ...); a directed or two-mode one has no
+<code>"L"</code>. A channel the model does not have is refused (class
+<code>lame_bad_argument</code>).</p></li>
 </ul></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>ignored.</p></dd>
+<dd><p>must be empty: an extra argument is refused.</p></dd>
 
 </dl></div>
     <div class="section level2">

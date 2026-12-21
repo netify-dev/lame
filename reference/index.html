@@ -96,36 +96,6 @@
         </dt>
         <dd>Resume a <code><a href="../reference/lame.html">lame()</a></code> MCMC run from a checkpoint</dd>
       </dl></div><div class="section level2">
-      <h2 id="robust-continuous-networks">Robust Continuous Networks<a class="anchor" aria-label="anchor" href="#robust-continuous-networks"></a></h2>
-
-      <div class="section-desc"><p>Persistent directed-pair variance and joint temporal prediction</p></div>
-
-      <dl></dl></div><div class="section level2">
-
-
-
-
-      <dl><dt>
-
-          <code><a href="lame_robust.html">lame_robust()</a></code>
-
-        </dt>
-        <dd>Robust longitudinal models for directed continuous networks</dd>
-
-        <dt>
-
-          <code><a href="predict.lame_robust.html">predict(<i>&lt;lame_robust&gt;</i>)</a></code> <code><a href="predict.lame_robust.html">simulate(<i>&lt;lame_robust&gt;</i>)</a></code>
-
-        </dt>
-        <dd>Predict and simulate robust longitudinal networks</dd>
-
-        <dt>
-
-          <code><a href="summary.lame_robust.html">coef(<i>&lt;lame_robust&gt;</i>)</a></code> <code><a href="summary.lame_robust.html">vcov(<i>&lt;lame_robust&gt;</i>)</a></code> <code><a href="summary.lame_robust.html">confint(<i>&lt;lame_robust&gt;</i>)</a></code> <code><a href="summary.lame_robust.html">fitted(<i>&lt;lame_robust&gt;</i>)</a></code> <code><a href="summary.lame_robust.html">nobs(<i>&lt;lame_robust&gt;</i>)</a></code> <code><a href="summary.lame_robust.html">summary(<i>&lt;lame_robust&gt;</i>)</a></code> <code><a href="summary.lame_robust.html">print(<i>&lt;lame_robust&gt;</i>)</a></code> <code><a href="summary.lame_robust.html">print(<i>&lt;summary.lame_robust&gt;</i>)</a></code>
-
-        </dt>
-        <dd>Summarize a robust longitudinal network model</dd>
-      </dl></div><div class="section level2">
       <h2 id="forecasting-and-temporal-diagnostics">Forecasting and Temporal Diagnostics<a class="anchor" aria-label="anchor" href="#forecasting-and-temporal-diagnostics"></a></h2>
 
       <div class="section-desc"><p>Forecasts, counterfactuals, and diagnostics for dynamic fits</p></div>
@@ -165,38 +135,10 @@
 
         <dt>
 
-          <code><a href="rhat_dynamic_beta.html">rhat_dynamic_beta()</a></code>
-
-        </dt>
-        <dd>Multivariate R-hat for dynamic_beta coefficient paths</dd>
-
-        <dt>
-
           <code><a href="dynamic_beta_prior_summary.html">dynamic_beta_prior_summary()</a></code>
 
         </dt>
         <dd>Summarise the implied prior on a time-varying coefficient path</dd>
-
-        <dt>
-
-          <code><a href="prediction_draws_long.html">prediction_draws_long()</a></code>
-
-        </dt>
-        <dd>Long-format draws of the linear predictor for marginaleffects-style use</dd>
-
-        <dt>
-
-          <code><a href="per_actor_slopes.html">per_actor_slopes()</a></code>
-
-        </dt>
-        <dd>Post-MCMC per-actor time-varying slopes</dd>
-
-        <dt>
-
-          <code><a href="als_dynamic_beta.html">als_dynamic_beta()</a></code>
-
-        </dt>
-        <dd>Penalised ALS time-varying coefficient estimate</dd>
       </dl></div><div class="section level2">
       <h2 id="model-comparison-and-posterior-diagnostics">Model Comparison and Posterior Diagnostics<a class="anchor" aria-label="anchor" href="#model-comparison-and-posterior-diagnostics"></a></h2>
 
@@ -237,7 +179,7 @@
 
         <dt>
 
-          <code><a href="as_draws.ame.html">as_draws(<i>&lt;ame&gt;</i>)</a></code> <code><a href="as_draws.ame.html">as_draws(<i>&lt;lame&gt;</i>)</a></code> <code><a href="as_draws.ame.html">as_draws(<i>&lt;ame_als&gt;</i>)</a></code>
+          <code><a href="as_draws.ame.html">as_draws(<i>&lt;ame&gt;</i>)</a></code> <code><a href="as_draws.ame.html">as_draws(<i>&lt;lame&gt;</i>)</a></code> <code><a href="as_draws.ame.html">as_draws(<i>&lt;ame_als&gt;</i>)</a></code> <code><a href="as_draws.ame.html">as_draws(<i>&lt;boot_ame&gt;</i>)</a></code>
 
         </dt>
         <dd>Convert an AME / LAME fit to a posterior draws object</dd>
@@ -262,13 +204,6 @@
 
         </dt>
         <dd>Read the per-iteration log-lik matrix back from on-disk chunks</dd>
-
-        <dt>
-
-          <code><a href="snap_index_draws.html">snap_index_draws()</a></code>
-
-        </dt>
-        <dd>Extract posterior draws of snap indices</dd>
 
         <dt>
 
@@ -323,7 +258,7 @@
 
         <dt>
 
-          <code><a href="tidy.boot_ame.html">tidy(<i>&lt;boot_ame&gt;</i>)</a></code>
+          <code><a href="tidy.boot_ame.html">glance(<i>&lt;boot_ame&gt;</i>)</a></code> <code><a href="tidy.boot_ame.html">tidy(<i>&lt;boot_ame&gt;</i>)</a></code>
 
         </dt>
         <dd>Tidy method for a standalone bootstrap object (<code>boot_ame</code>)</dd>
@@ -406,13 +341,6 @@
 
         </dt>
         <dd>Refit a fast AME model with a warm start</dd>
-
-        <dt>
-
-          <code><a href="sampler_describe.html">sampler_describe()</a></code>
-
-        </dt>
-        <dd>Describe the estimator behind a fitted object</dd>
       </dl></div><div class="section level2">
       <h2 id="s-methods">S3 Methods<a class="anchor" aria-label="anchor" href="#s-methods"></a></h2>
 
@@ -614,6 +542,20 @@
 
         <dt>
 
+          <code><a href="plot.boot_ame.html">plot(<i>&lt;boot_ame&gt;</i>)</a></code> <code><a href="plot.boot_ame.html">autoplot(<i>&lt;boot_ame&gt;</i>)</a></code>
+
+        </dt>
+        <dd>Plot the coefficients of a bootstrap of a fast fit</dd>
+
+        <dt>
+
+          <code><a href="plot.lfo_lame.html">plot(<i>&lt;lfo_lame&gt;</i>)</a></code> <code><a href="plot.lfo_lame.html">autoplot(<i>&lt;lfo_lame&gt;</i>)</a></code>
+
+        </dt>
+        <dd>Plot leave-future-out scores</dd>
+
+        <dt>
+
           <code><a href="print.ame_als.html">print(<i>&lt;ame_als&gt;</i>)</a></code>
 
         </dt>
@@ -663,7 +605,7 @@
 
         <dt>
 
-          <code><a href="boot_ame-no-fitted.html">fitted(<i>&lt;boot_ame&gt;</i>)</a></code> <code><a href="boot_ame-no-fitted.html">residuals(<i>&lt;boot_ame&gt;</i>)</a></code>
+          <code><a href="boot_ame-no-fitted.html">fitted(<i>&lt;boot_ame&gt;</i>)</a></code> <code><a href="boot_ame-no-fitted.html">residuals(<i>&lt;boot_ame&gt;</i>)</a></code> <code><a href="boot_ame-no-fitted.html">predict(<i>&lt;boot_ame&gt;</i>)</a></code> <code><a href="boot_ame-no-fitted.html">simulate(<i>&lt;boot_ame&gt;</i>)</a></code> <code><a href="boot_ame-no-fitted.html">nobs(<i>&lt;boot_ame&gt;</i>)</a></code> <code><a href="boot_ame-no-fitted.html">logLik(<i>&lt;boot_ame&gt;</i>)</a></code> <code><a href="boot_ame-no-fitted.html">loo(<i>&lt;boot_ame&gt;</i>)</a></code> <code><a href="boot_ame-no-fitted.html">waic(<i>&lt;boot_ame&gt;</i>)</a></code> <code><a href="boot_ame-no-fitted.html">latent_positions(<i>&lt;boot_ame&gt;</i>)</a></code>
 
         </dt>
         <dd>fitted/residuals are not defined for a bootstrap object</dd>
@@ -712,38 +654,17 @@
 
         <dt>
 
+          <code><a href="update.boot_ame.html">update(<i>&lt;boot_ame&gt;</i>)</a></code>
+
+        </dt>
+        <dd>Rerun a bootstrap with changed arguments</dd>
+
+        <dt>
+
           <code><a href="simulate.ame_als.html">simulate(<i>&lt;ame_als&gt;</i>)</a></code>
 
         </dt>
         <dd>Simulate networks from a fitted ame_als model</dd>
-
-        <dt>
-
-          <code><a href="ab_plot.ame_als.html">ab_plot.ame_als()</a></code>
-
-        </dt>
-        <dd>Additive-effects plot for an ame_als fit</dd>
-
-        <dt>
-
-          <code><a href="gof_plot.ame_als.html">gof_plot.ame_als()</a></code>
-
-        </dt>
-        <dd>Goodness-of-fit check for an ame_als fit</dd>
-
-        <dt>
-
-          <code><a href="coef.als_dynamic_beta.html">coef(<i>&lt;als_dynamic_beta&gt;</i>)</a></code>
-
-        </dt>
-        <dd>Extract beta path from a penalised-ALS object</dd>
-
-        <dt>
-
-          <code><a href="print.als_dynamic_beta.html">print(<i>&lt;als_dynamic_beta&gt;</i>)</a></code>
-
-        </dt>
-        <dd>Print method for penalised ALS time-varying beta</dd>
 
         <dt>
 
@@ -761,17 +682,17 @@
 
         <dt>
 
+          <code><a href="lame_multi_methods.html">plot(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">autoplot(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">confint(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">coef(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">vcov(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">summary(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">print(<i>&lt;summary.lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">tidy(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">glance(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">fitted(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">residuals(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">predict(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">simulate(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">latent_positions(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">logLik(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">nobs(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">update(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">as_draws(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">loo(<i>&lt;lame_multi&gt;</i>)</a></code> <code><a href="lame_multi_methods.html">waic(<i>&lt;lame_multi&gt;</i>)</a></code>
+
+        </dt>
+        <dd>Methods for multi-panel fits</dd>
+
+        <dt>
+
           <code><a href="print.lfo_lame.html">print(<i>&lt;lfo_lame&gt;</i>)</a></code>
 
         </dt>
         <dd>Print method for lfo() results</dd>
-
-        <dt>
-
-          <code><a href="print.per_actor_slopes.html">print(<i>&lt;per_actor_slopes&gt;</i>)</a></code>
-
-        </dt>
-        <dd>Print method for per_actor_slopes</dd>
 
         <dt>
 
@@ -839,20 +760,6 @@
 
         </dt>
         <dd>Goodness of fit statistics</dd>
-
-        <dt>
-
-          <code><a href="gof_stats_unipartite.html">gof_stats_unipartite()</a></code>
-
-        </dt>
-        <dd>Goodness of fit statistics for unipartite networks</dd>
-
-        <dt>
-
-          <code><a href="gof_stats_bipartite.html">gof_stats_bipartite()</a></code>
-
-        </dt>
-        <dd>Goodness of fit statistics for bipartite networks</dd>
       </dl></div><div class="section level2">
       <h2 id="latent-space">Latent Space<a class="anchor" aria-label="anchor" href="#latent-space"></a></h2>
 
@@ -895,20 +802,6 @@
 
       <dl><dt>
 
-          <code><a href="simulate_posterior.html">simulate_posterior()</a></code>
-
-        </dt>
-        <dd>Simulate posterior distributions from fitted AME model</dd>
-
-        <dt>
-
-          <code><a href="posterior_quantiles.html">posterior_quantiles()</a></code>
-
-        </dt>
-        <dd>Extract posterior quantiles for model components</dd>
-
-        <dt>
-
           <code><a href="posterior_options.html">posterior_options()</a></code>
 
         </dt>
@@ -916,10 +809,10 @@
 
         <dt>
 
-          <code><a href="reconstruct_EZ.html">reconstruct_EZ()</a></code> <code><a href="reconstruct_EZ.html">reconstruct_UVPM()</a></code>
+          <code><a href="reconstruct_EZ.html">reconstruct_EZ()</a></code>
 
         </dt>
-        <dd>Reconstruct EZ and UVPM matrices from AME model output</dd>
+        <dd>Reconstruct the linear predictor EZ from AME model output</dd>
 
         <dt>
 
@@ -964,41 +857,6 @@
 
         </dt>
         <dd>Summary method for LAME simulations</dd>
-
-        <dt>
-
-          <code><a href="simY_nrm.html">simY_nrm()</a></code>
-
-        </dt>
-        <dd>Simulate a normal relational matrix</dd>
-
-        <dt>
-
-          <code><a href="simY_bin.html">simY_bin()</a></code>
-
-        </dt>
-        <dd>Simulate a binary relational matrix from latent means</dd>
-
-        <dt>
-
-          <code><a href="simY_ord.html">simY_ord()</a></code>
-
-        </dt>
-        <dd>Simulate an ordinal relational matrix</dd>
-
-        <dt>
-
-          <code><a href="simY_pois.html">simY_pois()</a></code>
-
-        </dt>
-        <dd>Simulate a Poisson relational matrix</dd>
-
-        <dt>
-
-          <code><a href="simZ.html">simZ()</a></code>
-
-        </dt>
-        <dd>Simulate a latent relational Gaussian array</dd>
       </dl></div><div class="section level2">
       <h2 id="data-manipulation">Data Manipulation<a class="anchor" aria-label="anchor" href="#data-manipulation"></a></h2>
 
@@ -1015,13 +873,6 @@
 
         </dt>
         <dd>Edgelist to sociomatrix</dd>
-
-        <dt>
-
-          <code><a href="array_to_list.html">array_to_list()</a></code>
-
-        </dt>
-        <dd>Convert array to list.</dd>
 
         <dt>
 
@@ -1043,138 +894,6 @@
 
         </dt>
         <dd>ERGM-style covariate helpers for ame() / lame()</dd>
-
-        <dt>
-
-          <code><a href="check_format.html">check_format()</a></code>
-
-        </dt>
-        <dd>Validate input data format for lame function</dd>
-
-        <dt>
-
-          <code><a href="zscores.html">zscores()</a></code>
-
-        </dt>
-        <dd>rank-based z-scores</dd>
-      </dl></div><div class="section level2">
-      <h2 id="memory-and-performance">Memory and Performance<a class="anchor" aria-label="anchor" href="#memory-and-performance"></a></h2>
-
-      <div class="section-desc"><p>Manage memory usage in large models</p></div>
-
-      <dl></dl></div><div class="section level2">
-
-
-
-
-      <dl><dt>
-
-          <code><a href="compact_ame.html">compact_ame()</a></code>
-
-        </dt>
-        <dd>Optimize AME model output for memory efficiency</dd>
-
-        <dt>
-
-          <code><a href="ame_memory_usage.html">ame_memory_usage()</a></code>
-
-        </dt>
-        <dd>Calculate memory usage of AME model components</dd>
-
-        <dt>
-
-          <code><a href="ame_memory_settings.html">ame_memory_settings()</a></code>
-
-        </dt>
-        <dd>Display memory usage information for AME models</dd>
-      </dl></div><div class="section level2">
-      <h2 id="mcmc-samplers">MCMC Samplers<a class="anchor" aria-label="anchor" href="#mcmc-samplers"></a></h2>
-
-      <div class="section-desc"><p>Gibbs sampling functions for regression coefficients and additive effects</p></div>
-
-      <dl></dl></div><div class="section level2">
-
-
-
-
-      <dl><dt>
-
-          <code><a href="rbeta_ab_fc.html">rbeta_ab_fc()</a></code>
-
-        </dt>
-        <dd>Joint Gibbs update of regression and additive effects (single relation)</dd>
-
-        <dt>
-
-          <code><a href="init_dynamic_ab_cpp.html">init_dynamic_ab_cpp()</a></code>
-
-        </dt>
-        <dd>Initialize dynamic additive effects with AR(1) structure</dd>
-      </dl></div><div class="section level2">
-      <h2 id="internal-helpers">Internal Helpers<a class="anchor" aria-label="anchor" href="#internal-helpers"></a></h2>
-
-      <div class="section-desc"><p>Design matrix construction and low-level utilities</p></div>
-
-      <dl></dl></div><div class="section level2">
-
-
-
-
-      <dl><dt>
-
-          <code><a href="design_array.html">design_array()</a></code>
-
-        </dt>
-        <dd>Assemble the dyadic design socioarray for an AME model</dd>
-
-        <dt>
-
-          <code><a href="design_array_listwisedel.html">design_array_listwisedel()</a></code>
-
-        </dt>
-        <dd>Computes the design socioarray of covariate values</dd>
-
-        <dt>
-
-          <code><a href="get_design_rep.html">get_design_rep()</a></code>
-
-        </dt>
-        <dd>Create design array for replicate data</dd>
-
-        <dt>
-
-          <code><a href="get_fit_object.html">get_fit_object()</a></code>
-
-        </dt>
-        <dd>Get fitted object from MCMC results</dd>
-
-        <dt>
-
-          <code><a href="get_start_vals.html">get_start_vals()</a></code>
-
-        </dt>
-        <dd>Get fitted object from MCMC results</dd>
-
-        <dt>
-
-          <code><a href="precomputeX.html">precomputeX()</a></code>
-
-        </dt>
-        <dd>Precompute design-array cross-product summaries</dd>
-
-        <dt>
-
-          <code><a href="Xbeta.html">Xbeta()</a></code>
-
-        </dt>
-        <dd>Linear combinations of submatrices of an array</dd>
-
-        <dt>
-
-          <code><a href="rmvnorm.html">rmvnorm()</a></code>
-
-        </dt>
-        <dd>Simulation from a multivariate normal distribution</dd>
       </dl></div><div class="section level2">
       <h2 id="datasets">Datasets<a class="anchor" aria-label="anchor" href="#datasets"></a></h2>
 
@@ -1296,34 +1015,6 @@
 
         </dt>
         <dd>TIES sanctions data for vignettes</dd>
-
-        <dt>
-
-          <code><a href="Y.html">Y</a></code>
-
-        </dt>
-        <dd>Relational matrix</dd>
-
-        <dt>
-
-          <code><a href="Xdyad.html">Xdyad</a></code>
-
-        </dt>
-        <dd>Dyadic covariates</dd>
-
-        <dt>
-
-          <code><a href="Xrow.html">Xrow</a></code>
-
-        </dt>
-        <dd>Row covariates</dd>
-
-        <dt>
-
-          <code><a href="Xcol.html">Xcol</a></code>
-
-        </dt>
-        <dd>Column covariates</dd>
       </dl></div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside></div>

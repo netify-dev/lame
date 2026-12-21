@@ -5,15 +5,17 @@ response with that fitted value, as in residuals.ame: the
 residual variance for the normal family, \(\mu (1 - \mu)\) for binary,
 \(\mu + \mu^2 (e^{\sigma^2_e} - 1)\) for Poisson (the fitted mean
 \(\mu\) carries the exposure of the period), and the variance of the
-category distribution at the posterior-mean linear predictor for ordinal
-fits. A cell whose variance is zero is NA."><meta property="og:description" content="Response residuals are Y - fitted(object) in each period. Pearson
+category distribution whose mean is \(\mu\) for ordinal fits. Where the
+variance is zero a cell observed at its fitted value has residual 0 and
+any other cell is NA."><meta property="og:description" content="Response residuals are Y - fitted(object) in each period. Pearson
 residuals scale them by the standard deviation the family assigns to a
 response with that fitted value, as in residuals.ame: the
 residual variance for the normal family, \(\mu (1 - \mu)\) for binary,
 \(\mu + \mu^2 (e^{\sigma^2_e} - 1)\) for Poisson (the fitted mean
 \(\mu\) carries the exposure of the period), and the variance of the
-category distribution at the posterior-mean linear predictor for ordinal
-fits. A cell whose variance is zero is NA."></head><body>
+category distribution whose mean is \(\mu\) for ordinal fits. Where the
+variance is zero a cell observed at its fitted value has residual 0 and
+any other cell is NA."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -60,8 +62,9 @@ response with that fitted value, as in <code><a href="residuals.ame.html">residu
 residual variance for the normal family, \(\mu (1 - \mu)\) for binary,
 \(\mu + \mu^2 (e^{\sigma^2_e} - 1)\) for Poisson (the fitted mean
 \(\mu\) carries the exposure of the period), and the variance of the
-category distribution at the posterior-mean linear predictor for ordinal
-fits. A cell whose variance is zero is <code>NA</code>.</p>
+category distribution whose mean is \(\mu\) for ordinal fits. Where the
+variance is zero a cell observed at its fitted value has residual 0 and
+any other cell is <code>NA</code>.</p>
     </div>
 
     <div class="section level2">
@@ -88,7 +91,8 @@ fits. A cell whose variance is zero is <code>NA</code>.</p>
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>List of residual matrices (one per time point)</p>
+    <p>List of residual matrices, one per time period, named by period as
+<code><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted()</a></code> is</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

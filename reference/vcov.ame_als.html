@@ -64,13 +64,16 @@ dyadic coefficients and the node-covariate coefficients.</p>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>ignored.</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A covariance matrix with matching row/column names, covering every
-coefficient of <code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code>.</p>
+coefficient of <code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code>. When <code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code> is a coefficient by period
+matrix (a fit whose intercept or coefficients move by period), it covers
+every coefficient in every period, named <code>name[period]</code>, periods
+outer and coefficients inner, as for a sampler fit.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>

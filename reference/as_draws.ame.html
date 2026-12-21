@@ -47,7 +47,7 @@ draws_array."></head><body>
   <main id="main" class="col-md-9"><div class="page-header">
 
       <h1>Convert an AME / LAME fit to a posterior draws object</h1>
-      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/as_draws.R" class="external-link"><code>R/as_draws.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/as_draws.R" class="external-link"><code>R/as_draws.R</code></a>, <a href="https://github.com/netify-dev/lame/blob/main/R/shared_generics.R" class="external-link"><code>R/shared_generics.R</code></a></small>
       <div class="d-none name"><code>as_draws.ame.Rd</code></div>
     </div>
 
@@ -70,6 +70,9 @@ dimension; single-chain fits are returned as a single-chain
 <span><span class="fu"><a href="as_draws.html">as_draws</a></span><span class="op">(</span><span class="va">x</span>, include <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"beta"</span>, <span class="st">"vc"</span><span class="op">)</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># S3 method for class 'ame_als'</span></span>
+<span><span class="fu"><a href="as_draws.html">as_draws</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">...</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 method for class 'boot_ame'</span></span>
 <span><span class="fu"><a href="as_draws.html">as_draws</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -86,11 +89,17 @@ dimension; single-chain fits are returned as a single-chain
 <code>c("beta", "vc")</code>; can also include <code>"rho_uv"</code>, <code>"rho_ab"</code>
 for dynamic LAME fits, and <code>"rho_path"</code> and <code>"ve_path"</code> (the
 per-period residual correlation and error variance draws) for
-<code>dynamic_rho = TRUE</code> fits.</p></dd>
+<code>dynamic_rho = TRUE</code> fits. Variance components the model does not
+have (<code>ve</code> of a binary or ordinal fit, <code>cab</code>, <code>vb</code> and
+<code>rho</code> of a symmetric fit, <code>cab</code> and <code>rho</code> of a two-mode
+fit, <code>rho</code> with <code>dcor = FALSE</code>) are left out, as in
+<code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code>. Blocks with no draws on the fit (the
+coefficients of a fit with no intercept and no covariates) are refused
+when nothing else is asked for (class <code>lame_as_draws_empty</code>).</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>ignored.</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">

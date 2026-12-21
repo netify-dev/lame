@@ -106,7 +106,7 @@
 <div class="section level3">
 <h3 id="longitudinal">Longitudinal<a class="anchor" aria-label="anchor" href="#longitudinal"></a>
 </h3>
-<p>Pass a list of <code>Y</code> matrices (and lists of covariates) to <code><a href="reference/lame.html">lame()</a></code>:</p>
+<p>Pass a list of <code>Y</code> matrices (and lists of covariates) to <code><a href="reference/lame.html">lame()</a></code>. It centres the actor effects over the observed actors, so its intercept is their level (<code><a href="reference/lame.html">?lame</a></code>):</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/data.html" class="external-link">data</a></span><span class="op">(</span><span class="st">"dutchcollege"</span><span class="op">)</span>       <span class="co"># 32 students, 7 waves of friendship nominations</span></span>
 <span><span class="va">actors</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sprintf.html" class="external-link">sprintf</a></span><span class="op">(</span><span class="st">"S%02d"</span>, <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_len</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="va">dutchcollege</span><span class="op">$</span><span class="va">Y</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>

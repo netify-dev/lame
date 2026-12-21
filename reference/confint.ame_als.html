@@ -70,12 +70,25 @@ ame_als fit, from its covariance (vcov.ame_als)."></head><body>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>passed to <code><a href="vcov.ame_als.html">vcov.ame_als</a></code>.</p></dd>
+<dd><p><code>which</code>, the channel of a fit with a bootstrap
+(<code>"beta"</code>, the default, <code>"vc"</code>, <code>"a"</code>, <code>"b"</code>,
+<code>"U"</code>, <code>"V"</code>, <code>"L"</code> or <code>"all"</code>, see
+<code><a href="confint.boot_ame.html">confint.boot_ame</a></code>);
+and, with a bootstrap, its <code>ci_type</code>; any other argument is refused
+(class <code>lame_unused_argument</code>). A <code>parm</code> naming a
+variance component or effect of a fit with a bootstrap returns its
+bootstrap interval.</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>A matrix with one row per coefficient and lower/upper bound columns.</p>
+    <p>A matrix with one row per coefficient (per coefficient and period,
+named <code>name[period]</code>, for a fit whose <code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code> is a coefficient
+by period matrix) and lower/upper bound columns.
+A fit without a bootstrap refuses <code>which</code> other than <code>"beta"</code>
+(class <code>"lame_confint_which"</code>) and an unknown <code>parm</code> (class
+<code>"lame_confint_parm"</code>, naming <code>which = "vc"</code> for a variance
+component).</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -83,8 +96,11 @@ ame_als fit, from its covariance (vcov.ame_als)."></head><body>
 propagates the uncertainty of the actor effects, the latent factors and the
 estimated hyperparameters that <code>fit$eb$vcov_includes</code> names (see
 <code><a href="vcov.ame_als.html">vcov.ame_als</a></code>), and covers the node-covariate coefficients too. A fit carrying a bootstrap
-returns the bootstrap intervals of <code><a href="confint.boot_ame.html">confint.boot_ame</a></code> instead,
-with analytic Wald intervals for the quantities the bootstrap gives none.</p>
+returns the bootstrap intervals of its coefficients instead
+(<code>confint(fit$bootstrap, which = "beta")</code>, see <code><a href="confint.boot_ame.html">confint.boot_ame</a></code>),
+with analytic Wald intervals for the coefficients the bootstrap gives none;
+the intervals of the variance components, effects and positions are
+<code>confint(fit$bootstrap, which = ...)</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

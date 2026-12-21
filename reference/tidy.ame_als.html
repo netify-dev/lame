@@ -100,7 +100,9 @@ columns. Default <code>TRUE</code>.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Passed to <code><a href="vcov.ame_als.html">vcov.ame_als</a></code>.</p></dd>
+<dd><p><code>ci_type</code> of a fit with a bootstrap (passed to its
+<code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code>); any other argument is refused (class
+<code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -109,7 +111,10 @@ columns. Default <code>TRUE</code>.</p></dd>
 <code>std.error</code>, <code>statistic</code>, <code>p.value</code>,
 <code>conf.low</code>, <code>conf.high</code>, plus a <code>se_source</code> column
 recording <code>"bootstrap"</code> or <code>"laplace"</code> (the Laplace covariance,
-which covers every coefficient, node-covariate coefficients included).</p>
+which covers every coefficient, node-covariate coefficients included).
+A fit whose <code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code> is a coefficient by period matrix gives one row
+per coefficient and period, with a <code>period</code> column after <code>term</code>,
+as <code><a href="tidy.ame.html">tidy.lame</a></code> does for a sampler fit.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -124,15 +129,17 @@ not included; their posterior standard deviations are <code>fit$a_sd</code>,
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="co"># \donttest{</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/utils/data.html" class="external-link">data</a></span><span class="op">(</span><span class="va">YX_nrm</span><span class="op">)</span></span></span>
-<span class="r-in"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="ame_als.html">ame_als</a></span><span class="op">(</span>Y <span class="op">=</span> <span class="va">YX_nrm</span><span class="op">$</span><span class="va">Y</span>, Xdyad <span class="op">=</span> <span class="va">YX_nrm</span><span class="op">$</span><span class="va">X</span><span class="op">[</span>, , <span class="fl">2</span><span class="op">:</span><span class="fl">3</span><span class="op">]</span>,</span></span>
+<span class="r-in"><span><span class="co"># the first 40 actors keep the example short</span></span></span>
+<span class="r-in"><span><span class="va">keep</span> <span class="op">&lt;-</span> <span class="fl">1</span><span class="op">:</span><span class="fl">40</span></span></span>
+<span class="r-in"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="ame_als.html">ame_als</a></span><span class="op">(</span>Y <span class="op">=</span> <span class="va">YX_nrm</span><span class="op">$</span><span class="va">Y</span><span class="op">[</span><span class="va">keep</span>, <span class="va">keep</span><span class="op">]</span>, Xdyad <span class="op">=</span> <span class="va">YX_nrm</span><span class="op">$</span><span class="va">X</span><span class="op">[</span><span class="va">keep</span>, <span class="va">keep</span>, <span class="fl">2</span><span class="op">:</span><span class="fl">3</span><span class="op">]</span>,</span></span>
 <span class="r-in"><span>               family <span class="op">=</span> <span class="st">"normal"</span>, R <span class="op">=</span> <span class="fl">1</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="tidy.html">tidy</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 8</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   term        estimate std.error statistic p.value conf.low conf.high se_source</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>          <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>    </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> intercept    -<span style="color: #BB0000;">2.30</span>      0.117    -<span style="color: #BB0000;">19.6</span>     0       -<span style="color: #BB0000;">2.53</span>     -<span style="color: #BB0000;">2.07</span>  laplace  </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> rgpa_dyad    -<span style="color: #BB0000;">0.068</span><span style="color: #BB0000; text-decoration: underline;">6</span>    0.089<span style="text-decoration: underline;">9</span>    -<span style="color: #BB0000;">0.762</span>   0.446   -<span style="color: #BB0000;">0.245</span>     0.108 laplace  </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span> rsmoke_dyad   0.062<span style="text-decoration: underline;">2</span>    0.120      0.519   0.604   -<span style="color: #BB0000;">0.173</span>     0.297 laplace  </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> intercept     -<span style="color: #BB0000;">2.23</span>      0.201   -<span style="color: #BB0000;">11.1</span>     0       -<span style="color: #BB0000;">2.62</span>     -<span style="color: #BB0000;">1.83</span>  laplace  </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> rgpa_dyad      0.125     0.178     0.702   0.483   -<span style="color: #BB0000;">0.223</span>     0.473 laplace  </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span> rsmoke_dyad    0.149     0.211     0.707   0.480   -<span style="color: #BB0000;">0.264</span>     0.561 laplace  </span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 </code></pre></div>
     </div>

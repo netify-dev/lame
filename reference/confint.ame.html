@@ -73,7 +73,9 @@ frequentist confidence intervals.</p>
 
 
 <dt id="arg-parm">parm<a class="anchor" aria-label="anchor" href="#arg-parm"></a></dt>
-<dd><p>character vector of parameter names, or numeric indices. When
+<dd><p>character vector of parameter names, or numeric indices
+(positions among the regression coefficients; a position the fit does not
+have is refused, class <code>lame_confint_parm</code>). When
 <code>parm</code> is character, both BETA names (e.g. <code>"intercept"</code>,
 <code>"x1_dyad"</code>; on a fit with coefficient paths a name selects that
 coefficient in every period, <code>"x1_dyad[t2]"</code> one period) and
@@ -98,7 +100,7 @@ Numeric indices select coefficient rows.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>additional arguments (ignored).</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">

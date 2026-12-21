@@ -52,7 +52,7 @@ and model diagnostics.</p>
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="co"># S3 method for class 'lame'</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">object</span>, digits <span class="op">=</span> <span class="cn">NULL</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -64,8 +64,12 @@ and model diagnostics.</p>
 longitudinal AME model using the <code>lame</code> function</p></dd>
 
 
+<dt id="arg-digits">digits<a class="anchor" aria-label="anchor" href="#arg-digits"></a></dt>
+<dd><p>digits of the printed summary, kept in the summary for its print method (whose own <code>digits</code> overrides it).</p></dd>
+
+
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>additional parameters (currently not used)</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -142,6 +146,11 @@ percent interval of its long-run mean (<code>NULL</code> otherwise)</p></dd>
 
 <dt>n.periods</dt>
 <dd><p>Number of time periods in the longitudinal data</p></dd>
+
+<dt>cutpoints</dt>
+<dd><p>for an ordinal fit with explicit cutpoints, their posterior
+means, standard deviations and 95\<!-- % intervals (the first fixed at 0); -->
+<code>NULL</code> otherwise</p></dd>
 
 </dl></div>
     <div class="section level2">

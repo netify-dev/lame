@@ -108,12 +108,20 @@ band per period). For static effects, this parameter is ignored.</p></dd>
 
 
 <dt id="arg-show-actors">show_actors<a class="anchor" aria-label="anchor" href="#arg-show-actors"></a></dt>
-<dd><p>Character vector of specific actors to highlight (for dynamic trajectory / ribbon plots)</p></dd>
+<dd><p>Character vector of specific actors to highlight (for dynamic trajectory / ribbon plots).
+When it is not given and there are many actors, a message says which are
+drawn: the five highest and five lowest by average effect in a trajectory
+plot (above 20 actors), the ten largest in absolute average effect in a
+ribbon plot (above 10 actors).</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>A ggplot2 object that can be further customized</p>
+    <p>A ggplot2 object that can be further customized. Effects the fit does
+not hold are refused: receiver effects of a symmetric fit (class
+<code>lame_ab_no_receiver</code>) and a margin fitted with <code>rvar = FALSE</code> or
+<code>cvar = FALSE</code> (class <code>lame_ab_no_effect</code>); each refusal names the
+effect that can be drawn.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>

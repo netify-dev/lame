@@ -90,16 +90,37 @@ caller's current RNG stream advances normally.</p></dd>
 
 <dt id="arg-newdata">newdata<a class="anchor" aria-label="anchor" href="#arg-newdata"></a></dt>
 <dd><p>optional list containing new covariate data:</p><dl><dt>Xdyad</dt>
-<dd><p>list of T dyadic covariate arrays (n x n x p or nA x nB x p)</p></dd>
+<dd><p>dyadic covariate arrays (n x n x p or nA x nB x p)</p></dd>
 
 <dt>Xrow</dt>
-<dd><p>list of T row/sender covariate matrices (n x p or nA x p)</p></dd>
+<dd><p>row/sender covariate matrices (n x p or nA x p)</p></dd>
 
 <dt>Xcol</dt>
-<dd><p>list of T column/receiver covariate matrices (n x p or nB x p)</p></dd>
+<dd><p>column/receiver covariate matrices (n x p or nB x p)</p></dd>
 
 
-</dl><p>If NULL, uses covariates from original model fit</p></dd>
+</dl><p>If NULL, uses covariates from original model fit. Entries are matched to
+the fitted actors by their row (and column) names: actors left out of the
+fit are removed, every actor the fit has in a period must be given for
+that period (class <code>lame_covariate_actors</code>, as in
+<code><a href="predict.lame.html">predict.lame</a></code>), and a kind of covariate not given keeps its
+fitted value; entries without names
+are read on the actors of the period's data as given at fit time. With T
+fitted periods, each kind is read by one rule at every <code>n_time</code>: a
+single array is used for every simulated period; an unnamed list of
+<code>n_time</code> elements gives one per simulated period, by position; an
+unnamed list of T elements gives the fitted periods by position; a list
+named with the fit's periods is placed by name and must hold every fitted
+period simulated (all T when <code>n_time</code> is T or more). A shorter
+<code>n_time</code> uses the first <code>n_time</code> fitted periods; past the
+fitted periods (the approximation with a longer <code>n_time</code>) the
+fitted periods' covariates repeat in turn, as the fit's own covariates do
+when <code>newdata</code> is NULL. An actor x actor x covariate x period array
+is read as the list of its periods. Anything else is refused (class
+<code>lame_bad_argument</code>, in the wording of <code><a href="predict.lame.html">predict.lame</a></code>;
+names the fit does not hold, class <code>lame_newdata_periods</code>; actors
+the fit does not hold, class <code>lame_newdata_actors</code>). A cell where a
+covariate given in <code>newdata</code> is missing has no replicate (<code>NA</code>).</p></dd>
 
 
 <dt id="arg-n-time">n_time<a class="anchor" aria-label="anchor" href="#arg-n-time"></a></dt>
@@ -139,14 +160,18 @@ the conditional approximation. See Details.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>additional arguments (not currently used)</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A list with components:</p><dl><dt>Y</dt>
 <dd><p>list of nsim simulated longitudinal network trajectories,
-each element is a list of T networks</p></dd>
+each element is a list of T networks named by the fit's periods
+(periods past the fitted ones are unnamed), with the fit's
+actor names. Replicates are complete networks; cells missing in
+the data are simulated as well (the diagonal of a one-mode
+network is <code>NA</code>).</p></dd>
 
 <dt>method</dt>
 <dd><p>joint posterior or conditional approximation</p></dd>
@@ -188,9 +213,7 @@ only; with <code>type = "posterior"</code> they are an error (class
 <code>lame_simulate_periods</code>). The approximation extends <code>n_time</code> past
 the fitted periods only for static coefficients; a <code>dynamic_beta</code> fit
 has coefficients for its fitted periods alone, so a longer <code>n_time</code> is
-the same error. In the approximation, <code>newdata$Xdyad</code>
-must be a list with one array per period; any other shape is an error (class
-<code>lame_simulate_xlist</code>).
+the same error.
 In the approximation, moving positions and the deviations of moving
 effects step from period to period as the fit's did: over the gaps of
 <code>time_index</code> where the fit took them (positions of kinds ar1, t and snap,
@@ -198,7 +221,8 @@ moving effects; the last fitted gap past the fitted periods), one step per
 period otherwise.
 Ordinal fits with explicit cutpoints use the corresponding saved cutpoint
 draw. Data-induced ordinal fits match the observed category frequencies, so
-these replications assess dependence conditional on those frequencies.</p>
+these replications assess dependence conditional on those frequencies; a
+period with no observed cell takes the frequencies of all periods.</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>

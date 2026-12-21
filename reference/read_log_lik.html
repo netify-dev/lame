@@ -43,7 +43,7 @@ per chunk. loo.lame() / waic.lame() call this transparently."></head><body>
   <main id="main" class="col-md-9"><div class="page-header">
 
       <h1>Read the per-iteration log-lik matrix back from on-disk chunks</h1>
-      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/loo_methods.R" class="external-link"><code>R/loo_methods.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/fast_fit_refusal.R" class="external-link"><code>R/fast_fit_refusal.R</code></a>, <a href="https://github.com/netify-dev/lame/blob/main/R/loo_methods.R" class="external-link"><code>R/loo_methods.R</code></a></small>
       <div class="d-none name"><code>read_log_lik.Rd</code></div>
     </div>
 
@@ -73,6 +73,15 @@ per chunk. <code><a href="loo.ame.html">loo.lame()</a></code> / <code><a href="w
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>The full <code>[n_stored, n_obs]</code> double matrix.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="fast-fits">Fast fits<a class="anchor" aria-label="anchor" href="#fast-fits"></a></h2>
+
+
+<p>A fast fit (<code>method = "als"</code>) stores estimates and standard errors but no
+posterior draws, so <code>read_log_lik()</code> stops on it with an error of class
+<code>"lame_fast_fit_refused"</code>: a fast fit has no draws of the log-likelihood; refit with <code>method = "mcmc"</code> for the
+draws this function reads.</p>
     </div>
 
     <div class="section level2">

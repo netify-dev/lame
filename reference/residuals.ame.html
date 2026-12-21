@@ -11,14 +11,15 @@ binary\(\mu (1 - \mu)\)
 poisson\(\mu + \mu^2 (e^{\sigma^2_e} - 1)\), the variance of a
 count when \(y \sim \mathrm{Poisson}(e^z)\) and
 \(z \sim N(\eta, \sigma^2_e)\)
-ordinalthe variance of the category distribution at the
-posterior-mean linear predictor; with explicit cutpoints the
-posterior-mean cutpoints, with data-induced cutpoints those that
-reproduce the observed category shares (the rule the posterior
-predictive draws use)
+ordinalthe variance of the category distribution whose mean is
+\(\mu\); with explicit cutpoints the posterior-mean cutpoints, with
+data-induced cutpoints those that reproduce the observed category
+shares (the rule the posterior predictive draws use)
 
-A cell whose variance is zero has no standardised residual and is
-NA."><meta property="og:description" content="Computes residuals as the difference between observed values and fitted
+A fitted value on the edge of the response (a probability of exactly 0 or
+1, a mean count of 0, the lowest or highest ordinal level) has variance
+zero: a cell observed at that value has residual 0, any other cell there
+has no standardised residual and is NA."><meta property="og:description" content="Computes residuals as the difference between observed values and fitted
 values. For type = &quot;response&quot;, returns Y - fitted(object).
 For type = &quot;pearson&quot;, returns response residuals scaled by the
 standard deviation the family assigns to a response with that fitted value
@@ -30,14 +31,15 @@ binary\(\mu (1 - \mu)\)
 poisson\(\mu + \mu^2 (e^{\sigma^2_e} - 1)\), the variance of a
 count when \(y \sim \mathrm{Poisson}(e^z)\) and
 \(z \sim N(\eta, \sigma^2_e)\)
-ordinalthe variance of the category distribution at the
-posterior-mean linear predictor; with explicit cutpoints the
-posterior-mean cutpoints, with data-induced cutpoints those that
-reproduce the observed category shares (the rule the posterior
-predictive draws use)
+ordinalthe variance of the category distribution whose mean is
+\(\mu\); with explicit cutpoints the posterior-mean cutpoints, with
+data-induced cutpoints those that reproduce the observed category
+shares (the rule the posterior predictive draws use)
 
-A cell whose variance is zero has no standardised residual and is
-NA."></head><body>
+A fitted value on the edge of the response (a probability of exactly 0 or
+1, a mean count of 0, the lowest or highest ordinal level) has variance
+zero: a cell observed at that value has residual 0, any other cell there
+has no standardised residual and is NA."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -85,12 +87,13 @@ standard deviation the family assigns to a response with that fitted value
 \(\mu\) (<code>fitted(object)</code>, which for a Poisson fit already carries
 the exposure):</p><table class="table table"><tr><td><strong>family</strong></td><td><strong>variance</strong></td></tr><tr><td>normal</td><td>\(\sigma^2_e\), the posterior mean residual variance</td></tr><tr><td>binary</td><td>\(\mu (1 - \mu)\)</td></tr><tr><td>poisson</td><td>\(\mu + \mu^2 (e^{\sigma^2_e} - 1)\), the variance of a
 count when \(y \sim \mathrm{Poisson}(e^z)\) and
-\(z \sim N(\eta, \sigma^2_e)\)</td></tr><tr><td>ordinal</td><td>the variance of the category distribution at the
-posterior-mean linear predictor; with explicit cutpoints the
-posterior-mean cutpoints, with data-induced cutpoints those that
-reproduce the observed category shares (the rule the posterior
-predictive draws use)</td></tr></table><p>A cell whose variance is zero has no standardised residual and is
-<code>NA</code>.</p>
+\(z \sim N(\eta, \sigma^2_e)\)</td></tr><tr><td>ordinal</td><td>the variance of the category distribution whose mean is
+\(\mu\); with explicit cutpoints the posterior-mean cutpoints, with
+data-induced cutpoints those that reproduce the observed category
+shares (the rule the posterior predictive draws use)</td></tr></table><p>A fitted value on the edge of the response (a probability of exactly 0 or
+1, a mean count of 0, the lowest or highest ordinal level) has variance
+zero: a cell observed at that value has residual 0, any other cell there
+has no standardised residual and is <code>NA</code>.</p>
     </div>
 
     <div class="section level2">
@@ -113,7 +116,7 @@ predictive draws use)</td></tr></table><p>A cell whose variance is zero has no s
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Additional arguments (not used).</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">

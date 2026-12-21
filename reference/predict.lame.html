@@ -79,8 +79,30 @@ counterfactual in-sample predictions; <code>NULL</code> returns the training-dat
 predictions. With <code>h &gt; 0</code>, a list of <code>h</code> arrays for the future
 periods; <code>NULL</code> reuses the last fitted period's covariates, which
 scores the forecast against stale covariates whenever they vary over time.
-Named rows and columns of actors the fit left out
-(<code>fit$dropped_actors</code>) are removed first.</p></dd>
+A list named with the fit's periods is placed by period name, an unnamed
+one by position (other names are refused, class <code>lame_newdata_periods</code>).
+One array (or matrix, or data frame) given instead of a list is used for
+every period, as a covariate given once is at fit time. Rows and
+columns without names are read on the actors of that period's data as given
+at fit time; named ones by name, and actors the fit left out
+(<code>fit$dropped_actors</code>) are removed first. The predictions at
+<code>h = 0</code> are named by period, and a one-mode network has <code>NA</code> on
+the diagonal, as without <code>newdata</code>. On the response scale a binary
+fit's probabilities are averaged over the stored draws, as the fit's own
+are, so the fit's own covariates return <code>predict(fit)</code>; a fit that
+kept no draws of its effects and positions moves its fitted probability
+along the probit scale by the change of the linear predictor, scaled by
+the slope of the fitted probit on the fitted predictor, so the fit's own
+covariates again return <code>predict(fit)</code>. A data-induced ordinal fit predicts the
+category by the rule of its own fitted values: at each stored draw, one
+network is replicated at the new predictor and cut at the observed
+category shares, and the categories are averaged over the draws. These predictions are
+simulated from the stored draws with the fit's seed, so a call repeats its
+values and leaves the session's stream unchanged; at the fit's own
+covariates they differ from <code>predict(fit)</code> by simulation error only.
+A Poisson fit gives the mean count at the posterior-mean predictor and
+variance, as its fitted values do (the mean count per draw has no finite
+posterior mean).</p></dd>
 
 
 <dt id="arg-type">type<a class="anchor" aria-label="anchor" href="#arg-type"></a></dt>
@@ -91,8 +113,12 @@ Named rows and columns of actors the fit left out
 <dd><p>Integer &gt;= 0: forecast horizon. When <code>h = 0</code> (default),
 returns in-sample predictions as before. When <code>h &gt; 0</code>, propagates
 the AR(1) (or RW1) state-space model forward by <code>h</code> periods and
-returns a list of <code>h</code> matrices (one per future period). Requires
-at least one dynamic component on the fit. Warns when posterior
+returns a list of <code>h</code> matrices (one per future period). For a fit
+with no dynamic component the forecast repeats the fitted values of the
+last period. On the response scale a data-induced ordinal forecast is the
+expected category, its outcomes replicated with the category shares of the
+last period, as <code>YPM</code> in sample. Warns
+when posterior
 \(\rho_\beta\) is near 1.
 Coefficient innovations retain the fitted design-based scale. An AR(1)
 coefficient reverts to its long-run mean and an RW1 coefficient keeps its
@@ -113,7 +139,12 @@ path (and the intercept path of <code>dynamic_ab</code>) with variance
 \(\sigma^2 d\), RW2 and Matern 3/2 paths by their conditional at the
 future times; positions of kinds ar1, t and snap and the deviations of
 <code>dynamic_ab</code> likewise, a snap position resetting over gap \(d\)
-with probability \(1 - (1 - \pi)^d\), \(\pi\) = <code>pi_snap</code>.</p></dd>
+with probability \(1 - (1 - \pi)^d\), \(\pi\) = <code>pi_snap</code>.
+In a model with an intercept the innovations of the <code>dynamic_ab</code>
+deviations are centred over the actors in each future period, as in the
+sampler: they sum to zero over the \(n\) actors (rows for the sender
+effects, columns for the receiver effects), and one actor's innovation
+has variance \((1 - 1/n)\) times the one above.</p></dd>
 
 
 <dt id="arg-by-draw">by_draw<a class="anchor" aria-label="anchor" href="#arg-by-draw"></a></dt>
@@ -174,7 +205,7 @@ making forecasts reproducible. Ignored when <code>h = 0</code>.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Additional arguments (not used).</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">

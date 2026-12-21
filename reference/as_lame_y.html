@@ -83,7 +83,10 @@ rectangular (bipartite) matrices.</p></dd>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>Plain matrices and data.frames are accepted too; data.frames are coerced
-to a numeric matrix and only the diagonal is rewritten to <code>NA</code>.</p>
+to a numeric matrix and only the diagonal is rewritten to <code>NA</code>. A
+square matrix whose rows name the actors of its columns in another order
+(as a file can give it) has its rows put in the order of its columns first,
+so the diagonal holds each actor's tie to itself.</p>
     </div>
 
     <div class="section level2">

@@ -73,7 +73,7 @@ for a binary fit.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>ignored.</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -88,9 +88,13 @@ response-scale fitted values, so <code><a href="https://rdrr.io/r/stats/residual
 probabilities, or with <code>plug_in = TRUE</code> the plug-in ones, and for a
 Poisson fit the plug-in mean counts, or with <code>plug_in = FALSE</code> the
 predictive means that integrate the predictor.
-<code>type = "working"</code> returns the Gaussian working-scale
-residuals the estimator actually minimised (identical to <code>"response"</code>
-for the <code>normal</code> family).</p>
+<code>type = "working"</code> returns the working residuals of a generalised
+linear model, \((y - \mu) / (d\mu / d\eta)\), at the fitted linear
+predictor \(\eta\) (<code>predict(type = "link")</code>) with \(\mu\) the
+link applied to it (for a count, the plug-in mean of <code>plug_in = TRUE</code>);
+for the <code>normal</code> family they are the <code>"response"</code> residuals.
+<code>plug_in</code> applies to <code>"response"</code> only. The periods of a
+longitudinal fit carry the data's period names.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

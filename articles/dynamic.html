@@ -61,7 +61,7 @@
                         <h4 data-toc-skip class="author">Cassy Dorff,
 Shahryar Minhas, and Tosin Salau</h4>
             
-            <h4 data-toc-skip class="date">2026-12-11</h4>
+            <h4 data-toc-skip class="date">2026-12-21</h4>
       
       <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/vignettes/dynamic.Rmd" class="external-link"><code>vignettes/dynamic.Rmd</code></a></small>
       <div class="d-none name"><code>dynamic.Rmd</code></div>
@@ -132,7 +132,7 @@ agree. The fit takes about twenty seconds.</p>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Longitudinal AME model summary</span> <span style="color: #00BBBB;">──────────────────────────────────────────────</span></span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; ── Call </span></span>
-<span><span class="co">#&gt; Y ~ a[i] + b[j] + U[i,1:2] %*% G %*% V[j,1:2]', family = 'binary'</span></span>
+<span><span class="co">#&gt; Y ~ intercept + a[i] + b[j] + U[i,1:2,t] %*% G %*% V[j,1:2,t], family = 'binary'</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; ── Model </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Time periods: <span style="color: #0000BB;">4</span></span></span>
@@ -142,18 +142,20 @@ agree. The fit takes about twenty seconds.</p>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; ── Regression coefficients </span></span>
 <span><span class="co">#&gt;           Estimate StdError z_value p_value CI_lower CI_upper  Rhat Threshold</span></span>
-<span><span class="co">#&gt; intercept    0.977    0.021  46.785       0    0.938     1.02 1.001      1.05</span></span>
+<span><span class="co">#&gt; intercept    0.977    0.021  46.215       0    0.938    1.021 1.008      1.05</span></span>
 <span><span class="co">#&gt;               ESS    </span></span>
-<span><span class="co">#&gt; intercept 484.778 ***</span></span>
+<span><span class="co">#&gt; intercept 291.227 ***</span></span>
 <span><span class="co">#&gt; ---</span></span>
 <span><span class="co">#&gt; Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1</span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Stars are a visual hint from the posterior mean / SD only; for inference use</span></span>
 <span><span class="co">#&gt;   the credible intervals.</span></span>
+<span><span class="co">#&gt;   The actor effects have mean zero over the observed actors, and the intercept</span></span>
+<span><span class="co">#&gt;   is their level.</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; ── Variance components </span></span>
 <span><span class="co">#&gt;    Estimate StdError  Rhat Threshold     ESS</span></span>
-<span><span class="co">#&gt; va    0.105    0.019 1.002      1.05 769.304</span></span>
-<span><span class="co">#&gt; vb    0.132    0.041 1.002      1.05 471.877</span></span>
+<span><span class="co">#&gt; va    0.102    0.018 1.000      1.05 502.753</span></span>
+<span><span class="co">#&gt; vb    0.136    0.039 1.005      1.05 348.510</span></span>
 <span><span class="co">#&gt;   va = row variance, vb = column variance</span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Threshold is the R-hat the between-chain gate held each monitored quantity</span></span>
 <span><span class="co">#&gt;   to: 1.05, or the R-hat that settled chains with the same effective draws</span></span>
@@ -252,14 +254,14 @@ move.</p>
 <tr class="odd">
 <td align="left">Shared positions</td>
 <td align="center">-0.621</td>
-<td align="center">-0.477</td>
-<td align="center">-0.440</td>
+<td align="center">-0.478</td>
+<td align="center">-0.439</td>
 <td align="center">-0.484</td>
 </tr>
 <tr class="even">
 <td align="left">Moving positions</td>
 <td align="center">-0.527</td>
-<td align="center">-0.442</td>
+<td align="center">-0.441</td>
 <td align="center">-0.390</td>
 <td align="center">-0.425</td>
 </tr>

@@ -12,7 +12,10 @@ and with seed advanced by the number of
 completed iterations, so it does not replay the first run's random
 stream. The result is a fresh fit whose stored draws start where the
 checkpointed chain stopped; draws stored before the interruption are
-not carried over. nscan_more requests additional production sweeps;
+not carried over. Its call is the original model call with the
+original burn-in (the checkpoint state is not part of it), so
+update() refits the model and lame_resume(fit) continues
+the chain again from the fit's final state. nscan_more requests additional production sweeps;
 the saved thinning setting odens determines how many draws are retained."><meta property="og:description" content="For a fit started with lame(..., checkpoint_path = &quot;X.rds&quot;)
 that terminated early (either via max_seconds or an external
 interruption), continues the chain from the most recent checkpoint.
@@ -26,7 +29,10 @@ and with seed advanced by the number of
 completed iterations, so it does not replay the first run's random
 stream. The result is a fresh fit whose stored draws start where the
 checkpointed chain stopped; draws stored before the interruption are
-not carried over. nscan_more requests additional production sweeps;
+not carried over. Its call is the original model call with the
+original burn-in (the checkpoint state is not part of it), so
+update() refits the model and lame_resume(fit) continues
+the chain again from the fit's final state. nscan_more requests additional production sweeps;
 the saved thinning setting odens determines how many draws are retained."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
@@ -63,7 +69,7 @@ the saved thinning setting odens determines how many draws are retained."></head
   <main id="main" class="col-md-9"><div class="page-header">
 
       <h1>Resume a <code>lame()</code> MCMC run from a checkpoint</h1>
-      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/lame_resume.R" class="external-link"><code>R/lame_resume.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/fast_fit_refusal.R" class="external-link"><code>R/fast_fit_refusal.R</code></a>, <a href="https://github.com/netify-dev/lame/blob/main/R/lame_resume.R" class="external-link"><code>R/lame_resume.R</code></a></small>
       <div class="d-none name"><code>lame_resume.Rd</code></div>
     </div>
 
@@ -81,7 +87,10 @@ and with <code>seed</code> advanced by the number of
 completed iterations, so it does not replay the first run's random
 stream. The result is a fresh fit whose stored draws start where the
 checkpointed chain stopped; draws stored before the interruption are
-not carried over. <code>nscan_more</code> requests additional production sweeps;
+not carried over. Its <code>call</code> is the original model call with the
+original burn-in (the checkpoint state is not part of it), so
+<code><a href="https://rdrr.io/r/stats/update.html" class="external-link">update()</a></code> refits the model and <code>lame_resume(fit)</code> continues
+the chain again from the fit's final state. <code>nscan_more</code> requests additional production sweeps;
 the saved thinning setting <code>odens</code> determines how many draws are retained.</p>
     </div>
 
@@ -101,9 +110,13 @@ the saved thinning setting <code>odens</code> determines how many draws are reta
 A fit is continued from the state it stopped in, with the arguments of the
 call that produced it (evaluated and kept in <code>fit$auto_extend$call_args</code>
 when the fit is returned unsettled, so the data need not be at hand; the call
-itself otherwise), <code>burn = 0</code> and the seed advanced by the sweeps it ran.
+itself otherwise), <code>burn = 0</code> and the seed moved past the run: by
+<code>burn + nscan</code> of the fit, also when a time limit stopped it early (the
+value is <code>fit$record$chains$next_seed</code>).
 For a pooled multi-chain fit every chain is continued from its own final state,
-and the chains are checked and compared again (see <code><a href="ame.html">ame</a></code>).</p></dd>
+with seeds beyond every seed the fit has used, so that no chain repeats the
+random numbers of another, and the chains are checked and compared again
+(see <code><a href="ame.html">ame</a></code>).</p></dd>
 
 
 <dt id="arg-nscan-more">nscan_more<a class="anchor" aria-label="anchor" href="#arg-nscan-more"></a></dt>
@@ -132,10 +145,14 @@ arguments. Defaults to the caller's frame; used internally when
 <code>lame(resume_from = path, ...)</code> short-circuits to this
 function with the user-supplied overrides forwarded; pass
 <code>nscan = K</code> on the resume call to request <code>K</code>
-additional post-burn sweeps. Both call shapes evaluate saved data arguments
-in the caller's frame, so objects referenced by the original call must
-remain available there. A missing one is named in the error; data passed
-to <code>lame_resume()</code> by argument name replace the saved arguments.</p>
+additional post-burn sweeps. A fit carries its data, so resuming from a fit
+needs nothing else; a checkpoint file does not, so there the objects the
+original call names must still be in the caller's frame. A missing one is
+named in the error; the data can then be passed to <code>lame_resume()</code> by
+argument name. A chain is continued on its own data: data given there that
+are not the data the chain was run on are refused (class
+<code>lame_resume_other_data</code>); <code><a href="https://rdrr.io/r/stats/update.html" class="external-link">update()</a></code> fits the model to other
+data.</p>
 <p>Use <code>nscan_more = K</code> to override the <code>nscan</code> value to
 <code>K</code> for the continuation. A fit continued from the object runs with the
 arguments of its call, <code>max_seconds</code> included: a fit that stopped at its
@@ -147,6 +164,14 @@ passing them to <code>...</code>. Older checkpoints without the complete
 transition state are treated as warm starts with a fresh burn-in and a
 warning. A <code>start_vals</code>, <code>burn</code> or
 <code>seed</code> passed there replaces the checkpoint's choice.</p>
+<p>The continuation uses the data the fit or checkpoint was built on: an
+argument of the saved call whose names the session does not hold, or a data
+argument whose name now holds other data, is taken from the arguments the
+fit carries (<code>fit$call_values</code>). A checkpoint file, or a fit saved by
+an earlier version, does not carry them: there such an argument is refused
+(class <code>lame_update_data_changed</code> for other data,
+<code>lame_resume_missing_object</code> for a name the session no longer holds);
+pass it by name to <code>lame_resume()</code>.</p>
 <p>Tempered checkpoints restore every replica and the complete primary and
 auxiliary RNG streams, completing any unfinished original burn-in. The
 returned fit contains only newly retained draws, which exactly continue an
@@ -161,6 +186,25 @@ The original user settings are retained separately for training-window refits.
 Complete older Gaussian bipartite AR(1) checkpoints without frozen priors
 retain their former persistence defaults (mean 0.9, SD 0.1) when the saved
 call did not supply them.</p>
+<p>A fit or a checkpoint of an earlier version continues as it was made. Where
+its call carries what a new call refuses because it has no effect (a
+<code>prior</code> entry the model does not read, or a bootstrap asked of the
+sampler), the chain continues without it; the same request given to
+<code>lame_resume()</code> itself is refused as in a new call. Unnamed actors keep
+the names the chain was begun under (<code>a1</code>, <code>a2</code>, ...), in
+<code><a href="https://rdrr.io/r/stats/update.html" class="external-link">update()</a></code> and in new data given to the continued fit as well. One
+chain is refitted instead: that of unnamed actors with one left out for
+having no observed cell, which earlier versions numbered after leaving it
+out (an error of class <code>"lame_checkpoint_layout"</code> says so).</p>
+    </div>
+    <div class="section level2">
+    <h2 id="fast-fits">Fast fits<a class="anchor" aria-label="anchor" href="#fast-fits"></a></h2>
+
+
+<p>A fast fit (<code>method = "als"</code>) stores estimates and standard errors but no
+posterior draws, so <code>lame_resume()</code> stops on it with an error of class
+<code>"lame_fast_fit_refused"</code>: a fast fit is not a chain to continue; <code><a href="https://rdrr.io/r/stats/update.html" class="external-link">update()</a></code> refits it; refit with <code>method = "mcmc"</code> for the
+draws this function reads.</p>
     </div>
 
     <div class="section level2">

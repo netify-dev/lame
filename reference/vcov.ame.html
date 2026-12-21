@@ -61,12 +61,15 @@
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>additional arguments (ignored)</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>p x p covariance matrix of posterior BETA draws</p>
+    <p>p x p covariance matrix of posterior BETA draws; the row and
+column of a coefficient that <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> withholds are <code>NA</code>
+(its draws stay in <code>object$BETA</code>). A fit with one stored draw
+gives a matrix of <code>NA</code> with the same names.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

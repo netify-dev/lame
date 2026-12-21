@@ -163,7 +163,7 @@ does nothing for a symmetric fit, which has one set of positions.</p></dd>
 
 
 <dt id="arg-show-usernames">show.usernames<a class="anchor" aria-label="anchor" href="#arg-show-usernames"></a></dt>
-<dd><p>Which nodes to label: an integer (that many nodes, ranked by latent magnitude when available, else by degree), <code>TRUE</code> for all, a character vector of actor names, or <code>NULL</code> for the default</p></dd>
+<dd><p>Which nodes to label: an integer (that many nodes, those with the longest position vectors in the plotted dimensions), <code>TRUE</code> for all, a character vector of actor names, <code>0</code> or <code>FALSE</code> for none, or <code>NULL</code> for the default</p></dd>
 
 
 <dt id="arg-sender-color">sender.color<a class="anchor" aria-label="anchor" href="#arg-sender-color"></a></dt>
@@ -179,7 +179,8 @@ symmetric fit (default "darkred")</p></dd>
 <dd><p>Optional vector with one value per drawn node: a group label,
 such as a community. Nodes are coloured by group through the default
 palette and a legend names the groups; add
-<code><a href="https://ggplot2.tidyverse.org/reference/scale_manual.html" class="external-link">ggplot2::scale_colour_manual()</a></code> to the plot to set the colours.</p></dd>
+<code><a href="https://ggplot2.tidyverse.org/reference/scale_manual.html" class="external-link">ggplot2::scale_colour_manual()</a></code> to the plot to set the colours.
+A vector of another length stops with a message.</p></dd>
 
 
 <dt id="arg-title">title<a class="anchor" aria-label="anchor" href="#arg-title"></a></dt>
@@ -189,7 +190,12 @@ palette and a legend names the groups; add
 <dt id="arg-time-point">time_point<a class="anchor" aria-label="anchor" href="#arg-time-point"></a></dt>
 <dd><p>For dynamic UV, which time point to plot (default: last).
 Can be numeric index or "average" for time-averaged
-positions (not for the heatmap, which draws one period)</p></dd>
+positions (not for the heatmap, which draws one period).
+A message says which is drawn: the last period when
+<code>time_point</code> is not given, or the time-averaged
+positions for <code>"average"</code> (each actor over the
+periods it is present in); the caption of the map names
+the period.</p></dd>
 
 
 <dt id="arg-plot-type">plot_type<a class="anchor" aria-label="anchor" href="#arg-plot-type"></a></dt>
@@ -210,7 +216,8 @@ rendered in grey at lower alpha. Ignored for static or snapshot plots.</p></dd>
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>A ggplot2 object that can be further customized</p>
+    <p>A ggplot2 object that can be further customized. A fit without
+latent positions is refused (class <code>lame_no_positions</code>).</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -258,7 +265,9 @@ dimensions shown; three or four values of <code>dims</code> draw every pair of
 them as panels of one plot. When a side has more than 50 nodes and
 <code>show.usernames</code> is not set, only its 20 nodes with the longest
 position vectors in the plotted dimensions are labelled and the rest are
-drawn as small light points. The biplot of a bipartite fit rescales the
+drawn as small light points; with no side over 50 but more than 50 nodes
+in all, the tenth with the longest position vectors are labelled. The
+biplot of a bipartite fit rescales the
 row positions for display so that their root-mean-square radius equals
 that of the column positions, and says so in the caption; directions and
 the relative lengths within each side are kept. A symmetric fit

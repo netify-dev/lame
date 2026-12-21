@@ -40,18 +40,17 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="1.4.5" id="lame-145">lame 1.4.5<a class="anchor" aria-label="anchor" href="#lame-145"></a></h2>
-<ul><li>
-<code><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted()</a></code>, <code><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict()</a></code> and <code><a href="https://rdrr.io/r/stats/residuals.html" class="external-link">residuals()</a></code> of a fast binary or count fit that kept fewer latent dimensions than requested count the latent term once (they counted it twice), and <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code> of such a fit with a bootstrap no longer stops.</li>
+<ul><li>The zero and the unit of the data no longer enter a fit: a response far from zero, a year, a logged size or a covariate in dollars gives the same fit on every route, with the coefficients written for the data as given. Normal and count fits, fits with covariates far from zero and fits with slopes by actor change; <code><a href="../reference/ame.html">ame()</a></code> no longer stops on covariates of very different scales and the fast routes no longer refuse large ones.</li>
+<li>Missing ties: the coefficient prior is built from the cells that hold a tie, a tie whose covariate is missing is fitted at the covariate’s average, and a fast fit averages a node covariate over an actor’s observed ties, and a period without an observed tie adds nothing to a fit. Fits with missing ties change.</li>
+<li>Networks, covariates and <code>newdata</code> are matched by name when named and by position otherwise, in the fits, in <code><a href="../reference/lame_multi.html">lame_multi()</a></code> and in the helpers (<code><a href="../reference/list_to_array.html">list_to_array()</a></code>, <code><a href="../reference/nodematch.html">nodefactor()</a></code>, <code><a href="../reference/as_lame_y.html">as_lame_y()</a></code>, <code><a href="../reference/el2sm.html">el2sm()</a></code>, <code><a href="../reference/evaluate_heldout.html">evaluate_heldout()</a></code>).</li>
+<li>Every fit carries one record of its model, data, chains and files (<code>fit$record</code>): only chains of one model on the same data are pooled or continued, and <code><a href="../reference/lame_resume.html">lame_resume()</a></code> continues a run ended by an interrupt or a time limit.</li>
 <li>
-<code><a href="../reference/gof_plot.html">gof_plot()</a></code> and <code><a href="../reference/gof.html">gof()</a></code> on a fast fit draw their replicate networks with the uncertainty of the estimates, as the sampler’s check does; <code>simulate(fit, posterior = TRUE)</code> returns such replicates.</li>
-<li>
-<code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> of a fast fit says which estimated quantities its standard errors account for.</li>
-<li>Fast fits with moving effects or positions carry an estimated persistence in <code>fit$rho_ab</code> and <code>fit$rho_uv</code>.</li>
-<li>
-<code>uv_plot(layout = "biplot")</code> draws senders and receivers on one common scale, and <code><a href="../reference/prior_summary.html">prior_summary()</a></code> accepts a list that holds one fit.</li>
+<code><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted()</a></code>, <code><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict()</a></code>, <code><a href="https://rdrr.io/r/stats/residuals.html" class="external-link">residuals()</a></code>, <code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code>, <code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code>, <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code>, <code><a href="../reference/tidy.html">tidy()</a></code> and <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> agree on every route and pool all chains; <code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> of a fit draws the trace, fit, effects and position figures, one page each.</li>
+<li>Repairs: a fast fit that keeps fewer latent factors than asked for is the fit of the rank it keeps (count fits had fitted means far too large) and a higher rank never returns fewer factors, on the dynamic fast route too, whose static factors no longer end at a zero product the sampler does not find; sampler fits with blocks of unobserved dyads, rank-one moving positions, very dispersed counts, ordinal panels with an empty period, and verbose runs without burn-in; ordinal fits with explicit cutpoints have an intercept by default, ordinal forecasts are expected categories, and an argument value taken from a named vector or abbreviated is read as the value it names.</li>
+<li>Retired: <code>lame_robust()</code>, <code>ame_memory_usage()</code>, <code>ame_memory_settings()</code>, <code>array_to_list()</code>, <code>per_actor_slopes()</code>, <code>als_dynamic_beta()</code>, <code>posterior_quantiles()</code>, <code>simulate_posterior()</code>, <code>prediction_draws_long()</code>, <code>rhat_dynamic_beta()</code> and <code>sampler_describe()</code>; internal helpers such as <code>design_array()</code> are no longer exported, and every stop carries the class <code>lame_error</code>.</li>
 </ul></div>
     <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.4" id="lame-144">lame 1.4.4<a class="anchor" aria-label="anchor" href="#lame-144"></a></h2>
+<h2 class="pkg-version" data-toc-text="1.4.4" id="lame-144">lame 1.4.4<a class="anchor" aria-label="anchor" href="#lame-144"></a></h2><p class="text-muted">CRAN release: 2026-12-11</p>
 <ul><li>Actors with no observed tie are dropped before fitting and listed in <code>fit$dropped_actors</code>.</li>
 <li>Panels with one-sided actors, absent actors or empty periods fit without stalling.</li>
 <li>
@@ -87,7 +86,7 @@
 <h2 class="pkg-version" data-toc-text="1.4.1" id="lame-141">lame 1.4.1<a class="anchor" aria-label="anchor" href="#lame-141"></a></h2><p class="text-muted">CRAN release: 2026-11-05</p>
 <ul><li>Latent positions of <code><a href="../reference/lame.html">lame()</a></code> fits with <code>dynamic_uv = TRUE</code> are fixed. They were averages of draws that differ by a rotation, which shrank them toward zero; they now factor each period’s posterior mean product, and their posterior SDs come from the saved draws. <code><a href="../reference/latent_positions.html">latent_positions()</a></code>, <code><a href="../reference/uv_plot.html">uv_plot()</a></code> and <code>simulate(type = "approximate")</code> use them, also on fits saved with 1.4.0.</li>
 <li>Fits stopped early by <code>max_seconds</code> trim every set of saved draws.</li>
-<li>Smaller fixes to messages, <code><a href="../reference/ame_memory_settings.html">ame_memory_settings()</a></code> and frn starting values.</li>
+<li>Smaller fixes to messages, <code>ame_memory_settings()</code> and frn starting values.</li>
 </ul></div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="1.4.0" id="lame-140">lame 1.4.0<a class="anchor" aria-label="anchor" href="#lame-140"></a></h2><p class="text-muted">CRAN release: 2026-11-03</p>
@@ -107,7 +106,7 @@
 <div class="section level3">
 <h3 id="new-features-1-4-0">New features<a class="anchor" aria-label="anchor" href="#new-features-1-4-0"></a></h3>
 <ul><li>
-<code><a href="../reference/lame_robust.html">lame_robust()</a></code> for continuous panels with heavy-tailed residuals.</li>
+<code>lame_robust()</code> for continuous panels with heavy-tailed residuals.</li>
 <li>
 <code>lame(sampler = "tempered")</code> for symmetric binary panels.</li>
 <li>
@@ -142,7 +141,7 @@
 <li>Set <code>posterior_opts = list(save_UV = TRUE)</code> to keep the per-draw latent factors (and the bipartite mixing matrix), so <code><a href="../reference/latent_positions.html">latent_positions()</a></code>, <code><a href="../reference/uv_plot.html">uv_plot()</a></code>, and the goodness-of-fit tools report posterior uncertainty directly. Symmetric fits now store <code>V_samples</code> (<code>U L</code> per draw) alongside <code>U_samples</code>, so the per-draw latent similarity <code>U L U'</code> is reconstructable via <code>simulate_posterior(fit, "UV")</code>.</li>
 <li>
 <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> on a <code>lame</code> fit exposes the coefficient table under <code>$coefficients</code>, matching <code>summary.ame</code> and the <code>broom</code>/<code>lm</code> idiom. ## Known limitations</li>
-<li>Bipartite <code>fit$U</code> / <code>fit$V</code> are a single posterior draw (the rotation is unidentified); use <code>fit$YPM</code> or <code><a href="../reference/reconstruct_EZ.html">reconstruct_UVPM()</a></code> for the stable multiplicative structure.</li>
+<li>Bipartite <code>fit$U</code> / <code>fit$V</code> are a single posterior draw (the rotation is unidentified); use <code>fit$YPM</code> or <code>reconstruct_UVPM()</code> for the stable multiplicative structure.</li>
 <li>In the bipartite <code>dynamic_uv</code> path, latent persistence <code>rho_uv</code> is only weakly identified – read it qualitatively. The unipartite path is unaffected. # lame 1.2.0</li>
 <li>Cleaned up ALS support and documentation.</li>
 <li>Raised the <code>lame(method = "als")</code> iteration cap and exposed dynamic ALS convergence component traces.</li>

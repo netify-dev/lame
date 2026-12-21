@@ -71,7 +71,7 @@ over the uncertainty of the predictor (<code>FALSE</code>). The default is
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>ignored.</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -111,9 +111,10 @@ values in <code>fit$eb$ab_dynamics</code>), the
 product of the positions, and the coefficients' part at the design asked
 for; <code>plug_in = TRUE</code> returns \(\Phi(m)\), which <code>fit$fitted</code>
 keeps. A fit stored without the variance record is an error of class
-<code>"lame_predictive_missing"</code>. The empirical-Bayes count fit returns the
-plug-in mean \(e^{\eta + v_e / 2}\) and the normal fit the
-predictor. The dynamic route
+<code>"lame_predictive_missing"</code>. The empirical-Bayes count fit returns, by
+default, the plug-in mean \(e^{\eta + v_e / 2}\), and with
+<code>plug_in = FALSE</code> the predictive mean \(e^{m + (v + v_e) / 2}\),
+as on the static route; the normal fit returns the predictor. The dynamic route
 has no exposure and no forecasts (<code>predict(h &gt; 0)</code> is an error).</p>
     </div>
 

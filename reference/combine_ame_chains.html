@@ -35,7 +35,7 @@
   <main id="main" class="col-md-9"><div class="page-header">
 
       <h1>Combine multiple AME chains</h1>
-      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/ame_parallel.R" class="external-link"><code>R/ame_parallel.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/ame_parallel.R" class="external-link"><code>R/ame_parallel.R</code></a>, <a href="https://github.com/netify-dev/lame/blob/main/R/fast_fit_refusal.R" class="external-link"><code>R/fast_fit_refusal.R</code></a></small>
       <div class="d-none name"><code>combine_ame_chains.Rd</code></div>
     </div>
 
@@ -53,11 +53,20 @@
 
 
 <dl><dt id="arg-chain-list">chain_list<a class="anchor" aria-label="anchor" href="#arg-chain-list"></a></dt>
-<dd><p>List of ame fit objects from multiple chains</p></dd>
+<dd><p>List of ame fit objects from multiple chains: fits of one
+model on the same data that differ in <code>seed</code> (and, if at all, in
+<code>nscan</code>, <code>burn</code>, <code>odens</code>). Fits of different models, data
+or priors are refused (class <code>lame_chains_differ</code>); the comparison is
+of the fit records (<code>fit$record</code>). A fit that already holds several
+chains brings every one of them, so two fits of two chains pool to four.</p></dd>
 
 
 <dt id="arg-diagnostics">diagnostics<a class="anchor" aria-label="anchor" href="#arg-diagnostics"></a></dt>
-<dd><p>Logical; whether to compute convergence diagnostics (default TRUE)</p></dd>
+<dd><p>Logical; whether to compute convergence diagnostics
+(default TRUE). They are stored in <code>fit$diagnostics</code> and, as by
+<code><a href="compute_mcmc_diagnostics.html">compute_mcmc_diagnostics</a></code>, shown as messages (chains, draws
+per chain and the between-chain verdict). <code>FALSE</code> computes and shows
+none.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -72,7 +81,21 @@ is <code>NULL</code>; its available per-chain records remain accessible.
 The stored position draws (<code>U_samples</code>, <code>V_samples</code>,
 <code>G_samples</code>, <code>U_draws</code>, <code>V_draws</code>) of every chain are
 rotated or reflected onto the first chain's orientation, one transform
-per chain, which leaves every product of positions unchanged.</p>
+per chain, which leaves every product of positions unchanged.
+<code>fit$record</code> lists every chain with its seed and draws, and
+<code><a href="lame_resume.html">lame_resume</a></code> continues each of them. The R-hat table and the
+extension record of the pooled fits (<code>rhat</code>, <code>auto_extend</code>) are
+not carried over: <code>fit$diagnostics</code> holds the diagnostics of the new
+pool.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="fast-fits">Fast fits<a class="anchor" aria-label="anchor" href="#fast-fits"></a></h2>
+
+
+<p>A fast fit (<code>method = "als"</code>) stores estimates and standard errors but no
+posterior draws, so <code>combine_ame_chains()</code> stops on it with an error of class
+<code>"lame_fast_fit_refused"</code>: <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> reports a fast fit; refit with <code>method = "mcmc"</code> for the
+draws this function reads.</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>
@@ -92,9 +115,10 @@ per chain, which leaves every product of positions unchanged.</p>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> ── MCMC convergence diagnostics </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> Number of chains: <span style="color: #0000BB;">2</span></span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> Samples per chain: <span style="color: #0000BB;">"200, 200"</span></span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> Samples per chain: 200, 200</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> Diagnostics cover regression coefficients and variance components.</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">✔</span> Every parameter passes the between-chain check (R-hat at most its threshold).</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="color: #0000BB;">1</span> parameter fails the between-chain check:</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> va (30 effective draws per split chain, 33 needed to compare the chains)</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 </code></pre></div>

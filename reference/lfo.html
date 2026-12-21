@@ -43,7 +43,7 @@ across all leave-out periods, along with per-period contributions."></head><body
   <main id="main" class="col-md-9"><div class="page-header">
 
       <h1>Exact rolling-origin leave-future-out cross-validation</h1>
-      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/lfo_lame.R" class="external-link"><code>R/lfo_lame.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/fast_fit_refusal.R" class="external-link"><code>R/fast_fit_refusal.R</code></a>, <a href="https://github.com/netify-dev/lame/blob/main/R/lfo_lame.R" class="external-link"><code>R/lfo_lame.R</code></a></small>
       <div class="d-none name"><code>lfo.Rd</code></div>
     </div>
 
@@ -70,8 +70,12 @@ across all leave-out periods, along with per-period contributions.</p>
 
 <dt id="arg-periods">periods<a class="anchor" aria-label="anchor" href="#arg-periods"></a></dt>
 <dd><p>Integer vector of leave-out periods to evaluate.
-Default is the last 3 periods (<code>tail(seq_len(T), 3L)</code>). Each
-period \(t\) must satisfy \(t \ge 2\).</p></dd>
+Default is the last 3 periods from period 2 on (from period 3 on for a
+refit of a fit with moving positions, effects or reciprocity). A one-period fit has
+no period to forecast from and is refused (class <code>lame_lfo_periods</code>). Each
+period \(t\) must satisfy \(t \ge 2\), and \(t \ge 3\) for a refit
+of a fit with moving positions, effects or reciprocity, which need two
+training periods.</p></dd>
 
 
 <dt id="arg-refit">refit<a class="anchor" aria-label="anchor" href="#arg-refit"></a></dt>
@@ -94,7 +98,8 @@ vectors, one per period – <code>unlist(pointwise)</code> gives a flat vector
 suitable for <code><a href="https://mc-stan.org/loo/reference/loo_compare.html" class="external-link">loo::loo_compare()</a></code>-style stacking),
 <code>p_lfo</code> (<code>NA</code>; an effective parameter count is not
 estimated by this rolling-origin calculation), <code>per_period</code>
-(data frame with <code>period</code>, <code>elpd</code>, <code>n_obs</code>), and
+(data frame with <code>period</code>, <code>name</code> (the period's name in the fit, or its
+number when the periods have none), <code>elpd</code>, <code>n_obs</code>), and
 <code>periods</code> (the periods evaluated).</p>
     </div>
     <div class="section level2">
@@ -111,7 +116,9 @@ than evaluating it once at the posterior-mean predictor. For
 normal and Poisson models, each predictor uses its matching residual
 variance draw. Poisson scoring integrates the lognormal observation
 effect and uses held-out exposure. Supported families are normal, binary
-and Poisson; symmetric networks score each unordered dyad once. A fit with
+and Poisson; an ordinal fit is refused, and its forecasts are checked
+with <code>predict(fit, h = 1)</code> and its fit with <code><a href="gof.html">gof</a></code> or
+<code><a href="gof_temporal.html">gof_temporal</a></code>. Symmetric networks score each unordered dyad once. A fit with
 <code>dynamic_rho = TRUE</code> is refused: its residual variance and reciprocity
 move by period with no law for the period being forecast. Score held-out
 cells of the fitted periods with <code><a href="evaluate_heldout.html">evaluate_heldout</a></code> instead.
@@ -120,6 +127,15 @@ and user priors, recomputing empirical defaults on training data only.
 With <code>time_index</code>, a refit moves its coefficients, effects and
 positions over the gap into the held-out period, as <code>predict(h = 1)</code>
 does over a fitted gap.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="fast-fits">Fast fits<a class="anchor" aria-label="anchor" href="#fast-fits"></a></h2>
+
+
+<p>A fast fit (<code>method = "als"</code>) stores estimates and standard errors but no
+posterior draws, so <code>lfo()</code> stops on it with an error of class
+<code>"lame_fast_fit_refused"</code>: <code><a href="evaluate_heldout.html">evaluate_heldout()</a></code> scores held-out cells of a fast fit; refit with <code>method = "mcmc"</code> for the
+draws this function reads.</p>
     </div>
 
     <div class="section level2">
@@ -138,9 +154,9 @@ does over a fitted gap.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Periods evaluated: <span style="color: #0000BB;">4</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Refit per leave-out: <span style="color: #0000BB;">TRUE</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Total elpd_lfo: <span style="color: #0000BB;">-415.33</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  period      elpd n_obs</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>       4 -415.3279  2450</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Total elpd_lfo: <span style="color: #0000BB;">-410.8</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  period name   elpd n_obs</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>       4    4 -410.8  2450</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 </code></pre></div>

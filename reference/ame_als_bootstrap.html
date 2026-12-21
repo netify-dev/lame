@@ -16,10 +16,9 @@ fits only, and only when the panel supplies at least
 ceiling(T / block_length) &amp;gt;= 10 resampling blocks: below that the
 ends of the interval are the extreme replicates (a plain percentile
 interval covered the dyadic coefficient in 0.83 of the panels at five
-blocks), so the call says so and
-uses parametric instead. The returned object records the
-scheme actually used in type and the one asked for in
-requested_type. The interval end points are read at expanded
+blocks), so a block bootstrap of fewer blocks is refused (class
+&quot;lame_als_bootstrap_block_short&quot;) before any replicate is
+drawn. The interval end points are read at expanded
 percentile levels, and the parameters that vary over actors and not over
 time keep the analytic standard errors of the fit; see
 Block bootstrap below.
@@ -47,12 +46,13 @@ replicate count is checked. A fit saved by an earlier release with a
 fast-route estimator setting that this release no longer has stops with an
 error of class &quot;lame_als_removed_setting&quot;; refit the model first.
 Standard errors are replicate column standard deviations; confidence
-intervals use the percentile method.
-Replicates. At least 10 valid replicates are needed
-(R below 10 is an error of class
-&quot;lame_als_bootstrap_replicates&quot;; bootstrap = N in
-ame_als and lame_als needs 30, and a 95 percent
-percentile interval is best read from 200 or more). A replicate whose refit has
+intervals use the percentile method, with each end point read at the
+\((B + 1) p\)-th of the \(B\) ordered replicates (quantile type 6).
+Replicates. At least 40 replicates are needed, here and through
+bootstrap = N (fewer is an error of class
+&quot;lame_als_bootstrap_replicates&quot;): the ends of a 95 percent interval
+from fewer than 39 are the smallest and largest replicate. A 95 percent
+percentile interval is best read from 200 or more. A replicate whose refit has
 not converged is retried on the same data with four times the budget and,
 failing that, dropped: it never enters an interval. A replicate that errors
 or returns non-finite values is dropped too, and every dropped replicate is counted
@@ -61,14 +61,17 @@ is usually an extreme one, so the nominal level of a percentile interval can
 move by at most the share dropped; more than 5 percent of the R
 replicates dropped is an error of class
 &quot;lame_als_bootstrap_convergence&quot;, raised at the replicate that crosses
-the cap, with no interval from the rest. Through bootstrap = N in
+the cap, with no interval from the rest. Where the dropped replicates leave
+fewer than the 39 valid ones a 95 percent interval needs (R = 40 with
+two dropped), one more is drawn for each, and n_total counts them. Through bootstrap = N in
 ame_als, lame_als, ame and
 lame a bootstrap that stops with an error leaves the fit with its
 analytic standard errors and a message of class
 &quot;lame_als_bootstrap_not_run&quot;.
 One optimum per replicate. Every replicate is refit from the
-variational state of the fit. A normal-family replicate whose warm refit
-does not converge is also refit from a cold spectral start and, with a
+variational state of the fit. A replicate whose warm refit does not converge
+or stops is also refit from a cold start, then from the posterior mode of
+the replicate (where a fit starts) and, for the normal family with a
 multiplicative term, from seven random starts, and the converged refit with
 the lowest objective is kept. The start each replicate kept is in
 boot_refit_start, and optimum_check says what was compared.
@@ -121,11 +124,42 @@ in 0.93 to 0.98, and the intercept in 0.03 to 0.13, the node-covariate
 coefficients in 0.05 to 0.10, va, vb and cab in 0.02
 to 0.18 and the additive effects in 0.27 to 0.39, which is why those take the
 analytic errors of the fit; ve covered 0.91 to 0.95 and has no
-interval. The variances va and vb are biased upward by an
-amount that does not scale with them, and their replicates reproduce the
-bias (a percentile interval covered 0.65 to 0.75 of the panels), so their
-parametric intervals are the basic (bias-corrected) interval (0.91 to 0.97
-at 20 and 30 actors)."><meta property="og:description" content="Computes bootstrap standard errors and percentile confidence intervals for
+interval. The variances va and vb are estimated above a
+true variance of zero by an amount that does not scale with them (the
+prior of the model, as in the samplers, and the estimation error of the
+effects), and their replicates repeat that shift (a percentile interval
+covered 0.65 to 0.75 of the panels). Their parametric interval is, at each
+end, the wider of two: the percentile interval, and the interval with the
+shift removed, whose end point is \(est\, m / q - (m - est)\) with
+\(m\) the mean of the replicates and \(q\) a replicate quantile, and
+which is not below zero. On simulated networks of 10 to 40 actors (normal,
+binary and count, directed and undirected, one period to six, true
+variances of the actor effects from zero to 0.36; 200 to 300 networks
+each, 100 replicates) the 95 percent intervals held va and
+vb in 0.92 to 1.00 of the networks, also where the true variance
+is zero; the interval of the fit itself is the posterior interval under
+the prior of the model, as the samplers' is, and stays above zero. On the
+networks of 15 to 40 actors with a variance of 0.36 (normal and binary)
+the intervals held ve in 0.92 to 0.97, the intercept and the
+dyadic coefficient in 0.92 to 0.97, the actor effects and the positions in
+0.94 to 0.99 and the eigenvalues of an undirected fit in 0.96 to 1.00. The
+covariance cab was held in 0.95 to 0.97 of the normal networks and
+in 0.87 to 0.90 of the binary ones, where the correlation between the two
+effects of an actor is estimated low. The covariance cab and the
+dyadic correlation rho therefore take the same rule as the
+variances: at each end the wider of the percentile interval and the one with
+the shift of the replicates from the estimate removed, whose end point is
+\(2\, est - q\) (for rho on Fisher's z scale); the estimate is
+always inside. On simulated binary networks of 50 actors (200 a cell, 40
+replicates) the intervals of va, cab, vb and
+rho held the truth in 0.96 to 1.00 of the networks at rank 0, and at
+rank 2 with a strong product in 0.94 to 0.96 (va, vb), 0.90
+to 0.92 (cab) and 0.96 (rho at a dyadic correlation of 0.5)
+and 0.84 (at 0.8, where the percentile interval alone held it in 0.42 of the
+networks: the fit reads so strong a correlation low when the positions take
+up much of the network). With 200 replicates the same rank 2 cells gave 0.96
+(va, vb), 0.86 to 0.88 (cab) and 0.95 and 0.83
+(rho): more replicates do not change the coverage."><meta property="og:description" content="Computes bootstrap standard errors and percentile confidence intervals for
 a fast AME fit produced by ame_als or
 lame_als. Two strategies are available:
 parametric
@@ -142,10 +176,9 @@ fits only, and only when the panel supplies at least
 ceiling(T / block_length) &amp;gt;= 10 resampling blocks: below that the
 ends of the interval are the extreme replicates (a plain percentile
 interval covered the dyadic coefficient in 0.83 of the panels at five
-blocks), so the call says so and
-uses parametric instead. The returned object records the
-scheme actually used in type and the one asked for in
-requested_type. The interval end points are read at expanded
+blocks), so a block bootstrap of fewer blocks is refused (class
+&quot;lame_als_bootstrap_block_short&quot;) before any replicate is
+drawn. The interval end points are read at expanded
 percentile levels, and the parameters that vary over actors and not over
 time keep the analytic standard errors of the fit; see
 Block bootstrap below.
@@ -173,12 +206,13 @@ replicate count is checked. A fit saved by an earlier release with a
 fast-route estimator setting that this release no longer has stops with an
 error of class &quot;lame_als_removed_setting&quot;; refit the model first.
 Standard errors are replicate column standard deviations; confidence
-intervals use the percentile method.
-Replicates. At least 10 valid replicates are needed
-(R below 10 is an error of class
-&quot;lame_als_bootstrap_replicates&quot;; bootstrap = N in
-ame_als and lame_als needs 30, and a 95 percent
-percentile interval is best read from 200 or more). A replicate whose refit has
+intervals use the percentile method, with each end point read at the
+\((B + 1) p\)-th of the \(B\) ordered replicates (quantile type 6).
+Replicates. At least 40 replicates are needed, here and through
+bootstrap = N (fewer is an error of class
+&quot;lame_als_bootstrap_replicates&quot;): the ends of a 95 percent interval
+from fewer than 39 are the smallest and largest replicate. A 95 percent
+percentile interval is best read from 200 or more. A replicate whose refit has
 not converged is retried on the same data with four times the budget and,
 failing that, dropped: it never enters an interval. A replicate that errors
 or returns non-finite values is dropped too, and every dropped replicate is counted
@@ -187,14 +221,17 @@ is usually an extreme one, so the nominal level of a percentile interval can
 move by at most the share dropped; more than 5 percent of the R
 replicates dropped is an error of class
 &quot;lame_als_bootstrap_convergence&quot;, raised at the replicate that crosses
-the cap, with no interval from the rest. Through bootstrap = N in
+the cap, with no interval from the rest. Where the dropped replicates leave
+fewer than the 39 valid ones a 95 percent interval needs (R = 40 with
+two dropped), one more is drawn for each, and n_total counts them. Through bootstrap = N in
 ame_als, lame_als, ame and
 lame a bootstrap that stops with an error leaves the fit with its
 analytic standard errors and a message of class
 &quot;lame_als_bootstrap_not_run&quot;.
 One optimum per replicate. Every replicate is refit from the
-variational state of the fit. A normal-family replicate whose warm refit
-does not converge is also refit from a cold spectral start and, with a
+variational state of the fit. A replicate whose warm refit does not converge
+or stops is also refit from a cold start, then from the posterior mode of
+the replicate (where a fit starts) and, for the normal family with a
 multiplicative term, from seven random starts, and the converged refit with
 the lowest objective is kept. The start each replicate kept is in
 boot_refit_start, and optimum_check says what was compared.
@@ -247,11 +284,42 @@ in 0.93 to 0.98, and the intercept in 0.03 to 0.13, the node-covariate
 coefficients in 0.05 to 0.10, va, vb and cab in 0.02
 to 0.18 and the additive effects in 0.27 to 0.39, which is why those take the
 analytic errors of the fit; ve covered 0.91 to 0.95 and has no
-interval. The variances va and vb are biased upward by an
-amount that does not scale with them, and their replicates reproduce the
-bias (a percentile interval covered 0.65 to 0.75 of the panels), so their
-parametric intervals are the basic (bias-corrected) interval (0.91 to 0.97
-at 20 and 30 actors)."></head><body>
+interval. The variances va and vb are estimated above a
+true variance of zero by an amount that does not scale with them (the
+prior of the model, as in the samplers, and the estimation error of the
+effects), and their replicates repeat that shift (a percentile interval
+covered 0.65 to 0.75 of the panels). Their parametric interval is, at each
+end, the wider of two: the percentile interval, and the interval with the
+shift removed, whose end point is \(est\, m / q - (m - est)\) with
+\(m\) the mean of the replicates and \(q\) a replicate quantile, and
+which is not below zero. On simulated networks of 10 to 40 actors (normal,
+binary and count, directed and undirected, one period to six, true
+variances of the actor effects from zero to 0.36; 200 to 300 networks
+each, 100 replicates) the 95 percent intervals held va and
+vb in 0.92 to 1.00 of the networks, also where the true variance
+is zero; the interval of the fit itself is the posterior interval under
+the prior of the model, as the samplers' is, and stays above zero. On the
+networks of 15 to 40 actors with a variance of 0.36 (normal and binary)
+the intervals held ve in 0.92 to 0.97, the intercept and the
+dyadic coefficient in 0.92 to 0.97, the actor effects and the positions in
+0.94 to 0.99 and the eigenvalues of an undirected fit in 0.96 to 1.00. The
+covariance cab was held in 0.95 to 0.97 of the normal networks and
+in 0.87 to 0.90 of the binary ones, where the correlation between the two
+effects of an actor is estimated low. The covariance cab and the
+dyadic correlation rho therefore take the same rule as the
+variances: at each end the wider of the percentile interval and the one with
+the shift of the replicates from the estimate removed, whose end point is
+\(2\, est - q\) (for rho on Fisher's z scale); the estimate is
+always inside. On simulated binary networks of 50 actors (200 a cell, 40
+replicates) the intervals of va, cab, vb and
+rho held the truth in 0.96 to 1.00 of the networks at rank 0, and at
+rank 2 with a strong product in 0.94 to 0.96 (va, vb), 0.90
+to 0.92 (cab) and 0.96 (rho at a dyadic correlation of 0.5)
+and 0.84 (at 0.8, where the percentile interval alone held it in 0.42 of the
+networks: the fit reads so strong a correlation low when the positions take
+up much of the network). With 200 replicates the same rank 2 cells gave 0.96
+(va, vb), 0.86 to 0.88 (cab) and 0.95 and 0.83
+(rho): more replicates do not change the coverage."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -308,10 +376,9 @@ fits only, and only when the panel supplies at least
 <code>ceiling(T / block_length) &gt;= 10</code> resampling blocks: below that the
 ends of the interval are the extreme replicates (a plain percentile
 interval covered the dyadic coefficient in 0.83 of the panels at five
-blocks), so the call says so and
-uses <code>parametric</code> instead. The returned object records the
-scheme actually used in <code>type</code> and the one asked for in
-<code>requested_type</code>. The interval end points are read at expanded
+blocks), so a block bootstrap of fewer blocks is refused (class
+<code>"lame_als_bootstrap_block_short"</code>) before any replicate is
+drawn. The interval end points are read at expanded
 percentile levels, and the parameters that vary over actors and not over
 time keep the analytic standard errors of the fit; see
 <em>Block bootstrap</em> below.</p></dd>
@@ -337,12 +404,13 @@ replicate count is checked. A fit saved by an earlier release with a
 fast-route estimator setting that this release no longer has stops with an
 error of class <code>"lame_als_removed_setting"</code>; refit the model first.
 Standard errors are replicate column standard deviations; confidence
-intervals use the percentile method.</p>
-<p><strong>Replicates.</strong> At least 10 valid replicates are needed
-(<code>R</code> below 10 is an error of class
-<code>"lame_als_bootstrap_replicates"</code>; <code>bootstrap = N</code> in
-<code><a href="ame_als.html">ame_als</a></code> and <code><a href="lame_als.html">lame_als</a></code> needs 30, and a 95 percent
-percentile interval is best read from 200 or more). A replicate whose refit has
+intervals use the percentile method, with each end point read at the
+\((B + 1) p\)-th of the \(B\) ordered replicates (quantile type 6).</p>
+<p><strong>Replicates.</strong> At least 40 replicates are needed, here and through
+<code>bootstrap = N</code> (fewer is an error of class
+<code>"lame_als_bootstrap_replicates"</code>): the ends of a 95 percent interval
+from fewer than 39 are the smallest and largest replicate. A 95 percent
+percentile interval is best read from 200 or more. A replicate whose refit has
 not converged is retried on the same data with four times the budget and,
 failing that, dropped: it never enters an interval. A replicate that errors
 or returns non-finite values is dropped too, and every dropped replicate is counted
@@ -351,14 +419,17 @@ is usually an extreme one, so the nominal level of a percentile interval can
 move by at most the share dropped; more than 5 percent of the <code>R</code>
 replicates dropped is an error of class
 <code>"lame_als_bootstrap_convergence"</code>, raised at the replicate that crosses
-the cap, with no interval from the rest. Through <code>bootstrap = N</code> in
+the cap, with no interval from the rest. Where the dropped replicates leave
+fewer than the 39 valid ones a 95 percent interval needs (<code>R = 40</code> with
+two dropped), one more is drawn for each, and <code>n_total</code> counts them. Through <code>bootstrap = N</code> in
 <code><a href="ame_als.html">ame_als</a></code>, <code><a href="lame_als.html">lame_als</a></code>, <code><a href="ame.html">ame</a></code> and
 <code><a href="lame.html">lame</a></code> a bootstrap that stops with an error leaves the fit with its
 analytic standard errors and a message of class
 <code>"lame_als_bootstrap_not_run"</code>.</p>
 <p><strong>One optimum per replicate.</strong> Every replicate is refit from the
-variational state of the fit. A normal-family replicate whose warm refit
-does not converge is also refit from a cold spectral start and, with a
+variational state of the fit. A replicate whose warm refit does not converge
+or stops is also refit from a cold start, then from the posterior mode of
+the replicate (where a fit starts) and, for the normal family with a
 multiplicative term, from seven random starts, and the converged refit with
 the lowest objective is kept. The start each replicate kept is in
 <code>boot_refit_start</code>, and <code>optimum_check</code> says what was compared.
@@ -411,11 +482,42 @@ in 0.93 to 0.98, and the intercept in 0.03 to 0.13, the node-covariate
 coefficients in 0.05 to 0.10, <code>va</code>, <code>vb</code> and <code>cab</code> in 0.02
 to 0.18 and the additive effects in 0.27 to 0.39, which is why those take the
 analytic errors of the fit; <code>ve</code> covered 0.91 to 0.95 and has no
-interval. The variances <code>va</code> and <code>vb</code> are biased upward by an
-amount that does not scale with them, and their replicates reproduce the
-bias (a percentile interval covered 0.65 to 0.75 of the panels), so their
-parametric intervals are the basic (bias-corrected) interval (0.91 to 0.97
-at 20 and 30 actors).</p>
+interval. The variances <code>va</code> and <code>vb</code> are estimated above a
+true variance of zero by an amount that does not scale with them (the
+prior of the model, as in the samplers, and the estimation error of the
+effects), and their replicates repeat that shift (a percentile interval
+covered 0.65 to 0.75 of the panels). Their parametric interval is, at each
+end, the wider of two: the percentile interval, and the interval with the
+shift removed, whose end point is \(est\, m / q - (m - est)\) with
+\(m\) the mean of the replicates and \(q\) a replicate quantile, and
+which is not below zero. On simulated networks of 10 to 40 actors (normal,
+binary and count, directed and undirected, one period to six, true
+variances of the actor effects from zero to 0.36; 200 to 300 networks
+each, 100 replicates) the 95 percent intervals held <code>va</code> and
+<code>vb</code> in 0.92 to 1.00 of the networks, also where the true variance
+is zero; the interval of the fit itself is the posterior interval under
+the prior of the model, as the samplers' is, and stays above zero. On the
+networks of 15 to 40 actors with a variance of 0.36 (normal and binary)
+the intervals held <code>ve</code> in 0.92 to 0.97, the intercept and the
+dyadic coefficient in 0.92 to 0.97, the actor effects and the positions in
+0.94 to 0.99 and the eigenvalues of an undirected fit in 0.96 to 1.00. The
+covariance <code>cab</code> was held in 0.95 to 0.97 of the normal networks and
+in 0.87 to 0.90 of the binary ones, where the correlation between the two
+effects of an actor is estimated low. The covariance <code>cab</code> and the
+dyadic correlation <code>rho</code> therefore take the same rule as the
+variances: at each end the wider of the percentile interval and the one with
+the shift of the replicates from the estimate removed, whose end point is
+\(2\, est - q\) (for <code>rho</code> on Fisher's z scale); the estimate is
+always inside. On simulated binary networks of 50 actors (200 a cell, 40
+replicates) the intervals of <code>va</code>, <code>cab</code>, <code>vb</code> and
+<code>rho</code> held the truth in 0.96 to 1.00 of the networks at rank 0, and at
+rank 2 with a strong product in 0.94 to 0.96 (<code>va</code>, <code>vb</code>), 0.90
+to 0.92 (<code>cab</code>) and 0.96 (<code>rho</code> at a dyadic correlation of 0.5)
+and 0.84 (at 0.8, where the percentile interval alone held it in 0.42 of the
+networks: the fit reads so strong a correlation low when the positions take
+up much of the network). With 200 replicates the same rank 2 cells gave 0.96
+(<code>va</code>, <code>vb</code>), 0.86 to 0.88 (<code>cab</code>) and 0.95 and 0.83
+(<code>rho</code>): more replicates do not change the coverage.</p>
     </div>
 
     <div class="section level2">
@@ -428,7 +530,8 @@ at 20 and 30 actors).</p>
 <span>  seed <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  verbose <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  max_iter <span class="op">=</span> <span class="fl">200L</span>,</span>
-<span>  tol <span class="op">=</span> <span class="fl">1e-06</span></span>
+<span>  tol <span class="op">=</span> <span class="fl">1e-04</span>,</span>
+<span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -442,10 +545,14 @@ or <code><a href="lame_als.html">lame_als</a></code>.</p></dd>
 
 
 <dt id="arg-r">R<a class="anchor" aria-label="anchor" href="#arg-r"></a></dt>
-<dd><p>integer number of bootstrap replicates (default 200); at least 10.
+<dd><p>integer number of bootstrap replicates (default 200); at least 40, as
+the ends of a 95\<!-- % interval from B replicates are the smallest and largest -->
+replicate unless B is at least 39 (a level that the valid replicates
+cannot support is refused by <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code> and <code><a href="tidy.html">tidy()</a></code>).
 A block bootstrap reads the ends of its interval from the tails of the
 replicates, so use 200 or more. The replicates run on forked workers on
-Unix, as many as the cores left free up to 8 (up to <code>k</code> with
+Unix, as many as the cores left free up to 8 and up to <code>OMP_NUM_THREADS</code>
+when that is a positive whole number (up to <code>k</code> with
 <code>options(lame.cores = k)</code>); the results do not depend on their number, and each
 worker holds the working memory of one fit.</p></dd>
 
@@ -482,7 +589,14 @@ converged is dropped, and more than 5 percent dropped is an error.</p></dd>
 
 <dt id="arg-tol">tol<a class="anchor" aria-label="anchor" href="#arg-tol"></a></dt>
 <dd><p>positive convergence tolerance for each refit (default
-<code>1e-6</code>).</p></dd>
+<code>1e-4</code>). A replicate within that of its limit is far inside the Monte
+Carlo error of the bootstrap, and a replicate whose latent factors are
+weakly determined comes to rest there, so a tighter value drops more
+replicates without changing an interval.</p></dd>
+
+
+<dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
+<dd><p>must be empty: an extra argument is refused.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -494,7 +608,10 @@ converged is dropped, and more than 5 percent dropped is an error.</p></dd>
 <code>se_a</code>, <code>se_b</code>; <code>U_aligned</code>, <code>V_aligned</code>,
 <code>U_raw</code>, <code>V_raw</code>, <code>se_U</code>, <code>se_V</code> (when <code>R &gt; 0</code>
 and the factors are static; the analytic ones of the fit for the columns
-whose singular values are not separated), <code>sv_separation</code> (the singular values of the point
+whose singular values are not separated; a symmetric fit has no
+<code>b</code> or <code>V</code> components and holds the eigenvalues in
+<code>L_coefs</code>, <code>point_L</code>, <code>se_L</code>, <code>ci_L_lo</code>,
+<code>ci_L_hi</code>), <code>sv_separation</code> (the singular values of the point
 estimate, the gaps and their z-scores in bootstrap standard deviations, the
 threshold, and which columns are <code>resolved</code>) and <code>subspace</code> (the
 principal angles, in degrees, of the replicate factor spaces to the point
@@ -543,22 +660,32 @@ reported for every fit with a multiplicative term, separated or not, is the
 uncertainty of the subspaces the factors span, which a rotation of the columns
 does not change: the principal angles, in degrees, between each replicate's
 row-factor (and column-factor) space and the point estimate's
-(<code>subspace</code>). For a symmetric model the eigenvalues <code>L</code> of the
-multiplicative term are aggregated and reported as well.</p>
+(<code>subspace</code>). A symmetric model has one effect per actor (<code>a</code>),
+the variances <code>va</code> and <code>ve</code>, the positions <code>U</code> and the
+eigenvalues <code>L</code> of the multiplicative term: its bootstrap holds and
+reports exactly these (no <code>b</code>, <code>V</code>, <code>cab</code>, <code>vb</code> or
+<code>rho</code>). The eigenvalues take the standard error and interval of the
+fit (<code>fit$L_sd</code>, <code>fit$L_ci</code>; <code>se_L</code>, <code>ci_L_lo</code>,
+<code>ci_L_hi</code>, rows <code>L_d1</code>, ... of <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code>): a refit to a
+network drawn from the fit shrinks them a second time, so the replicates
+(<code>L_coefs</code>) are not centred on them.</p>
 <p><strong>The parametric bootstrap</strong> is a full parametric bootstrap of the AME
 model: each replicate draws fresh additive random effects <code>a</code>, <code>b</code>
 from their fitted dispersion (<code>va</code>, <code>vb</code>, <code>cab</code>) and fresh
 residuals, holding <code>mu</code>, <code>beta</code> and the multiplicative term fixed.
 Regenerating the additive effects (rather than holding the fitted <code>a</code>,
 <code>b</code> fixed) is what gives the intercept and node-covariate standard
-errors their actor-level sampling-variability component.</p>
+errors their actor-level sampling-variability component. The effects of a
+replicate are therefore those of its own draw, so the standard errors and
+intervals of the actor effects (<code>se_a</code>, <code>se_b</code>, rows <code>a_</code>,
+<code>b_</code> of <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code>) are those of the fit (<code>fit$a_sd</code>,
+<code>fit$b_sd</code>), named in <code>se_source</code>.</p>
 <p><strong>Assumptions.</strong> The block bootstrap treats the time slices as
 exchangeable replicates of the static-effects model — appropriate for that
 model, but not for strongly trended or serially dependent series (use the
 dynamic <code><a href="lame.html">lame</a></code> there). The block bootstrap needs at least ten
-resampling blocks, so <code>parametric</code> (the default) is
-substituted, with a warning, on a panel that supplies fewer than ten
-blocks. The MCMC
+resampling blocks: on a panel that supplies fewer it is refused, and
+<code>parametric</code> (the default) is the scheme to use. The MCMC
 <code><a href="ame.html">ame</a></code> / <code><a href="lame.html">lame</a></code> path gives posterior summaries when
 that is the target.</p>
     </div>
@@ -592,23 +719,25 @@ scratch). <code><a href="ame_als_refit.html">ame_als_refit</a></code> for warm-s
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="co"># \donttest{</span></span></span>
 <span class="r-in"><span><span class="co"># twelve periods supply the ten resampling blocks the block scheme needs</span></span></span>
-<span class="r-in"><span><span class="va">Y</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">replicate</a></span><span class="op">(</span><span class="fl">12</span>, <span class="op">{</span> <span class="va">m</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/matrix.html" class="external-link">matrix</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">225</span><span class="op">)</span>, <span class="fl">15</span>, <span class="fl">15</span><span class="op">)</span>; <span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="va">m</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="cn">NA</span>; <span class="va">m</span> <span class="op">}</span>,</span></span>
+<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">1</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">u</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">15</span><span class="op">)</span>; <span class="va">v</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">15</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">Y</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">replicate</a></span><span class="op">(</span><span class="fl">12</span>, <span class="op">{</span> <span class="va">m</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/outer.html" class="external-link">outer</a></span><span class="op">(</span><span class="va">u</span>, <span class="va">v</span><span class="op">)</span> <span class="op">+</span> <span class="fu"><a href="https://rdrr.io/r/base/matrix.html" class="external-link">matrix</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">225</span><span class="op">)</span>, <span class="fl">15</span>, <span class="fl">15</span><span class="op">)</span>; <span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="va">m</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="cn">NA</span>; <span class="va">m</span> <span class="op">}</span>,</span></span>
 <span class="r-in"><span>               simplify <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="lame_als.html">lame_als</a></span><span class="op">(</span><span class="va">Y</span>, R <span class="op">=</span> <span class="fl">1</span>, family <span class="op">=</span> <span class="st">"normal"</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="co"># post-hoc bootstrap of an existing fit:</span></span></span>
-<span class="r-in"><span><span class="va">bt</span> <span class="op">&lt;-</span> <span class="fu">ame_als_bootstrap</span><span class="op">(</span><span class="va">fit</span>, R <span class="op">=</span> <span class="fl">50</span>, type <span class="op">=</span> <span class="st">"block"</span>,</span></span>
+<span class="r-in"><span><span class="va">bt</span> <span class="op">&lt;-</span> <span class="fu">ame_als_bootstrap</span><span class="op">(</span><span class="va">fit</span>, R <span class="op">=</span> <span class="fl">40</span>, type <span class="op">=</span> <span class="st">"block"</span>,</span></span>
 <span class="r-in"><span>                            seed <span class="op">=</span> <span class="fl">1</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></span>
-<span class="r-in"><span><span class="co"># equivalent one-shot call:</span></span></span>
+<span class="r-in"><span><span class="co"># the same in one call (`bootstrap` takes 40 replicates or more):</span></span></span>
 <span class="r-in"><span><span class="co"># fit_b &lt;- lame_als(Y, R = 1, family = "normal", verbose = FALSE,</span></span></span>
-<span class="r-in"><span><span class="co">#                   bootstrap = 50, bootstrap_type = "block",</span></span></span>
+<span class="r-in"><span><span class="co">#                   bootstrap = 200, bootstrap_type = "block",</span></span></span>
 <span class="r-in"><span><span class="co">#                   bootstrap_seed = 1)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">bt</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">Bootstrap results: fast AME estimator</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Type: <span style="color: #00BB00;">block</span> | Family: <span style="color: #00BB00;">normal</span> | Replicates: <span style="color: #0000BB;">50</span>/<span style="color: #0000BB;">50</span> valid</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Type: <span style="color: #00BB00;">block</span> | Family: <span style="color: #00BB00;">normal</span> | Replicates: <span style="color: #0000BB;">40</span>/<span style="color: #0000BB;">40</span> valid</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>           Estimate Boot SE    2.5%  97.5%</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> intercept  -0.0021  0.0216 -0.0425 0.0458</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> intercept  -0.0035  0.0159 -0.0426 0.0124</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #555555;">beta, a, b and variance components aggregate directly; U/V are</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #555555;">Procrustes-aligned.</span></span>

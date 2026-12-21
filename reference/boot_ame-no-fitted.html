@@ -45,7 +45,7 @@ ame_als fit instead."></head><body>
   <main id="main" class="col-md-9"><div class="page-header">
 
       <h1>fitted/residuals are not defined for a bootstrap object</h1>
-      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/ame_als_bootstrap.R" class="external-link"><code>R/ame_als_bootstrap.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/netify-dev/lame/blob/main/R/ame_als_bootstrap.R" class="external-link"><code>R/ame_als_bootstrap.R</code></a>, <a href="https://github.com/netify-dev/lame/blob/main/R/shared_generics.R" class="external-link"><code>R/shared_generics.R</code></a></small>
       <div class="d-none name"><code>boot_ame-no-fitted.Rd</code></div>
     </div>
 
@@ -64,7 +64,28 @@ Apply <code><a href="https://rdrr.io/r/stats/fitted.values.html" class="external
 <span><span class="fu"><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># S3 method for class 'boot_ame'</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/stats/residuals.html" class="external-link">residuals</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/residuals.html" class="external-link">residuals</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 method for class 'boot_ame'</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 method for class 'boot_ame'</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate</a></span><span class="op">(</span><span class="va">object</span>, nsim <span class="op">=</span> <span class="fl">1</span>, seed <span class="op">=</span> <span class="cn">NULL</span>, <span class="va">...</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 method for class 'boot_ame'</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/nobs.html" class="external-link">nobs</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 method for class 'boot_ame'</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/logLik.html" class="external-link">logLik</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 method for class 'boot_ame'</span></span>
+<span><span class="fu"><a href="loo.html">loo</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">...</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 method for class 'boot_ame'</span></span>
+<span><span class="fu"><a href="loo.html">waic</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">...</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 method for class 'boot_ame'</span></span>
+<span><span class="fu"><a href="latent_positions.html">latent_positions</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -76,12 +97,20 @@ Apply <code><a href="https://rdrr.io/r/stats/fitted.values.html" class="external
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>ignored.</p></dd>
+<dd><p>must be empty: an extra argument is refused.</p></dd>
+
+
+<dt id="arg-nsim-seed">nsim, seed<a class="anchor" aria-label="anchor" href="#arg-nsim-seed"></a></dt>
+<dd><p>not used.</p></dd>
+
+
+<dt id="arg-x">x<a class="anchor" aria-label="anchor" href="#arg-x"></a></dt>
+<dd><p>a <code>boot_ame</code> object.</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>Never returns; raises an error.</p>
+    <p>Never returns; raises an error of class <code>lame_boot_no_fitted</code>.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

@@ -61,12 +61,14 @@ accessor.</p>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>ignored.</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>Integer: number of observed dyads.</p>
+    <p>Integer: the number of cells the likelihood uses: observed cells off the diagonal of a
+one-mode network, each pair once on an undirected network, without the cells whose covariates
+are missing. The same count as <code><a href="https://rdrr.io/r/stats/nobs.html" class="external-link">nobs()</a></code> of <code><a href="ame.html">ame()</a></code> and <code><a href="lame.html">lame()</a></code> fits.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

@@ -103,10 +103,16 @@ else <code><a href="ame.html">ame</a></code>), <code>"ame"</code> (force cross-s
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>If combine_method = "pool": A single ame object with pooled chains
+(its call recorded as one of <code><a href="ame.html">ame()</a></code> and its evaluated
+arguments kept in <code>fit$call_values</code>, for <code><a href="https://rdrr.io/r/stats/update.html" class="external-link">update()</a></code>),
 If combine_method = "list": A list of ame objects, one per chain.
 A call whose chains are not settled after the extensions returns the
 fit with a warning of class <code>lame_chain_unsettled</code> and
-<code>fit$auto_extend$settled = FALSE</code> (see <code><a href="ame.html">ame</a></code>).</p>
+<code>fit$auto_extend$settled = FALSE</code> (see <code><a href="ame.html">ame</a></code>).
+The pooled fit records the call as the equivalent call of
+<code><a href="ame.html">ame()</a></code> or <code><a href="lame.html">lame()</a></code> (<code>n_chains</code> as <code>chains</code>),
+so <code><a href="https://rdrr.io/r/stats/update.html" class="external-link">update()</a></code> and <code><a href="lame_resume.html">lame_resume()</a></code> work on it as on a fit
+made by those functions.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

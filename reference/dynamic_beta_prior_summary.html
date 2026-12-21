@@ -130,7 +130,7 @@ summary. Default <code>1</code>.</p></dd>
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>A list with components:</p><dl><dt><code>summary</code></dt>
+    <p>A list (class <code>c("lame_dynamic_beta_prior_summary", "lame_list")</code>, whose <code>$</code> matches names exactly) with components:</p><dl><dt><code>summary</code></dt>
 <dd><p>Data frame with quantile rows for max-first-diff,
 roughness, path range, trend correlation.</p></dd>
 
@@ -140,7 +140,8 @@ maximum absolute first difference exceeds <code>threshold</code>.</p></dd>
 
 <dt><code>rho</code></dt>
 <dd><p>Length <code>ndraws</code> vector of sampled rho values
-(<code>NA</code> for kinds with fixed rho).</p></dd>
+(1 for <code>kind = "rw1"</code>, a random walk; <code>NA</code> for <code>"rw2"</code> and
+<code>"matern32"</code>, which have no such coefficient).</p></dd>
 
 <dt><code>sigma</code></dt>
 <dd><p>Length <code>ndraws</code> vector of sampled sigma values.</p></dd>

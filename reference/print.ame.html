@@ -52,7 +52,7 @@ and goodness-of-fit statistics without generating new data.</p>
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="co"># S3 method for class 'ame'</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">x</span>, compact <span class="op">=</span> <span class="cn">TRUE</span>, digits <span class="op">=</span> <span class="fl">3</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -63,8 +63,17 @@ and goodness-of-fit statistics without generating new data.</p>
 <dd><p>an object of class "ame" from fitting an AME model</p></dd>
 
 
+<dt id="arg-compact">compact<a class="anchor" aria-label="anchor" href="#arg-compact"></a></dt>
+<dd><p>logical; the print has one form, which both values give.</p></dd>
+
+
+<dt id="arg-digits">digits<a class="anchor" aria-label="anchor" href="#arg-digits"></a></dt>
+<dd><p>number of digits of the posterior means of the coefficients
+(default 3).</p></dd>
+
+
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>additional arguments (not currently used)</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -122,6 +131,14 @@ for display and does not perform any new computations or data generation.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">•</span> Column/receiver effects: enabled</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">•</span> Dyadic correlation: enabled</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">•</span> Multiplicative effects dimension: <span style="color: #0000BB;">2</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> ── Regression coefficients (posterior mean) </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   intercept   rgpa_dyad rsmoke_dyad   cgpa_dyad csmoke_dyad igrade_dyad </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>      -2.689       0.197       0.269       0.165       0.113       1.121 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   igpa_dyad ismoke_dyad </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>       0.057       0.030 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   The actor effects are not re-centred, and the intercept is the population</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   intercept.</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">ℹ</span> Use `summary(object)` for detailed results</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>

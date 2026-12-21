@@ -5,7 +5,7 @@ two or more dynamic effects active simultaneously
 combination), a
 compact joint table summarising the AR(1) hyperparameters of each
 dynamic block is printed instead of a separate paragraph per component.
-Disable the compact mode by passing compact = FALSE.
+compact = FALSE gives the long form, one line per dynamic block.
 A fit that stores no posterior draws (max_seconds elapsed before the
 first stored draw) prints its dimensions and says so."><meta property="og:description" content="Provides a concise print output for fitted LAME models. When the fit has
 two or more dynamic effects active simultaneously
@@ -13,7 +13,7 @@ two or more dynamic effects active simultaneously
 combination), a
 compact joint table summarising the AR(1) hyperparameters of each
 dynamic block is printed instead of a separate paragraph per component.
-Disable the compact mode by passing compact = FALSE.
+compact = FALSE gives the long form, one line per dynamic block.
 A fit that stores no posterior draws (max_seconds elapsed before the
 first stored draw) prints its dimensions and says so."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
@@ -62,7 +62,7 @@ two or more dynamic effects active simultaneously
 combination), a
 compact joint table summarising the AR(1) hyperparameters of each
 dynamic block is printed instead of a separate paragraph per component.
-Disable the compact mode by passing <code>compact = FALSE</code>.
+<code>compact = FALSE</code> gives the long form, one line per dynamic block.
 A fit that stores no posterior draws (<code>max_seconds</code> elapsed before the
 first stored draw) prints its dimensions and says so.</p>
     </div>
@@ -83,16 +83,16 @@ first stored draw) prints its dimensions and says so.</p>
 
 <dt id="arg-compact">compact<a class="anchor" aria-label="anchor" href="#arg-compact"></a></dt>
 <dd><p>logical: when <code>TRUE</code> (default), use a compact joint
-table for fits with 2+ dynamic components; set to <code>FALSE</code> to
-force the per-component long-form display.</p></dd>
+table for fits with 2+ dynamic components; <code>FALSE</code> gives one line
+per component.</p></dd>
 
 
 <dt id="arg-digits">digits<a class="anchor" aria-label="anchor" href="#arg-digits"></a></dt>
-<dd><p>Number of digits to display in the compact table. Default 3.</p></dd>
+<dd><p>Number of digits of the printed estimates. Default 3.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>additional arguments (not used)</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">

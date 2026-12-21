@@ -73,12 +73,28 @@ and predictive distributions.</p>
 covariates the model was fit with (same order; do not include the
 intercept or nodal-covariate slices). Nodal covariates cannot be
 changed at prediction time – their fitted contribution is reused.
-Named rows and columns of actors the fit left out
-(<code>fit$dropped_actors</code>) are removed first.
-When omitted, the fitted design is used. Explicit ordinal response predictions
+Rows and columns without names are read on the actors of the data as
+given at fit time, in that order; named ones by name. Actors the fit left
+out (<code>fit$dropped_actors</code>) are removed first.
+A matrix (one covariate), a data frame, a <code>Matrix</code> matrix or a named list of
+matrices is read as the fit reads <code>Xdyad</code>. Named actors the data did not hold are
+dropped; an actor of the data they lack is refused (class <code>lame_covariate_actors</code>).
+When omitted, the fitted design is used. On the response scale a binary
+fit's probabilities are averaged over the stored joint draws, as its
+<code>YPM</code> is (when the fit kept no draws of its effects and positions, the
+fitted probability moved along the probit scale by the change of the
+linear predictor, so the fit's own covariates return its <code>YPM</code>); a Poisson fit gives the mean count at the
+posterior-mean predictor and variance, as its <code>YPM</code> does. Explicit ordinal response predictions
 average numeric category expectations over matched predictor and cutpoint
-draws. Newdata predictions require saved draws for enabled additive and
-latent effects; disabled effects and zero latent rank require no such draws.</p></dd>
+draws. Ordinal fits with data-induced cutpoints predict the response by
+the rule of their <code>YPM</code>: at each stored draw, one network is
+replicated at the new predictor and cut at the observed category shares,
+and the categories are averaged over the draws; the replicates are simulated from the
+stored draws with the fit's seed, so a call repeats its values and leaves the session's stream
+unchanged; at the fit's own covariates they differ from the fitted values
+by simulation error only. Ordinal newdata predictions require saved draws for enabled
+additive and latent effects; disabled effects and zero latent rank require
+no such draws.</p></dd>
 
 
 <dt id="arg-type">type<a class="anchor" aria-label="anchor" href="#arg-type"></a></dt>
@@ -100,7 +116,7 @@ only observation noise is simulated around the fitted mean predictor.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Additional arguments (not used)</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -111,7 +127,9 @@ only observation noise is simulated around the fitted mean predictor.</p></dd>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>Without <code>newdata</code>, <code>type = "response"</code> returns the
-stored <code>YPM</code> (see <code><a href="fitted.ame.html">fitted.ame</a></code>).</p>
+stored <code>YPM</code> (see <code><a href="fitted.ame.html">fitted.ame</a></code>). Response and link
+predictions of a one-mode network hold <code>NA</code> on the diagonal, as
+<code><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted()</a></code> does.</p>
 <p>For MCMC Poisson models the response is the mean count of a cell,
 \(\exp(\eta + \sigma^2 / 2)\), at the posterior mean \(\eta\) of its
 linear predictor and the posterior mean \(\sigma^2\) of the residual

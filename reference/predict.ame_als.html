@@ -74,7 +74,13 @@ the default).</p>
 
 <dt id="arg-newdata">newdata<a class="anchor" aria-label="anchor" href="#arg-newdata"></a></dt>
 <dd><p>optional dyadic covariate array matching <code>object$X</code>
-(<code>[n_row, n_col, p, T]</code>); a matrix or 3D array is coerced.</p></dd>
+(<code>[n_row, n_col, p, T]</code>); a matrix or 3D array is coerced. Rows,
+columns, covariates and periods that carry names are placed by name (a
+dynamic fit too); unnamed newdata on all the actors of the data loses, by
+position, the actors the fit left out (<code>fit$dropped_actors</code>).
+A matrix, data frame or <code>Matrix</code> matrix (and on a panel fit, one covariate given
+once for every period) is read as the fit reads <code>Xdyad</code>; named actors the data did not
+hold are dropped and an actor of the data they lack is refused (class <code>lame_covariate_actors</code>).</p></dd>
 
 
 <dt id="arg-type">type<a class="anchor" aria-label="anchor" href="#arg-type"></a></dt>
@@ -90,7 +96,10 @@ predictor (<code>FALSE</code>). The default is <code>TRUE</code> for a Poisson f
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>ignored.</p></dd>
+<dd><p><code>h = 0</code> (a horizon above 0 is refused: a fast fit predicts on its
+fitted periods); the sampler's <code>interval</code>, <code>by_draw</code> and
+<code>newexposure</code> are ignored with a warning; any other argument is
+refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -104,7 +113,12 @@ Supplying <code>newdata</code> – a dyadic covariate array with the <em>same</e
 actors and dimensions as the fitted design – substitutes the dyadic
 covariate contribution while holding the intercept, additive effects and
 multiplicative term fixed; it predicts counterfactual dyadic covariates for
-the same network, not out-of-sample actors.</p>
+the same network, not out-of-sample actors. A longitudinal <code>newdata</code>
+may be a list with one slice per period; a slice on fewer actors than the
+fitted grid (a panel whose actors enter and leave) is placed in the fitted
+design by its row and column names, and the cells it does not give keep the
+fitted design. A slice must hold every actor the data hold in its period:
+one that lacks such an actor is refused (see <code>newdata</code>).</p>
 <p>For a binary fit the response-scale
 predictions are predictive probabilities: the response integrated over the
 posterior of the linear predictor, \(\Phi(m / \sqrt{1 + v})\) for a probit

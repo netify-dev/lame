@@ -94,7 +94,13 @@ caller's current RNG stream advances normally.</p></dd>
 <dd><p>column/receiver covariates (n x p matrix or nB x p for bipartite)</p></dd>
 
 
-</dl><p>If NULL, uses covariates from original model fit</p></dd>
+</dl><p>If NULL, uses covariates from original model fit. Named entries are
+matched to the fit's actors by name (unnamed ones are read on the actors
+of the data as given at fit time); actors the fit dropped are removed,
+actors it never held are refused (class <code>lame_newdata_actors</code>) and so are covariates that
+lack a fitted actor (class <code>lame_covariate_actors</code>), as in <code><a href="predict.ame.html">predict.ame</a></code>. A kind of
+covariate not given keeps the fitted design. A cell where a covariate given in
+<code>newdata</code> is missing has no replicate (<code>NA</code>).</p></dd>
 
 
 <dt id="arg-burn-in">burn_in<a class="anchor" aria-label="anchor" href="#arg-burn-in"></a></dt>
@@ -117,13 +123,17 @@ conditional approximation. See Details.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>additional arguments (not currently used)</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A list with components:</p><dl><dt>Y</dt>
-<dd><p>list of nsim simulated networks in the same format as the original data</p></dd>
+<dd><p>list of nsim simulated networks with the dimensions and actor
+names of the data. Replicates are complete networks: cells missing in
+the data are simulated as well (the diagonal of a one-mode network
+stays <code>NA</code>; with <code>newdata</code>, so does a cell whose given
+covariate is missing).</p></dd>
 
 <dt>method</dt>
 <dd><p>joint posterior or conditional approximation</p></dd>

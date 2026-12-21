@@ -90,7 +90,7 @@ after a message naming the element used.</p>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>ignored.</p></dd>
+<dd><p>not used; any argument is refused (class <code>lame_unused_argument</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -111,7 +111,8 @@ after a message naming the element used.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Regression coefficients have a zero-mean design-based Gaussian g-prior,</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> independent of residual s2, with a proportional numerical ridge and additional</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> intercept variance; see rbeta_ab_fc().</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> intercept variance. The intercept has a flat prior, and the slopes the marginal</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> of that prior.</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> `g` (top-level argument) = <span style="color: #0000BB;">103.4608</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Note: `g` is set at top level on `ame()` -- not inside `prior = list(...)`.</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> `Sab0` = <span style="color: #0000BB;">"matrix(c(0.0754, 0, 0, 0.0754), 2, 2)"</span></span>
